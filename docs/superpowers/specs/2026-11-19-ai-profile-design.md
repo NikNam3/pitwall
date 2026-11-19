@@ -1,6 +1,6 @@
 # The AI profile (design, 2026-11-19)
 
-Status: draft for the user's approval. The contract change in principle was approved by the user on 2026-11-19.
+Status: approved by the user, 2026-11-19 (the contract change in principle and this design).
 
 ## Intent
 
