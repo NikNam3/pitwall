@@ -382,6 +382,8 @@ After each step: the residual monitor checks that the step's residuals show no c
 
 ## 4. Measuring knobs that stay config
 
+> **Not checked (2026-11-20, out of scope of the race-model redesign).** The value checks 23a–c judged the world facts only (142 rows). The measuring knobs below still need their own check: does each make sense, is it read, is it duplicated, does a threshold ever let anything through. To do later.
+
 Value, unit, file. Grouped by file; `config.ts` unless a file is named.
 
 - `degradation/`: outlierSd 2.5 σ; outlierNoiseFactor 10 ×; processNuSdMs 2 ms/lap per lap; minSourceLaps 5 laps; noLapStandInOffsetMs 0 ms; priors ranges ν [0, 1000], sd [1, 1000], α ±5000 (`priors.ts:141,166,185`); fit needs 2 pace laps (`kalman.ts:86`); session-share label 0.5 (`calculator.ts:92`). processAlphaSdMs 20 ms is a knob that hides track evolution; obsSdMs 400 ms is a knob that hides the driver's σ (both should read their owners' values).
