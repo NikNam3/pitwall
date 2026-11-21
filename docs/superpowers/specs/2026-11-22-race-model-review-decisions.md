@@ -131,7 +131,7 @@ To be drafted word for word with the first plan and approved by the user (C0). I
 
 ## 7. Next steps
 
-1. **The spike** (awaiting the user's go): scripts and results in `~/dev/personal/pitwall-research/race-model-spike-2026-11-22/`, one computation at a time (memory: limit parallel compute):
+1. **The spike** (awaiting the user's go): the full brief (method per check, data access, pitfalls, limits) is `~/dev/personal/pitwall-research/race-model-spike-2026-11-22/BRIEF.md`; scripts and results go there, one computation at a time (memory: limit parallel compute):
    1. pit loss: today's blend against the spread formula with a learned stop σ, leave one race out;
    2. between-session variation of pace offset, wear factor and stop time;
    3. ms against % of lap: which carries car and driver offsets better across tracks;
