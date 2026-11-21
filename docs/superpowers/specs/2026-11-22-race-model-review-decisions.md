@@ -1,0 +1,148 @@
+# The race model on profiles: review and decisions (2026-11-20 to 2026-11-22)
+
+Status: working record, not approved design text. It keeps everything the user and Claude found and decided while reviewing the draft `2026-11-20-race-model-profiles-design.md` (commit `0a6f3fad`), so nothing is lost before that draft is revised. The revision happens after the spike (§7) and needs the user's explicit approval; the contract change follows it (C0).
+
+Companion documents:
+- `2026-11-22-race-model-math.md`: every formula and structure decided here, in one place.
+- `docs/research/24-grey-box-literature.md`: the literature review the user asked for (2026-11-21).
+- `docs/research/25-ai-drivers-ratings-difficulty.md`: the data checks (AI teammates, ratings, difficulty).
+
+## 1. What happened
+
+1. **2026-11-20/21: design review.** The user asked for a review of the draft "mainly for how intelligently the code is designed": places to solve something more cleanly, places that would force workarounds. Claude read the draft against today's code (`engine/src/calc/priors.ts`, `calc/profiles.ts`, `degradation/priors.ts`, `pit-loss/priors.ts`, `forecast-field/lap-model-params.ts`, `apps/bridge/src/{calibration,drivers}`) and reported 14 findings (§2).
+2. **2026-11-21: questions and decisions,** in two rounds (§3).
+3. **2026-11-21: literature research** (user: "we have an input–output box and need to figure out its internals; there is a lot of literature on this"). Four surveys, one report: research 24.
+4. **2026-11-21/22: data checks** on the stored sessions: AI teammates, the game's ratings, AI difficulty: research 25.
+5. **2026-11-22: the structure settled** (user: "I think this structure is sound"); these documents written at the user's request before the spike.
+
+## 2. Review findings on the draft
+
+Each finding: the problem, then how it is resolved.
+
+| # | Finding | Resolution |
+|---|---|---|
+| 1 | Learning (§4) and live refinement (§6) are described separately; today's code already has two estimators per value (`pit-loss/priors.ts` median vs `pit-loss/as-of.ts` blend), which is the source of research 23 §2.12's switches | **One estimator per entry** (`measure`, `combine`, `subtract`, `discount`, `estimate`, `fromValue`), used for learning, the basis layer and live (math §8) |
+| 2 | No owner named for the refined value (C43); several units would blend `view.profiles` with live data each on their own (research 23 §6.2 again) | **One refined-value calculator** per role and entry; units read only its output (math §10) |
+| 3 | The car folded into the driver contradicts the per-session association: a team swap needs a profile copy; "an upgrade makes both drivers faster" argues for a car value | **Car profile type per team**, made measurable by the game's ratings (math §5; decision R2-Q1) |
+| 4 | Zero point "the session's AI field average" moves with the cars present; one-profile learning of an AI team moves it (the draft's preview warning is the symptom) | **`Σ C_c = 0` over all teams**, at difficulty 90 and `r_ref`; coupled groups learned together (math §6) |
+| 5 | Spread semantics undefined: a standard error makes well-learned values immovable; the basis layer double counts sessions already in the profile; independent Monte Carlo draws of anticorrelated values (track base vs offsets) are far too wide | Spread is **predictive** (between-session τ); overlap **subtracted**; Monte Carlo draws **jointly** from covariance (math §4.3, §8, §12) |
+| 6 | "Value ± spread" does not fit every entry: rates, bounded values, distributions, correlated pairs | **Families** per entry (normal, rate, joint fit, pooled sessions, robust centre), log scale for multiplicative values (math §8.2) |
+| 7 | Profile copies per condition ("Asymetrisch wet") need mid-race association decisions and hand-sorted learning | **Closed condition list** (math §14; decision R2-Q2) |
+| 8 | Staleness on every rules-version rebuild (C90: any engine edit) would flag everything; residual entries (race mode) silently change meaning when others improve | Staleness **by fingerprint**, plus "learned against" and estimator version (math §9.3) |
+| 9 | A profile created mid-session falls back to declared defaults; mid-race overrides dropped without saying so | **C62a's mechanism kept**: new snapshot by fingerprint + decision (math §11; decision R1-Q3) |
+| 10 | "Unassigned" encoded as the default human profile: two ways to say "no person"; the default human learned from a mixed group | **Null = unassigned**; the default human learned from all human frames as the population parent (math §1.2, §4.2) |
+| 11 | Choosing the driver role per frame would be repeated in every unit; live state per slot mixes laps on a handover | **One reader helper** (`driverRoleAt`, `profileFor`); live state per role (math §1.2) |
+| 12 | "Calibration amended" hides a reversal: calibration's store recomputes on mismatch, learned values must never | Learned values in **their own user-data files**; reuse the drivers' per-session sample cache (`profiles.sqlite`) for per-session statistics |
+| 13 | "Learning runs as a job" clashes with C51 (a job is an analysis's work bound to a topic) | Learning is a **bridge worker** (like the rebuild service), not a C51 job |
+| 14 | §12 ties about 14 independent bugs to the end state | Left for the redesign (decision R1-Q6 B) |
+
+## 3. The user's decisions
+
+### 3.1 Round 1 (2026-11-21)
+
+| Q | Question | Decision | Reason given |
+|---|---|---|---|
+| R1-Q1 | the AI-driver reference for human offsets | **AI profiles per AI driver** (the user would do this anyway); team changes are too rare to put AI drivers on one scale, so another solution was needed → the ratings (R2) | "changing teams that much is unrealistic" |
+| R1-Q2 | conditions: copies, inputs, or two qualifier dimensions | **None of the offered options.** "Added only when held-out scores improve" asks for overfitting onto the recordings we have; per-condition profiles are bulky but code-wise cleaner; keep searching → the closed list (R2-Q2) | overfitting on few recordings |
+| R1-Q3 | changing a value mid-race | **B: allowed**, a new snapshot by fingerprint + decision (as C62a) | |
+| R1-Q4 | older sessions | **Recency for human drivers** (they improve very quickly), none by default for track and car; one clean per-profile value → **drift per profile**, age in **sessions driven** (sub-choice a) | humans improve fast |
+| R1-Q5 | data check before the contract text | **B: a spike** in `pitwall-research` | |
+| R1-Q6 | the plain bugs (SC stop loss counted twice; 500 ms stop saving vs 814 ms measured; cold-tyre penalty on the wrong lap; Baku without braking zones) | **B: leave them for the redesign** | |
+| R1-Q7 | revising the draft | **B: after the spike** | |
+
+Also in round 1: the user agreed to the estimator-per-entry direction and to the spread formula over fixed blends (after the explanation that `(n·med + 2·prior)/(n + 2)` is the spread formula with `k` fixed at 2), and to measuring human pace against the AI in the same car ("measuring against an AI teammate is something I didn't think of; let's do it your way"). Earlier the user had rejected a car/driver split because the car cannot be measured without a test bench; the AI teammate, and then the ratings, resolved that.
+
+### 3.2 The zero point and the session effect (2026-11-21)
+
+The user found "the average of a session" weak ("as if it's going to change way too often"). Agreed: a fixed zero over profiles (sum to zero over all teams) plus a per-session effect with a learned spread. The user then asked how to keep τ_track from being arbitrary or collapsing the track profile: τ is learned (not set), pooled across tracks, checked by leave-one-session-out coverage; the session effect can only absorb what is common to all cars and constant within a session; a between-session input is visible as a fall in τ (math §3, §4.3).
+
+### 3.3 Ratings (2026-11-21/22)
+
+- Claude looked up EA's ratings (user: "look up the ratings on the web"); they explain much of the AI teammate gaps (research 25).
+- The user agreed to the ratings proposal, then refined it: "since it's a fixed id, just add them as more values to the profiles". Result: ratings are **entries of AI driver profiles** (game-stated declared defaults per game version), and the rating is the **parent** of the AI driver's pace (math §5).
+
+### 3.4 Round 2 (2026-11-22)
+
+| Q | Question | Decision |
+|---|---|---|
+| R2-Q1 | a car profile per team | **A: a fourth profile type `car`** |
+| R2-Q2 | the closed condition list (wetness, neutralisation, session kind, race-distance setting, AI difficulty; temperature out) | **A: accepted**, closed like C12 |
+| R2-Q3 | pace offsets in ms or % of lap | **C: decided by the spike** |
+| R2-Q4 | a weekend level between track and session | **A: three levels**, τ_W and τ_S global |
+| R2-Q5 | the AI difficulty slope | **A: one global slope** + per-AI-driver deviation; the user asked to check the data; it is consistent with a global slope (research 25) |
+| R2-Q6 | maintaining the ratings | **A: a committed ratings file per game version**, updated by hand; an unknown version falls back to the newest file, amber |
+
+### 3.5 Asked and answered along the way
+
+- "How would the tyre profile look, and how is it used in wet, semi-wet and dry races?" → math §7: one profile per actual compound, wetness as the input `w`, one formula for every race.
+- "Does the parenting idea work with the formulas?" → yes: the formulas are linear in their coefficients (multiplicative parts in logs), parents become penalties of one solve; each nested level needs its zero point (math §4).
+- "How do the levels work together?" → math §3 with a worked example.
+
+## 4. What the draft revision must change (by draft section)
+
+| Draft section | Change |
+|---|---|
+| Goals | keep; "one fitting method, one combining rule" becomes the estimator interface and the refined-value calculator |
+| Approaches table | car profile: now chosen (ratings make it measurable); conditions: closed list; zero point: sum over all teams; learning: joint solve per stage, not iteration |
+| Glossary | add car profile, rating entries, parent, drift, level (track, weekend, session), session effect, refined value, estimator; "default profile per AI team" → per AI driver; unassigned = null |
+| §1 | the lap formula (math §2.1); inputs table adds the ratings and the game version |
+| §2 Profiles | four types; AI drivers keyed by driver id; copies only for different things; value storage (math §9.2); entries declare family and parent |
+| §3 Roles | the role table (math §1.2): car role per slot, AI frames by driver id, null human roles; the role helper |
+| §4 Learning | the chain with one joint solve per stage, cut + multiple imputation, identifiability check, staleness by fingerprint, drift, coupled groups, bridge worker (not a C51 job) |
+| §5 Zero point | the table of math §6.1; delete "the session's AI field average"; levels (math §3) |
+| §6 Live refinement | the three layers as levels; one owner; overlap subtraction; drift inflation |
+| §7 Mistakes | unchanged in substance; ratings as later parents |
+| §8 Model quality | calibration per slice and horizon (math §13) |
+| §9 Replay | mid-session snapshots by fingerprint (R1-Q3 B) |
+| §10 Between sessions | panel shows parents and stale flags; equivalent rating for humans (optional) |
+| §11 Accuracy target | unchanged; add the calibration checks |
+| §12 Fixes on the way | unchanged (R1-Q6 B) |
+| new section | conditions: the closed list (math §14) |
+| new section | the tyre profile and wetness (math §7) |
+| new section | the Monte Carlo draws (math §12) |
+
+## 5. The contract change (updated scope)
+
+To be drafted word for word with the first plan and approved by the user (C0). In addition to the draft's list:
+- **Glossary:** car profile; rating entries; parent; drift; levels; refined value; estimator; null association = unassigned.
+- **C62a/C62c merged** into one profile clause: four types; entries with family and parent; value storage; manual learning; learned values user data, per-session statistics a cache; staleness by fingerprint; drift; mid-session snapshots by fingerprint.
+- **C62b:** track files and the ratings files both supply declared defaults (committed reference data, per track or per game version).
+- **C39:** `view.profiles` per role; the role helper.
+- **C43:** the refined-value calculator as the one owner of refined values.
+- **C17/C12 parallel:** the closed condition list (where it lives in the contract: open).
+- **C51:** learning is a bridge worker, not a job.
+
+## 6. Open items and data gaps
+
+| Item | Status |
+|---|---|
+| ms or % of lap for pace offsets | spike (R2-Q3 C) |
+| the size of the global difficulty slope | spike: needs a reference independent of difficulty |
+| τ_W against τ_S | spike: does the weekend level show in the data? |
+| pit loss: today's blend against the spread formula | spike, leave one race out |
+| between-session variation of a few values | spike |
+| the wet slopes and the crossover | **data gap:** a drying race or wet start with switches on different laps; a heavy-rain session with inters and wets together. Only the user can record them |
+| which ratings table matches the game version of each recording | the 2025-season table (2026-05-20) assumed for all recordings so far |
+| retirements: car (mechanical) against driver (incident) | open; depends on the game's RTMT reasons |
+| `r_ref` | builder's choice (for example the grid's mean pace rating) |
+| imperfection family, reference percentile | builder's choice on the stored races |
+| limited mobility bias at single-digit movers | unmeasured (research 24) |
+| where the closed condition list sits in the contract | open |
+
+## 7. Next steps
+
+1. **The spike** (awaiting the user's go): scripts and results in `~/dev/personal/pitwall-research/race-model-spike-2026-11-22/`, one computation at a time (memory: limit parallel compute):
+   1. pit loss: today's blend against the spread formula with a learned stop σ, leave one race out;
+   2. between-session variation of pace offset, wear factor and stop time;
+   3. ms against % of lap: which carries car and driver offsets better across tracks;
+   4. the global difficulty slope's size: human laps against the AI field across lobbies; one track at different difficulties;
+   5. τ_W against τ_S on the stored weekends.
+2. **Revise the draft** with §4 and the spike's results; the user approves it explicitly.
+3. **The contract change** (§5), then the plans; the first plan a pilot on pit loss end to end (estimator, refined-value calculator, snapshot, learning with preview, panel).
+
+## 8. Where things are
+
+- Draft: `docs/superpowers/specs/2026-11-20-race-model-profiles-design.md`; shelved plan: `docs/history/plans/2026-11-19-ai-profile.md`.
+- Research: 23 (+ 23a–c), 24, 25 in `docs/research/`.
+- Scripts: `~/dev/personal/pitwall-research/race-model-inventory-2026-11-20/`, `.../ai-teammates-2026-11-21/` (`teammates.cjs`, `ratings.py`, `difficulty.cjs` with outputs), literature notes in `.../research_notes/Grey box race model literature/`.
+- Stored sessions read by the scripts: `~/.local/share/pitwall/pitwall.db` (read-only).
