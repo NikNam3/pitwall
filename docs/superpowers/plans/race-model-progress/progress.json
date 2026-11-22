@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-22T21:35+01:00",
+ "updated": "2026-11-22T22:13+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -22,7 +22,7 @@
      "M11"
     ],
     "handoff": "docs/superpowers/plans/2026-11-22-race-model-handoff-plan-2.md",
-    "reachedAt": null
+    "reachedAt": "2026-11-22T22:13+01:00"
    },
    "tasks": [
     {
@@ -76,8 +76,8 @@
     {
      "id": "M11",
      "name": "Held-out check harness",
-     "state": "test",
-     "updated": "2026-11-22T21:35+01:00"
+     "state": "merged",
+     "updated": "2026-11-22T22:08+01:00"
     },
     {
      "id": "F3",
