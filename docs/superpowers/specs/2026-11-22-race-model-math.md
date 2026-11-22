@@ -22,12 +22,12 @@ Read with:
 
 | Type | One profile per | Holds |
 |---|---|---|
-| `track` | track (a default profile per track; copies allowed) | base pace `T`, evolution, fuel effect γ, pit-lane loss per condition and in-lap share, wear correction per compound, wetting and drying rates, SC and VSC hazard, neutralised lap time, pass difficulty |
+| `track` | track (one profile per track) | base pace `T`, evolution, fuel effect γ, pit-lane loss per condition and in-lap share, wear correction per compound, wetting and drying rates, SC and VSC hazard, neutralised lap time, pass difficulty |
 | `car` | team (team id; a default per team) | car pace `C_c`; later car-only values (straight-line speed); mechanical reliability if the game's retirement reasons allow the split (§2.6) |
 | `tyre` | actual compound C0–C6, inter, wet | fresh offset, wet slope, wear factor, drying and heat wear terms, loss per % of wear, warm-up, neutralised wear factor (§7) |
 | `driver` | AI driver (keyed by the game's driver id), person, plus one default human profile | pace `p_d`, race mode, wear factor, wet value κ, burn factor, stop time, noise and mistakes, racecraft; for AI drivers also the game's ratings as entries (§5) |
 
-- **Copies** are for genuinely different things only: another person, a new season, another career save or lobby whose cars differ. Never for a condition (§6).
+- **One profile per thing, no copies** (decision R5): every track, car, compound and AI driver has exactly one profile; persons get their own. A second profile of one thing would leave `Σ C_c = 0` undefined and the start association blind to it; a new season or patch goes through drift with the game-version break (§9.6).
 - **Entries** are declared by units for every profile of a type (key, unit, range, declared default with source, family, parent). A key never changes meaning or unit.
 
 ### 1.2 Roles and the association

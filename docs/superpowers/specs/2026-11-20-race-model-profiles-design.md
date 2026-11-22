@@ -32,7 +32,7 @@ The user wants one model where every world fact has a home, is visible, can be l
 - A value that changes behind the user's back.
 - Tuning to one race, or to the recordings we have: a change that improves Texas but worsens other stored races is a failure, and the condition list is not extended because held-out scores improve (decision R1-Q2).
 - A profile entry added to one profile by hand. Entries exist for every profile of a type, or not at all.
-- A profile copy per condition ("Asymetrisch wet"): copies are only for genuinely different things.
+- A second profile for the same thing (a copy), for a condition ("Asymetrisch wet") or anything else: one profile per thing (R5).
 - A replay that behaves differently because a profile was edited later, or that breaks because entries were added or removed.
 - An old number read with a new meaning.
 - A unit that blends a profile value with live data on its own.
@@ -56,6 +56,7 @@ The user wants one model where every world fact has a home, is visible, can be l
 | Human pace | an offset against the same car's reference, parent the default human (math §5.2) | an absolute human value (mixes car and driver) |
 | Profile mechanism | calibration's mechanism (C62a: sources, snapshots by fingerprint, decisions, panel) generalised to every profile type; learned values move to their own user-data files | a new mechanism from scratch; keeping three stores; calibration's recompute-on-mismatch for learned values (they must never change behind the user's back) |
 | Which profile a session uses | profile roles with an association per session, defaulted, switched by decisions; **null = unassigned** | seat links; the default human as "unassigned" (two ways to say "no person") |
+| Copies | **none: one profile per thing** (R5); seasons and patches through drift with the game-version break | copies per profile (the car zero point `Σ C_c = 0` undefined with two profiles of one team; the start association blind to them); copies as whole sets (machinery without a present need) |
 | Conditions | a **closed list** (wetness, neutralisation, session kind, race-distance setting, AI difficulty; math §14; R2-Q2) | copies per condition (mid-race association decisions, hand-sorted learning); conditions "added when held-out scores improve" (overfits our few recordings) |
 | Zero point | `Σ C_c = 0` over **all** teams, AI drivers at `r_ref`, difficulty 90, base state (math §6) | the session's AI field average (moves with the cars present; revision 1) |
 | Session effect | three **levels**: track `T`, weekend `W`, session `E`, with learned τ_W, τ_S (math §3; R2-Q4, R3-Q2) | one session effect (practice would be just another session of the track) |
@@ -71,8 +72,7 @@ The user wants one model where every world fact has a home, is visible, can be l
 |---|---|
 | **profile** | One named, stored set of entries about one thing: a track, a car (team), an actual compound, or a driver (an AI driver, a person, or the default human). It has an id, a profile type, entries, exclusions and a drift value. |
 | **profile type** | `track`, `car`, `tyre` or `driver`. Every profile has exactly one. Field name in code: `profileType`. |
-| **default profile** | The profile pitwall creates for a thing that has none: one per track, per team (car), per actual compound, per AI driver (by the game's driver id), and one default human profile. Ordinary profiles otherwise. |
-| **copy** | A profile made from another for a genuinely different thing: another person, a new season, another career save or lobby whose cars differ. Never for a condition. |
+| **default profile** | The profile pitwall creates for a thing that has none: one per track, per team (car), per actual compound, per AI driver (by the game's driver id), and one default human profile. Since there are no copies (R5), it is that thing's only profile; a person's profile is created by the user, fresh from declared defaults. |
 | **entry** | One named constant of the model, declared for every profile of a type by the unit that owns its **estimator** (§8): key, unit of measure, range, declared default with source and spread, the isolating measurement, the values it reads as fixed, and its **parent** (§6). A key never changes meaning or unit; a changed meaning is a new key. |
 | **block** | Entries no measurement can isolate from each other, estimated together by one estimator, with the reason stated: today the cars (`Σ C_c = 0`) and a track's fuel effect with its evolution. Every other entry has its own estimator. |
 | **declared default** | The value and spread a unit declares for an entry, with its source; per thing from committed reference data where it exists (a track file, a ratings file). Shown amber. |
@@ -129,7 +129,7 @@ Offsets that scale with the lap (the levels `W` and `E`, evolution, car, driver,
 ### 2. Profiles
 
 - **Four types** (math §1.1): track, car (per team id), tyre (per **actual** compound C0–C6, inter, wet; soft, medium and hard are labels the game maps per track), driver (per AI driver by the game's driver id, per person, and the default human).
-- **Any number of profiles.** The user creates more as a **copy** (the default) or **fresh** from declared defaults, only for genuinely different things (glossary).
+- **One profile per thing** (decision R5, 2026-11-22). Every track, car (team), actual compound and AI driver has exactly one profile, created by pitwall; the user creates a profile per person, fresh from declared defaults. **No copies:** a second profile of one thing leaves the car zero point undefined (which Red Bull counts in `Σ C_c = 0`?) and the start association blind to it (every session would need a decision). A new season or game patch goes through drift with its game-version break (§9); lobbies with other car settings through the equal-car-performance guard. If copies are ever needed, they come as whole sets (all ten cars, all compounds) with the start association taken from the previous session, a design change.
 - **Entries** are declared by the unit that owns their estimator, per profile type for every profile of that type, by key (`<unit>.<name>[.<qualifier>]`), with unit of measure, range, declared default, spread, source, isolating measurement, reads and parent. A new entry is added for every profile of a type at once.
 - **What a stored value holds** (math §9.2): value, spread (parameter or predictive), its own spread given the values it read and its sensitivity to each of them (for the chained draws, §12), n_eff or df, covariance group and covariance, provenance (the sessions, the fingerprints of the values it was learned against, the zero-point reference `against: carSum0@90, r_ref`, the data window, the game version, the estimator version, the date). Override, learned value and declared default resolve independently for value and spread.
 - **Ratings** (math §5.1): a committed ratings file per game version (EA's published table; the 2025-season table of 2026-05-20 for the recordings so far), updated by hand; an unknown game version uses the newest file, shown amber (R2-Q6).
@@ -303,7 +303,7 @@ human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± 
 
 ### 15. Between sessions
 
-- **Garage panel, fully usable with no session running:** browse every profile by type; create one (copy or fresh); override value and spread; learn with preview, then save; see each value's parent, provenance and stale flag; correct a stored session's associations. During a session it also shows the running session's associations; a switch there is an association decision.
+- **Garage panel, fully usable with no session running:** browse every profile by type; create a person's profile; override value and spread; learn with preview, then save; see each value's parent, provenance and stale flag; correct a stored session's associations. During a session it also shows the running session's associations; a switch there is an association decision.
 - **Value display:** a declared default amber (theme role through `emphasis.ts`, C68); a learned value plain, with spread and provenance on demand; an override plain with a small marker; a stale value flagged. A human's equivalent rating `r_ref + p_h / β` may be shown (computed, not stored).
 - **Planning panel** as SP4.3f made it, with the profiles chosen for the race's roles (track, cars, compounds, each car's drivers).
 - The CLI covers the same actions (`pitwall profiles …`).

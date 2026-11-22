@@ -38,6 +38,7 @@ Each finding: the problem, then how it is resolved.
 | 15 | (outside review of revision 2, 2026-11-22, forwarded by the user) One estimator per entry does not fit one joint solve: the AI stage and live refinement solve tyre, track, car and driver entries of different units together, and nothing names that solve's owner (C43, C80); even the pit-loss pilot estimates lane loss, σ_stop and stop time together | First answered by blocks (one solve per set of entries); then **decided by the user (R4, below): one estimator per value**, each from the measurement that isolates it, earlier values fixed (a cut); blocks only where nothing isolates (the cars; γ with evolution); the joint solve becomes the offline check (design §8, math §8) |
 | 16 | (second outside review, 2026-11-22) No driver × session, car × session or wear × session level although the spike measured them (driver 0.40 s between sessions, 2.8× its SE; wear field 6 %): laps look independent given `p_d`, SEs come out too small, per-session swings leak into `p_d` and `E` | **Session levels for every value that varies between sessions** (`v + u_v,s`, `τ_v,S` per value kind, stored); the pooled-sessions family counts sessions, not laps; live third layer and Monte Carlo draws per value (design §6, math §3.1). The team's 0.31 s is the team mean; the car's own swing is about 0.16 s. Refined on the reviewer's suggestion: every entry that predicts a new session **declares** its level (τ learned, ≈ 0 costs nothing), and drift joins the same sum: weight `1/(SE_i² + τ² + drift²·age_i)`, prediction `√(SE² + τ² + drift²·since)`; τ and drift separate by a variogram over the session gap |
 | 17 | (third outside review, 2026-11-22) The worked example in math §3 used τ_W 400 > τ_S 250; the data are the other way round: with τ_W 210, τ_S 440 ms practice barely moves the race prior (W ≈ +110 ms, spread −2 %); if practice is worth anything it is through weekend-level driver and car effects, unmeasured | Example redone with the measured τ; **weekend levels per entry declared** (`u_v,w`, τ learned), consistent with the declared session levels; measured at once (research 26 §7): AI driver τ_v,W ≈ 0.17–0.26 %, car noisy; earlier sessions shift a driver's race prior by about a third of what they showed and narrow it little; "driver and car effects within a weekend" listed as a data gap (thin, confounded with track fit and difficulty) |
+| 18 | (outside review, 2026-11-22) Copies break the car zero point and the start association: `Σ C_c = 0` "over all teams" is undefined when a team has a copy ("season 2"), and car, AI-driver, track and tyre roles always start with the default profile, so a copy needs a decision in every session | **No copies** (decision R5): one profile per thing; persons get their own profiles; seasons and patches through drift with the game-version break; copies, if ever needed, as whole sets with the start association from the previous session (a design change) |
 
 ## 3. The user's decisions
 
@@ -96,6 +97,12 @@ The user found "the average of a session" weak ("as if it's going to change way 
 |---|---|---|
 | R4-Q1 | the outside review's blocks undermine "one estimator per value"? | the invariant stays: every value one estimator, used for learning, the basis and live |
 | R4-Q2 | the lap-time block (17 entry kinds, ~300 coefficients) | **split as much as possible** (user: "the important thing that needs to survive the structure is that values stay independent; otherwise we're collapsing the formulas unintentionally"): each value from its isolating measurement, earlier values fixed; the AI stage a one-pass chain; blocks only for the cars and for γ with evolution; the joint solve the offline check |
+
+### 3.8 Round 5: copies (2026-11-22)
+
+| Q | Question | Decision |
+|---|---|---|
+| R5 | copies (a second profile of one thing) break `Σ C_c = 0` and the start association | **no copies:** one profile per track, car, compound and AI driver; persons their own; seasons and patches through drift with the game-version break |
 
 ## 4. What the draft revision must change (by draft section)
 
