@@ -276,7 +276,9 @@ const OWNERS: OwnerRow[] = [
   { judgement: 'owes a second dry compound', owner: 'shared/compound-rule.ts', source: (u) => codeMatches(u, SECOND_DRY_COMPOUND), allowed: [] },
   // SP4.3c Task 7 (O12, B11): the reference pace before an event (its window of pace laps) is `pace-delta`'s
   // (`referencePaceMs`, `paceDeltaAround`); `pit-loss/loss.ts`' own median reference is deleted, it calls `referencePaceMs`.
-  { judgement: 'the reference pace before an event', owner: 'pace-delta', source: (u) => codeMatches(u, REFERENCE_PACE), allowed: [] },
+  // Race model F6: `mistakes`' per-mini-sector reference (the 20th percentile of a car's own segment times over its last
+  // clean green laps) is its own judgement, not a lap pace around an event; its output names it `referenceLaps`.
+  { judgement: 'the reference pace before an event', owner: 'pace-delta', source: (u) => codeMatches(u, REFERENCE_PACE), allowed: ['mistakes'] },
   // SP4.3c Task 7 (O14): personal and session bests are `lap-times`' (`bestsOf`, `sessionBestsOf`); `lap-overview` calls
   // them. `lap-classes` writes `forBest` (which laps count, O7).
   { judgement: 'personal and session bests', owner: 'lap-times', source: (u) => codeNames(u, BEST_NAMES), allowed: ['lap-classes'] },
