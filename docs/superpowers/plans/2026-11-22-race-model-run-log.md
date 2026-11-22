@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- Plan review 2026-11-22: zero points are constraints defined in one place (`ZERO_POINTS`, F8; design §6), never stored values or declared defaults; parents may point to one (`{ zeroPoint }`: exact, spread 0, so no data → zero point ± τ_between); `checkEstimator` checks every estimator keeps its zero points exactly. The `definition` default kind is gone; spread 0 only on ratings-file defaults.
+
 - Plan review 2026-11-22: "no data → parent" is exact: value = parent's value, total = √(τ_between² + parent's total²), own = τ_between, sensitivity 1 to the parent (rating parents: β·(rating − r_ref), sensitivity rating − r_ref); root parents: declared default ± its spread. Written into M1's `checkEstimator` with three numeric tests.
 
 - Plan review 2026-11-22: the spread between profiles of one kind (what an estimator shrinks with) is its own entry too: `<key>.tauBetween` in the type's population, for drivers `.ai` and `.human` (the human one wide); declared from `levels.between`, which every entry with a non-root parent has.
