@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- Plan review 2026-11-22: the parent tables now name the zero points (`wear-factors.driver` → `ai-wear-1`, `race-interaction.racecraft` → `ai-racecraft-0` for AI drivers; `wear-factors.trackCorrection` → `track-wear-1`; `car-pace.offset` → `car-sum-0`), never the population's learned value of the key (which would lose the frame); the fairness guard allows a zero point like `rating` for AI drivers; an F8 test keeps the tables and `ZERO_POINTS` in step.
+
 - Plan review 2026-11-22 (refines the ruling below): an exact mean zero point only for the cars (Σ C_c = 0 over `f1-25-teams`, the set of the session's game version: car offsets and T are otherwise inseparable); the AI drivers' wear factor (1), racecraft (0) and the tracks' wear correction (1) are zero points as parents (`asParentOf`), not averages: a new profile sits at the zero point ± τ_between and moves no other; learned values average about, not exactly, the zero point.
 
 - Plan review 2026-11-22: mean-over zero points average over a fixed, versioned reference set (`f1-25-teams`, `f1-25-2025-grid`, `f1-25-calendar`), never over every profile of a kind (which grows as M4 creates profiles); profiles outside the set are measured in its frame; values record the sets in `against`, and a different set flags them stale.
