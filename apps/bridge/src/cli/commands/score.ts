@@ -21,7 +21,13 @@ type Report = ForecastScoreReport;
 type Forecast = Report['forecasts'][number];
 /** A table as `--json` writes it and `--compare` reads it: without its cases. */
 type Table = Omit<ScoreTable, 'cases'>;
-type JsonReport = { experiments: Record<keyof Report['experiments'], Table>; forecasts: (Omit<Forecast, 'lapTime' | 'position' | 'baselinePosition'> & Record<ForecastTable, Table>)[] };
+type JsonReport = {
+  experiments: Record<keyof Report['experiments'], Table>;
+  forecasts: (Omit<Forecast, 'lapTime' | 'position' | 'baselinePosition'> & Record<ForecastTable, Table>)[];
+  breakdown: Report['breakdown'];
+  coverage: Report['coverage'];
+  pit: Report['pit'];
+};
 /**
  * An old report of `--compare` may come from before the CRPS (SP4.3b1 Task 22) or before the like-for-like scores
  * (Task 27): its forecasts without `crps` or `sameCases`.
@@ -65,12 +71,15 @@ function emptyReport(): Report {
         sameCases: { crps: noCrps(), position: noPoint(), baseline: noPoint() },
       })),
     ),
+    breakdown: [],
+    coverage: [],
+    pit: [],
   };
 }
 
 const withoutCases = ({ cases: _cases, ...table }: ScoreTable): Table => table;
 
-/** The report as `--json` writes it: every table without its cases. */
+/** The report as `--json` writes it: the whole report, every table without its cases. */
 function jsonReport(report: Report): JsonReport {
   return {
     experiments: { rejoin: withoutCases(report.experiments.rejoin), undercut: withoutCases(report.experiments.undercut), scStop: withoutCases(report.experiments.scStop) },
@@ -83,6 +92,9 @@ function jsonReport(report: Report): JsonReport {
       crps: f.crps,
       sameCases: f.sameCases,
     })),
+    breakdown: report.breakdown,
+    coverage: report.coverage,
+    pit: report.pit,
   };
 }
 
@@ -139,13 +151,39 @@ function crpsLines(heading: string, crps: Forecast['crps'], same: Forecast['same
   return [`${heading} (places)`, line('ai'), line('human'), sameLine('ai'), sameLine('human')];
 }
 
-/** Every table of the report: the experiments, then per horizon and basis the forecast's three and its CRPS. */
+/**
+ * The breakdown of a sliced table (race-model Plan 1 Task F4), indented under its driver lines: one line per slice
+ * value with each driver type's count, mean absolute error and bias; where its forecast has samples, the coverage of
+ * the 50 % and 90 % intervals (covered / n per driver type) and the PIT histogram's 10 bins.
+ */
+function breakdownLines(report: JsonReport, table: Table): string[] {
+  const summaryText = (s: Summary) => `n ${s.n} mean abs ${formatKnown(s.meanAbs, table.unit)} bias ${formatKnown(s.bias, table.unit)}`;
+  const lines = report.breakdown
+    .filter((r) => r.row === table.name)
+    .map((r) => `    ${r.slice} ${r.value}  ai ${summaryText(r.ai)}  human ${summaryText(r.human)}`);
+  for (const c of report.coverage.filter((r) => r.row === table.name)) {
+    lines.push(`    coverage ${Math.round(c.level * 100)} %  ai ${c.ai.covered}/${c.ai.n}  human ${c.human.covered}/${c.human.n}`);
+  }
+  for (const p of report.pit.filter((r) => r.row === table.name)) lines.push(`    pit ${p.bins.join(' ')}`);
+  return lines;
+}
+
+/**
+ * Every table of the report: the experiments, then per horizon and basis the forecast's three and its CRPS; under each
+ * sliced table (the experiments, every forecast's lap time and position) its breakdown.
+ */
 function reportLines(report: JsonReport, old: OldReport | undefined): string[] {
   const lines: string[] = [];
-  for (const name of EXPERIMENTS) lines.push(...tableLines(name, report.experiments[name], old?.experiments?.[name]));
+  for (const name of EXPERIMENTS) {
+    lines.push(...tableLines(name, report.experiments[name], old?.experiments?.[name]));
+    lines.push(...breakdownLines(report, report.experiments[name]));
+  }
   for (const f of report.forecasts) {
     const was = old?.forecasts?.find((o) => o.horizon === f.horizon && o.basis === f.basis);
-    for (const kind of FORECAST_TABLES) lines.push(...tableLines(`h${f.horizon} ${f.basis} ${kind}`, f[kind], was?.[kind]));
+    for (const kind of FORECAST_TABLES) {
+      lines.push(...tableLines(`h${f.horizon} ${f.basis} ${kind}`, f[kind], was?.[kind]));
+      if (kind !== 'baselinePosition') lines.push(...breakdownLines(report, f[kind]));
+    }
     lines.push(...crpsLines(`h${f.horizon} ${f.basis} crps`, f.crps, f.sameCases, was));
   }
   return lines;
@@ -164,8 +202,9 @@ function readOld(file: string): OldReport {
  * `pitwall score <recording> [--json <file>] [--compare <old.json>]` (SP4.3a spec 7.2): reprocesses the recording as
  * `pitwall reprocess` does, its sidecars included (R27, C38), with `forecastScore.report` subscribed, waits for the job
  * result of the final leader lap and prints one table per experiment and per forecast horizon and basis, AI and human
- * apart. A run whose last job run was cancelled prints the latest report it received (R50); one without any job result
- * prints the all-zero report (R33), exit 0 either way. `--json` writes the report without its cases;
+ * apart, and under each sliced table its breakdown (race-model Plan 1 Task F4). A run whose last job run was cancelled
+ * prints the latest report it received (R50); one without any job result prints the all-zero report (R33), exit 0
+ * either way. `--json` writes the whole report (breakdown, coverage and PIT included), every table without its cases;
  * `--compare` prints each number beside the old one with its change. Stores nothing (C32): no database, no session
  * files, nothing under the data dir.
  */
