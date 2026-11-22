@@ -90,6 +90,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 - User, 2026-11-22: one sub-project, three plans; the session is cleared between plans, so each plan ends with everything written down (handoff file); a progress page with one bar per plan and a ready marker for the next plan's writing.
 
+- User, 2026-11-22 (Plan 2's writing session): handoff §5 answers: Q1 B (track files keep the total-loss fields, wide lane-loss spreads; the user first chose A, then B once a lane-loss field turned out to need a source outside our learning); Q2 one family τ `rating-slope.family.tauBetween` replaces the three per-kind τs (P0); Q3 B (checks with `--track`, peak memory logged, a fix only near the limit); Q4 B (each car's own values from its own feed: `SessionSlice.ownFeeds`, P0/M12/M7); Q5 A (F4's slicer as built); Q6 (b) (a diagnostic CLI refuses to rebuild beside a running bridge, M12). Plan 2 written: `docs/superpowers/plans/2026-11-22-race-model-plan-2-estimators.md`, awaiting the user's explicit approval.
+
 ## Follow-ups (not built)
 
 - **For the user:** a lane-loss field (not the real-F1 total) in the track files (`data/tracks/**`, made outside pitwall), so `pit-loss.laneMs.*` can default from the file with a tight spread.
