@@ -109,12 +109,14 @@ export type EntryDeclaration = {
   /** What our own research found (math §15, research 19–26): never used by the model, only by the checks that learning rediscovers it. */
   expected?: { value: number; spread?: number; source: string };
   /**
-   * Whether the entry has a round and a session level (math §3.1). Each level's τ is its own population entry, never
-   * stored inside a value: `<key>.tauRound`, `<key>.tauSession` in the type's population; for driver entries two of
-   * each, `<key>.tauRound.ai`, `<key>.tauSession.ai` (holder `driver:ai-population`, AI frames) and `<key>.tauRound.human`,
-   * `<key>.tauSession.human` (holder `driver:defaults`, human frames). F8 declares them from these flags.
+   * Which spreads the entry has, each its own population entry, never stored inside a value:
+   * `round`, `session`: how its value varies between rounds and sessions (math §3.1) → `<key>.tauRound`, `<key>.tauSession`;
+   * `between`: how profiles of one kind differ around their parent, what an estimator shrinks with (math §4.2–4.3) →
+   * `<key>.tauBetween`. Held by the type's population; for driver entries two of each, `.ai` (holder
+   * `driver:ai-population`, AI frames) and `.human` (holder `driver:defaults`, human frames), e.g.
+   * `pit-stop.stopMs.tauBetween.human`. F8 declares them from these flags.
    */
-  levels: { round: boolean; session: boolean };
+  levels: { round: boolean; session: boolean; between: boolean };
   teaches: readonly SessionKind[];
   conditions: readonly (typeof CONDITIONS)[number][];
 };
@@ -331,11 +333,11 @@ Plus the ratings as entries: `ratings.overall`, `ratings.pace`, `ratings.awarene
 |---|---|---|
 | `rating-slope.practice\|qualifying\|race` (its estimator's parent: self · `rating-slope.family`) | `driver:ai-population` | ai |
 | `rating-slope.family` (a root), `session-levels.difficultySlope` (δ_diff, a root) | `driver:ai-population` | ai |
-| each driver entry's τ, AI: `<key>.tauSession.ai`, `<key>.tauRound.ai` | `driver:ai-population` | ai |
-| each driver entry's τ, humans: `<key>.tauSession.human`, `<key>.tauRound.human` | `driver:defaults` | human |
+| each driver entry's τ, AI: `<key>.tauSession.ai`, `<key>.tauRound.ai`, `<key>.tauBetween.ai` (how AI drivers differ) | `driver:ai-population` | ai |
+| each driver entry's τ, humans: `<key>.tauSession.human`, `<key>.tauRound.human`, `<key>.tauBetween.human` (how persons differ: wide, 2–3 persons cannot pin it) | `driver:defaults` | human |
 | `session-levels.tauS`, `session-levels.tauW` | `track:population` | – |
-| each tyre entry's τ: `<key>.tauSession`, `<key>.tauRound` (the family value is the each-entry's own key in `tyre:population`, below) | `tyre:population` | – |
-| each track and car entry's τ: `<key>.tauSession`, `<key>.tauRound` | `track:population`, `car:population` | – |
+| each tyre entry's τ: `<key>.tauSession`, `<key>.tauRound`, `<key>.tauBetween` (how compounds differ around the slick family; the family value is the each-entry's own key in `tyre:population`, below) | `tyre:population` | – |
+| each track and car entry's τ: `<key>.tauSession`, `<key>.tauRound`, `<key>.tauBetween` (how tracks or cars differ; for a track's per-compound wear correction: how compounds differ around its overall correction) | `track:population`, `car:population` | – |
 
 The tyre and track rows with a parent other than "one level up, same key":
 
@@ -365,7 +367,7 @@ Where the AI field is the zero point (wear 1×, racecraft 0, pace at `r_ref`; ma
 **Spreads stay wide where nothing outside pitwall knows the value**, so learning can always show a difference or a difference of about 0; a spread of 0 only for `definition`. Human and AI values that differ are found by learning (driver defaults from human frames, the AI driver population from AI frames), never declared.
 
 
-- [ ] **Step 1:** Write the files and `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`; `pnpm gen`. Test `entries.test.ts`: "every key is unique and matches `<owner>.…`"; "every declared default lies in its range or is unknown with a reason"; "every entry's estimator id is owned by its owner unit"; "a scope-population entry has a key no scope-each entry of its type uses"; "every driver entry declares frames, no other entry does"; "the entry-keys document lists, per entry, the parents its estimator must declare (math §4.2)"; "frames ai only on the game-input list (ratings.*, driver-pace.difficultySlope, rating-slope.*, session-levels.difficultySlope)"; "every driver τ learned from one kind's frames has its counterpart for the other kind"; "every population entry names a holder, every each-entry no holder"; "every entry with a level has exactly its τ entries (driver entries: .ai and .human, in their two holders), and no τ entry without its entry"; "no value stores a τ: ProfileValue has no level field"; **the no-hardcoding guard:** "every declared default's from is file, game, definition, literature or neutral, and none cites pitwall's own research"; "a spread of 0 only on definition defaults"; "every neutral default has a wide spread (the entry's range / 4 or more)"; "a file-based default names a field the file's type has"; "every human τ has its own prior, not the AI's"; "every entry has an expected value with its source in the entry-keys document, or the note that none is known yet"; "every skeleton returns the snapshot's value unrefined"; "every key in the entry-keys document exists in the catalogue and the other way round".
+- [ ] **Step 1:** Write the files and `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`; `pnpm gen`. Test `entries.test.ts`: "every key is unique and matches `<owner>.…`"; "every declared default lies in its range or is unknown with a reason"; "every entry's estimator id is owned by its owner unit"; "a scope-population entry has a key no scope-each entry of its type uses"; "every driver entry declares frames, no other entry does"; "the entry-keys document lists, per entry, the parents its estimator must declare (math §4.2)"; "frames ai only on the game-input list (ratings.*, driver-pace.difficultySlope, rating-slope.*, session-levels.difficultySlope)"; "every driver τ learned from one kind's frames has its counterpart for the other kind"; "every population entry names a holder, every each-entry no holder"; "every entry with a level or a between spread has exactly its τ entries (driver entries: .ai and .human, in their two holders), and no τ entry without its entry"; "every entry the entry-keys document gives a parent other than a root has levels.between, and an entry with only root parents has none"; "no value stores a τ: ProfileValue has no level field"; **the no-hardcoding guard:** "every declared default's from is file, game, definition, literature or neutral, and none cites pitwall's own research"; "a spread of 0 only on definition defaults"; "every neutral default has a wide spread (the entry's range / 4 or more)"; "a file-based default names a field the file's type has"; "every human τ has its own prior, not the AI's"; "every entry has an expected value with its source in the entry-keys document, or the note that none is known yet"; "every skeleton returns the snapshot's value unrefined"; "every key in the entry-keys document exists in the catalogue and the other way round".
 - [ ] **Step 2:** `pnpm check` PASS; commit `feat(analysis): the race model's entry catalogue and refined-output skeletons (C62a, C81)`. Progress: F8 merged.
 
 ### Task M1: `view.profiles` and the estimator registry (worker, `packages/engine/src/calc/`)

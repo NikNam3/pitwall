@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- Plan review 2026-11-22: the spread between profiles of one kind (what an estimator shrinks with) is its own entry too: `<key>.tauBetween` in the type's population, for drivers `.ai` and `.human` (the human one wide); declared from `levels.between`, which every entry with a non-root parent has.
+
 - Plan review 2026-11-22: each level's τ is its own population entry with its own key, never stored inside a value: `<key>.tauRound`, `<key>.tauSession` in the type's population; driver entries `<key>.tauRound|tauSession.ai` (AI driver population) and `.human` (driver defaults). `ProfileValue` loses its `levels` field; estimators read τ from the snapshot.
 
 - User, 2026-11-22: **contract change 4 approved and applied**: a value's parent belongs to its estimator (`Estimator.parents` per profile kind; C86: no data → declared parent); the profile tree says above/below (`profileAbove`). Plan 1: entries lose `parents`/`parent`, `parentOf` goes, the fairness guard and the no-data property move into `checkEstimator` (M1), F8's parent tables become the entry-keys document's specification for Plan 2's estimators. Supersedes the parent rulings above.
