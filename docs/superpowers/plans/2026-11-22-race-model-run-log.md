@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- User, 2026-11-22: **never hardcode what we have learned.** Declared defaults come only from outside pitwall's own learning (committed files, game statements, definitions/zero points, literature) or are neutral with wide spreads; our research numbers become each entry's `expected` value, which Plan 2's checks and Plan 3's first learning must rediscover. F8's Step 0 (measuring human values for defaults) is dropped. Supersedes the stop-time default (3320 ± 1000) and the human-default spread rules above.
+
 - User, 2026-11-22: **one declared default per entry**; differences between AI drivers and humans are learned (driver defaults from human frames, the AI driver population from AI frames), never declared. Corrects the R14 note above that put 2.5 s and 3.32 s into the declared defaults: stop time has one default (3320 ± 1000 ms, AI-only source, wide). The only extension: a declared default may name a field of a committed file (track file per track, ratings file per AI driver), as C62a/C62b already say.
 
 - User, 2026-11-22: human values may default to AI numbers but must stay learnable: spread 0 only on zero points and game-stated values; AI-sourced human defaults carry wide spreads; human τ never defaults to the AI τ (AI drivers vary far less), own wide prior; between-person τ wide (2–3 persons). F8 Step 0 measures the human values (research 26 §7d); guard tests in F8; M2 tests a 2-group τ stays wide; Plan 2's E2/E10 checks split AI and human.
