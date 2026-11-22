@@ -104,7 +104,7 @@ A profile holds named constants; each unit decides how it uses them: lap time co
 **The lap formula** (math §2.1) for a lap of car `c` driven by `d` in session `s`, with the pace offsets in **% of lap** (R3-Q1) scaling the track's base lap:
 
 ```
-t = T_track · (1 + W + E + evo + C_c + p_d + δ_diff·(D_s − 90)[AI frames] + m_d·[race] + offset_k)
+t = T_track · (1 + W + E + evo + (C_c + u_c,s) + (p_d + u_d,s) + δ_diff·(D_s − 90)[AI frames] + m_d·[race] + offset_k)
   + loss_k · wear% + warm_k(set age) + (slope_k + κ_d) · w + γ · fuel kg
   + neutralised lap time + damage term + interaction + imperfection ε_d ≥ 0 + big events
 ```
@@ -187,6 +187,10 @@ human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± 
 - **Constraints make blocks** (math §6.2): values tied by one constraint are estimated together: all car profiles are the car block (`Σ C_c = 0`), so a one-profile run never moves the zero point.
 - **Parents** (math §4): every coefficient is its parent plus a deviation with spread τ; the parent tree (math §4.2) covers slick families, track corrections per compound, AI pace from the rating, humans from the default human, drivers' wear factors and wet values from their population, per-driver difficulty deviations from the global slope, each τ from the τ of its kind. Extreme things are capped against over-shrinking (limited translation, about 0.8).
 - **Three levels of the session effect** (math §3; R2-Q4, R3-Q2): `S = T_track + W_weekend + E_session (+ evo)`. Stored: `T`, τ_W, τ_S (global, shared by all tracks). Measured on the stored weekends after the difficulty term: τ_W about 0.21 % [0.06, 0.50], τ_S about 0.44 % [0.29, 0.66] (research 26 §5); τ_W is learned, so a small one makes `W` ≈ 0 by itself. The three layers of live refinement are these levels (§10).
+- **Session levels for every value that varies between sessions** (second outside review, 2026-11-22). The shared levels `W` and `E` cover only what every car shares. A car's and a driver's pace also move from session to session by their own amount, and so does wear: in a session `s` a value is `v + u_v,s`, `u_v,s ~ 0 ± τ_v,S`, with `τ_v,S` stored per value kind (math §3.1). Measured (research 26 §2–3): an AI driver's own swing about 0.37 s (0.40 s, of which about 0.16 s is shared with the teammate: the car's own swing), the AI field's wear factor about 6 %; stationary time 9 ms, negligible. Consequences:
+  - each such value is estimated by the **pooled-sessions** family: per session its own estimate ± its within-session SE, then the value and its `τ_v,S`; its spread counts **sessions, not laps** (math §4.3), so many laps in few sessions never make it look precise, and a session's swing never leaks into the value or into `E`;
+  - live, this session's own `u_v,s` is the third layer of that value (§10), starting at 0 ± `τ_v,S`;
+  - the Monte Carlo draws each `u_v,s` per simulated race (§12), so a forecast before the session is as wide as a new session really is.
 - **Spreads are predictive** where a value predicts a new session: `√(τ² + SE²)`. The spike measured why: an AI driver's race pace moves ±0.40 s between races, three times its in-race error; the AI field's wear factor ±6 %, five times (research 26 §2). τ comes from a boundary-avoiding estimator (grid posterior or Chung-penalised REML), never DerSimonian–Laird (math §4.3).
 
 ### 7. Tyres and wetness
@@ -262,7 +266,7 @@ human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± 
 
 ### 10. Live refinement
 
-- **One owner per estimator** (C43): its unit outputs, per role, the refined value ± predictive spread, its sensitivity to its reads (with the covariance within a block): profile value (`T` …) ⊕ the basis (`W`, minus the sessions the profile already rests on) ⊕ this session (`E`, incremental). Units read only its output; nobody blends privately.
+- **One owner per estimator** (C43): its unit outputs, per role, the refined value ± predictive spread, its sensitivity to its reads (with the covariance within a block): profile value (`T`, `C_c`, `p_d`, a wear factor …) ⊕ the basis (`W`, minus the sessions the profile already rests on) ⊕ this session (`E` and each value's own `u_v,s`, incremental, from 0 ± `τ_v,S`). Units read only its output; nobody blends privately.
 - **The live chain:** this session's AI laps refine track, tyre, car and AI driver values first (many consistent cars); human values on top.
 - **As fast as correct:** per mini-sector where the data allows.
 - Change within a session is modelled (evolution, wear with wetness); older laps weigh less only through drift and the models' inputs.
@@ -277,7 +281,7 @@ human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± 
 
 ### 12. The Monte Carlo
 
-- Per simulated race the parameter vector is drawn **once, in chain order** (math §12): each value from its own spread given its reads, shifted by its stored sensitivity to the draws of the values it read; a block's values jointly from its covariance; the noise scale drawn too (Student-t predictive); then the laps. Independent values keep their meaning, but their uncertainty is linked through the chain (a β drawn high moves the car values computed from it): drawing them as unrelated would overstate sums such as `T + C_c + p_d`, and per-lap draws would average the uncertainty away.
+- Per simulated race the parameter vector is drawn **once, in chain order** (math §12): each value from its own spread given its reads, shifted by its stored sensitivity to the draws of the values it read; a block's values jointly from its covariance; each value's session level `u_v,s` from `τ_v,S` (less what this session has already shown, §10); the noise scale drawn too (Student-t predictive); then the laps. Independent values keep their meaning, but their uncertainty is linked through the chain (a β drawn high moves the car values computed from it): drawing them as unrelated would overstate sums such as `T + C_c + p_d`, and per-lap draws would average the uncertainty away.
 - One seeded sub-stream per race index (C2). The strategy DP uses point values.
 - Forecasts are wide while values are amber or poorly learned and narrow as learning and live data improve them.
 
