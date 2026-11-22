@@ -1,6 +1,6 @@
 # The race model on profiles (design, 2026-11-20; revision 2, 2026-11-22)
 
-Status: **revision 2, a draft for the user's explicit approval.** It describes the **end state**; the order of building is left to the plans ("Left to the builder"). It supersedes the AI-profile design (`2026-11-19-ai-profile-design.md`) and its plan (shelved in `docs/history/plans/2026-11-19-ai-profile.md`). Under C0 the contract changes it needs ("The contract change") are approved and committed before any code.
+Status: **revision 2, approved by the user on 2026-11-22.** It describes the **end state**; the order of building is left to the plans ("Left to the builder"). It supersedes the AI-profile design (`2026-11-19-ai-profile-design.md`) and its plan (shelved in `docs/history/plans/2026-11-19-ai-profile.md`). Under C0 the contract changes it needs ("The contract change") are approved and committed before any code.
 
 Revision 2 applies the review of revision 1 (commit `0a6f3fad`) and every decision since: `2026-11-22-race-model-review-decisions.md` (findings §2, decisions R1–R3 §3, the change list §4) and the spike (`docs/research/26-race-model-spike.md`). **Every formula and structure is in the companion `2026-11-22-race-model-math.md`**; this document states the design and cites the math by section (math §n).
 

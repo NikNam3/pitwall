@@ -232,7 +232,7 @@ To be drafted word for word with the first plan and approved by the user (C0). I
    3. ms against % of lap: which carries car and driver offsets better across tracks;
    4. the global difficulty slope's size: human laps against the AI field across lobbies; one track at different difficulties;
    5. τ_W against τ_S on the stored weekends.
-2. **Revise the draft** with §4 and the spike's results; the user approves it explicitly. **Revision 2 written 2026-11-22** (same file, `2026-11-20-race-model-profiles-design.md`), awaiting the user's explicit approval; the math document updated with it.
+2. **Revise the draft** with §4 and the spike's results; the user approves it explicitly. **Revision 2 written 2026-11-22** (same file, `2026-11-20-race-model-profiles-design.md`), **approved by the user on 2026-11-22** after outside reviews (findings 15–43, rounds R4–R12); the math document updated with it.
 3. **The contract change** (§5), then the plans; the first plan a pilot on pit loss end to end (estimator, refined-value calculator, snapshot, learning with preview, panel).
 
 ## 8. Where things are
