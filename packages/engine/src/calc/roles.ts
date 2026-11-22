@@ -1,7 +1,7 @@
 // The one reader helper of C39 that says which driver role a car's frame belongs to (from the car-driver spans, C17,
 // C26), and which profile a role names (C62c). No other code derives roles from the car-driver spans.
 import { carDriverSpans, type CarId, type FrameNumber, type ProfileId, type ProfileRole, type ProfilesView } from '@pitwall/domain';
-import type { MembershipSource } from '../log/projection.ts';
+import { situationAt, type MembershipSource } from '../log/projection.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';
 import type { FrameRange } from './estimator-types.ts';
 
@@ -31,13 +31,14 @@ export function roleFramesOf(source: MembershipSource, car: CarId): { ai: FrameR
   return frames;
 }
 
-const covers = (r: FrameRange, frame: FrameNumber): boolean => r.from <= frame && (r.to === undefined || frame < r.to);
-
-/** Who drove `car` at `frame` by its car-driver spans, closed and open; `undefined` where no span covers the frame. */
+/**
+ * Who drove `car` at `frame` by its car-driver spans, closed and open; `undefined` where no span covers the frame.
+ * Membership comes from the projection module (C26): the car-driver spans `situationAt` gives at the frame.
+ */
 export function driverRoleAt(source: MembershipSource, car: CarId, frame: FrameNumber): DriverRole | undefined {
-  const frames = roleFramesOf(source, car);
-  if (frames.ai.some((r) => covers(r, frame))) return 'ai';
-  if (frames.human.some((r) => covers(r, frame))) return 'human';
+  const kinds = (situationAt(source, frame)[CAR_DRIVER] ?? []).filter((s) => s.carId === car).map((s) => s.kind);
+  if (kinds.includes('ai')) return 'ai';
+  if (kinds.includes('human')) return 'human';
   return undefined;
 }
 
