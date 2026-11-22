@@ -215,7 +215,11 @@ function insertSorted(list: number[], value: number): void {
 
 /** A span with an effect on the mini-sector: its row marks it; a yellow only in the zone it flags. */
 function applySpan(machine: MachineId, span: DeepReadonly<Span>, seg: Segment): void {
-  if (!covers(machine, span, seg)) return;
+  if (covers(machine, span, seg)) applyEffect(machine, span, seg);
+}
+
+/** What a span covering the mini-sector says about it: its row marks it; a yellow only in the zone it flags. */
+function applyEffect(machine: MachineId, span: DeepReadonly<OpenSpan>, seg: Segment): void {
   const effect = rowOf(machine, span.kind);
   if (effect === 'excluded') seg.excluded = true;
   else if (effect === 'neutralised') {
@@ -228,13 +232,10 @@ function applySpan(machine: MachineId, span: DeepReadonly<Span>, seg: Segment): 
   }
 }
 
-/** Applies the closed spans of `list` (one machine and owner, in closing order) that end after the mini-sector starts. */
+/** Applies the closed spans of `list` (one machine and owner) covering a frame of the mini-sector, by the projection module's span-range query (C26). */
 function applyClosed(machine: MachineId, list: readonly DeepReadonly<Span>[] = [], seg: Segment): void {
-  for (let i = list.length - 1; i >= 0; i--) {
-    const span = list[i] as DeepReadonly<Span>;
-    if (span.endFrame <= seg.startFrame) break;
-    applySpan(machine, span, seg);
-  }
+  if (list.length === 0) return;
+  for (const span of spansOverlapping({ history: { spans: { [machine]: list } } }, seg.startFrame, seg.endFrame, machine)) applyEffect(machine, span, seg);
 }
 
 /** Whether the car was within `trafficGapMs` behind another car at its crossing of the boundary; notes its crossing. */
