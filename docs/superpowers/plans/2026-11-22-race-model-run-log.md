@@ -4,7 +4,7 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 | Plan | Document | Status |
 |---|---|---|
-| 1 Foundation | `2026-11-22-race-model-plan-1-foundation.md` | written 2026-11-22, awaiting the user's review and go |
+| 1 Foundation | `2026-11-22-race-model-plan-1-foundation.md` | **approved by the user 2026-11-22, go given**: implementation starts in a fresh session |
 | 2 Estimators, consumers, checks | written at Plan 1's ready marker from `2026-11-22-race-model-handoff-plan-2.md` | – |
 | 3 Integrate, migrate, accept | written at Plan 2's ready marker | – |
 
@@ -14,6 +14,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 |---|---|---|---|
 
 ## Rulings and user decisions
+
+- User, 2026-11-22: **Plan 1 approved as it stands; go for implementation**, started in a fresh session (this session is cleared).
 
 - Plan review 2026-11-22: the parent tables now name the zero points (`wear-factors.driver` → `ai-wear-1`, `race-interaction.racecraft` → `ai-racecraft-0` for AI drivers; `wear-factors.trackCorrection` → `track-wear-1`; `car-pace.offset` → `car-sum-0`), never the population's learned value of the key (which would lose the frame); the fairness guard allows a zero point like `rating` for AI drivers; an F8 test keeps the tables and `ZERO_POINTS` in step.
 
