@@ -158,7 +158,7 @@ E ~ 0 ± τ_S       what one session adds: rubber, the day's temperature, wind
 
 ### 3.1 Session levels per value
 
-`W` and `E` are what every car shares. Values of one car, one driver or one compound also move between sessions by their own amount (second outside review, 2026-11-22; research 26 §2–3):
+`W` and `E` are what every car shares. Values of one car, one driver or one compound also move between sessions by their own amount (second outside review, 2026-11-22; research 26 §2–3). **Every entry that predicts a new session declares a session level**; its τ is learned, and one that comes out near 0 costs nothing (the level is declared, never chosen by the data):
 
 ```
 v_s = v + u_v,s,   u_v,s ~ 0 ± τ_v,S          one τ per value kind, stored (global, like τ_S)
@@ -391,8 +391,13 @@ A learned value is flagged stale, never dropped or recomputed, when:
 ### 9.6 Drift (one value per profile)
 
 - Each profile carries a **drift** value: how far its values may move per unit of age. Age is **sessions driven** since (decision Q4 a), plus a break at a game version change.
-- Learning weights session `i` by `1 / (σ_i² + drift² · age_i)` (a random-walk / Kalman weighting; Glicko's growing rating uncertainty is the same idea). Live, a profile value's spread grows by `drift² · sessions since it was learned`, so a human who has not driven for a while gives way to this session's laps faster.
-- Defaults by type: humans high, AI drivers low (with the version break), cars low, tracks and tyres zero. Drift is learnable offline: how much more consecutive sessions differ than their noise explains.
+- One model for a session's estimate of a value: `y_i = v_now + walk_i + u_v,i + e_i`, the walk with variance `drift² · age_i`, the session level `u ~ 0 ± τ_v,S` (§3.1), the noise `e ~ 0 ± SE_i`. So:
+  ```
+  learning weight of session i:   1 / (SE_i² + τ_v,S² + drift² · age_i)
+  a new session predicted to:     v ± √(SE_v² + τ_v,S² + drift² · sessions since it was learned)
+  ```
+  (a random-walk / Kalman weighting with a random effect; Glicko's growing rating uncertainty is the same idea). Live, a profile value's spread grows the same way, so a human who has not driven for a while gives way to this session's laps faster.
+- Defaults by type: humans high, AI drivers low (with the version break), cars low, tracks and tyres zero. Drift is learnable offline, separate from τ: `var(y_i − y_j) = SE_i² + SE_j² + 2 τ_v,S² + drift² · |age_i − age_j|` (a variogram over the session gap); τ is the part that does not grow with the gap, drift the slope.
 
 ### 9.7 Offline checks
 
