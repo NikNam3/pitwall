@@ -151,7 +151,7 @@ E ~ 0 ± τ_S       what one session adds: rubber, the day's temperature, wind
   W ≈ x · τ_W² / (τ_W² + τ_S² + m²)
   next session's prior: T + W ± √(τ_S² + var(W)),  var(W) = 1 / (1/τ_W² + 1/(τ_S² + m²))
   ```
-  Worked example (illustrative): τ_W 400, τ_S 250, `T` ± 100, practice +600 ± 50 → `W` ≈ +430; race prior `T` + 430 ± 330 ms; before the weekend `T` ± 480 ms. Without the weekend level, practice is one more Texas session and moves `T` by about 1/k.
+  Worked example with the measured spreads (research 26 §5; a 100 s lap): τ_W 210 ms, τ_S 440 ms, practice +600 ± 50 → `W` ≈ +110 ms, var(W) ≈ 190² ms²; the race prior's field level moves to `T` + 110 and narrows only from ± 488 to ± 479 ms (± 498 to ± 490 with `T` ± 100). **For the field, practice barely moves the race** (third outside review, 2026-11-22); what an earlier session carries into the race is mainly each driver's and car's weekend level (§3.1).
 - **Learning τ_S and τ_W:** τ_S from the spread of sessions within a weekend (after evolution); τ_W from the spread of weekend means beyond what τ_S explains. Boundary-avoiding estimator (§4.3). Measured on the stored weekends after the difficulty term: τ_W 0.21 % [0.06, 0.50], τ_S 0.44 % [0.29, 0.66], P(τ_W > τ_S) 0.18 (research 26 §5); kept and learned (decision R3-Q2): a small τ_W makes `W` ≈ 0.
 - **Double counting:** if `T` was learned from sessions of this same weekend, the basis layer subtracts their statistics before estimating `W` (§8.1).
 - **Planning before the weekend:** the session effect is `T` ± √(SE_T² + τ_W² + τ_S²), so the planning forecast is honestly wide.
@@ -161,7 +161,7 @@ E ~ 0 ± τ_S       what one session adds: rubber, the day's temperature, wind
 `W` and `E` are what every car shares. Values of one car, one driver or one compound also move between sessions by their own amount (second outside review, 2026-11-22; research 26 §2–3). **Every entry that predicts a new session declares a session level**; its τ is learned, and one that comes out near 0 costs nothing (the level is declared, never chosen by the data):
 
 ```
-v_s = v + u_v,s,   u_v,s ~ 0 ± τ_v,S          one τ per value kind, stored (global, like τ_S)
+v_s = v + u_v,w + u_v,s,   u_v,w ~ 0 ± τ_v,W,   u_v,s ~ 0 ± τ_v,S       one τ pair per value kind, stored (global, like τ_W, τ_S)
 ```
 
 | Value | `τ_v,S` measured | Source |
@@ -175,7 +175,8 @@ v_s = v + u_v,s,   u_v,s ~ 0 ± τ_v,S          one τ per value kind, stored (g
 - **Estimation:** the pooled-sessions family (§8.2): per session the value's own estimate ± its within-session SE, then `v` and `τ_v,S` (grid posterior, §4.3); the spread of `v` counts sessions, not laps. Laps are never treated as independent given `v`.
 - **Live:** `u_v,s` is the value's third layer (§10), prior 0 ± `τ_v,S`, refined by this session's laps.
 - **Prediction of a new session:** `v ± √(SE_v² + τ_v,S²)`: the predictive spread (§4.3).
-- Weekend levels per value (`u_v,w`) are left out until data shows them: the shared `τ_W` is already small (research 26 §5).
+- **Weekend levels per value, declared too:** `v_s = v + u_v,w + u_v,s`, `u_v,w ~ 0 ± τ_v,W`, τ learned like every other. First measurement (research 26 §7, check 7; deviations of the same driver in two sessions of one weekend against two of different weekends): AI driver τ_v,W ≈ 0.17–0.26 % (qualifying/race 0.26 %, practice/qualifying 0.24 %, both clearly above 0; practice/race 0.17 %, not); car 0–0.26 %, noisy. So about 0.2–0.25 % of a driver's 0.40 % per-session swing is shared within a weekend. A weekend is one track and one lobby difficulty, so this level mixes the driver's form, the driver-by-track fit and the per-driver difficulty deviation; within one weekend they act alike, and five or six weekends cannot separate them (a data gap).
+- **Worked example (one AI driver, a 100 s lap):** τ_d,W 0.22 %, τ_d,S within the weekend √(0.40² − 0.22²) ≈ 0.33 %, qualifying shows +0.50 % ± 0.15 % → `u_d,w` ≈ +0.13 %, var ≈ 0.19² %²; the race prior shifts by +0.13 % (130 ms) and narrows from ± 0.40 % to ± 0.38 %. Earlier sessions move a driver's race prior by about a third of what they showed but narrow it little; most of the gain comes live, from the race's own laps.
 
 ## 4. Parents and pooling
 

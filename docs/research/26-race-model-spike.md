@@ -12,6 +12,7 @@ Status: research reference, 2026-11-22. The spike the race-model decisions asked
 | 4 difficulty slope | −0.8 % of lap per 10 points (Suzuka one day; humans −0.64 ± 0.26) | declared default δ_diff |
 | 5 τ_W vs τ_S | after difficulty: τ_W 0.21 % [0.06, 0.50], τ_S 0.44 % [0.29, 0.66] | weekend level weak; difficulty before levels |
 | 6 research 25 | β quali unchanged 25 ms/pt; race 36 (was 40) | numbers updated |
+| 7 weekend levels (added) | AI driver τ_v,W ≈ 0.17–0.26 % of a 0.40 % per-session swing; car noisy | earlier sessions shift a driver's race prior by about a third of what they showed |
 
 Method notes. Data: `~/.local/share/pitwall/pitwall.db`, read-only, every complete race, qualifying and practice
 session **as its projection** (`extract-sessions.ts`: `projectionOfLog(logOfRows(rows))`, the engine's own module, so
@@ -216,6 +217,28 @@ Script `check6_research25_recheck.py` → `check6_research25_recheck.txt` (promp
   +0.36 → +0.12, Hadjar–Lawson +0.30 → +0.39): voided laps and the session set (complete, ≥ 15 projected laps). Race
   slope 40.3 → **35.9 ms per point**, r 0.83 → 0.77.
 - Research 25's conclusions stand; its race numbers should be replaced by these.
+
+## 7a. Weekend levels of AI drivers and cars (check 7, added after the third outside review)
+
+Script `check7_weekend_driver_levels.py` → `check7_weekend_driver_levels.txt`.
+
+**Method.** Per AI driver and session the offset against the AI field (% of lap; race paired per lap number, practice and
+qualifying best clean lap); per driver and session kind the deviation from the driver's mean over that kind; over pairs
+of sessions of different kinds of one driver, the mean product of deviations in the same weekend against different
+weekends: τ_v,W² ≈ cov(same) − cov(different), 80 % bootstrap interval. Cars: the team's mean of its two AI drivers.
+
+| Pair | AI driver τ_v,W | difference [80 %] | Car τ_v,W |
+|---|---|---|---|
+| qualifying / race (40 same-weekend pairs) | 0.26 % | +0.067 [+0.030, +0.106] %² | 0.26 % |
+| practice / qualifying (77) | 0.24 % | +0.057 [+0.024, +0.091] | 0.18 % |
+| practice / race (72) | 0.17 % | +0.031 [−0.010, +0.073] | ≈ 0 |
+
+**Reading.** About 0.2–0.25 % of an AI driver's 0.40 % per-session swing (§2) is shared within a weekend. A weekend is
+one track and one difficulty, so this mixes form, driver-by-track fit and the per-driver difficulty deviation; for the
+race of the same weekend they act alike. Worked through (τ_d,W 0.22 %, τ_d,S 0.33 %, qualifying +0.50 ± 0.15 %): the
+race prior shifts +0.13 % and narrows from ± 0.40 to ± 0.38 %. For the field (§5) practice at +600 ms shifts the race
+prior by about +110 ms and narrows it by about 2 %. Earlier sessions shift priors by about a third of what they showed;
+the race's own laps do most of the narrowing.
 
 ## 7. Questions for the user (findings that touch a decision)
 
