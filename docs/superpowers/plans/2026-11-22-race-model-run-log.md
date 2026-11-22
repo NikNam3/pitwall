@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- Plan review 2026-11-22 (refines the ruling below): an exact mean zero point only for the cars (Σ C_c = 0 over `f1-25-teams`, the set of the session's game version: car offsets and T are otherwise inseparable); the AI drivers' wear factor (1), racecraft (0) and the tracks' wear correction (1) are zero points as parents (`asParentOf`), not averages: a new profile sits at the zero point ± τ_between and moves no other; learned values average about, not exactly, the zero point.
+
 - Plan review 2026-11-22: mean-over zero points average over a fixed, versioned reference set (`f1-25-teams`, `f1-25-2025-grid`, `f1-25-calendar`), never over every profile of a kind (which grows as M4 creates profiles); profiles outside the set are measured in its frame; values record the sets in `against`, and a different set flags them stale.
 
 - User, 2026-11-22: **the amended default rule** (replaces "never cite our research"): (1) a declared default may use our research, source in `from`; (2) its spread covers how much the profiles it serves may differ, AI against human included, plus between-session/round variation, never the research's standard error (AI-only research = humans unknown, wide; stop time 3.32 ± 1.0 s); (3) `expected` stays for the checks; (4) the rediscovery check learns once from neutral starting values (`--from-neutral`, M11; Plan 2 checks; Plan 3's first learning).
