@@ -1,5 +1,4 @@
 // The shapes every statistic family shares (race-model math §8.1, §8.2): a mergeable statistic and a prior.
-// M2 test phase: types only.
 
 /** A value's parent with its spread (math §4.3): `mean ± sd`, sd > 0 (a very large sd = nothing known). */
 export type Prior = { mean: number; sd: number };
@@ -20,9 +19,4 @@ export type Mergeable<S> = {
   combine(a: S, b: S): S;
   subtract(a: S, b: S): S;
   discount(s: S, factor: number): S;
-};
-
-/** Stub body of the test phase: every function of the module throws until the implement phase. */
-export const notImplemented = (): never => {
-  throw new Error('estimation: not implemented (M2 test phase)');
 };
