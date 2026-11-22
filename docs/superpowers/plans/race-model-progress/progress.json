@@ -1,0 +1,311 @@
+{
+ "updated": "2026-11-22T14:00:00+01:00",
+ "branch": "race-model/integ",
+ "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
+ "plans": [
+  {
+   "n": 1,
+   "name": "Foundation",
+   "doc": "docs/superpowers/plans/2026-11-22-race-model-plan-1-foundation.md",
+   "status": "written",
+   "ready": {
+    "for": "Plan 2 can be written",
+    "after": [
+     "F1",
+     "F2",
+     "F5",
+     "F8",
+     "M1",
+     "M2",
+     "M3",
+     "M4",
+     "M11"
+    ],
+    "handoff": "docs/superpowers/plans/2026-11-22-race-model-handoff-plan-2.md",
+    "reachedAt": null
+   },
+   "tasks": [
+    {
+     "id": "F1",
+     "name": "Types and contracts",
+     "state": "todo"
+    },
+    {
+     "id": "F2",
+     "name": "Storage schema 8",
+     "state": "todo"
+    },
+    {
+     "id": "F5",
+     "name": "Ratings file",
+     "state": "todo"
+    },
+    {
+     "id": "F8",
+     "name": "Entry catalogue + skeletons",
+     "state": "todo"
+    },
+    {
+     "id": "M1",
+     "name": "view.profiles + estimator registry",
+     "state": "todo"
+    },
+    {
+     "id": "M2",
+     "name": "Statistic families",
+     "state": "todo"
+    },
+    {
+     "id": "M3",
+     "name": "Slices, rounds, conditions",
+     "state": "todo"
+    },
+    {
+     "id": "M4",
+     "name": "Profile store",
+     "state": "todo"
+    },
+    {
+     "id": "M11",
+     "name": "Held-out check harness",
+     "state": "todo"
+    },
+    {
+     "id": "F3",
+     "name": "Garage panel mockups",
+     "state": "todo"
+    },
+    {
+     "id": "F4",
+     "name": "forecast-score breakdown",
+     "state": "todo"
+    },
+    {
+     "id": "F6",
+     "name": "Mistake detector",
+     "state": "todo"
+    },
+    {
+     "id": "F7",
+     "name": "Stretch helper",
+     "state": "todo"
+    }
+   ]
+  },
+  {
+   "n": 2,
+   "name": "Estimators, consumers, checks",
+   "doc": null,
+   "status": "notWritten",
+   "ready": {
+    "for": "Plan 3 can be written",
+    "after": [
+     "M5",
+     "M6",
+     "M7",
+     "M10",
+     "X1",
+     "C7"
+    ],
+    "handoff": "docs/superpowers/plans/2026-11-22-race-model-handoff-plan-3.md",
+    "reachedAt": null
+   },
+   "tasks": [
+    {
+     "id": "M5",
+     "name": "Run snapshot",
+     "state": "todo"
+    },
+    {
+     "id": "M6",
+     "name": "Roles and association",
+     "state": "todo"
+    },
+    {
+     "id": "M7",
+     "name": "Learning",
+     "state": "todo"
+    },
+    {
+     "id": "M10",
+     "name": "Score with given profiles",
+     "state": "todo"
+    },
+    {
+     "id": "X1",
+     "name": "Closure check",
+     "state": "todo"
+    },
+    {
+     "id": "C7",
+     "name": "Monte Carlo, chained draw",
+     "state": "todo"
+    },
+    {
+     "id": "M9",
+     "name": "Garage panel",
+     "state": "todo"
+    },
+    {
+     "id": "E1",
+     "name": "Stop time + σ_stop",
+     "state": "todo"
+    },
+    {
+     "id": "E2",
+     "name": "Lane loss + in-lap share",
+     "state": "todo"
+    },
+    {
+     "id": "E3",
+     "name": "Fresh offset + loss per % wear",
+     "state": "todo"
+    },
+    {
+     "id": "E4",
+     "name": "γ + evolution",
+     "state": "todo"
+    },
+    {
+     "id": "E5",
+     "name": "τ_S",
+     "state": "todo"
+    },
+    {
+     "id": "E6",
+     "name": "Rating slopes ×3",
+     "state": "todo"
+    },
+    {
+     "id": "E7",
+     "name": "Cars C_c + δ_d",
+     "state": "todo"
+    },
+    {
+     "id": "E8",
+     "name": "Levels: T, τ_W, δ_diff",
+     "state": "todo"
+    },
+    {
+     "id": "E9",
+     "name": "Difficulty dev. + race mode",
+     "state": "todo"
+    },
+    {
+     "id": "E10",
+     "name": "Warm-up laps 1, 2",
+     "state": "todo"
+    },
+    {
+     "id": "E11",
+     "name": "Human pace p_h",
+     "state": "todo"
+    },
+    {
+     "id": "E12",
+     "name": "Wear factors",
+     "state": "todo"
+    },
+    {
+     "id": "E13",
+     "name": "Drying, heat, neutralised wear",
+     "state": "todo"
+    },
+    {
+     "id": "E14",
+     "name": "Fuel burn",
+     "state": "todo"
+    },
+    {
+     "id": "E15",
+     "name": "SC / VSC hazard",
+     "state": "todo"
+    },
+    {
+     "id": "E16",
+     "name": "Retirements + big mistakes",
+     "state": "todo"
+    },
+    {
+     "id": "E17",
+     "name": "Pass difficulty + racecraft",
+     "state": "todo"
+    },
+    {
+     "id": "E18",
+     "name": "Imperfection",
+     "state": "todo"
+    },
+    {
+     "id": "E19",
+     "name": "Wet slope + κ",
+     "state": "todo"
+    },
+    {
+     "id": "E20",
+     "name": "Wetting, drying",
+     "state": "todo"
+    },
+    {
+     "id": "C1",
+     "name": "Lap model on profiles",
+     "state": "todo"
+    },
+    {
+     "id": "C2",
+     "name": "pit-loss on its estimators",
+     "state": "todo"
+    },
+    {
+     "id": "C3",
+     "name": "Tyre model on wear values",
+     "state": "todo"
+    },
+    {
+     "id": "C4",
+     "name": "Hazards on profiles",
+     "state": "todo"
+    },
+    {
+     "id": "C5",
+     "name": "Interaction on profiles",
+     "state": "todo"
+    },
+    {
+     "id": "C6",
+     "name": "Imperfection in the noise",
+     "state": "todo"
+    },
+    {
+     "id": "C8",
+     "name": "Wetness on profiles",
+     "state": "todo"
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "name": "Integrate, migrate, accept",
+   "doc": null,
+   "status": "notWritten",
+   "ready": null,
+   "tasks": [
+    {
+     "id": "I1",
+     "name": "Switch, score, ablate",
+     "state": "todo"
+    },
+    {
+     "id": "I2",
+     "name": "Migrate and remove",
+     "state": "todo"
+    },
+    {
+     "id": "I3",
+     "name": "Acceptance",
+     "state": "todo"
+    }
+   ]
+  }
+ ]
+}

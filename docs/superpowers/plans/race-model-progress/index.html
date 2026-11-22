@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Race model progress</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* Layout: a timing-screen status board. One row per plan: bar of task segments, the ready marker as a flag on the bar, task chips below. Data from progress.json. */
+:root {
+  --bg: #f4f5f6; --panel: #ffffff; --ink: #1b1f24; --muted: #5d6670; --rule: #d5d9de; --track: #e6e9ed;
+  --done: #1f8a4c; --work: #0b6bcb; --test: #7aa9dd; --review: #6a4fc9; --flag: #c8102e;
+  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", sans-serif; --f-body: "IBM Plex Sans", system-ui, sans-serif; --f-mono: "IBM Plex Mono", ui-monospace, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #111418; --panel: #191d22; --ink: #e6e9ec; --muted: #98a2ad; --rule: #2c333b; --track: #242a31;
+  --done: #3cbf73; --work: #5aa9ff; --test: #33608f; --review: #a08cff; --flag: #ff5a6e; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #111418; --panel: #191d22; --ink: #e6e9ec; --muted: #98a2ad; --rule: #2c333b; --track: #242a31;
+  --done: #3cbf73; --work: #5aa9ff; --test: #33608f; --review: #a08cff; --flag: #ff5a6e; color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--f-body); }
+main { padding: 28px max(16px, 4vw) 48px; display: grid; gap: 22px; max-width: 1200px; }
+h1 { margin: 0; font: 600 30px var(--f-display); }
+.meta { color: var(--muted); font-size: 13.5px; display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.meta a { color: inherit; }
+.mono { font-family: var(--f-mono); font-size: 13px; }
+.plan { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 16px 18px 18px; display: grid; gap: 12px; }
+.plan.dim { opacity: .72; }
+.head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; }
+.head h2 { margin: 0; font: 600 20px var(--f-display); }
+.pct { font: 600 22px var(--f-display); font-variant-numeric: tabular-nums; margin-left: auto; }
+.chip { font: 500 12px var(--f-display); letter-spacing: .04em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--rule); color: var(--muted); }
+.chip.running { border-color: var(--work); color: var(--work); }
+.chip.done { border-color: var(--done); color: var(--done); }
+.barwrap { position: relative; padding-top: 30px; }
+.bar { display: flex; gap: 2px; height: 22px; }
+.seg { flex: 1 1 0; background: var(--track); border-radius: 2px; position: relative; overflow: hidden; }
+.seg > i { position: absolute; inset: 0 auto 0 0; display: block; }
+.seg.test > i { width: 25%; background: var(--test); }
+.seg.implement > i { width: 50%; background: var(--work); }
+.seg.review > i { width: 75%; background: var(--review); }
+.seg.merged > i { width: 100%; background: var(--done); }
+.flag { position: absolute; top: 0; bottom: -6px; width: 0; border-left: 2px dashed var(--muted); }
+.flag.reached { border-left: 2px solid var(--flag); }
+.flag span { position: absolute; top: 0; left: 6px; white-space: nowrap; font: 600 12.5px var(--f-display); color: var(--muted); }
+.flag.reached span { color: var(--flag); }
+.flag.right span { left: auto; right: 6px; }
+.tasks { display: flex; flex-wrap: wrap; gap: 6px; }
+.t { display: inline-flex; gap: 6px; align-items: center; padding: 3px 8px; border: 1px solid var(--rule); border-radius: 5px; font-size: 12.5px; }
+.t b { font: 500 12px var(--f-mono); color: var(--muted); }
+.t .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--track); border: 1px solid var(--rule); }
+.t.test .dot { background: var(--test); border-color: var(--test); }
+.t.implement .dot { background: var(--work); border-color: var(--work); }
+.t.review .dot { background: var(--review); border-color: var(--review); }
+.t.merged .dot { background: var(--done); border-color: var(--done); }
+.t.ready { border-color: color-mix(in srgb, var(--flag) 45%, var(--rule)); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--muted); font-size: 13px; }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
+.sw { width: 14px; height: 10px; border-radius: 2px; display: inline-block; background: var(--track); }
+.note { color: var(--muted); font-size: 13.5px; }
+.err { color: var(--flag); }
+</style>
+</head>
+<body>
+<main>
+  <header style="display:grid;gap:6px">
+    <h1>Race model progress</h1>
+    <div class="meta" id="meta">Loading progress.json…</div>
+  </header>
+  <div class="legend">
+    <span><i class="sw"></i>to do</span>
+    <span><i class="sw" style="background:var(--test)"></i>tests written</span>
+    <span><i class="sw" style="background:var(--work)"></i>implementing</span>
+    <span><i class="sw" style="background:var(--review)"></i>review</span>
+    <span><i class="sw" style="background:var(--done)"></i>merged</span>
+    <span><i class="sw" style="background:none;border-left:2px dashed var(--muted);border-radius:0"></i>next plan can be written once every task left of it is merged</span>
+  </div>
+  <div id="plans" style="display:grid;gap:16px"></div>
+</main>
+<script>
+const W = { todo: 0, test: .25, implement: .5, review: .75, merged: 1 };
+const LABEL = { notWritten: 'not written', written: 'written', running: 'running', done: 'done' };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmt = iso => { try { return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); } catch { return iso; } };
+function render(d) {
+  document.getElementById('meta').innerHTML =
+    `<span>Updated ${esc(fmt(d.updated))}</span><span>Branch <span class="mono">${esc(d.branch)}</span></span><span><a href="${esc(d.graph)}">Dependency graph</a></span>`;
+  const host = document.getElementById('plans');
+  host.innerHTML = '';
+  for (const p of d.plans) {
+    const readySet = new Set(p.ready ? p.ready.after : []);
+    const ordered = [...p.tasks.filter(t => readySet.has(t.id)), ...p.tasks.filter(t => !readySet.has(t.id))];
+    const pct = Math.round(100 * ordered.reduce((s, t) => s + (W[t.state] ?? 0), 0) / ordered.length);
+    const allReady = p.ready && p.ready.after.every(id => (p.tasks.find(t => t.id === id) || {}).state === 'merged');
+    const status = p.status === 'written' && pct > 0 ? 'running' : (pct === 100 ? 'done' : p.status);
+    const el = document.createElement('section');
+    el.className = 'plan' + (p.status === 'notWritten' ? ' dim' : '');
+    const flagPos = p.ready ? (100 * readySet.size / ordered.length) : null;
+    el.innerHTML = `
+      <div class="head"><h2>Plan ${p.n}: ${esc(p.name)}</h2>
+        <span class="chip ${status}">${esc(LABEL[status] || status)}</span>
+        <span class="note">${ordered.length} tasks${p.doc ? ` · <span class="mono">${esc(p.doc.split('/').pop())}</span>` : ''}</span>
+        <span class="pct">${pct}%</span></div>
+      <div class="barwrap">
+        <div class="bar">${ordered.map(t => `<div class="seg ${t.state}" title="${esc(t.id)} ${esc(t.name)}: ${esc(t.state)}"><i></i></div>`).join('')}</div>
+        ${p.ready ? `<div class="flag ${allReady ? 'reached' : ''} ${flagPos > 70 ? 'right' : ''}" style="left:calc(${flagPos}% - 1px)"><span>${esc(p.ready.for)}${allReady ? ' ✓' : ''}</span></div>` : ''}
+      </div>
+      ${p.ready && allReady ? `<div class="note">Ready${p.ready.reachedAt ? ' since ' + esc(fmt(p.ready.reachedAt)) : ''}: start the next plan's session from <span class="mono">${esc(p.ready.handoff)}</span>.</div>` : ''}
+      <div class="tasks">${ordered.map(t => `<span class="t ${t.state} ${readySet.has(t.id) ? 'ready' : ''}"><i class="dot"></i><b>${esc(t.id)}</b>${esc(t.name)}</span>`).join('')}</div>`;
+    host.appendChild(el);
+  }
+}
+fetch('progress.json', { cache: 'no-store' }).then(r => r.json()).then(render).catch(e => {
+  document.getElementById('meta').innerHTML = `<span class="err">progress.json could not be read (${esc(e.message)}).</span>`;
+});
+</script>
+</body>
+</html>
