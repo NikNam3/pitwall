@@ -3,18 +3,25 @@
 // equals refitting without it; the 80 % coverage of well-specified data is about 0.8; two feeds of one session count
 // once; `--from-neutral` starts every declared value at its neutral start and the report sets each learned value
 // beside its entry's expected value; a session of an open round is never learned from but may be predicted.
-import { carId, known, type EntryKey, type Known, type ProfileId, type ProfileValue, type SessionBasis, type SessionRef } from '@pitwall/domain';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { carId, known, unknown, type BasisSidecar, type EntryKey, type Known, type ProfileId, type ProfileValue, type SessionBasis, type SessionKind, type SessionRef } from '@pitwall/domain';
 import type { Neutral } from '@pitwall/analysis';
 import { createRng, type DeepReadonly, type EstimatorCtx, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { normal, toyDriver, toySlice, type NormalStat, type ToyCar } from '../../../../packages/engine/test/support/toy-estimators.ts';
 import { pv } from '../../../../packages/engine/test/support/profile-values.ts';
 import { findEstimator, parseCheckArgs } from '../../src/cli/commands/profiles.ts';
 import { heldName, heldOut, startValues, Z80, type HeldOutResult, type HeldOutSession } from '../../src/profiles/check/held-out.ts';
 import { checkReport, reportText } from '../../src/profiles/check/report.ts';
-import { associationOf, checkSessions, type StoredCheckRow } from '../../src/profiles/check/stored-slices.ts';
+import { associationOf, checkSessions, readCheckSessions, type CheckRepository, type StoredCheckRow } from '../../src/profiles/check/stored-slices.ts';
 import type { ResolvedValue } from '../../src/profiles/resolve.ts';
 import { UsageError } from '../../src/cli/usage.ts';
+import { basisSidecarPath } from '../../src/pipeline/basis-sidecar.ts';
+import { decisionsSidecarPath, type RecordedDecision } from '../../src/pipeline/decision-sidecars.ts';
+import type { SessionKey, StoredSessionRow } from '../../src/storage/db.ts';
+import { car, history, session as sessionRow, stored } from '../storage/records.ts';
 
 // --- the toy estimator and its values -------------------------------------------------------------------------------
 
@@ -90,9 +97,9 @@ describe('heldOut: leaving one out equals refitting without it', () => {
     }
     expect(result.n).toBe(sessions.length * AI.length);
     const z = result.perHeldOut.map((r) => num(r.z));
-    expect(result.coverage80).toBeCloseTo(z.filter((x) => Math.abs(x) <= Z80).length / z.length, 12);
+    expect(num(result.coverage80)).toBeCloseTo(z.filter((x) => Math.abs(x) <= Z80).length / z.length, 12);
     const abs = result.perHeldOut.map((r) => Math.abs(num(r.measured) - num(r.predicted.value)));
-    expect(result.meanAbs).toBeCloseTo(abs.reduce((a, b) => a + b, 0) / abs.length, 12);
+    expect(num(result.meanAbs)).toBeCloseTo(abs.reduce((a, b) => a + b, 0) / abs.length, 12);
   });
 
   it('the fitted values are the estimate over every training session', () => {
@@ -125,7 +132,7 @@ describe('heldOut: coverage80', () => {
       return heldOut(estimator(sigmaModel), sessions, 'session', readOf(valuesWith(tau)), CTX);
     });
     const n = draws.reduce((a, d) => a + d.n, 0);
-    return draws.reduce((a, d) => a + d.coverage80 * d.n, 0) / n;
+    return draws.reduce((a, d) => a + num(d.coverage80) * d.n, 0) / n;
   }
 
   it('coverage80 of well-specified simulated data is 0.8 ± 0.1', () => {
@@ -227,6 +234,125 @@ describe('heldOut: open rounds', () => {
   });
 });
 
+describe('readCheckSessions: rounds from every stored row and its sidecars (C62, C62a)', () => {
+  // The rows of a fake weekend repository, each with its recording in a temp dir the test made (C84); a sidecar is
+  // written only where a test names one. An incomplete row's log is never read and a row not served is never read past
+  // its `projectionOf` (C28, C61): the fake throws on either, so only the rows and the sidecars give their bases.
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'pitwall-check-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const keyText = (k: SessionKey): string => `${k.sessionUid}/${k.weekendId}/${k.playerCar}`;
+  const refOf = (row: StoredSessionRow): SessionRef => ({ sessionUid: row.sessionUid, weekendId: row.weekendId });
+  const NO_BASIS: SessionBasis = { practice: [], qualifying: null };
+
+  /** A stored row of feed car 1: session `uid` of `weekendId`, its recording in the temp dir. */
+  const row = (uid: string, weekendId: string, kind: SessionKind, complete: boolean, startBasis: SessionBasis | null = null): StoredSessionRow =>
+    stored(sessionRow(uid, { weekendId, kind, playerCar: car(1), pwrecPath: join(dir, `${uid}.pwrec`) }), complete, 'unversioned', startBasis);
+
+  /** A weekend repository over `rows`; the rows `unserved` names are complete but not served (stale, their recording missing). */
+  function fakeRepo(rows: readonly StoredSessionRow[], unserved: readonly StoredSessionRow[] = []): CheckRepository {
+    const byKey = new Map(rows.map((r) => [keyText(r), r]));
+    const notServed = new Set(unserved.map(keyText));
+    const readable = (k: SessionKey): StoredSessionRow => {
+      const r = byKey.get(keyText(k));
+      if (r === undefined) throw new Error(`no stored row ${keyText(k)}`);
+      if (!r.complete) throw new Error(`the log of an incomplete row was read: ${keyText(k)}`);
+      return r;
+    };
+    return {
+      sessionsOf: (weekendId) => rows.filter((r) => r.weekendId === weekendId),
+      sessionOf: (k) => byKey.get(keyText(k)),
+      projectionOf: async (k) => {
+        readable(k);
+        return notServed.has(keyText(k)) ? undefined : (history() as Awaited<ReturnType<CheckRepository['projectionOf']>>);
+      },
+      finalBasisInputs: (k) => {
+        const r = readable(k);
+        if (notServed.has(keyText(k))) throw new Error(`the stale log of a row not served was read: ${keyText(k)}`);
+        return { startBasis: r.startBasis, decisions: [] };
+      },
+      seatSessionsBefore: () => [],
+    };
+  }
+
+  const writeBasisSidecar = (r: StoredSessionRow, start: SessionBasis): void =>
+    writeFileSync(basisSidecarPath(r.pwrecPath as string), JSON.stringify({ start, preselected: start } satisfies BasisSidecar));
+  const writeDecisionsSidecar = (r: StoredSessionRow, bases: readonly SessionBasis[]): void =>
+    writeFileSync(
+      decisionsSidecarPath(r.pwrecPath as string),
+      JSON.stringify(bases.map((basis, i): RecordedDecision => ({ recordIndex: 100 * (i + 1), decision: { kind: 'basisChosen', basis } }))),
+    );
+
+  async function read(rows: readonly StoredSessionRow[], unserved: readonly StoredSessionRow[] = []) {
+    const warnings: string[] = [];
+    const sessions = await readCheckSessions({
+      repo: fakeRepo(rows, unserved),
+      weekendIds: [...new Set(rows.map((r) => r.weekendId))].sort(),
+      track: () => unknown('notApplicable'),
+      warn: (text) => warnings.push(text),
+    });
+    const of = (r: StoredSessionRow): HeldOutSession | undefined => sessions.find((s) => heldName(s.ref) === heldName(refOf(r)));
+    return { sessions, of, warnings };
+  }
+
+  it('an incomplete race whose basis sidecar names a practice keeps that practice\'s round open (never in the training set)', async () => {
+    // a practice of another weekend, named only by the running race's basis sidecar (its row's start basis NULL: migrated)
+    const practice = row('11', 'w1', 'practice', true);
+    const race = row('21', 'w2', 'race', false);
+    writeBasisSidecar(race, { practice: [refOf(practice)], qualifying: null });
+    const alone = row('31', 'w3', 'practice', true);
+
+    const { sessions, of } = await read([practice, race, alone]);
+    expect(of(race)).toBeUndefined();
+    expect(of(practice)?.open).toBe(true);
+    expect(of(alone)?.open).toBe(false);
+    expect(sessions).toHaveLength(2);
+  });
+
+  it('an incomplete race\'s basisChosen decision in its decisions sidecar counts for its round', async () => {
+    // the race started on its own weekend's practice; two basis-chosen decisions later named a qualifying, then another
+    // weekend's practice and qualifying (whose own basis names a third practice): every session any of them names is in
+    // its open round (a decision a flashback voided too: it errs toward open)
+    const ownPractice = row('11', 'w2', 'practice', true);
+    const ownQualifying = row('12', 'w2', 'qualifying', true);
+    const otherPractice = row('41', 'w4', 'practice', true);
+    const otherPractice2 = row('42', 'w4', 'practice', true);
+    const otherQualifying = row('43', 'w4', 'qualifying', true, { practice: [refOf(otherPractice2)], qualifying: null });
+    const race = row('21', 'w2', 'race', false, { practice: [refOf(ownPractice)], qualifying: null });
+    writeDecisionsSidecar(race, [
+      { practice: [], qualifying: refOf(ownQualifying) },
+      { practice: [refOf(otherPractice)], qualifying: refOf(otherQualifying) },
+    ]);
+    const alone = row('31', 'w3', 'practice', true);
+
+    const { of } = await read([ownPractice, ownQualifying, race, alone, otherPractice, otherPractice2, otherQualifying]);
+    const members = [ownPractice, ownQualifying, otherPractice, otherPractice2, otherQualifying];
+    for (const m of members) expect(of(m)?.open, `${m.sessionUid} open`).toBe(true);
+    expect(new Set(members.map((m) => of(m)?.round)).size).toBe(1);
+    expect(of(race)).toBeUndefined();
+    expect(of(alone)?.open).toBe(false);
+    expect(of(alone)?.round).not.toBe(of(ownPractice)?.round);
+  });
+
+  it('a complete but unserved row still joins its round, out of the slices', async () => {
+    // the running race names a qualifying that is stale with its recording missing; that qualifying's row names its practice
+    const practice = row('11', 'w2', 'practice', true);
+    const qualifying = row('12', 'w2', 'qualifying', true, { practice: [refOf(practice)], qualifying: null });
+    const race = row('21', 'w2', 'race', false, { ...NO_BASIS, qualifying: refOf(qualifying) });
+    const alone = row('31', 'w3', 'practice', true);
+
+    const { sessions, of, warnings } = await read([practice, qualifying, race, alone], [qualifying]);
+    expect(of(qualifying)).toBeUndefined();
+    expect(warnings.some((w) => w.includes(qualifying.sessionUid))).toBe(true);
+    expect(of(practice)?.open).toBe(true);
+    expect(of(alone)?.open).toBe(false);
+    expect(sessions).toHaveLength(2);
+  });
+});
+
 describe('--from-neutral and the report', () => {
   const resolvedValue = (value: number, total: number, resolvedFrom: ResolvedValue['resolvedFrom']): ResolvedValue => ({ ...pv(value, total), resolvedFrom });
   /** The store's resolved values: the AI population's pace declared at 50 ± 1, its τ declared at 0.5; a rating as the ratings file states it. */
@@ -273,8 +399,8 @@ describe('--from-neutral and the report', () => {
     expect(report.fromNeutral).toBe(true);
     expect(report.estimator).toBe('toy.toy.pace');
     expect(report.n).toBe(fromNeutral.n);
-    expect(report.meanAbs).toBe(fromNeutral.meanAbs);
-    expect(report.coverage80).toBe(fromNeutral.coverage80);
+    expect(report.meanAbs).toEqual(fromNeutral.meanAbs);
+    expect(report.coverage80).toEqual(fromNeutral.coverage80);
     expect(report.values.map((v) => v.profile).sort()).toEqual([...AI].sort());
     for (const v of report.values) {
       const learned: ProfileValue = fromNeutral.fitted[v.profile]![v.key]!;
@@ -306,6 +432,29 @@ describe('--from-neutral and the report', () => {
     expect(report.against).toEqual({ meanAbs: { today: 0.5, now: result.meanAbs }, coverage80: { today: 0.6, now: result.coverage80 } });
     const partial = checkReport(result, { estimator: 'toy.toy.pace', leave: 'session', fromNeutral: false, expectedOf, against: { meanAbs: 0.5 } });
     expect(partial.against).toEqual({ meanAbs: { today: 0.5, now: result.meanAbs } });
+  });
+
+  it('n = 0 gives meanAbs and coverage80 unknown(\'insufficientData\'), and --json writes them as unknown', () => {
+    // no held-out value: missing data is unknown(reason), never NaN or null (C3), as `pitwall score` reports it
+    const result = heldOut(estimator(), [], 'session', READ, CTX);
+    expect(result.n).toBe(0);
+    expect(result.meanAbs).toEqual(unknown('insufficientData'));
+    expect(result.coverage80).toEqual(unknown('insufficientData'));
+
+    const report = checkReport(result, { estimator: 'toy.toy.pace', leave: 'session', fromNeutral: false, expectedOf, against: { meanAbs: 0.5, coverage80: 0.6 } });
+    expect(report.meanAbs).toEqual(unknown('insufficientData'));
+    expect(report.coverage80).toEqual(unknown('insufficientData'));
+    expect(report.against).toEqual({ meanAbs: { today: 0.5, now: unknown('insufficientData') }, coverage80: { today: 0.6, now: unknown('insufficientData') } });
+
+    // --json writes the report as JSON.stringify does (`pitwall profiles check`): each unknown with its reason
+    const json = JSON.parse(JSON.stringify(report, null, 2)) as Record<string, unknown> & { against: { meanAbs: { now: unknown }; coverage80: { now: unknown } } };
+    const missing = { known: false, reason: 'insufficientData' };
+    expect(json['meanAbs']).toEqual(missing);
+    expect(json['coverage80']).toEqual(missing);
+    expect(json.against.meanAbs.now).toEqual(missing);
+    expect(json.against.coverage80.now).toEqual(missing);
+
+    expect(reportText(report)).toContain('meanAbs unknown (insufficientData)');
   });
 });
 
