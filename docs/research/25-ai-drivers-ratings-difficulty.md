@@ -2,6 +2,8 @@
 
 Status: research reference, 2026-11-21/22. Data checks on the stored sessions behind the race-model decisions of 2026-11-21/22 (`docs/superpowers/specs/2026-11-22-race-model-math.md` §5, `2026-11-22-race-model-review-decisions.md`). Scripts and outputs: `~/dev/personal/pitwall-research/ai-teammates-2026-11-21/` (`teammates.cjs` → `teammates.txt`, `ratings.py` → `ratings.txt`, `difficulty.cjs` → `difficulty.txt`). Data: `~/.local/share/pitwall/pitwall.db`, read-only, one feed per session uid, complete sessions only.
 
+> **Re-checked 2026-11-22 (research 26 §6):** these scripts read the raw log, voided (flashback) facts included. On the projection the qualifying gaps and β (25 ms per pace point) are unchanged; four race gaps change and the race slope is 36 ms per point (not 40), r 0.77.
+
 ## Summary
 
 1. **AI teammates are not equal.** In the same car, the AI drivers differ by up to 0.4–0.7 s a lap: Verstappen is 0.39 s faster than Tsunoda in qualifying (6 of 6 sessions, sd 0.23 s) and 0.77 s in races (9 of 10). So AI profiles per team mix two drivers; AI profiles are per AI driver.
