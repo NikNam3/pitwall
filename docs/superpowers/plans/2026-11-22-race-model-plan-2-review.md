@@ -142,3 +142,40 @@ Revision 3 gives each a single definition: drift inside each value's estimator b
 | F4 | P0 makes the `weather` list (log types, projection, change tag, storage); W1 only the recorder |
 | G1 | round and refined calculators per estimator; the round part runs only on decisions; budgets include three full basis sessions |
 | G2 | per fold only `estimate` reruns (statistics cached, folds by `subtract`), upstream shared per round; budget for a downstream check (10 min on the check data, 20 s synthetic) |
+
+## Review of revision 3 (2026-11-22)
+
+Revision 3 (`4ba5cb8a`), with contract change 5 as applied (`4571857f`) and Task R1. The resolution closes K1–K8, F1–F4, G1, G2 as far as their own text goes. New findings only; no fixes.
+
+**V1. Level zero points include humans, so a person's laps move AI values.** `driver-pace.offset` gets `levelZero: teamDrivers` (Σ over a team's drivers in the session), `wear-factors.driver` gets `sessionDriversPerCompound`. In the usual team of one human and one AI driver, the human's session level is then minus the AI teammate's: a person's bad day raises the AI driver's session value, and the person's wear moves every AI driver's wear level. This breaks the AI-then-human cut (design §9, "a person's laps never move an AI value"). E11's handover test concerns one slot, and Review focus 5 a shared bad day, so neither covers it.
+
+**V2. Round calculators miss the start snapshot, and run on every decision.**
+- They run only on the `decisions` change tag. The start snapshot enters at `startAt` by `SchedulerInput.profiles`, not by a decision, so a round calculator that ran before it keeps its `notApplicable` output until some decision arrives. The refined values then rest on no round for the session.
+- `decisions` changes on every decision, plan decisions included (plan slot and active slot during a race). Each one reruns every round calculator: about 40 estimators × up to 150 ms (the budget) on the frame thread.
+
+**V3. Pace estimators have no dry-lap rule, and adding one would close a cycle.** M3's `cleanLap` (valid, not in- or out-lap, not neutralised, known compound) does not exclude wet laps, and no E3–E11 row does either. Stored wet sessions therefore teach `T`, car and driver offsets with wet laps on slicks counted as dry. Excluding them needs `w`, but `wetnessObservations` measures `w` against the dry prediction of those same pace estimators (E20 reads "every pace estimator").
+
+**V4. The drift interface does not fit the estimators.**
+- A drift likelihood needs every session's age. `estimate` gets one combined statistic and `EstimatorCtx.session` gives one session's age. `measure` may not read the age, so the combined statistic does not carry ages either. The ages also change with every new session, so they cannot live in the cached statistic.
+- A random walk correlates sessions by their age gap. The likelihood is then not a sum over sessions, which is what `combine` and `subtract` assume.
+- `levels.drift` goes on every driver entry with a session level, including `pit-stop.stopMs` (robust), `imperfection.*` (robust block) and `incident-rates.bigMistakeSize` (robust). The rule says "M2 `pooled` with the 2-D grid", and those estimators are not pooled.
+- The 2-D (τ_S × drift) grid helper has no owner, and about eight parallel estimator tasks need it (C81).
+
+**V5. Once drift is learned, the snapshot's wait is unbounded again.** `needsOf` takes the sessions after each learned value "whose entry has a drift > 0". Drift's declared default is 0, but a grid posterior's median is never exactly 0 ("near 0"). After the first learn, every driver entry has drift > 0, so the snapshot needs every session since each AI driver's newest learned session. Contract change 5 §3 names default 0 as one of the two things that keep the wait rare.
+
+**V6. C61 as applied starts a full reprocess at every bridge start after a log-path change, and keeps it running during live sessions.** It works through every stale session from bridge start, one whole-recording replay at a time, while a live session and its jobs run (8–16 worker threads, memory: limit parallel compute). It has no pause or limit for a running session. `pitwall dev` restarts the bridge on every source change (`apps/bridge/src/cli/commands/dev.ts`), so every engine edit starts the queue again.
+
+**V7. Main is out of contract until R1 reaches main.** C61's new text is applied on main (`4571857f`), but R1, the code that follows it, runs on `race-model/integ`, which merges to main only after Plan 3. Until then main's `rebuild-service.ts` and `serve.ts:223` violate C61, and C0 ("existing code adapted; only then further code") binds every task on main.
+
+**V8. Which spread `sessionValue`'s prior uses is not stated.**
+- Its "prior v̂, variance σ_v² + τ_W²" can mean the value's `own` spread or its `total` (from the chain).
+- C7's test "the two layers together reproduce M8's live predictive spread (5 %)" holds only if M8 uses `total`. The learning chain (M7a) calls the same function in the middle of a run, where `total` (from `chainCovariance` over the whole chain) is not yet known.
+- For the `nonLinearReads` estimators (E2, E5, E17) the total comes from refits. A downstream value's covariance through `chainCovariance` still uses their first-order `own` and sensitivities.
+
+**V9. Showing `chainCovariance` in the panel breaks C65 and C69, or C43.** It is "also used by M9 (display)". A widget may import only kit, theme, emphasis and its own folder (C69) and computes nothing (C65). The garage panel works with no session running, where no calculator exists. The total would then be computed by the bridge, which makes no judgement (C43).
+
+**V10. The checks add up to many hours on the merge path.** Each check is budgeted at ≤ 10 min, run twice (plain and from-neutral) per estimator id. There are about 40 ids, run one at a time, at merge, in chain order. No budget covers the total.
+
+**V11. The hard-linked recordings are not a copy.** `cp -al` shares inodes. A recording the user's bridge appends to (C59: a restarted run continues its session's recording) changes in the check data too. `cp -al` also needs the ledger and `~/.local/share/pitwall` on one filesystem.
+
+**V12. `liveStatistic` reads a unit not in its reads.** E16 and E18 take their live statistic from `mistakes`' output. M8's `refinedId` reads only `roundId(e)` and the refined calculators of `e.reads`, so the guarded view (C41) throws on `mistakes`.
