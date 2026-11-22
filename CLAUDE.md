@@ -16,6 +16,7 @@ Besides this file and the contract (both always loaded):
 | the adapter (protocol, frame assembly, step 0/1) | `docs/research/04-f1-25-data-mapping.md`, `external/F1 25 Telemetry Output Structures.txt` |
 | an analysis or calculator | the unit's section of its product spec in `docs/specs/`; for strategy `docs/research/03-strategy-models.md`, `06-engineer-decisions.md`, `07-strategy-literature.md` |
 | a display or the shell | `docs/design/<sub-project>/` (approved mockups), the unit's section in `docs/specs/` |
+| basis, profiles, learning or planning (bridge or analysis) | `docs/specs/2026-11-22-basis-profiles-planning.md` |
 | tests | `docs/testing.md` |
 | a brief or a plan (supervisor) | `docs/tasks/_template.md`, the current spec or plan in `docs/superpowers/` |
 | why a clause exists | `docs/decisions/` (ADRs) |
@@ -38,7 +39,7 @@ Other docs: `docs/research/README.md` (index of the domain research), `docs/acce
 
 ## Commands
 
-- `pnpm check`: typecheck, lint, depcruise and tests; the supervisor runs it before every merge (C88), except of a minor change, which runs its related tests (C82)
+- `pnpm check`: typecheck, lint, depcruise and tests; the supervisor runs it before every merge (C88)
 - `pnpm vitest related <files>`: the tests a worker runs for its changes, with `pnpm typecheck`, `pnpm lint`, `pnpm depcruise`
 - `pnpm test` / `pnpm test:budget` / `pnpm test:acceptance`: unit and property tests / the `*.budget.test.ts` speed targets, one file at a time / acceptance tests on real recordings, then `test:budget`
 - `pnpm test:ui`: the Playwright suite. Screenshots: one baseline per display size of the display's first gallery case, default theme (plus kit and shell cells); the budget (`apps/ui/test/gallery/screenshot-budget.test.ts`) is at most 2 per registered display plus 5 misc (top bar, shell, kit, frame states), computed from the widget registry; `fit.spec` checks every case and theme
@@ -56,7 +57,7 @@ Other docs: `docs/research/README.md` (index of the domain research), `docs/acce
 
 ## Workflow
 
-Each task has two phases, done by two separate agents (C82): a test agent writes the failing tests and commits them, then an implementation agent makes them pass without touching the tests. Task briefs follow `docs/tasks/_template.md` and name the contract clauses they touch (C83).
+Each task has two phases, done by two separate agents (C82); task briefs follow `docs/tasks/_template.md` (C83).
 
 - Use one git worktree per task under `../pitwall-wt/<task>`, then run `pnpm install` in it.
 - `recordings/` is gitignored and missing in worktrees: set `PITWALL_FIXTURES_DIR=<main checkout>/recordings` when running tests.
@@ -75,7 +76,7 @@ Claude manages git: workers commit on their own branches; supervisor may merge t
 
 ## Reviews
 
-The review after every task asks one question (C89): **did this change violate the contract?** If not, the review is clean. If yes, the reviewer cites the clause and decides: fixable within the contract (a finding, fixed before the next task) or a contract gap for the user (C0).
+The review after every task asks the one question of C89.
 
 ## The contract
 

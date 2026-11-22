@@ -1,6 +1,6 @@
 # Contract change: compaction (draft, 2026-11-22)
 
-Status: **draft, awaiting the user's approval** (C0, C79). It shortens `docs/architecture.md`, which every agent loads, by removing duplicate statements (Part A) and, item by item, by moving product detail into a product spec (Part B). Part C (an annex) is an option, not drafted as text. Part D cleans duplicates out of `CLAUDE.md` (not the contract; no C0 needed). Part E (the user's idea) rewrites the contract in telegraphic style.
+Status: **Parts A, B1–B3 and D applied for review on branch `docs/contract-compaction` (user, 2026-11-22: "apply the rules, let's see how the contract looks"); not merged.** Parts C and E open. It shortens `docs/architecture.md`, which every agent loads, by removing duplicate statements (Part A) and, item by item, by moving product detail into a product spec (Part B). Part C (an annex) is an option, not drafted as text. Part D cleans duplicates out of `CLAUDE.md` (not the contract; no C0 needed). Part E (the user's idea) rewrites the contract in telegraphic style.
 
 Measured on a copy of the contract with every edit applied: today 9,957 words; after Part A 9,248 (−709, −7 %); after Parts A and B 9,096 (−861, −9 %). Part C would take about 1,750 more words out of the part every agent loads; Part E about 15–20 % of the tokens left.
 

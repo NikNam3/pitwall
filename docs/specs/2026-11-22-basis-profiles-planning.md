@@ -1,0 +1,22 @@
+# Basis, profiles and planning: product rules
+
+Status: moved from the contract (C62, C62a, C62d) on 2026-11-22, word for word; changes need the user's approval like any spec. The contract keeps the architecture and points here.
+
+## 1. The basis preselection (C62)
+
+Per kind (practice, qualifying), the preselection is the newer of the session's own weekend's earlier sessions of that kind of the player's seat (those whose player car has the player car's team and race number) and the team's last confirmed choice of that kind on the track; without either, none.
+
+## 2. Learning (C62a)
+
+- An entry declares the session kinds that teach it.
+- Estimators run once, in the order of their reads, on AI-driven frames, then on human-driven frames with the AI values fixed.
+- Learning skips sessions the user excludes, equal-car-performance sessions for car and level entries, and values hidden by realism; a session counts for a profile's age only if its role had at least the configured number of clean laps.
+- The run snapshot's spreads are each widened by its drift for the sessions since it was learned.
+- A session learned before a round named it counts, for each value learned from it, as history only.
+
+Details and reasons: `docs/superpowers/specs/2026-11-22-race-model-math.md` §9, `2026-11-20-race-model-profiles-design.md` §9.
+
+## 3. Planning defaults (C62d)
+
+- At a qualifying's end the bridge opens its round with that qualifying, its own basis's practice, the assumptions `carried` and the qualifying's race forecast as the conditions.
+- In a race or sprint, the plan committed is the team's last chosen or saved plan on the track at the first frame with the weekend phase decided and the team known, and any plan chosen later; choosing none commits nothing.
