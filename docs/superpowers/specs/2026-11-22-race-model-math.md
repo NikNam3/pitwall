@@ -340,7 +340,7 @@ Today's pit loss `(n·median + 2·prior)/(n + 2)` is the precision-weighted form
 
 ### 9.2 What a stored value holds
 
-value, spread (labelled parameter or predictive), effective sample size or degrees of freedom, the covariance group it was solved in (with the covariance), and provenance: the sessions it rests on, the fingerprints of the values it was learned against, the zero-point reference (`against: carSum0@90, r_ref`), the data window (tracks, stints, fuel and wetness ranges covered), the game version, the estimator version, the date.
+value, spread (labelled parameter or predictive), its own spread given the values it read (`σ_own`) and its sensitivity to each of them (`s_ij = ∂v_i/∂v_j`, from the estimator's solve or the imputation draws), effective sample size or degrees of freedom, the block it was solved in (with the covariance), and provenance: the sessions it rests on, the fingerprints of the values it was learned against, the zero-point reference (`against: carSum0@90, r_ref`), the data window (tracks, stints, fuel and wetness ranges covered), the game version, the estimator version, the date.
 
 ### 9.3 Staleness
 
@@ -377,6 +377,8 @@ A learned value is flagged stale, never dropped or recomputed, when:
 
 A joint fit over all stages, judged by held-out predictive score stage by stage (AI values on held-out AI laps, then human laps), not by goodness of fit; leave-one-session-out and leave-future-out validation; offline sweeps may run on ETH Euler. The joint solve of all values also checks the chain: a chained value that disagrees with it beyond its spread names a cut that leaks (§8.1).
 
+**The chain check on every learning run** (design §9): the joint solve over the same sessions and the known-values recovery test run with each learning run, not only offline. A chained value that disagrees with the joint solve by more than `k_check · √(σ_chain² + σ_joint²)` (a measuring knob) blocks saving until explained (a session excluded, an isolating measurement corrected) or until its values become a block with the leak as the stated reason.
+
 ## 10. Live refinement
 
 - **One owner per estimator:** its unit outputs, per role, the refined value ± spread (with the covariance within a block): profile value (`T` etc.) ⊕ basis (`W`, minus overlapping sessions) ⊕ live (`E`, incremental). Units read only its output (C43); nobody blends privately.
@@ -393,7 +395,11 @@ A joint fit over all stages, judged by held-out predictive score stage by stage 
 
 ## 12. The Monte Carlo
 
-- Per simulated race, draw the parameter vector **once**, jointly: multivariate normal from each covariance group, the noise scale drawn too (Student-t predictive), then the laps. Independent marginals overstate the width of sums such as `T + C_c + p_d` and break correlations such as a wear fit's intercept and slope; per-lap draws average the uncertainty away.
+- Per simulated race, draw the parameter vector **once, in chain order**:
+  ```
+  draw_i = v̂_i + Σ_j s_ij · (draw_j − v̂_j) + σ_own,i · z_i        j over the values estimator i read; z_i standard (Student-t with its df)
+  ```
+  a block's values jointly from its covariance; the noise scale drawn too (Student-t predictive); then the laps. The chain keeps the correlations it creates (a high β moves the car values computed from it); independent marginals overstate sums such as `T + C_c + p_d`, and per-lap draws average the uncertainty away.
 - One seeded sub-stream per race index (C2). The strategy DP uses point values.
 - The forecasts are wide while values are amber or poorly learned and narrow as learning and live data improve them; the whole-race spread is scored to check that width.
 

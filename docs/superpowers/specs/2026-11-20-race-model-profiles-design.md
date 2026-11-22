@@ -131,7 +131,7 @@ Offsets that scale with the lap (the levels `W` and `E`, evolution, car, driver,
 - **Four types** (math §1.1): track, car (per team id), tyre (per **actual** compound C0–C6, inter, wet; soft, medium and hard are labels the game maps per track), driver (per AI driver by the game's driver id, per person, and the default human).
 - **Any number of profiles.** The user creates more as a **copy** (the default) or **fresh** from declared defaults, only for genuinely different things (glossary).
 - **Entries** are declared by the unit that owns their estimator, per profile type for every profile of that type, by key (`<unit>.<name>[.<qualifier>]`), with unit of measure, range, declared default, spread, source, isolating measurement, reads and parent. A new entry is added for every profile of a type at once.
-- **What a stored value holds** (math §9.2): value, spread (parameter or predictive), n_eff or df, covariance group and covariance, provenance (the sessions, the fingerprints of the values it was learned against, the zero-point reference `against: carSum0@90, r_ref`, the data window, the game version, the estimator version, the date). Override, learned value and declared default resolve independently for value and spread.
+- **What a stored value holds** (math §9.2): value, spread (parameter or predictive), its own spread given the values it read and its sensitivity to each of them (for the chained draws, §12), n_eff or df, covariance group and covariance, provenance (the sessions, the fingerprints of the values it was learned against, the zero-point reference `against: carSum0@90, r_ref`, the data window, the game version, the estimator version, the date). Override, learned value and declared default resolve independently for value and spread.
 - **Ratings** (math §5.1): a committed ratings file per game version (EA's published table; the 2025-season table of 2026-05-20 for the recordings so far), updated by hand; an unknown game version uses the newest file, shown amber (R2-Q6).
 - **Storage.** Profiles and their learned values are **user data** under `PITWALL_DATA_DIR/` in their own files; per-session learning statistics are a cache (the drivers' per-session sample cache, `profiles.sqlite`, generalised), rebuilt freely. The track file (C62b) and the ratings files stay committed reference data that supply declared defaults.
 
@@ -199,7 +199,7 @@ human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± 
 
 - **The invariant: every value has exactly one estimator,** used for learning, the basis and live. No unit estimates a value outside its estimator, and no value has a second way to be computed (finding 1: today's pit loss has a median in learning and a blend live).
 - **Values stay independent** (user, 2026-11-22: "otherwise we're collapsing the formulas unintentionally"). Each value is estimated **on its own, from the measurement that isolates it**: a difference that cancels every value it does not concern (two AI teammates in one car and session; a driver against the field in the same session; one track at two difficulties close in time; the game's own statement), with the values it needs fixed from earlier estimators (a cut). No joint solve lets values trade against each other (the track base against the car offsets, fuel against evolution).
-- **A block of several entries only where no measurement isolates them,** and the block states why. Two remain:
+- **A block of several entries only where no measurement isolates them, or where the chain check (§9) shows a leak,** and the block states why. Two remain:
   - **the cars:** `Σ C_c = 0` ties every car profile; no car value exists without the others;
   - **fuel effect γ and evolution (per track):** in a race both run with the lap number; they split into two estimators once sessions with different fuel loads on the same track state exist (practice programmes, research 24), and the identifiability check (§9) says when.
 - **Each entry declares** its estimator (or its block and why), the isolating measurement, the values it reads as fixed, its parent and its statistic family. The lap formula and the stop-loss formula stay one formula each; every estimator uses them with the other values fixed.
@@ -257,11 +257,12 @@ human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± 
 - **Drift** (math §9.6): learning weights session `i` by `1 / (σ_i² + drift² · age_i)`, age in sessions driven (R1-Q4 a), a break at a game-version change; live, a profile value's spread grows by `drift² · sessions since it was learned`.
 - **Guards:** a minimum of data per stage; sessions that disagree strongly are flagged; equal-car-performance sessions are excluded from driver learning; values hidden by realism are skipped, never read around (C8).
 - **Learning runs in a bridge worker** off the thread that applies frames (C61), like the rebuild service; it is not a C51 job. It changes no running session.
-- **Offline checks** (math §9.7): a joint fit over all stages judged by held-out predictive score stage by stage; leave-one-session-out and leave-future-out validation; offline sweeps may run on ETH Euler.
+- **The chain check runs on every learning run,** not only offline (math §9.7): the joint solve over the same sessions and the known-values recovery test. A chained value that disagrees with the joint solve beyond its spread **blocks saving**: the preview shows it, and it is saved only once explained (a bad session excluded, an isolating measurement corrected) or once its values become a block with the leak as the stated reason. The tolerance is a measuring knob.
+- **Offline checks** (math §9.7): the joint fit judged by held-out predictive score stage by stage; leave-one-session-out and leave-future-out validation; offline sweeps may run on ETH Euler.
 
 ### 10. Live refinement
 
-- **One owner per estimator** (C43): its unit outputs, per role, the refined value ± predictive spread (with the covariance within a block): profile value (`T` …) ⊕ the basis (`W`, minus the sessions the profile already rests on) ⊕ this session (`E`, incremental). Units read only its output; nobody blends privately.
+- **One owner per estimator** (C43): its unit outputs, per role, the refined value ± predictive spread, its sensitivity to its reads (with the covariance within a block): profile value (`T` …) ⊕ the basis (`W`, minus the sessions the profile already rests on) ⊕ this session (`E`, incremental). Units read only its output; nobody blends privately.
 - **The live chain:** this session's AI laps refine track, tyre, car and AI driver values first (many consistent cars); human values on top.
 - **As fast as correct:** per mini-sector where the data allows.
 - Change within a session is modelled (evolution, wear with wetness); older laps weigh less only through drift and the models' inputs.
@@ -276,7 +277,7 @@ human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± 
 
 ### 12. The Monte Carlo
 
-- Per simulated race the parameter vector is drawn **once, jointly** (math §12): multivariate normal from each covariance group, the noise scale drawn too (Student-t predictive), then the laps. Independent marginals overstate sums such as `T + C_c + p_d` and break correlations within a fit; per-lap draws average the uncertainty away.
+- Per simulated race the parameter vector is drawn **once, in chain order** (math §12): each value from its own spread given its reads, shifted by its stored sensitivity to the draws of the values it read; a block's values jointly from its covariance; the noise scale drawn too (Student-t predictive); then the laps. Independent values keep their meaning, but their uncertainty is linked through the chain (a β drawn high moves the car values computed from it): drawing them as unrelated would overstate sums such as `T + C_c + p_d`, and per-lap draws would average the uncertainty away.
 - One seeded sub-stream per race index (C2). The strategy DP uses point values.
 - Forecasts are wide while values are amber or poorly learned and narrow as learning and live data improve them.
 
