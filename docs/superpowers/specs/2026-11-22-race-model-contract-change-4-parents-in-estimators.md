@@ -1,6 +1,6 @@
-# Contract change 4: a value's parent belongs to its estimator (draft, 2026-11-22)
+# Contract change 4: a value's parent belongs to its estimator (2026-11-22)
 
-Status: **draft, for the user's approval.** It changes `docs/architecture.md` as changed by contract changes 1–3 (2026-11-22) for the user's decision of 2026-11-22 to rethink parenting. Every text below is the new wording, word for word, in the contract's terse style. On approval, in this order (C0): the contract and ADR 0015 change as below; the design, math and Plan 1 follow (§5); only then does F1 start.
+Status: **approved by the user on 2026-11-22 and applied** (`docs/architecture.md`, ADR 0015). It changes `docs/architecture.md` as changed by contract changes 1–3 (2026-11-22) for the user's decision of 2026-11-22 to rethink parenting. Every text below is the new wording, word for word, in the contract's terse style. On approval, in this order (C0): the contract and ADR 0015 change as below; the design, math and Plan 1 follow (§5); only then does F1 start.
 
 Clauses not listed stay as they are.
 
