@@ -1,0 +1,188 @@
+{
+  "version": "f1-25-2025",
+  "gameVersions": [],
+  "source": "EA SPORTS™ F1® 25: 2026 SEASON PACK – 2025 SEASON DRIVER RATINGS, https://www.ea.com/games/f1/f1-25/news/f1-25-final-driver-ratings",
+  "publishedAt": "2026-05-20",
+  "drivers": {
+    "0": {
+      "name": "SAINZ",
+      "idFrom": "participants",
+      "overall": 85,
+      "pace": 85,
+      "awareness": 80,
+      "experience": 88,
+      "racecraft": 87
+    },
+    "3": {
+      "name": "ALONSO",
+      "idFrom": "participants",
+      "overall": 89,
+      "pace": 89,
+      "awareness": 85,
+      "experience": 99,
+      "racecraft": 88
+    },
+    "7": {
+      "name": "HAMILTON",
+      "idFrom": "participants",
+      "overall": 91,
+      "pace": 90,
+      "awareness": 92,
+      "experience": 98,
+      "racecraft": 92
+    },
+    "9": {
+      "name": "VERSTAPPEN",
+      "idFrom": "participants",
+      "overall": 95,
+      "pace": 97,
+      "awareness": 79,
+      "experience": 88,
+      "racecraft": 95
+    },
+    "10": {
+      "name": "HULKENBERG",
+      "idFrom": "participants",
+      "overall": 86,
+      "pace": 84,
+      "awareness": 90,
+      "experience": 88,
+      "racecraft": 87
+    },
+    "17": {
+      "name": "OCON",
+      "idFrom": "participants",
+      "overall": 83,
+      "pace": 83,
+      "awareness": 85,
+      "experience": 83,
+      "racecraft": 82
+    },
+    "19": {
+      "name": "STROLL",
+      "idFrom": "participants",
+      "overall": 77,
+      "pace": 75,
+      "awareness": 75,
+      "experience": 84,
+      "racecraft": 79
+    },
+    "50": {
+      "name": "RUSSELL",
+      "idFrom": "participants",
+      "overall": 92,
+      "pace": 93,
+      "awareness": 90,
+      "experience": 82,
+      "racecraft": 93
+    },
+    "54": {
+      "name": "NORRIS",
+      "idFrom": "participants",
+      "overall": 92,
+      "pace": 95,
+      "awareness": 82,
+      "experience": 82,
+      "racecraft": 92
+    },
+    "58": {
+      "name": "LECLERC",
+      "idFrom": "participants",
+      "overall": 92,
+      "pace": 94,
+      "awareness": 90,
+      "experience": 82,
+      "racecraft": 91
+    },
+    "59": {
+      "name": "GASLY",
+      "idFrom": "participants",
+      "overall": 85,
+      "pace": 85,
+      "awareness": 82,
+      "experience": 83,
+      "racecraft": 85
+    },
+    "62": {
+      "name": "ALBON",
+      "idFrom": "participants",
+      "overall": 85,
+      "pace": 84,
+      "awareness": 78,
+      "experience": 83,
+      "racecraft": 89
+    },
+    "94": {
+      "name": "TSUNODA",
+      "idFrom": "participants",
+      "overall": 77,
+      "pace": 77,
+      "awareness": 73,
+      "experience": 79,
+      "racecraft": 77
+    },
+    "112": {
+      "name": "PIASTRI",
+      "idFrom": "participants",
+      "overall": 91,
+      "pace": 92,
+      "awareness": 82,
+      "experience": 76,
+      "racecraft": 95
+    },
+    "113": {
+      "name": "LAWSON",
+      "idFrom": "participants",
+      "overall": 77,
+      "pace": 77,
+      "awareness": 71,
+      "experience": 72,
+      "racecraft": 81
+    },
+    "147": {
+      "name": "BEARMAN",
+      "idFrom": "participants",
+      "overall": 80,
+      "pace": 80,
+      "awareness": 70,
+      "experience": 71,
+      "racecraft": 83
+    },
+    "149": {
+      "name": "HADJAR",
+      "idFrom": "participants",
+      "overall": 82,
+      "pace": 84,
+      "awareness": 81,
+      "experience": 70,
+      "racecraft": 81
+    },
+    "161": {
+      "name": "BORTOLETO",
+      "idFrom": "participants",
+      "overall": 79,
+      "pace": 80,
+      "awareness": 79,
+      "experience": 68,
+      "racecraft": 78
+    },
+    "162": {
+      "name": "COLAPINTO",
+      "idFrom": "participants",
+      "overall": 73,
+      "pace": 75,
+      "awareness": 73,
+      "experience": 68,
+      "racecraft": 71
+    },
+    "165": {
+      "name": "ANTONELLI",
+      "idFrom": "participants",
+      "overall": 80,
+      "pace": 81,
+      "awareness": 73,
+      "experience": 69,
+      "racecraft": 81
+    }
+  }
+}
