@@ -141,7 +141,7 @@ export type EntryDeclaration = {
 };
 export type ValueSource =
   | { kind: 'declared'; from: string }
-  | { kind: 'learned'; sessions: SessionRef[]; reads: Record<EntryKey, string>; /** the zero points and reference-set versions it was learned in, e.g. `car-sum-0@f1-25-teams;ai-wear-1@f1-25-2025-grid` */ against: string; gameVersion: string | null; estimatorVersion: number; learnedAt: string }
+  | { kind: 'learned'; sessions: SessionRef[]; reads: Record<EntryKey, string>; /** the zero points and reference-set versions it was learned in, e.g. `car-sum-0@f1-25-teams` (a zero-point parent is recorded by its id: `ai-wear-1`) */ against: string; gameVersion: string | null; estimatorVersion: number; learnedAt: string }
   | { kind: 'override'; note: string };
 /** An entry's value in one profile (C62a, math §9.2). Spreads in the entry's unit. */
 export type ProfileValue = {
