@@ -12,9 +12,14 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 | Task | What | Commits | Review |
 |---|---|---|---|
+| F1 | types and contracts (supervisor, delegated) | 084f28f6 | pending |
+| F3 | garage panel mockups, **approved by the user as drawn** with the five recommended answers | 7490e8d9, merge 69c75dd2 | docs only |
 
 ## Rulings and user decisions
 
+- Ruling (run): F5's id 10 seen as HULKENBERG and HÜLKENBERG is one driver, not a pairing conflict; names compared normalized (NFD, marks stripped, uppercase); the file keeps the game's majority spelling.
+- Ruling (run): F1 kept the plan's name `SessionKind` and narrowed the SP4.3c one-vocabulary guard to "declared only in `domain/profiles.ts`"; F1 added the `notYet` action outcome (contract version 16).
+- Ruling (run): F2 migrates a schema-7 database in place and marks its sessions stale, so they rebuild on first use (C61); M1's test phase writes `checkEstimator` whole (test/support is read-only in implement), taking the zero points as an argument (C1); M3: rounds sharing a session merge, open until every race in it is complete.
 - User, 2026-11-22: **Plan 1 approved as it stands; go for implementation**, started in a fresh session (this session is cleared).
 
 - Plan review 2026-11-22: the parent tables now name the zero points (`wear-factors.driver` → `ai-wear-1`, `race-interaction.racecraft` → `ai-racecraft-0` for AI drivers; `wear-factors.trackCorrection` → `track-wear-1`; `car-pace.offset` → `car-sum-0`), never the population's learned value of the key (which would lose the frame); the fairness guard allows a zero point like `rating` for AI drivers; an F8 test keeps the tables and `ZERO_POINTS` in step.

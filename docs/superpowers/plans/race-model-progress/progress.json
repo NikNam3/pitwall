@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-22T15:24+01:00",
+ "updated": "2026-11-22T15:59+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -28,13 +28,14 @@
     {
      "id": "F1",
      "name": "Types and contracts",
-     "state": "implement",
-     "updated": "2026-11-22T15:24+01:00"
+     "state": "review",
+     "updated": "2026-11-22T15:59+01:00"
     },
     {
      "id": "F2",
      "name": "Storage schema 8",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-11-22T15:59+01:00"
     },
     {
      "id": "F5",
@@ -50,17 +51,20 @@
     {
      "id": "M1",
      "name": "view.profiles + estimator registry",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-11-22T15:59+01:00"
     },
     {
      "id": "M2",
      "name": "Statistic families",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-11-22T15:59+01:00"
     },
     {
      "id": "M3",
      "name": "Slices, rounds, conditions",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-11-22T15:59+01:00"
     },
     {
      "id": "M4",
@@ -75,23 +79,26 @@
     {
      "id": "F3",
      "name": "Garage panel mockups",
-     "state": "implement",
-     "updated": "2026-11-22T15:24+01:00"
+     "state": "merged",
+     "updated": "2026-11-22T15:59+01:00"
     },
     {
      "id": "F4",
      "name": "forecast-score breakdown",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-11-22T15:59+01:00"
     },
     {
      "id": "F6",
      "name": "Mistake detector",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-11-22T15:59+01:00"
     },
     {
      "id": "F7",
      "name": "Stretch helper",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-11-22T15:59+01:00"
     }
    ]
   },
