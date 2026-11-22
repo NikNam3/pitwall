@@ -1,6 +1,6 @@
-# Contract change 5: an estimator observes a session; the start snapshot enters once current (draft, 2026-11-22)
+# Contract change 5: an estimator observes a session; the start snapshot enters once current (draft revision 2, 2026-11-22)
 
-Status: **draft, for the user's approval** (C0). It comes from the Plan 2 review (`docs/superpowers/plans/2026-11-22-race-model-plan-2-review.md`, findings A1, A2, A5, A6) and from rewriting Plan 2 on the model's own structure. Once approved: the contract and ADR 0015 change first, then Plan 2 runs.
+Status: **draft, for the user's approval** (C0). It comes from the Plan 2 review (`docs/superpowers/plans/2026-11-22-race-model-plan-2-review.md`, findings A1, A2, A5, A6; revision 2: F1) and from rewriting Plan 2 on the model's own structure. Once approved: the contract and ADR 0015 change first, then Plan 2 runs.
 
 ## 1. Why
 
@@ -44,7 +44,13 @@ New:
 
 > **In a run** each estimator's refined value of a profile its roles name = its run-snapshot value updated by `observe` of each of round's other sessions in `view.basis` (each with its own session level, through entry's round level) and of this session (through entry's session level), τ as in run snapshot; population entries not refined; weekend evidence only from basis, history only from profiles; no session counts twice.
 
-**C61:** no word changes. "Whoever needs a session waits for it or does without" already covers the snapshot builder waiting while the running session's frames flow on.
+**C61**, revision 2 (review F1). The snapshot builder waiting while frames flow on is already covered by "whoever needs a session waits for it or does without". But with "nothing at bridge start", every stale session is rebuilt only when first read, so the first session after a code change would wait for every session its snapshot reads, one replay at a time. Today:
+
+> every other reader waits at its first read; nothing at bridge start.
+
+New:
+
+> every other reader waits at its first read; from bridge start rebuild service works through every stale session, newest first, a session someone waits for moved to front.
 
 **ADR 0015**, one line under C62a:
 
@@ -53,4 +59,8 @@ New:
 ## 3. What it costs
 
 - `Estimator<S>` gains `observe` (`packages/engine/src/calc/estimator-types.ts`). No estimator exists yet, so nothing is ported.
-- Profiles reach units a few seconds later in the first session after a code change, while the needed sessions rebuild (newest first, one at a time, C61). The top bar shows `profiles: waiting for n sessions`.
+- The first session after a change in the log path has `view.profiles` = `notApplicable` until the sessions its snapshot reads are rebuilt. Those are the seat-history candidates, plus the sessions after each learned value whose entry has drift > 0. Each one is a whole-recording replay, one at a time, and the queue has been running since bridge start. **There is no time bound**: a session started right after a code change, with values learned long ago, waits for every session since then. The top bar shows `profiles: waiting for n sessions`.
+- Two things keep it rare (Plan 2's P0, R0):
+  - the rules version covers only the modules the log path imports: domain files by subpath, no longer the whole domain package through its index;
+  - drift's declared default is 0, so a value that has never learned a drift needs no ages.
+- The ADR line gains: "from bridge start the rebuild service works through every stale session, newest first: waiting at first read alone made the first session after a code change wait for one replay after another (Plan 2 review F1)".

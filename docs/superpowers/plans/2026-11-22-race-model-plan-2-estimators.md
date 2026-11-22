@@ -1,26 +1,47 @@
-# Race model on profiles, Plan 2 of 3: estimators, consumers, checks (revision 2)
+# Race model on profiles, Plan 2 of 3: estimators, consumers, checks (revision 3)
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development, adapted to this repo exactly as Plan 1 (`docs/superpowers/plans/2026-11-22-race-model-plan-1-foundation.md` "How this plan runs"): every worker task runs as two separate `claude -p` processes (C82), a test worker, then an implement worker, each in its own worktree with `PITWALL_PHASE` and `PITWALL_WORKER_SCOPE`. Briefs follow `docs/tasks/_template.md`. Steps use checkbox (`- [ ]`) syntax.
 
 **Goal:** every value of the race model has its estimator. Each value is learned from stored sessions with a preview and refined live from the round's basis and this session, exactly through the model's levels. The bridge builds the run snapshot, the association and learning, and the garage panel shows them. Every consumer has its new path on refined values, and the chained Monte Carlo draw exists. Three diagnostics measure the result: the held-out check, the closure check, and scoring with given profiles. Nothing switches today's model off; Plan 3 switches, migrates and accepts.
 
-**Architecture:** the same integration branch `race-model/integ`, ledger, launch command and progress page as Plan 1. The structure follows the model:
-- **The model:** a value `v` of a profile, its round level `u_w ~ 0 ± τ_W`, its session level `u_s ~ 0 ± τ_S`, then noise.
-- **Each estimator** has two operations. **Learning** (`estimate`, many sessions) gives `v` and the τs. **Observation** (`observe`, one session) gives that session's own value of `v + u_w + u_s` (contract change 5).
-- **Refinement** is one closed-form update per observation family, in `shared/refine`, with τ fixed from the run snapshot. Each basis session keeps its own session level.
-- **Learning** is one chain runner. Estimators run in chain order, each prior is its declared parent, and the spreads come from the delta method. The held-out check and learning share it, so a check always sees upstream values learned on the same training sessions.
-- **Refined values** are one calculator per estimator, reading exactly its estimator's reads, so the calculator graph is the estimator chain and cannot cycle. A unit-level aggregate (F8's `<unit>-refined`) is read only by consumers.
-- **Consumers** add new pure paths that their units do not call yet. Where today's output type cannot hold the model's quantity, they get a new type and a new owner, never a reinterpreted old field.
+**Architecture:** the same integration branch `race-model/integ`, ledger, launch command and progress page as Plan 1. The structure is the model's.
+
+**The model.** A value of profile `p` in session `s` of round `w` is `θ_s = v + u_w + u_s`:
+- `v` is the value, learned;
+- `u_w ~ 0 ± τ_W` and `u_s ~ 0 ± τ_S` are its levels;
+- for a thing that changes (a driver), `v` also walks by `drift` per session driven.
+
+τ and drift are parameters of the value's own variance model. They are learned by **the value's own estimator**, jointly with `v`, by marginal likelihood. Nothing outside it sets them (review K1).
+
+**One meaning of "a value in a session", used everywhere.** Learning, the held-out check, refinement and the Monte Carlo all read an upstream value in session `s` as its session value `θ̂_s`: its posterior given the other sessions of its round, then that session's own observation (review K3, K5).
+- An estimator has two operations:
+  - `estimate` (learning, many sessions) gives `v`, τ and drift;
+  - `observe` (one session) gives that session's own value with its spread and its sensitivities to the reads' session values (contract change 5).
+- A level's zero point (math §3.1) is declared once per entry and honoured by every `observe` (review K4).
+
+**Uncertainty flows through the chain, never as independent totals.**
+- A learned value stores its `own` spread and its direct `sensitivities` to the learned values it read.
+- Its `total` is derived from the chain: the joint covariance `A Aᵀ` with `A = (I − S)⁻¹ diag(own)`, block covariances inside. One function, `chainCovariance`, serves learning, the panel and the Monte Carlo.
+- Learning checks the first-order result by refits with the read values drawn jointly from that covariance, which is how non-linear estimators get their total (review K6).
+- The Monte Carlo draws in two layers, as the model is built: the learned values in chain order, then each value's levels given its observations (review K7, B3).
+
+**Computation follows the change rate.** Per estimator:
+- a **round calculator** (basis: changes only by decision) gives the round value and each basis session's value;
+- a **refined calculator** (live: per lap, stop or mini-sector) gives this session's value.
+
+Both read exactly their estimator's reads, so the calculator graph is the chain (review A3, G1). The unit aggregate `<unit>-refined` is read only by consumers.
+
+**Consumers** add new pure paths their units do not call yet. Where today's output type cannot hold the model's quantity, they get a new type and a new owner, never a reinterpreted field.
 
 **Tech stack:** TypeScript with Node type stripping (no `enum`, namespaces or parameter properties; relative imports end in `.ts`), pnpm monorepo, vitest + fast-check, better-sqlite3, Svelte 5 (M9).
 
 **Spec:**
-- Design `docs/superpowers/specs/2026-11-20-race-model-profiles-design.md`, revision 2: §6 levels, §8 the estimator table in chain order, §9 learning, §10 live refinement, §12 Monte Carlo, §13 checking, §14 snapshots, §15 the panel.
-- Math `docs/superpowers/specs/2026-11-22-race-model-math.md`: §3 levels (`levelsShift`), §4 parents, §5 drivers, §6 zero points, §7 tyres, §8 the estimator, §9 learning, §10–§13.
+- Design `docs/superpowers/specs/2026-11-20-race-model-profiles-design.md`, revision 2: §6 levels, §8 the estimator table, §9 learning, §10 live refinement, §12 Monte Carlo, §13 checking, §14 snapshots, §15 the panel.
+- Math `docs/superpowers/specs/2026-11-22-race-model-math.md`: §3 and §3.1 levels and their zero points, §4 parents, §5 drivers, §6 zero points, §7 tyres, §8 the estimator, §9 learning (§9.6 drift), §10–§13.
 - Keys `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`; decisions R1–R14; `docs/specs/2026-11-22-basis-profiles-planning.md` §2, §3; research 26 §7b, §7c.
-- **Contract change 5** `docs/superpowers/specs/2026-11-22-race-model-contract-change-5-observe-and-start-snapshot.md`, approved first.
-- The review this revision answers: `docs/superpowers/plans/2026-11-22-race-model-plan-2-review.md` (its "Resolution" section maps each finding to its fix).
-- **Interfaces as built:** handoff `docs/superpowers/plans/2026-11-22-race-model-handoff-plan-2.md` §2 (not repeated here).
+- **Contract change 5** `docs/superpowers/specs/2026-11-22-race-model-contract-change-5-observe-and-start-snapshot.md` (revision 2), approved first.
+- The reviews this revision answers: `docs/superpowers/plans/2026-11-22-race-model-plan-2-review.md` (findings A–D and K, F, G; each "Resolution" table maps a finding to its fix).
+- **Interfaces as built:** handoff `docs/superpowers/plans/2026-11-22-race-model-handoff-plan-2.md` §2 (not repeated).
 - Contract `docs/architecture.md`: C3, C24, C26, C31, C32, C38, C39, C41, C43, C45, C47, C54, C55, C59, C60, C61, C62–C62d, C65, C73, C76, C80–C90.
 
 ## How this plan runs
@@ -28,27 +49,36 @@
 Plan 1's "How this plan runs" points 1–6 and 9 apply unchanged. Changes:
 
 1. **Before the first task:**
-   - the user approves contract change 5 and the design decisions below, then this plan, each explicitly, and gives an explicit go;
-   - M11's fix round merged (done, `97b6454a`) and Plan 1's H2 done (done);
+   - the user approves contract change 5 and the decisions below, then this plan, each explicitly, and gives an explicit go;
+   - M11's fix round and Plan 1's H2 are done;
    - `git merge main` into `race-model/integ`.
 2. **Progress page:** `progress.json` carries Plan 2's task ids as below.
-3. **The check data dir:**
-   - every `pitwall profiles check|closure|learn` and `score` run of this plan reads `PITWALL_DATA_DIR=<ledger>/check-data`, built by S1, never the user's `~/.local/share/pitwall` (handoff §8);
-   - the supervisor runs every check (workers' tools and C84 keep them off it) and pastes the reports into the task's report file;
-   - one check, score or reprocess at a time, with `free -g` ≥ 6 GB first; peak memory goes in the run log (Q3 B);
-   - **any change to a file in the rules version's walk** (all of `packages/domain/src`, through its index; protocol; engine `frame`, `step`, `situations`, `recorders`, `log`, `runner`, `state`, `signals`, `util`) makes every session of the check data stale. The supervisor batches such changes (workers' requests included) and runs S1 again before the next check.
-4. **Merge order = chain order.** Tests and implementations run in parallel against fixture values. A task merges only once every estimator it reads is merged, and its checks run at its merge, with the upstream already learnable.
-5. **Ready marker:** M5, M6, M7, M10, X1 and C7 merged → Task H3 at once. **End:** H4, then stop.
-6. **Worker priority** when a slot frees (at most 8): W1, M12, M8, M7a, then M5, M6, C1, C2, M7, M10, X1, C7. Next the pace chain in its order (E3, E4, E5, E6, E7, E11, E8, E9), then the rest.
+3. **The check data** (S1):
+   - every `pitwall profiles check|closure|learn` and `score` run of this plan reads `PITWALL_DATA_DIR=<ledger>/check-data`, a self-contained copy: database, profiles **and recordings** (hard links), with the recording paths pointing into the copy. Never the user's `~/.local/share/pitwall` or `recordings/` (review F2);
+   - the supervisor runs every check and pastes the reports into the task's report file;
+   - one check, score or reprocess at a time, with `free -g` ≥ 6 GB first; durations and peak memory go in the run log (Q3 B).
+   - After P0's R0 step, the rules version's walk reaches only the modules the log path imports (protocol, engine `frame`, `step`, `situations`, `recorders`, `log`, `runner`, `state`, `signals`, `util`, and the domain files they import by subpath). A change to one of them makes every session of the check data stale: the supervisor batches such changes (workers' requests included) and runs S1's rebuild before the next check.
+4. **Merge order = chain order.** Tests and implementations run in parallel against fixture values. A task merges only once every estimator it reads is merged; its checks run at its merge, upstream learnable.
+5. **Ready marker:** M5, M6, M7, M10, X1 and C7 merged → H3 at once. **End:** H4, then stop.
+6. **Worker priority** when a slot frees (at most 8): W1, M12, M8, M7a, then M5, M6, C1, C2, M7, M10, X1, C7. Next the pace chain in order (E3, E4, E5, E6, E7, E11, E8, E9), then the rest.
 
-## Decisions for the user (with contract change 5; reasons in the review's "Resolution")
+## Decisions for the user (with contract change 5; reasons in the review's "Resolution" tables)
 
-1. **Drift is an entry**, `drift.car` and `drift.driver`, dimensionless: a profile's random-walk step per session driven = `d · τ_v,S` for each of its entries with a session level (math §9.6 said "one drift value per profile" without a unit). Tracks and tyres get none (they change only at a game version, which is the drift break). `Profile.drift` (a bare file field, always 0) goes. Declared neutral (one default per entry, user rule); learned by E21 from the variogram of session observations (math §9.6).
-2. **The field levels are the track base's own levels.** `W` and `E` are the round and session levels of `T`: `session-levels.tauW` becomes `session-levels.base.tauRound`, and `session-levels.tauS` becomes `session-levels.base.tauSession`. `session-levels.base` declares round and session levels, so refinement treats `T` like every other entry. Keys renamed in P0, before any profile file holds them.
-3. **Read uncertainty by the delta method**, not 20-draw multiple imputation. Every model is linear in its read values (in logs for wear; design §8), so `s_ij = ∂v_i/∂v_j` by one extra `estimate` per read value is exact; `own` is the spread with reads fixed; `total² = own² + sᵀ Σ_reads s`. Math §8.1 allows this ("sensitivities from the estimator's own derivative"); a 20-draw regression is underdetermined with more read values than draws (review A10).
-4. **A stop's cost gets its own owner, `stop-cost`.** It is per car, condition and driver role: lane loss + that role's stationary time over the stretch, with in- and out-lap tyre terms from the lap model. `PitLosses.lossMs` keeps today's meaning until Plan 3 removes its readers; no field changes meaning (review B1).
-5. **Imperfection gets its own output type** (`CarImperfection`): the one-sided distribution is not forced into `CarNoise`'s symmetric σ and ρ.
-6. **Weather becomes a fact list** (a new recorder, W1), so wetting, drying and the wet slope can be learned from stored sessions (review C2).
+1. **Drift belongs to each value's own estimator, per entry kind, beside its τ** (replaces the user's 2026-11-21 Q4 "one drift value per profile"; review K1, K2).
+   - A driver entry with a session level gets `<key>.drift.ai` and `<key>.drift.human`, population entries like its τs. Their unit is the entry's own unit per √(session driven).
+   - Each estimator learns them jointly with `v` and `τ_S` by marginal likelihood over its sessions: a 2-D grid posterior over (τ_S, drift). `var(y_i − y_j) = se_i² + se_j² + 2τ_S² + drift²·|age_i − age_j|` is what separates the two (math §9.6).
+   - Why not one value per profile: it would apply across entries of different units, and it couples every estimator of a profile into one circular fit, so a second learn with nothing new would change every value.
+   - What this gives up: one person drifting faster than another. Two or three persons' few sessions could not identify that anyway.
+   - Cars, tracks and tyres get none: they change only at a game version, which is the drift break; career-mode car development is out (R8).
+   - Declared default 0 with a wide prior (neutral in effect: it widens nothing until learned). `Profile.drift` (a bare file field) and revision 2's `drift.*` entries and E21 go.
+2. **The field levels are the track base's own levels.** `session-levels.tauW` becomes `session-levels.base.tauRound`, and `session-levels.tauS` becomes `session-levels.base.tauSession`, so `T` is refined like every other entry.
+3. **Spreads through the chain.** Each learned value stores `own` and its direct `sensitivities` (central secants, step = each read's own spread). Its `total` comes from the chain's joint covariance (`chainCovariance`). For estimators that are not linear in their reads (E2's robust cutoff, the pooled τ, E17's logistic), learning replaces the first-order total by 32 refits with the reads drawn jointly from that covariance (Rubin's pooling of those refits; no regression for sensitivities). This replaces revision 2's independent-totals delta method (review K6) and revision 1's 20-draw regression (A10).
+4. **A stop's cost gets its own owner, `stop-cost`**, per car, condition and driver role (review B1).
+5. **Imperfection gets its own output type**, `CarImperfection`.
+6. **Weather becomes a fact list; wetness is measured raw.**
+   - A weather recorder (W1) gives the rain input.
+   - The wetness measurement is the field's raw per-lap slick loss against the dry prediction (C8's `wetnessObservations`), the quantity `w` is defined as (w on the slick's scale, design §7). It is never track-wetness's Kalman output, whose process noise is a config knob (review K8).
+7. **Stale sessions rebuild from bridge start** (contract change 5 revision 2, C61): newest first, one at a time, off the frame thread. Together with R0 (the rules version covers only the log path), the first session after a code change waits only for what is not yet rebuilt. The contract change states that cost honestly, without "a few seconds" (review F1).
 
 ## The user's answers to the handoff's questions (2026-11-22)
 
@@ -65,96 +95,149 @@ Q1 B (track files keep their total-loss fields; lane-loss defaults stay wide); Q
   - profile data names sessions by `SessionRef`;
   - keys never change meaning once in a profile file;
   - commits carry the `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` trailer.
-- **Nothing in this plan changes a run's output.** Only estimator units read `refined:*` outputs; consumers add paths their units do not call. `pnpm check` runs before every merge; `pnpm test:acceptance` waits for Plan 3.
-- **Never hardcode what we learned.** Declared defaults are F8's; research numbers are only `expected` values. No production path holds a research number.
+- **Nothing in this plan changes a run's output.** Only estimator units read `round:*` and `refined:*` outputs; consumers add paths their units do not call. `pnpm check` runs before every merge; `pnpm test:acceptance` waits for Plan 3.
+- **Never hardcode what we learned.** Declared defaults are F8's; research numbers are only `expected` values.
 - **One way per quantity:**
   - neutralisation only through `lap-classes` and `shared/neutralised.ts`;
   - span coverage only through the projection module;
   - roles only through `roleFramesOf`, `driverRoleAt` and `profileFor`;
-  - a car's own values only through P0's `carSource`;
-  - frames never compared across feeds: two feeds are joined only by car and lap number.
-  The owners guard and `packages/analysis/test/shared/neutralised.test.ts` enforce the first three; every brief names them.
-- **Speed targets:**
-  - each refined calculator ≤ 2 ms per pass (mean over lap 70 of the long-race builder, 70 laps × 20 cars);
+  - a car's own values only through `carSource`;
+  - frames never compared across feeds (two feeds join only by car and lap number);
+  - a value in a session only through `sessionValue` (M8);
+  - a value's total spread only through `chainCovariance` (M7a);
+  - wetness per lap only through `wetnessObservations` (C8).
+  Every brief names these.
+- **Replays, rebuilds and checks write nothing beside a recording** (C59: sidecars are written by live sessions only).
+- **Speed targets** (each a `*.budget.test.ts` in the task that builds it):
+  - a refined calculator ≤ 2 ms per pass (mean over lap 70 of the long-race builder, 70 laps × 20 cars, **with three full basis sessions loaded**);
+  - a round calculator ≤ 150 ms per run (three full basis sessions; it runs only on decisions);
   - one profile learned over the check data ≤ 60 s; fit-everything ≤ 10 min;
-  - the chained draw ≤ 0.2 ms per simulated race for 200 values.
-  Each is a `*.budget.test.ts` in the task that builds it (M8, M7a, C7).
+  - one `profiles check` of a downstream estimator (E10's chain) ≤ 10 min on the check data (measured by the supervisor; synthetic budget in M7a);
+  - the chained draw ≤ 0.3 ms per simulated race for 200 values.
 
 ## Review focus
 
 1. **A basis session the value already rests on** (a practice learned before a round named it): it enters refinement only as history, never twice. Pinned in M8.
 2. **An AI ↔ human handover mid-session:** every lap goes to the role its frames have, in its own feed's frame numbers. Pinned in M8, M12 and E11.
 3. **A profile with no data of its own** (a new AI driver, an unseen compound, a person's first session): the learned value is its parent ± τ_between (C86); the refined value is the snapshot value widened by its levels; never 0. Pinned by `checkEstimator` and in M8.
-4. **The first session after a code change** (every stored session stale): frames flow, `view.profiles` is `notApplicable` until the needed sessions are rebuilt, and the start snapshot enters at a recorded position that a replay repeats. Pinned in M5 and M6.
-5. **Two feeds of one session:** counted once; each car's own values from its own feed with that feed's frames. Pinned in M12 and M7.
-
----
+4. **The first session after a code change in the log path:** frames flow, `view.profiles` is `notApplicable` until the sessions the snapshot reads are rebuilt, and the start snapshot enters at a recorded position that a replay repeats. Pinned in M5 and M6.
+5. **A teammate pair sharing a bad car day:** the car's session level takes it, not both drivers' levels (the level zero points). Pinned in E11 and, for wear, E12.
 
 ## Wave 0 (after contract change 5 is applied; P0 first)
 
 ### Task P0: Plan 2's contracts (supervisor; may delegate to one in-process agent, C78)
 
-**Files:** `docs/architecture.md`, `docs/decisions/0015-the-pitwall-contract.md` (contract change 5, word for word); `packages/domain/src/{profiles,records,forecast}.ts`, `packages/domain/src/analyses/{stop-cost,imperfection}.ts` (new); `packages/contracts/src/topics/profiles.active.ts`; `packages/engine/src/calc/estimator-types.ts`; `packages/analysis/src/shared/slices/` (one helper, delegated); `packages/analysis/src/{rating-slope,pit-loss,fuel,wear-terms,wear-factors,session-levels}/entries.ts`, `packages/analysis/src/drift/entries.ts` (new unit, entries only), `packages/analysis/src/shared/entries/` (generator flag); `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`; the C82 ports these ripple into (`apps/bridge/src/profiles/{store,validate}.ts`, `packages/engine/test/support/{toy-estimators,profile-values}.ts`, `packages/analysis/test/shared/entries.test.ts`, M11's `check/` literals).
+**Files:**
+- Contract change 5 (revision 2), word for word: `docs/architecture.md`, `docs/decisions/0015-the-pitwall-contract.md`.
+- Domain: `packages/domain/package.json` (subpath exports), `packages/domain/src/{profiles,records,forecast}.ts`, `packages/domain/src/analyses/{stop-cost,imperfection}.ts` (new).
+- Engine core:
+  - the log-path modules' domain imports (R0);
+  - `packages/engine/src/log/types.ts` and the projection module (the `weather` list);
+  - the change-tag registry (C40);
+  - `packages/engine/src/calc/estimator-types.ts`.
+- Bridge: `apps/bridge/src/storage/` (the `weather` list's reader and writer, generic rows, C60); `apps/bridge/src/storage/rules-version.ts` (R0's test only).
+- Contracts: `packages/contracts/src/topics/profiles.active.ts`.
+- Analysis:
+  - `packages/analysis/src/shared/slices/` (one helper, delegated);
+  - `packages/analysis/src/shared/estimation/impute.ts` (`rubin` without its regression);
+  - `packages/analysis/src/{rating-slope,pit-loss,fuel,wear-terms,wear-factors,session-levels,driver-pace}/entries.ts`;
+  - `packages/analysis/src/shared/entries/` (generator: `refined`, `drift`, level zero points).
+- `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`.
+- The C82 ports these ripple into: `apps/bridge/src/profiles/{store,validate}.ts`, `packages/engine/test/support/{toy-estimators,profile-values}.ts`, `packages/analysis/test/shared/{entries,estimation/impute}.test.ts`, M11's `check/` literals.
 
-All domain changes of Plan 2 are made here, in one commit, so the check data is rebuilt once (review D3).
+Every domain, engine-core and storage change of Plan 2 is made here, in one commit, so the check data is rebuilt once (review D3, F4).
 
-- [ ] **Step 1: contract change 5**, word for word, into `docs/architecture.md` and ADR 0015; commit `docs: contract change 5 (observe; start snapshot once current)`.
-- [ ] **Step 2: domain** (`packages/domain/src/profiles.ts`; review A6, A7, A8):
+- [ ] **Step 1: contract change 5**, word for word, into `docs/architecture.md` and ADR 0015; commit `docs: contract change 5 (observe; start snapshot once current; rebuild from bridge start)`.
+- [ ] **Step 2: R0, the rules version covers the log path only** (C90: "every module that can change log").
+  - Today the log path imports `@pitwall/domain`'s index, so the walk reaches all of `domain` (analysis output types included: `analyses/*`, `profiles.ts`, `forecast.ts`).
+  - `packages/domain/package.json` exports subpaths (`"./*": "./src/*.ts"`). Every module in the walk's entries' import closure imports the domain by subpath (`@pitwall/domain/records`, …), never the index. A depcruise rule `log-path-imports-domain-by-subpath` keeps it.
+  - Test (`apps/bridge/test/storage/rules-version.test.ts`, C90): "changing `packages/domain/src/analyses/forecast-score.ts` does not change the rules version; changing `packages/domain/src/records.ts` does".
+- [ ] **Step 3: domain** (`profiles.ts`, review A6, A7, A8, K1):
   ```ts
   /** One value of one profile: what sensitivities and read fingerprints are keyed by (a driver value reads several compounds' and cars' values of one key). */
   export type ValueRef = `${ProfileId}|${EntryKey}`;
-  // ProfileValue.sensitivities: Record<ValueRef, number>
+  // ProfileValue.sensitivities: Record<ValueRef, number>   // direct: ∂ this value / ∂ each learned value it read (never totals)
   // ValueSource 'learned': sessions: { ref: SessionRef; stats: string /* fingerprint of the session's statistic */ }[]; reads: Record<ValueRef, string>
   // Profile: `drift` removed
-  // EntryDeclaration gains: refined: boolean   // false for τ, drift and ratings entries: hyperparameters and game statements, never refined from one session (review D2)
-  // RunSnapshots gains: startAt: number | null  // the record index the start snapshot entered at (null while none has)
+  // EntryDeclaration gains:
+  //   refined: boolean                    // false for τ, drift and ratings entries: hyperparameters and game statements, never refined from one session (review D2)
+  //   levels.drift: boolean               // driver entries with a session level: generates <key>.drift.ai | .human (decision 1)
+  //   levelZero?: 'teams' | 'teamDrivers' | 'sessionDriversPerCompound'   // what the entry's round and session levels sum to 0 over (math §3.1; review K4)
+  // RunSnapshots gains: startAt: number | null   // the record index the start snapshot entered at (null while none has)
   ```
-  `records.ts`: `WeatherRecord = { frame: FrameNumber; at: Ms; weather: Known<number> /* the game's code */; trackTempC: Known<number>; airTempC: Known<number>; rainPct: Known<number> /* the nearest forecast sample's */ }`, a fact list `weather` (W1 records it). `forecast.ts`: `ChainedValue = { ref: ValueRef; value: number; own: number; df: number; sensitivities: Record<ValueRef, number>; block?: { id: string; covariance: Record<ValueRef, number> } }`; `StartingPoint.profileDraws?: { values: ChainedValue[] }`. `analyses/stop-cost.ts`: `StopCost = { laneMs: Known<Ms>; stationaryMs: Known<Ms>; inLapShare: Known<number>; spreadMs: number }`, `StopCosts = Record<CarId, Record<StopCondition, StopCost>>` (the car's driver role at the frame). `analyses/imperfection.ts`: `CarImperfection = { scale: Known<Ms>; shape: Known<number>; bigRatePerLap: Known<number>; bigSize: { medianMs: Known<Ms>; sigmaLog: Known<number> }; retireRatePerLap: Known<number> }`.
-- [ ] **Step 3: contracts:** `ProfilesActive` gains `waiting: number` (stored sessions the start snapshot still waits for; 0 once it entered).
-- [ ] **Step 4: engine, the estimator** (`estimator-types.ts`):
+  - `records.ts`: `WeatherRecord = { frame: FrameNumber; at: Ms; weather: Known<number> /* the game's code */; trackTempC: Known<number>; airTempC: Known<number>; rainPct: Known<number> /* the nearest forecast sample's */ }`.
+  - `forecast.ts`: `ChainedValue = { ref: ValueRef; value: number; own: number; df: number; sensitivities: Record<ValueRef, number>; block?: { id: string; covariance: Record<ValueRef, number> } }`, `LevelDraw = { ref: ValueRef; tauRound: number; tauSession: number; observations: { session: string; value: number; variance: number; sensitivities: Record<ValueRef, number> }[]; live: boolean }`, and `StartingPoint.profileDraws?: { values: ChainedValue[]; levels: LevelDraw[] }`.
+  - `analyses/stop-cost.ts`: `StopCost = { laneMs: Known<Ms>; stationaryMs: Known<Ms>; inLapShare: Known<number>; spreadMs: number }`, `StopCosts = Record<CarId, Record<StopCondition, StopCost>>` (the car's driver role at the frame).
+  - `analyses/imperfection.ts`: `CarImperfection = { scale: Known<Ms>; shape: Known<number>; bigRatePerLap: Known<number>; bigSize: { medianMs: Known<Ms>; sigmaLog: Known<number> }; retireRatePerLap: Known<number> }`.
+- [ ] **Step 4: engine core and storage: the `weather` fact list** (review F4):
+  - `Lists` gains `weather: WeatherRecord[]` (`packages/engine/src/log/types.ts`);
+  - the projection module skips voided entries as for every list (C27);
+  - change tag `weather` (C40);
+  - storage reads and writes it as generic rows (C60: rows, not tables).
+
+  W1's recorder appends to it.
+- [ ] **Step 5: contracts:** `ProfilesActive` gains `waiting: number` (stored sessions the start snapshot still waits for; 0 once it entered).
+- [ ] **Step 6: engine, the estimator** (`estimator-types.ts`):
   ```ts
   export type Observation =
-    | { kind: 'normal'; value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> }
+    | { kind: 'normal'; value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> }   // sensitivities: to the reads' session values θ̂_s (never to learned v)
     | { kind: 'counts'; events: number; exposure: number };
   export type BlockObservation = { kind: 'normalBlock'; refs: ValueRef[]; values: number[]; covariance: number[][]; df: number; sensitivities: Record<ValueRef, Record<ValueRef, number>> };
   // Estimator<S> gains:
-  /** One session's own value of each entry it concerns, for the profiles the session's roles name: θ = v + u_w + u_s (contract change 5); applies read values like `estimate`. */
+  /** One session's own value of each entry it concerns, θ_s = v + u_w + u_s, for the profiles the session's roles name (contract change 5); `read` gives the reads' session values in that session. A level zero point is in the block's covariance. */
   observe(s: S, read: ReadValue, ctx: EstimatorCtx): { values: Record<ValueRef, Observation>; blocks: BlockObservation[] };
+  // Estimator<S> gains: nonLinearReads?: boolean   // estimate is not linear in a read value (a robust cutoff, a τ, a logistic): learning takes its total from joint-draw refits (decision 3)
+  // EstimatorCtx gains: session?: { ref: SessionRef; age: (profile: ProfileId) => number }   // set by the chain runner: sessions driven between this session and the newest learned one (drift; never read by measure)
   // SessionSlice.ownFeeds: readonly { car: CarId; projection: Projection; roleFrames: { ai: FrameRange[]; human: FrameRange[] } }[]   // in that feed's own frame numbers (review A4)
   ```
   `shared/slices/`: `carSource(slice, car): { projection; roleFrames }`: the car's own feed's projection and role frames as a pair if present, else the slice's.
-- [ ] **Step 5: the catalogue:**
-  - **Estimator ids that split** (C62a: only entries no measurement isolates may share one):
-    - `pit-loss.lane-loss` → `pit-loss.lane-loss-green`, `pit-loss.lane-loss-vsc`, `pit-loss.lane-loss-sc`;
+- [ ] **Step 7: M2's `rubin`** keeps the pooling of refits (`value`, `own` = mean within-refit spread, `total`); its regression `sensitivities` output goes, with its test (decision 3; C82).
+- [ ] **Step 8: the catalogue:**
+  - **Estimator ids that split** (C62a):
+    - `pit-loss.lane-loss` → `-green`, `-vsc`, `-sc`;
     - `fuel.neutralised` → `fuel.sc-burn`, `fuel.vsc-burn`;
-    - `wear-terms.neutralised` → `wear-terms.neutralised-sc`, `wear-terms.neutralised-vsc`;
+    - `wear-terms.neutralised` → `-sc`, `-vsc`;
     - `wear-factors.track-correction-compound` → `wear-factors.track-correction-<id>` for 16–22, 7, 8.
-  - **Blocks that stay one estimator**, with the `blockBecause` text E4, E8, E18 write:
+  - **Blocks**, with `blockBecause`:
     - `track-evolution.fuel-evolution`: "in a race fuel and evolution both run with the lap number";
     - `session-levels.levels`: "rounds differ by track base, round level and lobby difficulty at once";
     - `imperfection.distribution`: "scale and shape are two parameters of one fitted distribution of the same losses".
   - **Keys:**
-    - Q2: remove `rating-slope.{practice,qualifying,race}.tauBetween`; add `rating-slope.family.tauBetween`;
-    - decision 2: `session-levels.base` gets levels `{ round: true, session: true, between: true }`; `session-levels.tauW` and `session-levels.tauS` go, and their generated `session-levels.base.tauRound` and `.tauSession` take their declared defaults, expected values and estimators (`levels`, `tau-session`);
-    - decision 1: new unit `drift` with `drift.car` (car, each) and `drift.driver` (driver, each, frames both), unit `dimensionless`, range [0, 1], neutral 0.5 ± 0.25, estimator `drift.variogram`, parents per entry-keys §3 (each kind → its population's same key; populations: null), `refined: false`.
+    - Q2: `rating-slope.family.tauBetween` replaces the three per-kind `tauBetween`;
+    - decision 2: `session-levels.base` gets levels `{ round, session, between }`; `session-levels.tauW` and `session-levels.tauS` go, and their generated `session-levels.base.tauRound` and `.tauSession` take their defaults, expected values and estimators;
+    - decision 1: every driver entry with a session level gets `levels.drift: true`, generating `<key>.drift.ai` (holder `driver:ai-population`) and `<key>.drift.human` (holder `driver:defaults`), unit = the entry's unit, declared `0 ± <the entry's tauSession default>` (`from: neutral`, "no walk until learned"), estimator = the entry's, `refined: false`.
+  - **Level zero points** (math §3.1): `car-pace.offset`: `teams` (Σ over the session's teams); `driver-pace.offset`: `teamDrivers` (Σ over a team's drivers in the session); `wear-factors.driver`: `sessionDriversPerCompound`. Entry-keys "Zero points" gains a "Levels" table.
   - **Rules:**
-    - `refined: false` on every τ entry, every drift entry and every ratings entry;
-    - a counts entry (family `rate`) declares no round or session level (an entries test);
-    - `ratings.game-stated` gets no `Estimator` (game-stated, never learned).
-  - The entry-keys document is updated in step; `pnpm gen:entries`.
-- [ ] **Step 5b: delete M2's `rubin`** (`packages/analysis/src/shared/estimation/impute.ts`) with its tests: decision 3 replaces multiple imputation, and a deleted mechanism's tests go with it (C82).
-- [ ] **Step 6: verify and commit.** `pnpm gen && pnpm vitest related <changed files> --run --maxWorkers=3`, `pnpm typecheck`, `pnpm lint`, `pnpm depcruise`; commit on integ `feat(domain): Plan 2 contracts: observe, value refs, own feeds per feed, drift entries, field levels on T (race model P0)`.
+    - `refined: false` on every τ, drift and ratings entry;
+    - a counts entry declares no levels;
+    - `ratings.game-stated` has no `Estimator`.
 
-### Task W1: the weather recorder (worker, `packages/engine/src/recorders/weather/`)
+  `pnpm gen:entries`; the entry-keys document updated in step.
+- [ ] **Step 9: verify and commit.** `pnpm gen && pnpm vitest related <changed files> --run --maxWorkers=3`, `pnpm typecheck`, `pnpm lint`, `pnpm depcruise`; commit on integ `feat(domain): Plan 2 contracts: observe, value refs, own feeds, drift per entry, level zero points, weather list, rules version on the log path (race model P0)`.
 
-**Scope:** `packages/engine/src/recorders/weather/`, its registration (delegated, the recorder registry), tests `packages/engine/test/recorders/weather.test.ts`.
-- Step 3 recorder (C10): appends a `WeatherRecord` to the `weather` fact list at the first frame with weather known and at every frame any of its four fields changes. Values come from live state, which step 1 already writes from the Session packet (C8; weather is a value, not a signal, C12). Rival realism does not apply (session-wide).
-- [ ] **Test phase:** "one record at the first known weather"; "a change of rain % appends one record, an unchanged frame none"; "a flashback voids the records after its target (C27)"; "shuffle within step 3 gives identical logs" (C11); a fixture segment with rain. FAIL; commit.
-- [ ] **Implement phase:** PASS; commit. (Changes the rules version: merged before S1.)
+### Task W1: the weather recorder (worker, `packages/engine/src/recorders/weather/`; after P0)
+
+**Scope:** `packages/engine/src/recorders/weather/` and its tests `packages/engine/test/recorders/weather.test.ts`. P0 made the list, its projection, its change tag and its storage; the recorder registry entry is delegated.
+- A step 3 recorder (C10) appends a `WeatherRecord` to `weather` at the first frame with weather known and at every frame any of its four fields changes.
+  - Values come from live state, which step 1 writes from the Session packet (C8; weather is a value, C12).
+  - Session-wide, so no realism applies.
+- [ ] **Test phase:**
+  - "one record at the first known weather";
+  - "a change of rain % appends one record, an unchanged frame none";
+  - "a flashback voids the records after its target (C27)";
+  - "shuffle within step 3 gives identical logs" (C11);
+  - a rain fixture segment.
+
+  FAIL; commit.
+- [ ] **Implement phase:** PASS; commit. (It changes the rules version, so it merges before S1.)
 
 ### Task S1: the check data (supervisor; after P0 and W1 are merged, and again after any later change in the rules version's walk)
 
-- [ ] With the user's bridge stopped, copy `pitwall.db` (with `-wal`, `-shm`) and `profiles/` from `~/.local/share/pitwall` into `<ledger>/check-data/`. Run `PITWALL_DATA_DIR=<ledger>/check-data pnpm pitwall reprocess` (schema 7 → 8, every session rebuilt with W1's recorder) with `free -g` first. Log duration and peak memory in the run log.
+- [ ] **Copy, self-contained** (review F2), with the user's bridge stopped:
+  - `pitwall.db` (with `-wal`, `-shm`) and `profiles/` from `~/.local/share/pitwall` into `<ledger>/check-data/`;
+  - the recordings as hard links (`cp -al recordings <ledger>/check-data/recordings`; 2.6 GB, no extra space);
+  - `sessions.pwrec_path` rewritten to the copy's paths, by a script kept in `~/dev/personal/pitwall-research/race-model-check-data/relocate.ts` (memory: aux tools separate), which opens the copy's database with `better-sqlite3` and checks every new path exists.
+- [ ] **Rebuild:** `PITWALL_DATA_DIR=<ledger>/check-data pnpm pitwall reprocess` (schema 7 → 8, every session rebuilt with W1's recorder), `free -g` first. The reprocess writes nothing beside a recording (Global constraints); a test of M5's pins it. Log duration and peak memory.
 
 ### Task M12: check-harness follow-ups (worker, `apps/bridge/src/profiles/`)
 
@@ -194,100 +277,109 @@ All domain changes of Plan 2 are made here, in one commit, so the check data is 
   FAIL; commit.
 - [ ] **Implement phase:** PASS; the three commands' usage lines say "refuses to rebuild while a bridge runs on the data dir"; commit.
 
-### Task M8: live refinement (worker, `packages/analysis/src/shared/refine/`)
+### Task M8: values in sessions and live refinement (worker, `packages/analysis/src/shared/refine/`)
 
-**Scope:** `packages/analysis/src/shared/refine/`, tests `packages/analysis/test/shared/refine/`, delegated `packages/engine/test/support/estimator-properties.ts` (`observe` properties in `checkEstimator`).
+**Scope:** `packages/analysis/src/shared/refine/`, tests `packages/analysis/test/shared/refine/`, delegated `packages/engine/test/support/estimator-properties.ts` (`observe` and level zero-point properties in `checkEstimator`).
 
 **Interfaces:**
-- Consumes: M1 (`Estimator`, `profileFor`, `roleFramesOf`), M2 (`levelsShift`, the families), M3 (`sliceOf`), P0 (`Observation`, `BlockObservation`, `ValueRef`, `refined` flag), `view.basis` (`BasisContext`).
+- Consumes: M1 (`Estimator`, `profileFor`, `roleFramesOf`), M2 (`levelsShift`, the families), M3 (`sliceOf`), P0 (`Observation`, `BlockObservation`, `ValueRef`, `refined`, `levelZero`, `LevelDraw`), `view.basis` (`BasisContext`).
 - Produces:
   ```ts
-  export type EstimatorRefined = {
-    live: ProfileValues;                         // θ for this session: v + u_w + u_s, predictive, with own and sensitivities (to the reads' live values)
-    round: ProfileValues;                        // v + u_w, from the snapshot and the basis
-    bySession: Record<string /* heldName */, ProfileValues>;  // θ in each basis session: what a downstream estimator reads when it observes that session
-  };
-  export const refinedId: (estimator: EstimatorId) => CalculatorId;          // 'refined:<estimator id>'
-  export function estimatorCalculator(e: Estimator<unknown>, spec: { live: readonly ChangeTrigger[]; liveStatistic?: (view: DeepReadonly<EngineView>) => unknown }): QuickCalculator<Known<DeepReadonly<EstimatorRefined>>>;
-  //   reads: refinedId of each of e.reads, 'decisions'; cadence { onChange: [...live, 'decisions'] }
+  /** The one meaning of "a value in a session" (review K3, K5): used by M8's calculators, M7a's chain and the check. */
+  export function sessionValue(prior: ProfileValue, levels: { tauRound: number; tauSession: number }, round: readonly { session: string; obs: Observation }[], target: string | 'new'): ProfileValue;
+  //   μ = v + u_w: prior v̂, variance σ_v² + τ_W², updated by every round observation except target's, each with variance var_k + τ_S²;
+  //   θ_target: μ widened by τ_S², updated by target's own observation ('new': no observation; the next session's prediction)
+  export type RoundOutput = { round: ProfileValues /* μ */; bySession: Record<string /* heldName */, ProfileValues> /* θ_b, leave-b-out then y_b */; observations: Record<ValueRef, { session: string; obs: Observation }[]> };
+  export type LiveOutput = { live: ProfileValues /* θ_live, predictive; sensitivities {} (review K7: none at this layer) */; levels: LevelDraw[] /* what C7 draws from */ };
+  export const roundId: (e: EstimatorId) => CalculatorId;    // 'round:<id>'; reads roundId of each of e.reads + 'decisions'; cadence { onChange: ['decisions'] }
+  export const refinedId: (e: EstimatorId) => CalculatorId;  // 'refined:<id>'; reads roundId(e), refinedId of each of e.reads; cadence { onChange: [...live, 'decisions'] }
+  export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<DeepReadonly<RoundOutput>>>;
+  export function refinedCalculator(e: Estimator<unknown>, spec: { live: readonly ChangeTrigger[]; liveStatistic?: (view: DeepReadonly<EngineView>) => unknown }): QuickCalculator<Known<DeepReadonly<LiveOutput>>>;
   export function unitRefinedCalculator<Out extends RefinedValues>(id: CalculatorId, estimators: readonly Estimator<unknown>[]): QuickCalculator<Known<DeepReadonly<Out>>>;   // F8's `<unit>-refined`: the union of its estimators' `live`; read only by consumers
   export function liveSlice(view): DeepReadonly<SessionSlice>;
-  export function basisSlices(view): DeepReadonly<SessionSlice>[];            // association by seat, below
-  export function update(prior: ProfileValue, observations: readonly { obs: Observation; tauSession: number }[], tauRound: number): ProfileValue;  // the normal and counts algebra, below
+  export function basisSlices(view): DeepReadonly<SessionSlice>[];
   ```
-- **The algebra:**
-  - **Normal entries with levels**, for a value with snapshot `v̂ ± σ_v` and round and session τ (`<key>.tauRound`, `<key>.tauSession`, `.ai` or `.human` by the profile's kind):
-    - the **round** value is the posterior of `v + u_w`: prior `v̂`, variance `σ_v² + τ_W²`; each basis observation `y_b` with variance `var_b + τ_S²` (each session keeps its own session level; with one session this is M2's `levelsShift`);
-    - the **live** value is the posterior of `v + u_w + u_l`: prior the round value, variance `σ_round² + τ_S²`; the live observation with variance `var_l`;
-    - `bySession[b]`: the round value, widened by `τ_S²`, updated by `y_b` alone.
-  - **Blocks:** the same, jointly with covariances (the car block's Σ = 0 rides in the observation's covariance).
-  - **Counts** (no levels, P0): gamma posterior from the snapshot value's mean and spread, plus basis and live events and exposure.
-  - **Spreads:** `own` = posterior spread with reads fixed; sensitivities to reads = each observation's weight × its sensitivities, plus the prior's weight × the snapshot value's sensitivities; `spreadKind 'predictive'`.
-  - **τ is never estimated here** (review A2).
-- **Read values per session:** an estimator observing basis session `b` reads its reads' `bySession[b]`, and the live session reads their `live`. This is exact under the model, and every update is closed form.
-- **Basis association by seat:** C39 gives `view.basis` only projections and team + race number per slot. Same team + race number = same car (C62), so a basis slot's roles get the profiles the current association gives the slot with the same `carKey`; unmatched slots are left out.
-- **Never twice:** a basis session in a value's provenance (`source.sessions[].ref`) is left out of that value's round update.
-- **Not refined:** entries with `refined: false` and every population entry (hyperparameters: τ, drift, family values, slopes; review D2) pass through from the snapshot.
-- **`liveStatistic`:** an estimator whose session statistic another unit already maintains live (E16 and E18: F6's `mistakes`) may declare it. A test then pins `liveStatistic(view)` = `measure(liveSlice(view))` at every frame of a fixture (C43: one detector, F6).
-- **`checkEstimator` gains two properties:** "observe recovers a planted session value within 2 spreads in ≥ 90 % of draws" and "observe's sensitivities equal finite differences of its value (1e-6)".
-- [ ] **Test phase** (toy estimators of `packages/engine/test/support/toy-estimators.ts`):
-  - "no basis, no live data: live = snapshot value widened by τ_W and τ_S";
-  - "**one basis session at +600 ms with m 50, τ_W 210, τ_S 440 shifts the round value by +110 ms, spread 190 ms (±1 ms), math §3**" (review A1);
+- **What each calculator does:**
+  - The **round calculator** observes each basis session `b` with its reads' `bySession[b]` and gives `μ` and every `θ_b`.
+  - The **refined calculator** observes the live slice with its reads' `live` and gives `θ_live` = `sessionValue(…, 'live')` over the round's observations plus the live one.
+  - A quick unit keeps nothing between passes (C31). The round part reruns only on `decisions` (the basis changes only by decision, C62), and the scheduler hands its previous output to the refined calculator (review G1).
+- **The algebra, per observation family:**
+  - normal and normal blocks: closed form, with covariances (a level zero point rides in a block's covariance);
+  - counts: gamma posterior from the snapshot value's mean and spread, plus events and exposure; counts entries have no levels (P0).
+- τ and drift come from the run snapshot and are **never estimated here** (A2).
+- **Basis association by seat:** a basis slot's roles get the profiles the current association gives the slot with the same `carKey` (C39, C62); unmatched slots are left out.
+- **Never twice:** a basis session in a value's provenance (`source.sessions[].ref`) is left out of that value's round observations.
+- **Not refined:** `refined: false` entries and every population entry pass through from the snapshot (D2).
+- **`liveStatistic`** (E16, E18: F6's `mistakes`): pinned by a test, `liveStatistic(view)` = `measure(liveSlice(view))` at every frame of a fixture (C43: one detector).
+- **`checkEstimator` gains three properties:**
+  - "observe recovers a planted session value θ_s within 2 spreads in ≥ 90 % of draws";
+  - "observe's sensitivities equal finite differences of its value (1e-6)";
+  - "observe honours the entry's level zero point: planted levels that sum to 0 over its set are recovered with sum 0 (1e-9)".
+- [ ] **Test phase** (toy estimators):
+  - "**one basis session at +600 ms with m 50, τ_W 210, τ_S 440 shifts μ by +110 ms, spread 190 ms (±1 ms)**" (math §3, A1);
+  - "**θ_b uses y_b once: with two basis sessions, θ_b equals the leave-b-out μ widened by τ_S and updated by y_b, and its spread is never below that**" (K5);
   - "two basis sessions each keep their own session level";
-  - "τ is read from the snapshot, never estimated";
+  - "τ and drift are read from the snapshot";
+  - "no basis, no live data: θ_live = snapshot widened by τ_W and τ_S";
   - "a basis session in the value's provenance enters only as history";
   - "basis association by seat";
   - "a handover splits the live slice by role";
-  - "a downstream estimator observes basis session b with its reads' bySession[b]";
+  - "a downstream estimator observes basis session b with its reads' bySession[b], live with their live";
   - "population and refined:false entries pass through";
-  - "two units whose estimators read each other in chain order register without a calculator cycle" (review A3);
-  - "refined = from scratch after a rewind" (C33);
-  - budget `refine.budget.test.ts`: ≤ 2 ms per pass per estimator at lap 70 of the long-race builder.
+  - "two units whose estimators read each other in chain order register without a calculator cycle";
+  - "the round calculator does not run on a lap";
+  - "refined = from scratch after a rewind";
+  - budgets: refined ≤ 2 ms per pass and round ≤ 150 ms per run, both at lap 70 of the long-race builder with three full basis sessions.
 
   FAIL; commit.
 - [ ] **Implement phase:** PASS; commit.
 
-### Task M7a: the chain runner (worker, `apps/bridge/src/profiles/learn/`; after M12)
+### Task M7a: the chain runner (worker, `apps/bridge/src/profiles/learn/`; after M12 and M8)
 
-**Scope:** `apps/bridge/src/profiles/learn/{chain,delta,drift,identify}.ts`, `apps/bridge/src/profiles/check/held-out.ts` (switch to the chain), tests `apps/bridge/test/profiles/learn/`.
+**Scope:** `apps/bridge/src/profiles/learn/{chain,spreads,identify}.ts`, `apps/bridge/src/profiles/check/held-out.ts` (switch to the chain), tests `apps/bridge/test/profiles/learn/`.
 
 **Interfaces:**
-- Consumes: M1's `chainOrder`; M2's families, `tauPosterior`, `driftWeight`; M3's `rounds`, `isDriven`; M12's `readStoredSlices`; P0's types.
+- Consumes: M1's `chainOrder`; M2's families, `tauPosterior`, `rubin` (pooling only); M3's `rounds`, `isDriven`; M8's `sessionValue`; M12's `readStoredSlices`; P0's types.
 - Produces:
   ```ts
-  export type ChainInput = { estimators: readonly Estimator<unknown>[]; sessions: readonly HeldOutSession[]; learn: ReadonlySet<ProfileId> | 'all'; held: ReadValue /* every value not learned: its saved resolution */; ctx: EstimatorCtx; stats: StatsCache };
-  export type ChainResult = { values: ProfileValues; statsFingerprints: Record<string /* heldName */, string>; unknown: { ref: ValueRef; why: 'insufficientData' }[] };
+  export type ChainInput = { estimators: readonly Estimator<unknown>[]; sessions: readonly HeldOutSession[]; learn: ReadonlySet<ProfileId> | 'all'; held: ReadValue /* values not learned: saved resolution */; ctx: EstimatorCtx; stats: StatsCache };
+  export type ChainResult = { values: ProfileValues; bySession: Record<string /* heldName */, ProfileValues>; statsFingerprints: Record<string, string>; unknown: { ref: ValueRef; why: 'insufficientData' }[] };
   export function runChain(i: ChainInput): ChainResult;
-  export function deltaSpreads(e: Estimator<unknown>, s: unknown, prior: ReadValue, read: ReadValue, readsTotal: (ref: ValueRef) => number, ctx: EstimatorCtx): ProfileValues;   // decision 3
+  /** The joint covariance of any set of values (review K6): A Aᵀ with A = (I − S)⁻¹ diag(own), S the direct sensitivities, block covariances inside; `total` of each value is its diagonal. Also used by M9 (display) and C7. */
+  export function chainCovariance(values: ProfileValues, refs: readonly ValueRef[]): number[][];
   ```
-- **The run** (design §9, math §9; contract C62a):
+  `chainCovariance` lives in `packages/analysis/src/shared/estimation/chain-covariance.ts` (delegated), since the panel's calculator and C7 use it too.
+- **The run** (design §9, math §9; C62a):
   - one pass in `chainOrder`;
   - per session `measure`, cached by estimator id, version, `SessionRef`, feed car and rules version (C32);
-  - weight per session `1 / (SE² + τ_S² + (d·τ_S)² · age)`, with `d` the profile's `drift.*` value and age in sessions driven;
-  - `combine`, then `estimate` with:
-    - **`prior` = each value's declared parent** (C86; `Estimator.parents`), **never the value's own current resolution** (review A9);
-    - `read` = this run's values of earlier estimators, else `held`;
-  - `deltaSpreads` for `own`, `total`, `sensitivities` (review A10).
-  - The AI-then-human cut sits inside each driver estimator (its `estimate` solves AI profiles first, persons with those fixed).
-  - `drift.variogram` runs last: it reads every estimator's session observations.
-- **Guards** (basis-profiles-planning §2): sessions of an open round never count; excluded sessions; equal-car sessions for car and level entries; realism-hidden values skipped; age counts driven sessions only; a session learned before a round named it is history. **Identifiability:** a coefficient whose input never varied → `unknown('insufficientData')`, never saved.
-- **Check in chain order:** `heldOut` runs `runChain` on each training fold for every estimator upstream of the checked one, then the checked one (review D1).
+  - **after each estimator, its `bySession` from `sessionValue` (the same function as live, review K3); a downstream `observe` of session `i` reads its reads' `bySession[i]`**;
+  - `estimate` with:
+    - `prior` = each value's declared parent (C86, review A9);
+    - its own τ, round τ and drift learned inside it by marginal likelihood (2-D grid over τ_S × drift for entries with `levels.drift`), using `ctx.session.age` (review K1);
+  - `own` = the spread with reads fixed; `sensitivities` = central secants against each read's learned value, step = the read's own spread;
+  - `total` = `chainCovariance`'s diagonal;
+  - for an estimator flagged `nonLinearReads: true` (E2, E5, E17: estimators whose `estimate` is not linear in a read value), `total` = `rubin` over 32 refits with the reads drawn jointly from `chainCovariance` (seeded by the run's fingerprint);
+  - the AI-then-human cut inside each driver estimator.
+- **Guards** (basis-profiles-planning §2): open rounds never; excluded sessions; equal-car sessions for car and level entries; realism-hidden values skipped; age counts driven sessions only; a session learned before a round named it is history; identifiability (a coefficient whose input never varied → `unknown('insufficientData')`).
+- **The check in chain order:**
+  - `heldOut` runs `runChain` on each training fold for the checked estimator's upstream, then the checked one (D1);
+  - per fold only `estimate` reruns: statistics are cached once and a fold is a `subtract` (exact);
+  - upstream results are shared by the folds of one round (G2).
 - [ ] **Test phase** (synthetic sessions):
-  - "a second learn with nothing new changes nothing";
+  - "a second learn with nothing new changes nothing, drift and τ included" (K1);
   - "the prior is the parent: learning twice over the same sessions gives the same spread";
-  - "AI stage before humans: a person's laps never move an AI value";
-  - "one-profile learning holds the others at their saved values; the car block learns all cars together";
+  - "a downstream τ_S is learned without the upstream session swing: a planted car session level never shows in the drivers' τ_S" (K3);
+  - "AI stage before humans";
+  - "one-profile learning holds the others; the car block learns all cars together";
   - "an input that never varied gives unknown";
-  - "delta spreads: a planted read slope of 0.7 is recovered as the sensitivity, with 30 read values" (more than any draw count);
-  - "own < total when reads are uncertain";
-  - "drift: with d 0.5 an old session weighs (SE² + τ²)/(SE² + τ² + 0.25·τ²·age) of a new one";
-  - "the check learns upstream on the training fold: a downstream check with a wrong upstream default still recovers the planted value";
-  - budget `chain.budget.test.ts`: one profile over 30 synthetic sessions ≤ 6 s.
+  - "drift: a planted walk of 0.2 per √session is recovered and τ_S stays at its planted value";
+  - "no walk: drift's posterior median near 0";
+  - "chainCovariance: under Σ C_c = 0 the variance of the sum of every car's value is ~0 (1e-9), and a slope read directly and through the car counts once" (K6);
+  - "a non-linear read: refit totals cover the truth at 80 % ± 10 % over 200 simulations";
+  - budget `chain.budget.test.ts`: one profile over 30 synthetic sessions ≤ 6 s; a leave-round-out check over 30 sessions, 12 rounds, two estimators one with a τ grid ≤ 20 s.
 
   FAIL; commit.
 - [ ] **Implement phase:** PASS; commit.
-
----
 
 ## Wave 1: bridge mechanisms (after P0)
 
@@ -307,27 +399,35 @@ All domain changes of Plan 2 are made here, in one commit, so the check data is 
   export type SnapshotNeeds = { sessions: SessionRef[] };   // seat history candidates (M6) + sessions after each learned value's newest session whose driven-ness is needed
   export function needsOf(profiles: readonly Profile[], slots: StoredSlots, history: SeatCandidates): SnapshotNeeds;
   export function buildSnapshot(values: Record<ProfileId, Record<EntryKey, ProfileValue>>, start: Association, age: (profile: ProfileId, after: SessionRef) => number): RunSnapshot;
-  //   a learned value's own and total spread widened by √(s² + (d·τ_v,S)² · age), d the profile's drift.* value (decision 1); declared defaults and entries without a session level unchanged; fingerprint = sha256 of the canonical JSON of { values, start }
+  //   a learned value's own spread widened by √(own² + drift² · age), drift = its entry's `<key>.drift.ai|.human` value (decision 1), total recomputed by chainCovariance; entries without levels.drift unchanged; fingerprint = sha256 of the canonical JSON of { values, start }
   export const SNAPSHOT_SIDECAR = '.snapshot.json';   // <recording>.snapshot.json: RunSnapshots, startAt included
   export function decodeSnapshot(json: unknown, entries: readonly EntryDeclaration[], declared: (id: ProfileId, key: EntryKey) => ProfileValue): RunSnapshot;   // missing key → declared default, from 'not in this recording'; unknown key ignored
   ```
 - **Entering** (contract change 5):
-  - once the slots are known, the bridge computes `needsOf`, asks the rebuild service for the stale ones (newest first, one at a time, off the frame thread; C61), and publishes `profiles.active.waiting`;
+  - once the slots are known, the bridge computes `needsOf` and moves the stale ones to the front of the rebuild service's queue (which has been rebuilding every stale session newest first since bridge start, one at a time, off the frame thread; contract change 5, C61), and publishes `profiles.active.waiting`;
+  - `needsOf` is only what the snapshot reads: the seat-history candidates (M6), and the sessions after each learned value whose entry has a drift > 0. The wait is bounded by these, with no "few seconds" promise (F1);
   - once all are current: `ensureFor` (track, teams, AI driver ids only, compounds), `ratingsFor(gameVersion)` (unknown → newest, marked), `buildSnapshot`, and the sidecar written with `startAt` = the record index of the next record;
   - from that record on, `SchedulerInput.profiles` holds it; before it, `view.profiles` is `notApplicable`;
   - replay and reprocess hand it over at `startAt` (C38) and never rebuild spreads.
-- **A recording without a snapshot sidecar** (made before Plan 2): the bridge builds a declared-defaults snapshot entering at record 0, marked "not in this recording".
+- **A recording without a snapshot sidecar** (made before Plan 2):
+  - the same entering rule as live: the snapshot enters at the record where its slots become known (F3);
+  - its values are declared defaults (no ages, nothing to wait for);
+  - its start association is that session's own correction if one exists (M6), else ids with human roles null;
+  - it is marked "not in this recording" and **built in memory, never written**: replays, rebuilds and checks write nothing beside a recording (F2; C59: sidecars come from live sessions only).
 - **Mid-session:** a store change → snapshot appended + `snapshotChosen` on every feed of the session, decoded by `decodeGivenDecision` in the same change (C59, C76).
-- **Age:** the per-session `driven` statistic (statistics cache, estimator id `driven`, rules-version keyed) of current sessions only. That is why the needed sessions are made current first.
+- **Age:** the per-session `driven` statistic (statistics cache, estimator id `driven`, rules-version keyed), from current sessions only. That is why the needed sessions are made current first.
+- **The rebuild queue at bridge start** (contract change 5 revision 2, C61): the bridge queues every stale session newest first at start; `apps/bridge/src/storage/` (delegated) gives the queue its `prioritise(refs)`.
 - [ ] **Test phase:**
   - "the start snapshot waits for its stale sessions while frames flow, then enters at the recorded record index" (Review focus 4);
   - "replay hands it over at the same record index: the topic stream of live and replay are equal" (review A6);
   - "profiles.active.waiting counts down to 0";
   - "a profile edit mid-session appends a snapshot and commits snapshotChosen on both feeds";
   - "replay never rebuilds spreads";
-  - "a recording without a snapshot sidecar replays with declared defaults from record 0";
+  - "a recording without a snapshot sidecar replays with declared defaults from the record its slots are known, and no file is written beside it";
+  - "a rebuild of a stored session writes no file in the recording's folder";
+  - "the rebuild queue started at bridge start moves the snapshot's needs to its front";
   - "decode: missing key → declared default, unknown key ignored";
-  - "drift widens a learned value by (d·τ_S)²·age; an entry without a session level is not widened";
+  - "drift widens a learned value's own spread by drift²·age, its total through chainCovariance; an entry without levels.drift is not widened";
   - "an unknown game version uses the newest ratings file and says so";
   - "ensureFor gets AI driver ids only";
   - "decodeGivenDecision decodes snapshotChosen";
@@ -384,19 +484,22 @@ The rest is unchanged:
 
 ---
 
-## Wave 1: the estimators E1–E21 (after P0 and M8; in parallel; merges in chain order)
+## Wave 1: the estimators E1–E20 (after P0 and M8; in parallel; merges in chain order)
 
 ### Every estimator task
 
 - **Owner and scope:** `PITWALL_WORKER_UNIT=<unit>` (its `packages/analysis/src/<unit>/`, tests, feature `apps/bridge/src/features/<unit>/`).
 - **Files:**
   - create `packages/analysis/src/<unit>/estimators.ts` (`<UNIT>_ESTIMATORS`);
-  - modify `<unit>/refined.ts` (F8's skeleton → M8's `unitRefinedCalculator`), `<unit>/index.ts`, and `register.ts` (`estimators`, one `estimatorCalculator` per estimator with the row's live tags, the unit calculator);
+  - modify `<unit>/refined.ts` (F8's skeleton → M8's `unitRefinedCalculator`), `<unit>/index.ts`, and `register.ts` (`estimators`; per estimator M8's `roundCalculator` and `refinedCalculator` with the row's live tags; the unit calculator);
   - tests `packages/analysis/test/<unit>/{estimators,refined}.test.ts`.
 - **Each estimator:**
   - `entries` as P0's catalogue; `isolatedBy` the row's sentence; `reads` the row's ids; `parents` exactly entry-keys §3;
   - `kind`: `quick` for raw-value statistics, `incremental` only for fixed-size ones; `version: 1`;
-  - `measure` uses no read value (C31); `observe` and `estimate` apply them;
+  - `measure` uses no read value (C31); `observe` and `estimate` apply them; `observe` reads its reads' **session values** (`read` as M7a and M8 pass it), never their learned `v`;
+  - an entry with `levelZero` returns its observations as a block whose covariance holds that zero point;
+  - an entry with `levels.drift` learns its drift with `τ_S` (M2 `pooled` with the 2-D grid, `ctx.session.age`);
+  - `nonLinearReads: true` where the row says so;
   - a driver estimator keeps AI and human statistics apart and solves persons after AI profiles, with those fixed;
   - a car's own values only through `carSource`;
   - equal-car sessions contribute nothing to car, `T` or level entries.
@@ -405,7 +508,7 @@ The rest is unchanged:
   - the row's own tests;
   - "the estimator calculator with no basis and no live data gives the snapshot value widened by its levels";
   - "refined = from scratch after a rewind";
-  - budget ≤ 2 ms per pass per estimator.
+  - budget: refined ≤ 2 ms per pass and round ≤ 150 ms per run, with three full basis sessions (Global constraints).
 
   FAIL; commit `test(analysis): <unit> estimators (race model E<n>)`.
 - [ ] **Implement phase:** PASS; commit `feat(analysis): <unit> estimators and refined values (race model E<n>)`.
@@ -423,28 +526,27 @@ Families: `normal`, `rate`, `linear`, `pooled`, `robust` (M2). "Recover" = value
 | Task | Unit | Estimator id → entries | Family | Isolating measurement (`isolatedBy`) | Reads | Live tags | Own tests |
 |---|---|---|---|---|---|---|---|
 | E1 | `pit-stop` | `stop-time` → `pit-stop.stopMs`; `stop-noise` → `pit-stop.noiseMs` | robust; pooled | the game's stationary time per stop; the spread of a session's stops around their own robust centre | –; `stop-time` | `pitStops` | recover AI 3320, human 2500 ms; "two 116 s outliers among 16.5 s stops move the centre < 0.1 s"; "a person's stops never move an AI value"; today: research 26 §2 |
-| E2 | `pit-loss` | `lane-loss-green|vsc|sc` → `pit-loss.laneMs.<c>`; `in-lap-share` → `pit-loss.inLapShare` | robust; normal | F7's `stretchLosses(view.history.pitStops, view.history.crossings, laps)` minus the stationary time, per M3's `stopCondition`; the stretch's share before the timing line | `pit-stop.stop-time`, `pit-stop.stop-noise`; `lane-loss-*` | `pitStops`, `miniSectors` | "2.1 s SC on the in-lap counts as SC"; "σ_stop sets the robust cutoff"; held-out by role (§7a); today: `pit-loss` as-of on the same stops |
+| E2 | `pit-loss` | `lane-loss-green|vsc|sc` → `pit-loss.laneMs.<c>`; `in-lap-share` → `pit-loss.inLapShare` | robust; normal (both `nonLinearReads`: σ_stop sets the cutoff) | F7's `stretchLosses(view.history.pitStops, view.history.crossings, laps)` minus the stationary time, per M3's `stopCondition`; the stretch's share before the timing line | `pit-stop.stop-time`, `pit-stop.stop-noise`; `lane-loss-*` | `pitStops`, `miniSectors` | "2.1 s SC on the in-lap counts as SC"; "σ_stop sets the robust cutoff"; held-out by role (§7a); today: `pit-loss` as-of on the same stops |
 | E3 | `tyre-pace` | `fresh-offset` → `.freshOffset`; `loss-per-pct` → `.lossPerPct` | normal; linear | the game's `lapDeltaTime` on new sets against C3; against a compound's new set by wear % | –; – | `laps` | "C3 stays 0 exactly"; "inter and wet have no slick parent" |
 | E4 | `track-evolution` | `fuel-evolution` → `.fuelEffect`, `.evolution` (block) | linear + τ grid | a session's laps against lap number and fuel, differenced against the field | `tyre-pace.*` | `laps` | builds `shared/estimation/linear-tau.ts` (delegated): `linearTau(stat, priors, tau: { s: TauPrior; w: TauPrior }, sigma): LinearEstimate & { tauS; tauW }` (2-D grid of log τ, prior ± 8 log-sd, 121 × 121), used **only by `estimate`** (learning); `observe` is the plain per-session solve; "fuel and evolution with their covariance" |
-| E5 | `session-levels` | `tau-session` → `session-levels.base.tauSession` | pooled | the field level's spread between push sessions of one round (one per kind per round, most laps; ≥ 10 drivers driven; pairs at different difficulties skipped) | `track-evolution.fuel-evolution` | – | "two sessions of one kind: only the one with most laps"; "different difficulties: skipped" |
+| E5 | `session-levels` | `tau-session` → `session-levels.base.tauSession` | pooled (`nonLinearReads`) | the field level's spread between push sessions of one round (one per kind per round, most laps; ≥ 10 drivers driven; pairs at different difficulties skipped) | `track-evolution.fuel-evolution` | – | "two sessions of one kind: only the one with most laps"; "different difficulties: skipped" |
 | E6 | `rating-slope` | `family` → `.family`, `.family.tauBetween`; `slope-practice|qualifying|race` → `.<kind>` | linear | AI teammates' lap difference in one car and session against their `ratings.pace` difference; family: all kinds' pairs, τ between kinds | `tyre-pace.*`, `track-evolution.fuel-evolution`; kinds + `family` | `laps` | recover qualifying 0.00026, race 0.00036 per point; "a kind with no sessions: family ± family.tauBetween"; "humans never enter"; today: research 25 |
 | E7 | `car-pace` | `offset` → `car-pace.offset` (block over every car, `car-sum-0`) | linear | each team's AI mean against the field in a session, minus the rating-based pace | `rating-slope.*`, `tyre-pace.*`, `track-evolution.fuel-evolution` | `laps` | "mean over car:0…9 stays 0; My Team (41) learns without moving it"; "car levels sum to 0 per session in observe's covariance"; "equal-car sessions contribute nothing" |
 | E8 | `session-levels` | `levels` → `.base` (each track), `.base.tauRound`, `.difficultySlope` (block) | linear + τ grid (E4's) | the rounds' field levels with every offset fixed, by track and lobby difficulty, τ_S fixed; human laps across lobbies as further data on the slope | `session-levels.tau-session`, `car-pace.offset`, `driver-pace.offset`, `rating-slope.*`, `tyre-pace.*`, `track-evolution.fuel-evolution` | `laps` | recover slope −0.0008; "one difficulty only: difficultySlope unknown"; "T's live value carries W and E through its own levels" |
 | E9 | `driver-pace` | `difficulty-slope` → `.difficultySlope`; `race-mode` → `.raceMode` | pooled | the trend of a driver's round levels against difficulty across rounds; race against push pace across rounds with both | `session-levels.levels`, `driver-pace.offset`; + `difficulty-slope` | `laps` | "one difficulty: the global slope ± τ"; "race mode only from rounds with both" |
 | E10 | `tyre-warmup` | `lap-1`, `lap-2` → `.lap1`, `.lap2` | pooled | a set's first two laps against the driver's later laps on it; after a stop only the out-lap from the first mini-sector boundary after pit exit | every pace estimator above, `driver-pace.race-mode` | `laps`, `miniSectors` | "the out-lap part inside the stretch never enters"; held-out by role |
-| E11 | `driver-pace` | `offset` → `driver-pace.offset` | pooled | AI frames: the driver against its rating-and-car prediction, push sessions only; human frames: human laps against the same car's prediction, AI values fixed | `car-pace.offset`, `rating-slope.*`, `tyre-pace.*`, `track-evolution.fuel-evolution` | `laps` | "a handover's human laps never move the AI value"; "races never teach offset"; "a person with 2 sessions keeps a wide spread" |
-| E12 | `wear-factors` | `tyre` → `.tyre`; `track-correction` → `.trackCorrection`; `track-correction-<id>` × 9; `driver` → `.driver` | linear in logs; pooled | the AI field against 70/usableLife (mean of four corners); the field on one track against the tyre factor; per compound; the driver against the field, same session and compound | –; `tyre`; `track-correction`; `tyre` + corrections | `laps` | "mean of four corners only"; recover 0.64; "AI parent ai-wear-1" |
-| E13 | `wear-terms` | `drying` → `.dryingPerS`; `heat` → `.heatPerC`; `neutralised-sc|vsc` → `.neutralised.<c>` | linear in logs | drying laps (wetness per lap from C8's `wetnessHistory`); inter carcass heat; SC and VSC laps | `wear-factors.*` | `laps` | "wetness in ms enters as seconds"; "< 2 s neutralised is green" |
+| E11 | `driver-pace` | `offset` → `driver-pace.offset` | pooled with drift; observations per team as a block (`levelZero: teamDrivers`) | AI frames: the driver against its rating-and-car prediction (the car's session value θ̂_c,s), push sessions only; human frames: human laps against the same car's prediction, AI values fixed | `car-pace.offset`, `rating-slope.*`, `tyre-pace.*`, `track-evolution.fuel-evolution` | `laps` | "a handover's human laps never move the AI value"; "a teammate pair's shared bad day goes to the car's session level, not to both drivers' (Review focus 5)"; "races never teach offset"; "a person with 2 sessions keeps a wide spread"; "a planted human walk is recovered as drift.human" |
+| E12 | `wear-factors` | `tyre` → `.tyre`; `track-correction` → `.trackCorrection`; `track-correction-<id>` × 9; `driver` → `.driver` | linear in logs; pooled with drift (`driver`, `levelZero: sessionDriversPerCompound`) | the AI field against 70/usableLife (mean of four corners); the field on one track against the tyre factor; per compound; the driver against the field, same session and compound | –; `tyre`; `track-correction`; `tyre` + corrections | `laps` | "mean of four corners only"; recover 0.64; "AI parent ai-wear-1"; "a session's field-wide wear swing goes to the compound's session value, not to every driver's level" |
+| E13 | `wear-terms` | `drying` → `.dryingPerS`; `heat` → `.heatPerC`; `neutralised-sc|vsc` → `.neutralised.<c>` | linear in logs | drying laps (wetness per lap from C8's `wetnessObservations`); inter carcass heat; SC and VSC laps | `wear-factors.*` | `laps` | "wetness in ms enters as seconds"; "< 2 s neutralised is green" |
 | E14 | `fuel` | `base` → `.base`; `sc-burn`, `vsc-burn` → `.sc`, `.vsc`; `burn-factor` → `.burnFactor` | normal; normal; pooled | field burn on green laps; on neutralised laps; the driver against the field (own feed, `carSource`) | –; `base`; `base` | `laps` | "the formation lap burns nothing"; "hidden fuel is skipped" |
 | E15 | `race-hazard` | `sc`, `vsc` → `.sc`, `.vsc`; `sc-duration`, `vsc-duration` → `.scLaps`, `.vscLaps` | rate | SC and VSC periods over race laps; their durations | – | `laps` | "a VSC turning into an SC counts one of each"; counts observations |
 | E16 | `incident-rates` | `retirement`, `big-mistake`, `big-mistake-size` | rate; rate; robust | retirements over laps driven; F6's losses over 5 s or classified events over laps; their sizes | – | `laps` | `measure` = summary of F6's fold over the slice; live = `liveStatistic` from `mistakes`' output (M8, equality test); "a retired span opening after the finish is no retirement" |
-| E17 | `race-interaction` | `pass-difficulty` → `.passDifficulty`; `racecraft` → `.racecraft` | logistic (quick); pooled | the field's passes per braking zone against the pace delta; the driver against the field | –; `pass-difficulty` | `laps` | "AI racecraft parent ai-racecraft-0" |
+| E17 | `race-interaction` | `pass-difficulty` → `.passDifficulty`; `racecraft` → `.racecraft` | logistic (quick, `nonLinearReads`); pooled | the field's passes per braking zone against the pace delta; the driver against the field | –; `pass-difficulty` | `laps` | "AI racecraft parent ai-racecraft-0" |
 | E18 | `imperfection` | `distribution` → `.scale`, `.shape` (block) | robust over raw losses | per mini-sector losses against the driver's own reference (F6) | – | `miniSectors` | `liveStatistic` from `mistakes` (as E16); "no negative losses"; "neutralised and traffic losses never enter" |
-| E19 | `wet-pace` | `slope` → `.slope`; `kappa` → `.kappa` | linear; pooled | wet laps (C8's `wetnessHistory`) against the dry prediction; the driver against the field on the same laps | every pace estimator, `tyre-warmup.*` | `laps` | "the slick's slope stays 1"; "one tyre class: slope unknown" |
-| E20 | `track-wetness` | `wetting` → `.wetting`; `drying` → `.drying` | normal | wetness change per lap (`wetnessHistory`) against the `weather` facts (W1) | – | `laps` | today: `weather-paths/constants.ts` (8500, 3000) |
-| E21 | `drift` | `variogram` → `drift.car`, `drift.driver` | pooled | `var(y_i − y_j) − se_i² − se_j² − 2τ_S² = d²τ_S²·|age_i − age_j|` over a profile's session observations of every entry with a session level (math §9.6) | every estimator with session-level entries | – (`refined: false`) | recover d 0.3 for a planted walk; "no walk: d near 0, never negative" |
+| E19 | `wet-pace` | `slope` → `.slope`; `kappa` → `.kappa` | linear; pooled | per lap, the loss of inter and wet laps against their dry prediction, against the same lap's `w` from the field's slick laps (C8's `wetnessObservations`); the driver against the field on the same laps; only laps where two tyre classes run (design §7.4) | every pace estimator, `tyre-warmup.*` | `laps` | "the slick's slope stays 1"; "one tyre class only: slope unknown" |
+| E20 | `track-wetness` | `wetting` → `.wetting`; `drying` → `.drying` | linear state-space | the per-lap raw `w` observations (`wetnessObservations`, with their SE) against the rain input (`weather` facts, W1): `w_{l+1} = w_l + wetting·rain_l − drying·[dry]_l`, fitted by likelihood on the raw observations, no filter knob (K8) | every pace estimator (the dry prediction) | `laps` | today: `weather-paths/constants.ts` (8500, 3000); "the result does not change with track-wetness's processNoiseMs" |
 
-E13, E19 and E20 merge after C8 (`wetnessHistory`).
+E13, E19 and E20 merge after C8 (`wetnessObservations`). Drift has no estimator of its own: each entry's estimator learns it (decision 1).
 
 ---
 
@@ -469,7 +571,7 @@ E13, E19 and E20 merge after C8 (`wetnessHistory`).
 | C4 | `race-hazard` | `raceHazardFromProfiles(view): RaceHazard`: per-lap SC and VSC chances from the refined rates, the track file's lap-1 and by-fraction shape normalised to them, durations from `scLaps`/`vscLaps` (`RaceHazard` holds exactly these) | `race-hazard` | "same type"; "no track file → unknown"; deletes: the rates' use of the file's absolute numbers |
 | C5 | `race-interaction` | `passCurveFromProfiles(view, pair): PassCurve`: level from `passDifficulty` and both drivers' racecraft, slope as fitted (`PassCurve` holds exactly level and slope) | `race-interaction` | "same type"; deletes: `shrinkEpisodes` (20 pseudo-episodes), the priors keys |
 | C6 | `driver-noise` | `imperfectionFromProfiles(view, car): Known<CarImperfection>` (P0's new type) | `imperfection`, `incident-rates` | "never negative"; "big events and retirements per driver"; deletes (Plan 3, with race-forecast's lap draw reading `CarImperfection`): `CarNoise.sigmaMs`, `rho`, the small-mistake fields, the 8-lap shrink |
-| C8 | `track-wetness` (+ delegated `weather-paths`) | `wetnessHistory(projection: DeepReadonly<Projection>, track): Known<{ lap: number; car: CarId; wetnessMs: number }[]>` (pure, from laps and the `weather` facts; the one owner of wetness, C43; E13, E19, E20 measure through it); `wetnessRatesFromProfiles(view): Known<{ riseMsPerLap; fallMsPerLap }>` | `track-wetness` | "wetnessHistory over a stored projection equals the live track-wetness estimate at each lap of a rain fixture"; "with refined 8500/3000 the weather paths equal today's"; deletes: `WETNESS_RISE_MS_PER_LAP`, `WETNESS_FALL_MS_PER_LAP`, `trackWetness.dryRefMs` priors |
+| C8 | `track-wetness` (+ delegated `weather-paths`) | `wetnessObservations(projection: DeepReadonly<Projection>, dry: (car, lap) => Known<Ms>): { lap: number; wMs: number; se: number; slickCars: number }[]`: per lap, the field's raw slick loss against the dry prediction (the quantity `w` is defined as, design §7; the one owner of wetness, C43), no filter; E13, E19, E20 measure through it. `wetnessRatesFromProfiles(view): Known<{ riseMsPerLap; fallMsPerLap }>` | `track-wetness` | "a lap without slick cars gives no observation"; "the observation does not depend on processNoiseMs"; "with refined 8500/3000 the weather paths equal today's"; deletes: `WETNESS_RISE_MS_PER_LAP`, `WETNESS_FALL_MS_PER_LAP`, `trackWetness.dryRefMs` priors (the live Kalman stays the live display's smoother) |
 
 ---
 
@@ -494,7 +596,7 @@ E13, E19 and E20 merge after C8 (`wetnessHistory`).
   - "learn then save writes provenance with statistics fingerprints";
   - "a rebuild that changes no statistic flags nothing; one that changes a session's statistic flags exactly the values resting on it";
   - "an open round's session is skipped: openRound";
-  - "two feeds learn once" (Review focus 5);
+  - "two feeds learn once" (M12's own feeds);
   - "a stale preview's save is refused";
   - "a correction flags the session's values".
 
@@ -532,23 +634,34 @@ E13, E19 and E20 merge after C8 (`wetnessHistory`).
 
   FAIL; commit. **Implement:** PASS; commit. **Supervisor:** one run on the check data, in the run log.
 
-### Task C7: the chained Monte Carlo draw (worker; after C1, C3, C6)
+### Task C7: the chained Monte Carlo draw (worker; after C1, C3, C6 and M7a)
 
-- `packages/analysis/src/shared/chained-draw/`: `chainedValues(refined: readonly EstimatorRefined[] /* chain order */): ChainedValue[]`, built from M8's `live` values, which already hold this session's levels; **no extra session-level term** (review B3). `drawChain(values, rng): Float64Array`: `draw_i = v̂_i + Σ_j s_ij·(draw_j − v̂_j) + own_i·z_i` (z Student-t with df, normal for df 0); a block jointly (Cholesky of its covariance); one seeded sub-stream per race index (`race-forecast/draws.ts`, new `PURPOSE.profiles`).
-- `race-forecast/field.ts` `createField`: with `start.profileDraws`, each car's pace, wear and imperfection come from the drawn values through C1, C3 and C6. Without it (every run in Plan 2), today's draws are unchanged. The DP uses point values (design §12).
+The draw follows the model's two layers (design §12; review K7, B3).
+
+**Interfaces** (`packages/analysis/src/shared/chained-draw/`):
+- `chainedInput(view): Known<{ values: ChainedValue[]; levels: LevelDraw[] }>`:
+  - `values`: the snapshot's learned values of the profiles the roles name, in chain order, with `own`, direct `sensitivities` to the learned values they read, and block covariances;
+  - `levels`: M8's `LevelDraw` per value (τs, the round's observations with their sensitivities to the reads' session values, and whether this session has its own).
+- `drawRace(input, rng): Float64Array` (the race's `θ` per value):
+  1. **learned values:** `v_i = v̂_i + Σ_j s_ij·(v_j − v̂_j) + own_i·z_i` in chain order (z Student-t with df, normal for df 0); a block jointly (Cholesky of its covariance);
+  2. **levels:** per value in chain order, `θ_i` from `sessionValue` with prior `v_i` (drawn, spread 0) over its observations, each shifted by `Σ_j s^obs_ij·(θ_j − θ̂_j)` of the reads' drawn session values, then one draw from that posterior;
+  3. no other level term.
+
+  One seeded sub-stream per race index (`race-forecast/draws.ts`, new `PURPOSE.profiles`).
+- `race-forecast/field.ts` `createField`: with `start.profileDraws`, each car's pace, wear and imperfection come from the drawn `θ` through C1, C3 and C6; without it (every run in Plan 2), today's draws are unchanged. The DP uses point values (design §12).
+
 - [ ] **Test phase:**
-  - "only own spread enters: own 0 draws exactly v̂ plus its sensitivities' share";
+  - "the draws' covariance equals chainCovariance for the learned layer (5 % over 20 000 draws)";
   - "a high β draw moves the car values computed from it by s_ij";
-  - "no extra session level: the draw's spread equals the live value's predictive spread";
-  - "a block draws its covariance (within 5 % over 20 000 draws)";
+  - "the two layers together reproduce M8's live predictive spread for a value with live data (5 %)" (B3: no level counted twice);
+  - "Σ C_c = 0 holds in every draw (1e-9)";
   - "Student-t tails for df 3";
   - "same seed and index: same draws; another index: independent";
   - "without profileDraws: today's output (determinism hash)";
-  - budget ≤ 0.2 ms per race for 200 values.
+  - budget ≤ 0.3 ms per race for 200 values.
 
-  FAIL; commit. **Implement:** PASS; commit.
-
----
+  FAIL; commit.
+- [ ] **Implement phase:** PASS; commit.
 
 ## Handoff tasks (supervisor)
 
@@ -568,8 +681,8 @@ E13, E19 and E20 merge after C8 (`wetnessHistory`).
 
 ## Order and parallelism
 
-1. Contract change 5 and the decisions approved → P0.
-2. Then W1, M12, M8 in parallel; S1 after P0 and W1; M7a after M12.
+1. Contract change 5 (revision 2) and the decisions approved → P0.
+2. Then W1, M12, M8 in parallel; S1 after P0 and W1; M7a after M12 and M8.
 3. After P0: M5, M6, M9, every consumer, and every estimator's test phase. Estimator implement phases come after M8, their merges in chain order, their checks at merge (after M7a and S1).
-4. M7 after M7a and M6. M10 after M5 (implement after M7). X1 after C1, C2 and M7a. C7 after C1, C3 and C6.
+4. M7 after M7a and M6. M10 after M5 (implement after M7). X1 after C1, C2 and M7a. C7 after C1, C3, C6 and M7a.
 5. Ready marker → H3. Last merge → H4. At most 8 workers.

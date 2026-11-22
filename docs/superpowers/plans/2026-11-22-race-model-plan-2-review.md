@@ -116,3 +116,29 @@ Totals are saved in profile files and are what `coverage80` judges. M7a's test p
 **G1. The refine budget leaves out the basis.** Revision 2 merges the round part into the one estimator calculator, cadence `[...live, 'decisions']`, so `round` and `bySession` (an `observe` over each basis session) are recomputed on every live pass. A quick unit keeps nothing between passes (C31). The ≤ 2 ms budget is set at lap 70 of the long-race builder with no basis sessions; two or three full basis sessions are not in it.
 
 **G2. A check run has no budget.** `heldOut` now reruns the whole upstream chain on every training fold. Leave-round-out has a fold per round, and rounds of one are rounds. A downstream check (E10, E19: every pace estimator upstream) reruns nearly every estimator per fold, E4's and E8's 121 × 121 τ grids included. These runs are serial, at merge, on the chain's merge path.
+
+## Resolution of the review of revision 2 (Plan 2 revision 3, 2026-11-22)
+
+Three structural causes:
+- drift was a profile-wide number learned by a separate estimator, outside the values' own variance models (K1, K2);
+- learning and refinement each had their own idea of an upstream value in a session (K3, K5, K7);
+- uncertainty moved as independent totals instead of through the chain (K6).
+
+Revision 3 gives each a single definition: drift inside each value's estimator beside its τ; `sessionValue` (M8) used by learning, the check, refinement and the Monte Carlo; `chainCovariance` (M7a) for every total.
+
+| Finding | Fix (plan section) |
+|---|---|
+| K1 | decision 1: drift per entry kind (`<key>.drift.ai|.human`), learned inside each value's own estimator with τ_S by marginal likelihood (2-D grid); no separate drift estimator, nothing set from outside the run; test "a second learn with nothing new changes nothing, drift and τ included" (M7a) |
+| K2 | drift's declared default is 0 with a wide prior: it widens nothing until learned |
+| K3 | `sessionValue` is the one meaning of a value in a session; M7a's chain reads upstream `bySession[i]` exactly as refinement does; test "a planted car session level never shows in the drivers' τ_S" |
+| K4 | `levelZero` per entry (P0: `teams`, `teamDrivers`, `sessionDriversPerCompound`), honoured in `observe`'s block covariance, checked by `checkEstimator`; E11 and E12 tests (Review focus 5) |
+| K5 | `bySession[b]` = leave-b-out μ widened by τ_S, then y_b; M8 test pins it |
+| K6 | `chainCovariance` (A Aᵀ, A = (I − S)⁻¹ diag(own), blocks inside) gives every total; non-linear estimators (`nonLinearReads`: E2, E5, E17) take their total from 32 refits with reads drawn jointly; tests: Σ C_c variance ~0, a shared slope counts once, refit coverage 80 % |
+| K7 | sensitivities have one meaning per layer: learned values to learned reads; observations to the reads' session values. C7 draws the two layers in order; refined live values carry no sensitivities |
+| K8 | decision 6: wetness measured raw (`wetnessObservations`: the field's per-lap slick loss against the dry prediction, the definition of w); E20 fits the dynamics by likelihood on those; the Kalman stays the live smoother only |
+| F1 | contract change 5 revision 2: C61 rebuilds from bridge start, newest first, a waited-for session first; the cost is stated without a time bound; R0 narrows the rules version to the log path's actual imports; drift default 0 |
+| F2 | S1 copies the recordings (hard links) and relocates paths; replays, rebuilds and checks write nothing beside a recording (Global constraints, M5 tests) |
+| F3 | a recording without a snapshot sidecar enters like live, at the record its slots are known; its association = its own correction, else ids with humans null |
+| F4 | P0 makes the `weather` list (log types, projection, change tag, storage); W1 only the recorder |
+| G1 | round and refined calculators per estimator; the round part runs only on decisions; budgets include three full basis sessions |
+| G2 | per fold only `estimate` reruns (statistics cached, folds by `subtract`), upstream shared per round; budget for a downstream check (10 min on the check data, 20 s synthetic) |
