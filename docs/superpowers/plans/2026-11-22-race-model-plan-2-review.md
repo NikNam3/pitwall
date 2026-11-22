@@ -220,3 +220,17 @@ E13's row still names those measurements.
 **Y6. A rebuild already running when a session starts keeps running.** `setServing(true)` pauses the queue, but the replay in flight (a whole recording) continues. The snapshot's prioritised needs wait behind it.
 
 **Y7. It is not stated whether one-profile learning relearns population τ and drift.** The six drifting entries' `drift.ai` and `drift.human` and every τ are population entries, estimated jointly across all profiles' session sequences. "One-profile learning holds the others at their saved values" does not say whether learning one AI driver or one person re-estimates them.
+
+## Resolution of the review of revision 4 (Plan 2 revision 5, 2026-11-23)
+
+The root of Y3 (and of V1 and K4 before it): levels were given hard zero points like values, so a sum over one or two members fixed one member's swing. Levels are random effects, centred by their priors; revision 5 models them so.
+
+| Finding | Fix (plan section) |
+|---|---|
+| Y1 | `WeatherRecord` holds the Session packet's current `m_weather`, no forecast field; `dryLap` reads only it (decision 8, P0) |
+| Y2 | dry = no rain so far, on any tyre (inters and wets on a dry track teach their offset, warm-up, wear); E13, E19, E20 learn from the non-dry laps with `w` from `wetnessObservations` (decision 8) |
+| Y3 | decision 9: levels are nested random effects (`levelsWithin`), no hard level zero points; a container's observation carries its members' τ²/n; one AI driver at +x moves the car by τ_c²/(τ_c² + τ_d² + m²)·x (E11, M8 tests); values keep their zero points |
+| Y4 | M2b's grid is 3-D (τ_S, τ_W, drift), 41 per axis, likelihood summed over the kind's profiles; budget 1.5 s per estimator over 20 profiles × 40 sessions |
+| Y5 | R1 carries the data lock into the rebuild service itself: any other process's rebuild service beside a running bridge rebuilds nothing; reprocess and score exit 2 (on main with R1) |
+| Y6 | R1: serving starts → the background rebuild in flight is cancelled, its staged copy discarded; waited-for sessions start at once |
+| Y7 | M7a: one-profile learning holds every population entry (τs, drift, family values, slopes) at its saved value (`pooledDrift`'s `hold`); populations relearn only when learned themselves or in fit-everything |

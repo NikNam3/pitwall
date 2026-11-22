@@ -96,6 +96,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 - Plan 2 revision 4 (2026-11-22) answers the third review (V1–V12); contract change 6 drafted (`docs/superpowers/specs/2026-11-22-race-model-contract-change-6-rebuild-yields.md`: background rebuilds yield to a served session), awaiting approval; decisions 1–10 and the plan await approval.
 
+- Plan 2 revision 5 (2026-11-23) answers the fourth review (Y1–Y7): levels are nested random effects (decision 9, replaces level zero points); dry laps by the current weather code on any tyre; 3-D hyperparameter grid; R1 carries the data lock and cancels background rebuilds when serving starts; one-profile learning holds population entries. Contract change 6, decisions 1–10 and the plan await approval.
+
 ## Follow-ups (not built)
 
 - Plan 2 M7: basis is team-scoped (C76), so feeds of different teams may carry different bases for one session; rounds must merge every row's bases per session (M11 fix Q1, left as is in Plan 1).
