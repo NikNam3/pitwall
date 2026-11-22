@@ -48,3 +48,28 @@ Review of `docs/superpowers/plans/2026-11-22-race-model-plan-2-estimators.md` ag
 **D2. Population values in live refinement are unspecified.** M8 refines "the profiles the session's roles name"; block estimators also return population entries (E8: `session-levels.tauW`, `session-levels.difficultySlope` with each track's `base`; E6: the family). Whether a live block estimate moves them from one session is left to each worker.
 
 **D3. Domain or engine changes during Plan 2 make check-data stale again.** P0 changes `packages/domain/src/forecast.ts` and `packages/engine/src/calc/estimator-types.ts`, both keyed by the rules version; Step 4's reprocess precedes Step 5's commit. Any later supervisor change to `domain` or `engine` (worker requests) makes every session of the check data dir stale, and the next check rebuilds all of them first.
+
+## Resolution (Plan 2 revision 2, 2026-11-22)
+
+Root cause shared by A1, A2, A3, B2, B3, D2: revision 1 ran refinement through `estimate` (learning's many-session operation) and built calculators per unit instead of following the model's structure (`θ = v + u_w + u_s`, τ learned once, each session its own level). Revision 2 rebuilds on that structure; three points need the user (contract change 5, decisions 1–6 in the plan).
+
+| Finding | Fix (plan section) |
+|---|---|
+| A1 | M8's algebra: each basis observation carries `τ_S²`; the pinned test is math §3's `levelsShift(600, 50, 210, 440)` = +110 ± 190 ms |
+| A2 | contract change 5: `observe` (one session's own value); refinement = closed-form update with τ fixed from the snapshot; the τ grid only in `estimate` (learning) |
+| A3 | one calculator per estimator (`refined:<id>`) reading exactly its reads: the calculator graph is the chain; unit aggregates read only by consumers |
+| A4 | `ownFeeds` carry their own role frames (P0); `carSource` returns projection and role frames as a pair; feeds joined only by car and lap number |
+| A5 | contract change 5: the start snapshot waits for the stored sessions it reads (rebuilt newest first, off thread) while frames flow; `profiles.active.waiting` |
+| A6 | `RunSnapshots.startAt` (record index); replay hands over at the same record |
+| A7 | decision 1: drift entries `drift.car`, `drift.driver`, dimensionless (step = d·τ_S), learned by E21; `Profile.drift` removed |
+| A8 | `ValueRef` (`profile|key`) keys sensitivities and read fingerprints; learned provenance records each session's statistics fingerprint; staleness uses it (M7) |
+| A9 | M7a: the learning prior is the declared parent, never the value's own resolution |
+| A10 | decision 3: delta method (one extra `estimate` per read value), exact for read-linear models |
+| B1 | decision 4: new owner `stop-cost` with `StopCosts` per car, condition and driver role; `PitLosses.lossMs` keeps its meaning until Plan 3 deletes its readers |
+| B2 | refined values are realised `θ` with levels inside; consumers add no level terms; `weekend-pace` listed for deletion (one estimator chain for pace) |
+| B3 | C7 draws from M8's live values with own spread and sensitivities; no extra session-level term |
+| C1 | `liveStatistic` (M8): E16, E18 take the live statistic from F6's `mistakes` output, pinned equal to `measure(liveSlice)` |
+| C2 | decision 6: W1 records weather facts; C8's `wetnessHistory` is the one wetness per lap for E13, E19, E20 |
+| D1 | M7a: the held-out check learns every upstream estimator on the training fold first; checks run at merge in chain order, two runs per id |
+| D2 | `EntryDeclaration.refined` (false for τ, drift, ratings) and population entries are never refined from one session |
+| D3 | all of Plan 2's domain changes in P0's one commit; S1 rebuilds the check data after P0 and W1 and again after any later change in the rules version's walk. Correction to the finding: `engine/src/calc` is not in the walk (208 files: protocol, domain through its index, engine frame/step/situations/recorders/log/runner/state/signals/util), so an estimator-type change alone stales nothing |
