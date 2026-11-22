@@ -100,13 +100,15 @@ Burn per lap: track base burn × driver burn factor (× SC/VSC burn factors, tra
 ### 2.4 Pit stop
 
 ```
-stop loss = laneLoss_track(condition) + stationary_d + noise_stop
-condition ∈ { green, vsc, sc }; in-lap share_track splits the loss between in-lap and pit lane
+a stop's cost in the race = laneLoss_track(condition) + stationary_d + noise_stop        the pit entries
+                          + the tyre change through the lap model: fresh offset and loss per % of the new set
+                            against the old, warm-up on the out-lap                    tyre entries, never in laneLoss
+condition ∈ { green, vsc, sc } (by the in-lap and out-lap, §14); in-lap share_track splits laneLoss at the timing line
 ```
 
 - Lane and stationary times are game-stated (LapData `pitLaneTimeInLaneInMS`, `pitStopTimerInMS`), stage 1 of learning (§9.4).
 - Stop noise σ_stop is its own entry (per track or global; measured 1.1–1.9 s per stop, research 26 §1), so a session's few stops are weighted against the prior by spread (§8.3), never by a fixed k.
-- **The stop loss is measured from raw laps:** in-lap + out-lap − 2 × the car's own reference (the mean of its last pace laps before the in-lap, `referencePaceMs`), no lap-model value, so the pit estimators need nothing of the pace chain (outside review, 2026-11-22). The reference laps are on worn tyres and the out-lap on fresh ones, so the loss includes part of the fresh-tyre gain; the simulator uses the loss with that meaning and never adds that gain again for the out-lap. A model-based reference later is a new key.
+- **Lane loss is measured over the stretch, against the field** (decision R10; outside review, 2026-11-22): the stopping car's time from the last mini-sector boundary before pit entry to the first after pit exit, minus the field's median time over the same boundaries in the same lap, minus its stationary time. The earlier measure (in-lap + out-lap − 2 × the laps before, finding 30) subtracted the fresh-tyre gain of each stop's own tyres, which depends on the old set's wear and the new compound: a tyre effect inside a track entry, varying stop by stop. Over the stretch the stopping car's tyres do not enter (old set only over the short approach, new set only after the exit), the field's tyres and fuel average out, and no lap-model value is read. The in-lap share is the stretch's loss before the timing line. New; the pilot validates it on the stored races first.
 - `stationary_d` is an entry of **every** driver, pooled (decision R3-Q3): the AI drivers show no effect (3.32 s, ± 9 ms between races, no driver beyond noise, research 26 §2), so pooling holds them at the population value.
 - The condition is judged by the stop's in-lap and out-lap: ≥ 2 s under SC or VSC on either is not green (R3-Q4).
 - The track file's lane-loss defaults are real-F1 values 9–26 % off the game: declared spread about 15 % (R3-Q4).
