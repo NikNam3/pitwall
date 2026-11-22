@@ -29,10 +29,11 @@ function row(sessionUid: string, startedAt: string, kind: WeekendPhaseKind, week
     startedAt,
     pwrecPath: null,
     settings: {},
-    cars: [{ carId: carId(0), carKey: MERCEDES, driver: known('Driver', 0) }],
+    cars: [{ carId: carId(0), carKey: MERCEDES, driver: known('Driver', 0), driverId: null }],
     kind,
     rulesVersion: 'v1',
     complete: true,
+    startBasis: null,
   };
 }
 

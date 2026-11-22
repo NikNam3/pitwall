@@ -31,10 +31,10 @@ const car = (n: number) => n as CarId;
 
 /** The Texas grid's slots this file needs: Mercedes in 0 and 1 (#64 named, #2 not), Ferrari in 5 and 6. */
 const CARS: StoredSessionRow['cars'] = [
-  { carId: car(0), carKey: MERCEDES_64, driver: known('Asymetrisch', 0) },
-  { carId: car(1), carKey: MERCEDES_2, driver: unknown('notReceived') },
-  { carId: car(5), carKey: FERRARI_16, driver: known('DR', 0) },
-  { carId: car(6), carKey: FERRARI_55, driver: known('Sainz', 0) },
+  { carId: car(0), carKey: MERCEDES_64, driver: known('Asymetrisch', 0), driverId: null },
+  { carId: car(1), carKey: MERCEDES_2, driver: unknown('notReceived'), driverId: null },
+  { carId: car(5), carKey: FERRARI_16, driver: known('DR', 0), driverId: null },
+  { carId: car(6), carKey: FERRARI_55, driver: known('Sainz', 0), driverId: null },
 ];
 
 /** The teammate each player car's feed placed: Mercedes 0 ↔ 1, Ferrari 5 ↔ 6. */
@@ -55,6 +55,7 @@ const row = (uid: string, kind: StoredSessionKind, playerCar: number, startedAt:
   kind,
   rulesVersion: RULES,
   complete: true,
+  startBasis: null,
   ...o,
 });
 
