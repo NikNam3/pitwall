@@ -61,6 +61,9 @@ Each finding: the problem, then how it is resolved.
 | 38 | (outside review) Which sessions teach `δ_d` is unstated; from races it would absorb race mode | `δ_d` from push sessions only (practice, qualifying), declared under "session kinds teach" |
 | 39 | (outside review) Raw-value estimators (robust, logistic, percentile) cannot be incremental under C31.1 | They are quick units; speed targets per mini-sector in the plans |
 | 40 | (outside review) A sprint would close the weekend; "one difficulty per weekend" unguarded | Open until its **last** race; the τ_S estimator skips pairs whose difficulties differ |
+| 41 | (outside review, 2026-11-22) R11 keys "this weekend" on the game's weekend id; the Texas round of 2026-11-17/18 spans three game weekends, so the race would see its own practice and qualifying only as history; C62d planning breaks the same way | **A round is defined by its names** (R12): the qualifying names its practice, the race its qualifying and practice; weekend levels and the open-round learning rule keyed on the round; a session nobody names is a round of one; a session learned before being named counts as history for the values learned from it |
+| 42 | (outside review) Warm-up lap 1 would count the pit-exit part the lane loss already covers | Warm-up measured and applied only on the out-lap outside the stretch |
+| 43 | (outside review) R10's field reference: the field's median, not the stopping car's pace; under SC the median can land on a pitting car | Reference scaled by the car's own ratio to the field over its last green laps; same-lap pitters left out of the field |
 
 ## 3. The user's decisions
 
@@ -163,6 +166,12 @@ The user found "the average of a session" weak ("as if it's going to change way 
 | Q | Question | Decision |
 |---|---|---|
 | R11 | earlier-weekend basis sessions (C62): skip if learned, else history? | **the basis feeds the race model only with this weekend's sessions**; earlier weekends reach it only through learning (their weekends are closed); weekend evidence from the basis, history from the profiles, no session in both; no skip rule |
+
+### 3.15 Round 12 (2026-11-22)
+
+| Q | Question | Decision |
+|---|---|---|
+| R12 | what "this weekend" is when a league round spans several days and game weekend ids | **a round is defined by its names** (user: "the quali must name its practice and the race must name its quali and practice, so each weekend tells you exactly how they belong together; a random practice, quali or race alone belongs to no weekend, but that doesn't mean they can't be learned from"); weekend levels and the open-round rule keyed on rounds |
 
 ## 4. What the draft revision must change (by draft section)
 
