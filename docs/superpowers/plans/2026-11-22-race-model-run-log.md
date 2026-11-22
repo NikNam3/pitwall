@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- Plan review 2026-11-22: "no data → parent" is exact: value = parent's value, total = √(τ_between² + parent's total²), own = τ_between, sensitivity 1 to the parent (rating parents: β·(rating − r_ref), sensitivity rating − r_ref); root parents: declared default ± its spread. Written into M1's `checkEstimator` with three numeric tests.
+
 - Plan review 2026-11-22: the spread between profiles of one kind (what an estimator shrinks with) is its own entry too: `<key>.tauBetween` in the type's population, for drivers `.ai` and `.human` (the human one wide); declared from `levels.between`, which every entry with a non-root parent has.
 
 - Plan review 2026-11-22: each level's τ is its own population entry with its own key, never stored inside a value: `<key>.tauRound`, `<key>.tauSession` in the type's population; driver entries `<key>.tauRound|tauSession.ai` (AI driver population) and `.human` (driver defaults). `ProfileValue` loses its `levels` field; estimators read τ from the snapshot.
