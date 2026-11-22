@@ -24,7 +24,7 @@ Plan 2 ("Estimators, consumers, checks", progress page bar 2) builds on Plan 1's
 | M2 | statistic families | `d34fd2c9` | clean |
 | M3 | slices, rounds, conditions | `09590aa9` (`stopCondition` by supervisor `e2badb8b`) | clean |
 | M4 | profile store | `3f06f931`, wiring `9c555773` | clean (notes: §8 M5) |
-| M11 | held-out check harness, `pitwall profiles check` | test `3e933c5a`, supervisor registration `8889a492`, `8164d634`, merge `71541713`; `pnpm check` 869/869 | 2 findings, fixable; fix round running on `race-model/m11-fix` (see §6) |
+| M11 | held-out check harness, `pitwall profiles check` | test `3e933c5a`, supervisor registration `8889a492`, `8164d634`, merge `71541713`; `pnpm check` 869/869 | 2 findings fixed (fix round merge `97b6454a`, re-review resolved) |
 
 ## 2. Every interface as built
 
@@ -407,7 +407,7 @@ Recommendation: (b), within the contract, no change needed.
 
 ## 6. What is still running
 
-Every Plan 1 task is merged (§1). One fix round is running: **M11's review findings** on `race-model/m11-fix` (worktree `../pitwall-wt/rm-m11fix`; review `.superpowers/sdd/2026-11-22-race-model/reviews/M11-review.md`): (1) C62a: `rounds` gets every stored row (also complete unserved ones), and an incomplete row's basis also takes the sessions its basis sidecar's `start` and its decisions sidecar's `basisChosen` entries name, so a session an open race names is never learned from; (2) C3: `meanAbs` and `coverage80` (report, `CheckReport`, `Against.now`) become `Known<number>`, `unknown('insufficientData')` with n = 0. The interface change for Plan 2: those two fields are `Known<number>`. Apart from it, no worker, test phase or score run is running. F3, F4, F6 and F7, which the plan expected here, are merged; their interfaces are in §2.
+Nothing. Every Plan 1 task is merged; the integration branch's head is `97b6454a` (`race-model/integ`). M11's review findings were fixed in a fix round (merge `97b6454a`): `rounds` gets every stored row (complete unserved ones too) and an incomplete or unserved row's basis also takes its basis sidecar's `start` and its decisions sidecar's `basisChosen` sessions (C62a); `meanAbs` and `coverage80` (`CheckReport`, `Against.now`) are `Known<number>`, `unknown('insufficientData')` with n = 0 (C3). Open from it, for M7: basis is team-scoped (C76), so rounds must merge the bases of every feed's row of one session (M11 fix Q1). F3's approved mockups: `docs/design/race-model/` (README lists the five answers).
 
 ## 7. Expected values
 
