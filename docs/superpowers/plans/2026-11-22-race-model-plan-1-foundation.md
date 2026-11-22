@@ -30,6 +30,7 @@
 - No test reads profile files, the statistics cache, storage or `PITWALL_DATA_DIR` other than a fresh temporary directory it made (C84). Real data only as segments ≤ 1 MB.
 - Research and check scripts read stored sessions as projections (`projectionOfLog(logOfRows(rows))`), never the `facts` table directly (research 26 §0).
 - Names that already exist and mean the old mechanism (do not reuse): `DriverProfile`, `ProfileEntry`, `ProfileSnapshot`, `view.drivers`, `drivers.*` topics, `packages/engine/src/calc/profiles.ts`, `apps/bridge/src/drivers/`. The new mechanism uses `Profile`, `ProfileValue`, `EntryDeclaration`, `RunSnapshot`, `view.profiles`, `profiles.*` topics, `packages/engine/src/calc/estimators.ts`, `apps/bridge/src/profiles/`.
+- **Profile data names a session by `SessionRef`** (`packages/domain/src/basis.ts`: session uid + weekend id, as C62 names sessions), never by `StoredSessionRef` (`drivers.ts`: it includes the feed and belongs to the old mechanism). Everything saved in profile files (provenance, exclusions), the preview, the actions and the association corrections use `SessionRef`, so one session stored by two feeds is one reference. Only the statistics cache, which is not user data, also records the feed whose projection it read. Which feed a session is read from: the feed with the most laps (as the research scripts), one rule in M3 (`feedOf(rows)`).
 - Entry keys are `<unit>.<name>[.<qualifier>]` and never change meaning or unit (a changed meaning is a new key). Pace offsets in % of lap (fractions, `pctLap`), wear and rates in logs where the estimator says so, everything else in the units of C4.
 - Commits: conventional (`feat(domain): …`), ending with a blank line and `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never `git commit -a` on main; never force-push.
 
@@ -81,7 +82,7 @@ export type EntryDeclaration = {
 };
 export type ValueSource =
   | { kind: 'declared'; from: string }
-  | { kind: 'learned'; sessions: StoredSessionRef[]; reads: Record<EntryKey, string>; against: string; gameVersion: string | null; estimatorVersion: number; learnedAt: string }
+  | { kind: 'learned'; sessions: SessionRef[]; reads: Record<EntryKey, string>; against: string; gameVersion: string | null; estimatorVersion: number; learnedAt: string }
   | { kind: 'override'; note: string };
 /** An entry's value in one profile (C62a, math §9.2). Spreads in the entry's unit. */
 export type ProfileValue = {
@@ -100,7 +101,7 @@ export type Profile = {
   id: ProfileId; type: ProfileType; name: string; createdBy: 'pitwall' | 'user'; drift: number;
   values: Record<EntryKey, ProfileValue>;                      // learned values only
   overrides: Record<EntryKey, { value?: number; total?: number; note: string }>;
-  excluded: StoredSessionRef[];
+  excluded: SessionRef[];
 };
 /** A part of a session one profile describes (C62c). */
 export type ProfileRole =
@@ -132,7 +133,7 @@ export type MistakesOutput = { byCar: MiniSectorLoss[][]; referenceLaps: number[
 export type EstimatorId = string;
 /** One stored or live session as an estimator reads it: its projection and what the final association gives each role. */
 export type SessionSlice = {
-  ref: StoredSessionRef; kind: SessionKind | 'none'; startedAt: string; projection: Projection;
+  ref: SessionRef; feedCar: CarId; kind: SessionKind | 'none'; startedAt: string; projection: Projection;   // feedCar: whose stored projection was read
   settings: { aiDifficulty: Known<number>; equalCars: Known<boolean>; totalLaps: Known<number> };
   track: Known<DeepReadonly<TrackData>>; association: Association;
   /** frames per car slot that belong to its AI and to its human role (car-driver spans, C17, C26) */
@@ -153,9 +154,9 @@ export type EstimatorCtx = { config: EngineView['config'] };
 
 **Decisions** (`records.ts`, C76): add `{ kind: 'snapshotChosen'; snapshot: string; frame: FrameNumber }` and `{ kind: 'association'; role: ProfileRole; profile: ProfileId | null; frame: FrameNumber }`.
 
-**Topic values:** `profiles.list` `{ profiles: { id: ProfileId; type: ProfileType; name: string; createdBy: 'pitwall' | 'user'; stale: number }[] }`; `profiles.values` `{ byProfile: Record<ProfileId, Record<EntryKey, ProfileValue & { resolvedFrom: 'override' | 'learned' | 'declared' }>>; entries: EntryDeclaration[] }`; `profiles.preview` (Plan 2 fills it) `{ fingerprint: string; profile: ProfileId; perSession: { session: StoredSessionRef; own: Record<EntryKey, number | null>; skipped?: 'openRound' | 'excluded' | 'notDriven' | 'equalCars' | 'realism' }[]; next: Record<EntryKey, ProfileValue>; previous: Record<EntryKey, ProfileValue> } | null`; `profiles.active` `{ snapshot: string | null; changedAtFrame: FrameNumber | null }`; `profiles.association` `{ association: Association | null; unassigned: number }`.
+**Topic values:** `profiles.list` `{ profiles: { id: ProfileId; type: ProfileType; name: string; createdBy: 'pitwall' | 'user'; stale: number }[] }`; `profiles.values` `{ byProfile: Record<ProfileId, Record<EntryKey, ProfileValue & { resolvedFrom: 'override' | 'learned' | 'declared' }>>; entries: EntryDeclaration[] }`; `profiles.preview` (Plan 2 fills it) `{ fingerprint: string; profile: ProfileId; perSession: { session: SessionRef; own: Record<EntryKey, number | null>; skipped?: 'openRound' | 'excluded' | 'notDriven' | 'equalCars' | 'realism' }[]; next: Record<EntryKey, ProfileValue>; previous: Record<EntryKey, ProfileValue> } | null`; `profiles.active` `{ snapshot: string | null; changedAtFrame: FrameNumber | null }`; `profiles.association` `{ association: Association | null; unassigned: number }`.
 
-**uiActions:** `profiles.person.create { name: string }`, `profiles.override.set { profile; key; value?: number; total?: number; note: string }`, `profiles.override.clear { profile; key }`, `profiles.exclude | profiles.include { profile; session: StoredSessionRef }`, `profiles.learn.preview { profiles: ProfileId[] | 'all'; sessions: StoredSessionRef[] }`, `profiles.learn.save { preview: string }`, `profiles.association.set { role: ProfileRole; profile: ProfileId | null }`, `profiles.association.correct { session: StoredSessionRef; role: ProfileRole; profile: ProfileId | null }`. `ProfileAction = Extract<UiAction, { kind: `profiles.${string}` }>`.
+**uiActions:** `profiles.person.create { name: string }`, `profiles.override.set { profile; key; value?: number; total?: number; note: string }`, `profiles.override.clear { profile; key }`, `profiles.exclude | profiles.include { profile; session: SessionRef }`, `profiles.learn.preview { profiles: ProfileId[] | 'all'; sessions: SessionRef[] }`, `profiles.learn.save { preview: string }`, `profiles.association.set { role: ProfileRole; profile: ProfileId | null }`, `profiles.association.correct { session: SessionRef; role: ProfileRole; profile: ProfileId | null }`. `ProfileAction = Extract<UiAction, { kind: `profiles.${string}` }>`.
 
 - [ ] **Step 1:** Write the files; `pnpm gen:topics`; port every exhaustive switch over `DecisionRecord['kind']` (`rg "case 'basisChosen'" packages apps`) with the two new kinds doing nothing (a port, C82); the bridge rejects the new actions with `{ ok: false, reason: 'notYet' }` until M4 handles them.
 - [ ] **Step 2:** `pnpm check` PASS. Commit `feat(domain): profile, entry, run snapshot, ratings and mistake types; profiles topics and actions (C62a, C62b, C62c, C76)` on `race-model/integ`. Progress: F1 merged.
@@ -282,8 +283,9 @@ Plus the ratings as entries (`rating.overall`, `rating.pace`, … of type driver
 - `stopCondition(stop, laps): 'green' | 'vsc' | 'sc'`: a stop whose in-lap or out-lap has ≥ 2000 ms under SC or VSC is not green; the larger share's kind wins (design §4, R3-Q4).
 - `cleanLap(lap, maxNeutralisedMs = 2000): boolean` (valid, not in- or out-lap, < 2 s neutralised, slick or wet tyre known); `isDriven(slice, car, role, minCleanLaps): boolean`.
 - `finalBasis(startBasis: SessionBasis | null, decisions, ownWeekendEarlier: SessionRef[]): SessionBasis` (newest `basisChosen`, else start basis, else the own weekend's earlier sessions, C62).
+- `feedOf(rows: { playerCar: CarId; laps: number }[]): CarId`: the one feed a session is read from (most laps, then the lower player car), used by M11 and Plan 2's learning.
 - `rounds(sessions: { ref: SessionRef; kind: SessionKind | 'none'; complete: boolean; basis: SessionBasis }[]): { members: SessionRef[]; races: SessionRef[]; open: boolean }[]`: a race's round = its basis + its qualifying's basis practice (R12); rounds that share a session merge (a sprint and its grand prix: one round, open until every race in it is complete; ruling of this plan on the open item "rounds with a sprint", log it); a session no race names = a round of one, never open; keyed by session uid + weekend id, so two feeds count once (Review focus 5).
-- [ ] **Test phase:** "a race names its qualifying and practice, the qualifying names another practice: one round of four"; "no start basis: the own weekend's earlier sessions" (Review focus 2); "a sprint and a grand prix sharing a qualifying: one round, open until both are complete"; "an unnamed practice is a round of one, closed"; "two feeds"; "stop with 2.1 s SC on the in-lap: sc; 1.9 s: green"; "a handover: frames before go to the AI role, after to the human". FAIL; commit.
+- [ ] **Test phase:** "a race names its qualifying and practice, the qualifying names another practice: one round of four"; "no start basis: the own weekend's earlier sessions" (Review focus 2); "a sprint and a grand prix sharing a qualifying: one round, open until both are complete"; "an unnamed practice is a round of one, closed"; "two feeds"; "stop with 2.1 s SC on the in-lap: sc; 1.9 s: green"; "a handover: frames before go to the AI role, after to the human"; "feedOf: most laps wins, a tie goes to the lower player car". FAIL; commit.
 - [ ] **Implement phase:** PASS; commit.
 
 ### Task M4: the profile store (worker, `apps/bridge/src/profiles/`)
@@ -305,9 +307,9 @@ export class ProfileStore {
   onChange(listener: (ids: ProfileId[]) => void): () => void;
   close(): void;
 }
-export type StatsCache = { get(estimator: EstimatorId, version: number, session: StoredSessionRef, rulesVersion: string): Record<ProfileId, unknown> | undefined; put(…same…, stats: Record<ProfileId, unknown>): void; clear(): void };
+export type StatsCache = { get(estimator: EstimatorId, version: number, session: SessionRef, feedCar: CarId, rulesVersion: string): Record<ProfileId, unknown> | undefined; put(…same…, stats: Record<ProfileId, unknown>): void; clear(): void };
 ```
-- Files: `PITWALL_DATA_DIR/profiles/<type>/<id-with-colons-as-underscores>.json` (`Profile`); the cache `PITWALL_DATA_DIR/profile-stats.sqlite` (`stats(estimator, version, session_key, rules_version, stat_json)`), rebuilt freely (C32).
+- Files: `PITWALL_DATA_DIR/profiles/<type>/<id-with-colons-as-underscores>.json` (`Profile`); the cache `PITWALL_DATA_DIR/profile-stats.sqlite` (`stats(estimator, version, session_key, feed_car, rules_version, stat_json)`; a cache, so it may record the feed it read), rebuilt freely (C32).
 - Defaults created on open, once each (R5, no copies): every track with a track file, the global profile (per the user's answer at F8), teams 0–9, actual compounds 16–22 plus inter 7 and wet 8, every AI driver id in the ratings file or seen in storage, `driver:default-human`. Persons only by `profiles.person.create`.
 - Resolution per value and spread independently: override, else learned, else declared (C62a).
 - Publishes `profiles.list` and `profiles.values` on open and on every change (C54).

@@ -15,9 +15,13 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- Plan review 2026-11-22 (finding 1): profile data names sessions by `SessionRef` (uid + weekend id), never `StoredSessionRef` (includes the feed; old mechanism); only the statistics cache records the feed. Fixed in the plan before F1.
+
 - User, 2026-11-22: one sub-project, three plans; the session is cleared between plans, so each plan ends with everything written down (handoff file); a progress page with one bar per plan and a ready marker for the next plan's writing.
 
 ## Follow-ups (not built)
+
+- Reading one feed per session (`feedOf`) loses what only the other feed sees unhidden under realism (its own player car's values, C8). A per-car choice of feed (each car from the feed whose player car it is) would recover it; it changes no saved reference (profile data uses `SessionRef`). Decide in Plan 2 with learning (M7).
 
 ## How to resume
 
