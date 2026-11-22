@@ -22,6 +22,7 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 | M3 | slices, rounds (sprint rounds merge, open until every race complete), conditions, `finalBasis`, `feedOf` | test 1750b534, f8456545, `stopCondition` e2badb8b (supervisor), merge 09590aa9 | clean |
 | F6 | mistake detector `mistakes` (incremental) | test f124267e + 40761b68, b43c386c, guard 9d595d73, C26 fix 2e6488fd, merge a01d3f1f | clean (fix round 1 before merge: span coverage from `spansOverlapping`, C26) |
 | F8 | entry catalogue (157 entries), `ZERO_POINTS`, skeletons, entry-keys document | 2239d670, merge 13cc6da2 | clean; notes for Plan 2 in the handoff |
+| M4 | profile store, files, defaults, resolution, validation, stats cache, `profiles.*` publishing and action routing | test 7a8b26a0, 901639f4, merge 3f06f931, wiring 9c555773 | clean; notes for M5 in the handoff |
 | F3 | garage panel mockups, **approved by the user as drawn** with the five recommended answers | 7490e8d9, merge 69c75dd2 | docs only |
 
 ## Rulings and user decisions
