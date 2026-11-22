@@ -36,6 +36,11 @@ export function lapNeutralisationKind(lap: DeepReadonly<Pick<LapRecord, 'scShare
   return lap.scShare > 0 ? 'sc' : lap.vscShare > 0 ? 'vsc' : null;
 }
 
+/** The lap's time under SC and under VSC, in ms, for readers that weigh one kind against the other (C43). */
+export function neutralisedMsByKind(lap: DeepReadonly<Pick<LapRecord, 'scShare' | 'vscShare' | 'lapTimeMs'>>): { sc: number; vsc: number } {
+  return { sc: lap.scShare * lap.lapTimeMs, vsc: lap.vscShare * lap.lapTimeMs };
+}
+
 /** A weekend-phase kind with a span: every kind but `pending` (C14). */
 export type LapPhaseKind = (typeof weekendPhaseSpans.kinds)[number];
 
