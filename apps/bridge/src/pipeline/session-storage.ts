@@ -45,14 +45,15 @@ export const sessionRowOf = (s: SessionRowInput): SessionRow => ({
 /**
  * Every slot's car key, driver name and the game's driver id from the live identity, with no car-status filter (C62,
  * C62c; B2). The game sends an empty name for a slot it names no driver for: unknown (C3), never an empty string. The
- * driver id is passed as the game sends it; the storage writer stores its 255 (none, a human) as none.
+ * driver id is passed as the game sends it, except for such a slot: none (the game's zero-filled 0 is a real driver's
+ * id); the storage writer stores the game's 255 (none, a human) as none too.
  */
 export const carsOf = (live: DeepReadonly<Pick<EngineState, 'cars'>>): SessionRow['cars'] =>
   live.cars.map((car) => ({
     carId: car.id,
     carKey: carKeyOf(car.identity),
     driver: car.identity.name === '' ? unknown('notReceived') : known(car.identity.name, 0),
-    driverId: car.identity.driverId,
+    driverId: car.identity.name === '' ? null : car.identity.driverId,
   }));
 
 /**

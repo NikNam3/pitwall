@@ -173,8 +173,8 @@ describe('FeedPipeline: session start', () => {
     const [row] = new WeekendRepository(db).sessionsOf('0');
     expect(row).toMatchObject({ sessionUid: '77', playerCar: 0, pwrecPath: null, complete: true });
     expect(row!.cars.slice(0, 2)).toEqual([
-      { carId: 0, carKey: { teamId: 0, raceNumber: 1 }, driver: { known: true, value: 'DRIVER 0', at: 0 } },
-      { carId: 1, carKey: { teamId: 0, raceNumber: 2 }, driver: { known: true, value: 'DRIVER 1', at: 0 } },
+      { carId: 0, carKey: { teamId: 0, raceNumber: 1 }, driver: { known: true, value: 'DRIVER 0', at: 0 }, driverId: null },
+      { carId: 1, carKey: { teamId: 0, raceNumber: 2 }, driver: { known: true, value: 'DRIVER 1', at: 0 }, driverId: 1 },
     ]);
   });
 });
@@ -209,18 +209,18 @@ describe("FeedPipeline: the session's car rows", () => {
     const packets = prepared(new ScenarioBuilder({ sessionUid: 77n, cars: 3 }).session().participants().frames(10, () => {}));
     const { row } = await storedSession(packets);
     expect(row.cars.slice(0, 4)).toEqual([
-      { carId: 0, carKey: { teamId: 0, raceNumber: 1 }, driver: { known: true, value: 'DRIVER 0', at: 0 } },
-      { carId: 1, carKey: { teamId: 0, raceNumber: 2 }, driver: { known: true, value: 'DRIVER 1', at: 0 } },
-      { carId: 2, carKey: { teamId: 1, raceNumber: 3 }, driver: { known: true, value: 'DRIVER 2', at: 0 } },
+      { carId: 0, carKey: { teamId: 0, raceNumber: 1 }, driver: { known: true, value: 'DRIVER 0', at: 0 }, driverId: null },
+      { carId: 1, carKey: { teamId: 0, raceNumber: 2 }, driver: { known: true, value: 'DRIVER 1', at: 0 }, driverId: 1 },
+      { carId: 2, carKey: { teamId: 1, raceNumber: 3 }, driver: { known: true, value: 'DRIVER 2', at: 0 }, driverId: 2 },
       // slot 3 carries no participant: the game sends an empty name
-      { carId: 3, carKey: expect.anything(), driver: { known: false, reason: 'notReceived' } },
+      { carId: 3, carKey: expect.anything(), driver: { known: false, reason: 'notReceived' }, driverId: null },
     ]);
   });
 
   it('a car that turns absent keeps its stored facts and its cars row (B2)', async () => {
     const packets = prepared(new ScenarioBuilder({ sessionUid: 77n, cars: 3 }).session().participants().frames(10, () => {}).frames(10, inactive(1)));
     const { row, projection } = await storedSession(packets);
-    expect(row.cars.find((c) => c.carId === 1)).toEqual({ carId: 1, carKey: { teamId: 0, raceNumber: 2 }, driver: { known: true, value: 'DRIVER 1', at: 0 } });
+    expect(row.cars.find((c) => c.carId === 1)).toEqual({ carId: 1, carKey: { teamId: 0, raceNumber: 2 }, driver: { known: true, value: 'DRIVER 1', at: 0 }, driverId: 1 });
     const car1 = (projection.spans['car-status'] ?? []).filter((s) => s.carId === 1).map((s) => s.kind);
     expect(car1).toContain('competing');
     expect(car1.at(-1)).toBe('absent');
@@ -230,7 +230,7 @@ describe("FeedPipeline: the session's car rows", () => {
     const packets = prepared(new ScenarioBuilder({ sessionUid: 77n, cars: 3 }).session().participants().frames(10, () => {})
       .participants({ participants: { 2: { teamId: 7, raceNumber: 31, name: 'NEW DRIVER' } } }).frames(10, () => {}));
     const { row } = await storedSession(packets);
-    expect(row.cars.find((c) => c.carId === 2)).toEqual({ carId: 2, carKey: { teamId: 7, raceNumber: 31 }, driver: { known: true, value: 'NEW DRIVER', at: 0 } });
+    expect(row.cars.find((c) => c.carId === 2)).toEqual({ carId: 2, carKey: { teamId: 7, raceNumber: 31 }, driver: { known: true, value: 'NEW DRIVER', at: 0 }, driverId: 2 });
   });
 });
 
