@@ -51,6 +51,9 @@ Each finding: the problem, then how it is resolved.
 | 28 | (outside review, 2026-11-22) The leave-basis-out snapshot (finding 20) is a relearning run at every session start: when (C61: a running session never waits), how long (no speed target), and the user never previewed or checked its values | **Dropped** (decision R6): learning skips sessions of an open weekend, so a session reaches this weekend's race only through the basis and the profiles only after the weekend; the basis layer skips sessions a value was learned from (C62's earlier-weekend choices); no relearn at session start; supersedes finding 20 |
 | 29 | (outside review, 2026-11-22) The per-save chain check disagrees by design in the human stage (a joint solve over all frames lets human laps move AI values) and puts a full ~300-coefficient solver behind every save, the solver R4 moved out | **Offline only** (decision R7): a cut-respecting joint solve (AI stage on AI frames, human stage with AI fixed) and the known-values test in the test suite and offline sweeps; a leak found there is a design change (corrected measurement or a stated block); supersedes the per-save check of 2026-11-22 (c47f4301) |
 | 30 | (outside review, 2026-11-22) The pit-loss pilot depends on the whole pace chain: lane loss reads "pace"; if that is the refined pace value, the lap model must come first | The reference stays today's raw measurement (`referencePaceMs`, the car's own laps before the in-lap): the pit chain reads no lap-model value and stands alone; the loss's meaning (it includes part of the fresh-tyre gain) stated, the simulator must not add that gain again; a model-based reference later is a new key (open item) |
+| 31 | (outside review) The per-driver difficulty deviation overlaps the weekend level (one difficulty per weekend) | Kept (R8), stated honestly: the trend of a driver's weekend levels against difficulty across weekends at several difficulties; near 0 by its penalty until then |
+| 32 | (outside review) "Equal cars → every C_c = 0" assumes the equalised car is the average car; otherwise its offset distorts `T` and the levels | Such sessions teach driver values only: excluded from car values, `T` and the levels (R8) |
+| 33 | (outside review) No break for a new season in career mode; car development gets only the cars' low drift | Not now (R8): league lobbies have no car development; a user-set break would reuse the game-version break if needed |
 
 ## 3. The user's decisions
 
@@ -127,6 +130,14 @@ The user found "the average of a session" weak ("as if it's going to change way 
 | Q | Question | Decision |
 |---|---|---|
 | R7 | the per-save chain check (joint solve) fails by construction for human values and puts a second solver behind every save | **offline only:** a cut-respecting joint solve and the known-values test in the test suite and offline sweeps; no check behind a save (a score check per save was offered and not taken) |
+
+### 3.11 Round 8 (2026-11-22)
+
+| Q | Question | Decision |
+|---|---|---|
+| R8-Q1 | the per-AI-driver difficulty deviation overlaps the weekend level (reopens R2-Q5) | **keep, stated honestly:** a trend across weekends at several difficulties, held near 0 by its penalty until then |
+| R8-Q2 | equal-car-performance sessions | **driver values only:** excluded from car values, `T` and the levels |
+| R8-Q3 | a user-set "new season" break on car and AI-driver profiles | **not now** |
 
 ## 4. What the draft revision must change (by draft section)
 

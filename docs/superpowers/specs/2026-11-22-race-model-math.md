@@ -246,6 +246,7 @@ Car-dependent pace-like entries (wear factor, burn factor) are relative to the A
 ### 5.4 AI difficulty
 
 - One **global** slope `δ_diff` (pace per difficulty point) with a per-AI-driver deviation pulled hard toward it (decision Q5 A).
+- **The per-driver deviation and the weekend level** (decision R8): one weekend has one difficulty, so within a weekend a driver's deviation looks like its `u_d,w`; it shows only as the trend of the driver's weekend levels against difficulty across weekends at several difficulties, with `τ_d,W` as the scatter around that trend. Until such weekends exist it stays near 0, held by its penalty toward the global slope.
 - Data (research 25): the AI field's spread (0.4–0.7 % of lap) and order are the same at difficulty 62–65, 80–83 and 90; per-driver slopes are small (±0.3 % per 10 points) and unrelated to rating: consistent with one global slope. Only 3 sessions at 90.
 - The slope's size cancels within a session. Measured on references that do not depend on difficulty (research 26 §4): **about −0.08 % of lap per point** (−0.8 % per 10 points); Suzuka 2026-11-06, difficulty 65 and 90 run 47 minutes apart, −0.82 % per 10 points; human-referenced −0.64 ± 0.26 (biased toward 0 by the humans' improvement). Declared default −0.08 ± 0.02 % per point.
 - **Identification:** `δ_diff` is constant within a session, like `W + E`, and within a weekend, like `W`, so neither a session's laps nor a weekend's sessions separate it. The weekends' field levels differ by track, difficulty and `W` at once: `T`, τ_W and `δ_diff` are one block, one marginal-likelihood fit with τ_S fixed (τ_S comes first, from push sessions within weekends, where `T`, `δ_diff` and `W` cancel). Human laps across lobbies (the same person and car against itself) are further data on `δ_diff`; no human value is learned there. Without the term the weekend level absorbs the lobby's difficulty (research 26 §5). (Outside review, 2026-11-22: in sequence `T`, τ and `δ_diff` formed two cycles.)
@@ -391,7 +392,7 @@ A learned value is flagged stale, never dropped or recomputed, when:
 
 - **One-profile learning** runs the profile's estimators with every other profile held at its saved values. The car profiles are learned together (their block). **Fit everything** solves all stages and saves together.
 - **Session kinds teach components** (research 23 §2.13): each entry declares which session kinds teach it; practice and qualifying teach push pace and the components of race pace; race mode comes from weekends with both.
-- **Guards:** a minimum of data per stage; sessions that disagree strongly are flagged; equal-car-performance sessions are excluded from car learning only (every `C_c = 0` is known there: the cleanest sessions for driver values); values hidden by realism are skipped, never read around.
+- **Guards:** a minimum of data per stage; sessions that disagree strongly are flagged; equal-car-performance sessions teach driver values only (excluded from car values, `T` and the levels: the equalised car need not be the average car; within a session the offset cancels); values hidden by realism are skipped, never read around.
 
 ### 9.5 Identifiability check before saving
 
@@ -460,7 +461,7 @@ Conditions are a closed list, like the signal list (C12); a new one is a design 
 | session kind (practice, qualifying, race) | lap time | driver race mode; which session kinds teach which entries |
 | race-distance setting | wear | none of its own: inside the game's `usableLife` |
 | AI difficulty | lap time on AI frames | global slope + per-AI-driver deviation |
-| equal car performance | lap time | every `C_c` = 0 in the session; teaches driver values, never car values |
+| equal car performance | lap time | the session teaches driver values only: excluded from car values, `T` and the levels (the equalised car need not be the average car) |
 
 Temperature is not a condition: research 21 found no measurable effect on wear within or across tracks. Fuel, tyre age, wear % and damage are state, not conditions.
 
