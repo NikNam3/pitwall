@@ -37,3 +37,8 @@ export type { HistoryDelta, LogLengths, Projection, ProjectedList, ProjectionSta
 export { unknownLapEnd, type LapEndSamples } from './recorders/lap-samples.ts';
 export { CAR_STATUS, carsInSessionOf } from './situations/car-status/in-session.ts';
 export type { Situation } from './situations/situation.ts';
+// The race model on profiles (C39, C62a, C62c): the estimator registry, the profiles a unit sees, and the one reader
+// helper of the driver roles (no other code derives roles from the car-driver spans).
+export { chainOrder, defineEstimator } from './calc/estimators.ts';
+export { profilesOf, valueOf } from './calc/run-snapshot.ts';
+export { driverRoleAt, profileFor, roleFramesOf } from './calc/roles.ts';

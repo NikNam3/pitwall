@@ -6,6 +6,7 @@ import type {
   ConfigKey,
   ConfigValue,
   DeepReadonly,
+  Estimator,
   IncrementalCalculator,
   Job,
   LiveState,
@@ -148,6 +149,8 @@ export type Feature = {
   priors?: PriorsDecl[];
   /** Its units' driver-profile declarations (`defineProfiles`, C62c), which the bridge's profile store runs over each person's linked sessions. */
   profiles?: ProfilesDecl[];
+  /** Its units' estimators (`defineEstimator`, C62a; race-model M1), one per entry or block, which the bridge's profile store runs in chain order. */
+  estimators?: readonly Estimator<unknown>[];
 };
 
 export const defineFeature = (feature: Feature): Feature => feature;

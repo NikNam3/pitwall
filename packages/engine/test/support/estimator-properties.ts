@@ -1,0 +1,477 @@
+// The estimator properties (contract C62a, C86; race-model M1, math §4.3, §6, §8.1, design §2, §6, contract change 4):
+// one generic check every estimator's tests call (`checkEstimator`), so Plan 2's estimators are held to one definition of
+// "combine is associative", "no data → parent", "zero points hold", "fair parents" and "recovers known values".
+// The engine cannot import what analysis declares (C1): the zero points (`ZERO_POINTS`), the entry declarations
+// (`ALL_ENTRIES`) and the simulated data come in as arguments. Analysis tests import this file by relative path, as they
+// import the guarded view: `../../../engine/test/support/estimator-properties.ts`.
+import fc from 'fast-check';
+import {
+  profileKindOf,
+  type EntryDeclaration,
+  type EntryKey,
+  type ParentRef,
+  type ProfileId,
+  type ProfileKind,
+  type ProfileType,
+  type ProfileValue,
+  type ZeroPoint,
+} from '@pitwall/domain';
+import type { Estimator, EstimatorCtx, ProfileValues, ReadValue, SessionSlice } from '../../src/calc/estimator-types.ts';
+import type { DeepReadonly } from '../../src/util/deep-readonly.ts';
+import { createRng, type Rng } from '../../src/util/rng.ts';
+
+/** The property `checkEstimator` found broken, in the order it checks them. */
+export type CheckProperty =
+  | 'parents' // a parent names a key its profile cannot hold, a kind of another type, an unknown zero point; an asParentOf zero point not declared as the parent
+  | 'fairness' // a driver entry's AI and person parents take none of the three allowed shapes (contract change 4)
+  | 'associative' // combine(combine(a, b), c) ≠ combine(a, combine(b, c))
+  | 'empty' // combine(empty, a) ≠ a or combine(a, empty) ≠ a
+  | 'subtract' // subtract(combine(a, b), b) ≠ a
+  | 'fold' // folding a draw's sessions one by one ≠ combining them in any other grouping
+  | 'zeroPoint' // an estimate breaks a zero point on a profile, a kind or a mean over a reference set (to 1e-9)
+  | 'noDataParent' // a profile with no data of its own is not exactly its declared parent ± its between spread
+  | 'othersUnchanged' // adding a profile with no data moves another profile's estimate
+  | 'recovery'; // fewer than 90 % of the draws' estimates lie within 2 total spreads of the simulated truth
+
+/** What `checkEstimator` throws: the estimator, the broken property and what broke it. */
+export class EstimatorCheckError extends Error {
+  readonly property: CheckProperty;
+  constructor(estimator: string, property: CheckProperty, detail: string) {
+    super(`${estimator}: ${property}: ${detail}`);
+    this.name = 'EstimatorCheckError';
+    this.property = property;
+  }
+}
+
+/** One simulated draw: the known values, the sessions they produce and, when the draw varies them, the resolved values the estimate reads. */
+export type Simulated = {
+  /** The values the sessions were simulated from, by profile and entry: recovery compares the estimate with them. */
+  truth: Record<ProfileId, Record<EntryKey, number>>;
+  sessions: readonly DeepReadonly<SessionSlice>[];
+  /** This draw's resolved values (parents, between spreads, ratings, read values); default the options' `values`. */
+  values?: ProfileValues;
+};
+
+/** The rating parent (`{ rating: true }`, AI drivers only; math §5.2, design §2): `β_kind · (ratings.pace − ref)`. */
+export type RatingParent = {
+  /** `r_ref`, the reference rating every rating parent measures from. */
+  ref: number;
+  /** The spread of the ratings file's pace ratings: what an unrated AI driver's parent widens by (× the slope). */
+  sd: number;
+  /** The key of the session kind's rating slope `β_kind`, held by `driver:ai-population` (`rating-slope.race`). */
+  slope: EntryKey;
+};
+
+/**
+ * The options of `checkEstimator`, one object (Plan 2's 20 estimators all call it):
+ * - `gen`: arbitrary statistics as `measure` makes them, for the algebra (associative, empty, subtract);
+ * - `simulate(rng)`: one draw of known values and the sessions they produce (fold, zero points, recovery; draw 0 is
+ *   also the data the no-data check adds a new profile to);
+ * - `noData(profile)`: a statistic that concerns `profile` and holds no data of it, so `estimate` returns its value
+ *   (a session whose association names it for a role it drove no frames in);
+ * - `values`: the resolved values `estimate` reads as `prior` and `read`, as a run snapshot holds them: every parent's
+ *   value, every between spread `<key>.tauBetween[.ai|.human]` in its holder, the ratings, the values it reads;
+ * - `entries`: every declared entry (analysis's `ALL_ENTRIES`, or a test's own): which profile can hold which key, the
+ *   declared defaults of root parents;
+ * - `zeroPoints`: every zero point (analysis's `ZERO_POINTS`, or a test's own);
+ * - `rating`: the rating parent's reference, the ratings' spread and the slope key; required when a parent is `{ rating: true }`;
+ * - `newProfiles`: per kind the profiles the no-data check estimates without data (default `NEW_PROFILES`: an id no
+ *   recording uses, the population itself for a population kind, `tyre:7` and `tyre:8` for inter and wet); a rated and
+ *   an unrated AI driver for a rating parent;
+ * - `equal`: whether two statistics are equal up to rounding (default: deep equality, numbers to 1e-9 relative);
+ * - `ctx`: the estimator's context (default: empty config); `draws` (200), `runs` (fast-check runs, 100), `seed` (1).
+ */
+export type EstimatorCheck<S> = {
+  gen: fc.Arbitrary<S>;
+  simulate: (rng: Rng) => Simulated;
+  noData: (profile: ProfileId) => S;
+  values: ProfileValues;
+  entries: readonly EntryDeclaration[];
+  zeroPoints: readonly ZeroPoint[];
+  rating?: RatingParent;
+  newProfiles?: Partial<Record<ProfileKind, readonly ProfileId[]>>;
+  equal?: (a: S, b: S) => boolean;
+  ctx?: EstimatorCtx;
+  draws?: number;
+  runs?: number;
+  seed?: number;
+};
+
+/** The profile type each kind of profile belongs to. */
+const TYPE_OF: Readonly<Record<ProfileKind, ProfileType>> = {
+  track: 'track',
+  trackPopulation: 'track',
+  car: 'car',
+  carPopulation: 'car',
+  slick: 'tyre',
+  inter: 'tyre',
+  wet: 'tyre',
+  tyrePopulation: 'tyre',
+  aiDriver: 'driver',
+  aiPopulation: 'driver',
+  person: 'driver',
+  driverDefaults: 'driver',
+};
+
+/** The one profile of each population kind. */
+const POPULATION_OF: Readonly<Partial<Record<ProfileKind, ProfileId>>> = {
+  trackPopulation: 'track:population',
+  carPopulation: 'car:population',
+  tyrePopulation: 'tyre:population',
+  aiPopulation: 'driver:ai-population',
+  driverDefaults: 'driver:defaults',
+};
+
+/** Where a kind's between spread lives (F8): drivers `.ai` in the AI driver population, `.human` in driver defaults; the rest in their type's population. */
+const TAU_OF: Readonly<Record<ProfileKind, { holder: ProfileId; suffix: string }>> = {
+  track: { holder: 'track:population', suffix: '' },
+  trackPopulation: { holder: 'track:population', suffix: '' },
+  car: { holder: 'car:population', suffix: '' },
+  carPopulation: { holder: 'car:population', suffix: '' },
+  slick: { holder: 'tyre:population', suffix: '' },
+  inter: { holder: 'tyre:population', suffix: '' },
+  wet: { holder: 'tyre:population', suffix: '' },
+  tyrePopulation: { holder: 'tyre:population', suffix: '' },
+  aiDriver: { holder: 'driver:ai-population', suffix: '.ai' },
+  aiPopulation: { holder: 'driver:ai-population', suffix: '.ai' },
+  person: { holder: 'driver:defaults', suffix: '.human' },
+  driverDefaults: { holder: 'driver:defaults', suffix: '.human' },
+};
+
+/** The between spread of `key` for profiles of `kind`: its holder and key (`<key>.tauBetween[.ai|.human]`, F8). */
+export const tauBetweenOf = (key: EntryKey, kind: ProfileKind): { holder: ProfileId; key: EntryKey } => ({
+  holder: TAU_OF[kind].holder,
+  key: `${key}.tauBetween${TAU_OF[kind].suffix}`,
+});
+
+/** The profiles the no-data check estimates without data, by kind, unless the options name others. */
+export const NEW_PROFILES: Readonly<Record<ProfileKind, readonly ProfileId[]>> = {
+  track: ['track:9999'],
+  trackPopulation: ['track:population'],
+  car: ['car:9999'],
+  carPopulation: ['car:population'],
+  slick: ['tyre:9999'],
+  inter: ['tyre:7'],
+  wet: ['tyre:8'],
+  tyrePopulation: ['tyre:population'],
+  aiDriver: ['driver:ai:9999'],
+  aiPopulation: ['driver:ai-population'],
+  person: ['driver:person:check-new'],
+  driverDefaults: ['driver:defaults'],
+};
+
+/** A value's number, `undefined` when absent or unknown. */
+const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
+
+/** Two numbers equal to `tol` relative (absolute below 1). */
+const near = (a: number, b: number, tol = 1e-9): boolean => Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b));
+
+/** Deep equality with numbers compared by `near`: the default `equal` of statistics, and of values. */
+export const closeTo = (a: unknown, b: unknown, tol = 1e-9): boolean => {
+  if (typeof a === 'number' && typeof b === 'number') return (Number.isNaN(a) && Number.isNaN(b)) || near(a, b, tol);
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return Object.is(a, b);
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a).sort();
+  const kb = Object.keys(b).sort();
+  if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) return false;
+  return ka.every((k) => closeTo((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], tol));
+};
+
+/** A read of values: the first source holding the profile's key. */
+const lookupIn =
+  (...sources: readonly (Readonly<ProfileValues> | undefined)[]): ReadValue =>
+  (profile, key) => {
+    for (const s of sources) {
+      const v = s?.[profile]?.[key];
+      if (v !== undefined) return v;
+    }
+    return undefined;
+  };
+
+/** The kind of `id`, `undefined` for an id of no known form. */
+const kindOf = (id: ProfileId): ProfileKind | undefined => {
+  try {
+    return profileKindOf(id);
+  } catch {
+    return undefined;
+  }
+};
+
+/** What a value with no data of its own must be (C86, math §4.3): `own`, `sensitivities` and `spreadKind` only where the parent fixes them. */
+export type Expected = { value: number; total: number; own?: number; sensitivities?: Record<EntryKey, number>; spreadKind?: 'parameter' };
+
+/** What `parentExpectation` reads besides the values. */
+export type ParentContext = { zeroPoints: readonly ZeroPoint[]; entries: readonly EntryDeclaration[]; rating?: RatingParent };
+
+/**
+ * The value of `at.key` in `at.profile` (of `at.kind`) with no data of its own, from its declared parent `ref` (math §4.3,
+ * Plan 1 M1): τ_b = the kind's between spread of the key (`tauBetweenOf`), read through `read`, as is the parent:
+ * - a key in a profile (`self`: the same one), the parent's resolved value `P`: `P.value ± √(τ_b² + P.total²)`, own τ_b,
+ *   sensitivities `{ [P's key]: 1 }`, a parameter spread;
+ * - `{ rating: true }`, with the AI driver's `ratings.pace` r and the slope β: `β.value · (r − r_ref) ±
+ *   √(τ_b² + ((r − r_ref) · β.total)²)`, own τ_b, sensitivities `{ [β's key]: r − r_ref }`, a parameter spread; unrated:
+ *   the AI driver population's value of the key `A`, `A.value ± √(τ_b² + (sd · β.value)² + A.total²)`, own τ_b;
+ * - `{ zeroPoint }`: its value `± τ_b`, own τ_b (never 0 for τ_b > 0);
+ * - `null`, a root: the declared default and its spread (from a file: the value `read` gives, as the snapshot resolved it).
+ * A string says what is missing to compute it.
+ */
+export function parentExpectation(ref: ParentRef, at: { profile: ProfileId; key: EntryKey; kind: ProfileKind }, read: ReadValue, ctx: ParentContext): Expected | string {
+  if (ref === null) {
+    const decl = ctx.entries.find((d) => d.key === at.key);
+    if (decl === undefined) return `${at.key} is not declared`;
+    if ('value' in decl.declared) return decl.declared.value.known ? { value: decl.declared.value.value, total: decl.declared.spread } : `${at.key}'s declared default is unknown`;
+    const v = read(at.profile, at.key);
+    const value = numberOf(v);
+    return value === undefined || v === undefined ? `${at.profile} has no ${at.key} from its ${decl.declared.file} file` : { value, total: v.total };
+  }
+  const tau = tauBetweenOf(at.key, at.kind);
+  const tb = numberOf(read(tau.holder, tau.key));
+  if (tb === undefined) return `no between spread ${tau.key} in ${tau.holder}`;
+  if ('zeroPoint' in ref) {
+    const zp = ctx.zeroPoints.find((z) => z.id === ref.zeroPoint);
+    return zp === undefined ? `unknown zero point ${ref.zeroPoint}` : { value: zp.value, total: tb, own: tb };
+  }
+  if ('rating' in ref) {
+    if (ctx.rating === undefined) return 'a rating parent without the rating options';
+    const { ref: rRef, sd, slope } = ctx.rating;
+    const beta = read('driver:ai-population', slope);
+    const b = numberOf(beta);
+    if (beta === undefined || b === undefined) return `no rating slope ${slope} in driver:ai-population`;
+    const r = numberOf(read(at.profile, 'ratings.pace'));
+    if (r !== undefined) {
+      const d = r - rRef;
+      return { value: b * d, total: Math.hypot(tb, d * beta.total), own: tb, sensitivities: { [slope]: d }, spreadKind: 'parameter' };
+    }
+    const pop = read('driver:ai-population', at.key);
+    const a = numberOf(pop);
+    if (pop === undefined || a === undefined) return `an unrated AI driver, and driver:ai-population has no ${at.key}`;
+    return { value: a, total: Math.hypot(tb, sd * b, pop.total), own: tb, spreadKind: 'parameter' };
+  }
+  const profile = ref.profile === 'self' ? at.profile : ref.profile;
+  const parent = read(profile, ref.key);
+  const p = numberOf(parent);
+  if (parent === undefined || p === undefined) return `no parent value ${ref.key} in ${profile}`;
+  return { value: p, total: Math.hypot(tb, parent.total), own: tb, sensitivities: { [ref.key]: 1 }, spreadKind: 'parameter' };
+}
+
+/** What differs between `v` and `e`, or `undefined` when nothing does (to 1e-9 relative). */
+const differs = (v: DeepReadonly<ProfileValue>, e: Expected): string | undefined => {
+  const value = numberOf(v);
+  if (value === undefined || !near(value, e.value)) return `value ${value ?? 'unknown'}, expected ${e.value}`;
+  if (!near(v.total, e.total)) return `total ${v.total}, expected ${e.total}`;
+  if (e.own !== undefined && !near(v.own, e.own)) return `own ${v.own}, expected ${e.own}`;
+  if (e.sensitivities !== undefined && !closeTo(v.sensitivities, e.sensitivities)) return `sensitivities ${JSON.stringify(v.sensitivities)}, expected ${JSON.stringify(e.sensitivities)}`;
+  if (e.spreadKind !== undefined && v.spreadKind !== e.spreadKind) return `spreadKind ${v.spreadKind}, expected ${e.spreadKind}`;
+  return undefined;
+};
+
+/** Whether `ref` is the key `key` in profile `profile` (`key` undefined: any key). */
+const isRef = (ref: ParentRef | undefined, profile: ProfileId, key?: EntryKey): ref is { profile: ProfileId; key: EntryKey } =>
+  ref !== undefined && ref !== null && 'profile' in ref && ref.profile === profile && (key === undefined || ref.key === key);
+
+/** Whether a profile of `kind` (`profile`: the one named; `undefined`: any of the kind, `self`) can hold `key` (C62a). */
+const canHold = (entries: readonly EntryDeclaration[], kind: ProfileKind, profile: ProfileId | undefined, key: EntryKey): boolean =>
+  entries.some((d) => d.key === key && d.type === TYPE_OF[kind] && (d.scope === 'each' || (d.holder !== undefined && d.holder === (profile ?? POPULATION_OF[kind]))));
+
+/** The static checks: every parent names what can exist (`parents`), and the driver entries' parents are fair (`fairness`). */
+function checkParents(e: Estimator<unknown>, opts: EstimatorCheck<unknown>, fail: (p: CheckProperty, d: string) => never): void {
+  const declOf = (key: EntryKey): EntryDeclaration => opts.entries.find((d) => d.key === key) ?? fail('parents', `entry ${key} is not declared`);
+  for (const key of e.entries) declOf(key);
+  for (const [key, byKind] of Object.entries(e.parents)) {
+    if (!e.entries.includes(key)) fail('parents', `a parent for ${key}, which is not one of its entries`);
+    const decl = declOf(key);
+    for (const [kind, ref] of Object.entries(byKind) as [ProfileKind, ParentRef][]) {
+      if (TYPE_OF[kind] !== decl.type) fail('parents', `${key} (a ${decl.type} entry) declares a parent for kind ${kind}`);
+      if (ref === null) continue;
+      if ('rating' in ref) {
+        if (kind !== 'aiDriver') fail('parents', `${key}: a rating parent for ${kind}; only AI drivers are rated`);
+        if (opts.rating === undefined) fail('parents', `${key}: a rating parent without the rating options`);
+        if (!canHold(opts.entries, 'aiDriver', undefined, 'ratings.pace')) fail('parents', `${key}: a rating parent, but no AI driver can hold ratings.pace`);
+        if (!canHold(opts.entries, 'aiPopulation', 'driver:ai-population', opts.rating.slope)) fail('parents', `${key}: driver:ai-population cannot hold ${opts.rating.slope}`);
+      } else if ('zeroPoint' in ref) {
+        const zp = opts.zeroPoints.find((z) => z.id === ref.zeroPoint);
+        if (zp === undefined) fail('parents', `${key}: unknown zero point ${ref.zeroPoint}`);
+        if (zp.key !== key) fail('parents', `${key}: zero point ${zp.id} is of ${zp.key}`);
+      } else {
+        const self = ref.profile === 'self';
+        const named = self ? POPULATION_OF[kind] : ref.profile;
+        const namedKind = self ? kind : kindOf(ref.profile);
+        if (namedKind === undefined) fail('parents', `${key}: ${ref.profile} is not a profile id`);
+        if (!canHold(opts.entries, namedKind, named, ref.key)) fail('parents', `${key} (${kind}): ${self ? 'its own profile' : ref.profile} cannot hold ${ref.key}`);
+      }
+    }
+  }
+  for (const zp of opts.zeroPoints) {
+    if (!e.entries.includes(zp.key) || !('asParentOf' in zp.on)) continue;
+    const ref = e.parents[zp.key]?.[zp.on.asParentOf];
+    if (!closeTo(ref, { zeroPoint: zp.id })) fail('parents', `${zp.key}: zero point ${zp.id} is the parent of kind ${zp.on.asParentOf}, declared ${JSON.stringify(ref)}`);
+  }
+  for (const key of e.entries) {
+    const decl = declOf(key);
+    if (decl.type !== 'driver' || decl.scope !== 'each') continue;
+    const ai = e.parents[key]?.aiDriver ?? null;
+    const person = e.parents[key]?.person ?? null;
+    const same = closeTo(ai, person);
+    const populations = isRef(ai, 'driver:ai-population') && isRef(person, 'driver:defaults', ai.key);
+    const gameInput = ai !== null && ('rating' in ai || 'zeroPoint' in ai) && isRef(person, 'driver:defaults', key);
+    if (!same && !populations && !gameInput) fail('fairness', `${key}: AI driver ${JSON.stringify(ai)} and person ${JSON.stringify(person)} take none of the three shapes`);
+  }
+}
+
+/** `ms` combined in a balanced tree: a grouping other than either fold. */
+const tree = <S>(e: Estimator<S>, ms: readonly S[]): S => {
+  if (ms.length === 0) return e.empty;
+  if (ms.length === 1) return e.combine(e.empty, ms[0]!);
+  const half = Math.floor(ms.length / 2);
+  return e.combine(tree(e, ms.slice(0, half)), tree(e, ms.slice(half)));
+};
+
+/** Whether `out` keeps every zero point on a profile, a kind or a mean over a reference set of the estimator's entries (to 1e-9). */
+const zeroPointBroken = (zeroPoints: readonly ZeroPoint[], entries: readonly EntryKey[], out: Readonly<ProfileValues>): string | undefined => {
+  for (const zp of zeroPoints) {
+    if (!entries.includes(zp.key)) continue;
+    const on = zp.on;
+    if ('profile' in on) {
+      const v = out[on.profile]?.[zp.key];
+      if (v !== undefined && !near(numberOf(v) ?? Number.NaN, zp.value)) return `${zp.id}: ${on.profile} at ${numberOf(v) ?? 'unknown'}`;
+    } else if ('kind' in on) {
+      for (const [id, values] of Object.entries(out)) {
+        const v = values[zp.key];
+        if (v !== undefined && kindOf(id) === on.kind && !near(numberOf(v) ?? Number.NaN, zp.value)) return `${zp.id}: ${id} at ${numberOf(v) ?? 'unknown'}`;
+      }
+    } else if ('meanOver' in on) {
+      const { members, version } = on.meanOver;
+      const present = members.filter((m) => out[m]?.[zp.key] !== undefined);
+      if (present.length === 0) continue;
+      if (present.length < members.length) return `${zp.id}: the estimate holds ${present.length} of the ${members.length} members of ${version}`;
+      const mean = present.reduce((sum, m) => sum + (numberOf(out[m]![zp.key]) ?? Number.NaN), 0) / present.length;
+      if (!near(mean, zp.value)) return `${zp.id}: the mean over ${version} is ${mean}`;
+    }
+  }
+  return undefined;
+};
+
+/** `values` without `profile`'s own values of `keys` but those a file declares: the profile is new. */
+const withoutOwn = (values: Readonly<ProfileValues>, profile: ProfileId, keys: readonly EntryKey[], entries: readonly EntryDeclaration[]): ProfileValues => {
+  const own = values[profile];
+  if (own === undefined) return values as ProfileValues;
+  const kept = Object.fromEntries(Object.entries(own).filter(([key]) => !keys.includes(key) || entries.some((d) => d.key === key && 'file' in d.declared)));
+  return { ...values, [profile]: kept } as ProfileValues;
+};
+
+/**
+ * Checks estimator `e` (C86; math §4.3, §6, §8.1; design §2, §6; contract change 4) and throws an `EstimatorCheckError`
+ * naming the first property it breaks, in this order:
+ * 1. `parents`, `fairness`: every parent names a key its profile can hold, of a kind of the entry's type; a rating
+ *    parent only for AI drivers; a zero point only of the entry's own key; every zero point `asParentOf` a kind of one of
+ *    its entries is that kind's declared parent. Every driver entry's AI and person parents take one of three shapes:
+ *    the same reference for both; `driver:ai-population` and `driver:defaults` with the same key; a game input or zero
+ *    point (`{ rating: true }`, `{ zeroPoint }`) for AI drivers and `driver:defaults` with the entry's key for persons;
+ * 2. `associative`, `empty`, `subtract` over `gen` (fast-check, `runs` runs, `seed`);
+ * 3. `fold`: each draw's sessions measured and folded one by one, from the left and from the right, equal them combined
+ *    in a balanced tree (the first 10 draws);
+ * 4. `zeroPoint`: the estimate after each draw's first session and after all of them keeps every zero point on a
+ *    profile, a kind or a mean over a reference set (all its members present once one is) of its entries, to 1e-9;
+ * 5. `noDataParent`, `othersUnchanged`: per entry and per kind its `parents` lists, each of the kind's new profiles
+ *    (`newProfiles`) is estimated with no data of its own (draw 0's sessions combined with `noData(profile)`; a
+ *    population alone with `noData`), its own values removed from `values` (but a file's), and is exactly
+ *    `parentExpectation` (the parent read from the same estimate first, then from `values`); every other profile's
+ *    estimate stays as without it;
+ * 6. `recovery`: over `draws` draws, for each entry, at least 90 % of the simulated truths lie within 2 total spreads of
+ *    the estimate (a truth the estimate lacks or holds unknown counts as missed).
+ */
+export function checkEstimator<S>(e: Estimator<S>, opts: EstimatorCheck<S>): void {
+  const fail: (property: CheckProperty, detail: string) => never = (property, detail) => {
+    throw new EstimatorCheckError(e.id, property, detail);
+  };
+  const { draws = 200, runs = 100, seed = 1 } = opts;
+  const equal = opts.equal ?? ((a: S, b: S) => closeTo(a, b));
+  const ctx: EstimatorCtx = opts.ctx ?? { config: {} };
+
+  checkParents(e as Estimator<unknown>, opts as EstimatorCheck<unknown>, fail);
+
+  const holds = <T extends [unknown, ...unknown[]]>(property: CheckProperty, p: fc.IProperty<T>): void => {
+    const r = fc.check(p, { numRuns: runs, seed });
+    if (r.failed) fail(property, `counterexample ${fc.stringify(r.counterexample)}${r.errorInstance instanceof Error ? ` (${r.errorInstance.message})` : ''}`);
+  };
+  holds('associative', fc.property(opts.gen, opts.gen, opts.gen, (a, b, c) => equal(e.combine(e.combine(a, b), c), e.combine(a, e.combine(b, c)))));
+  holds('empty', fc.property(opts.gen, (a) => equal(e.combine(e.empty, a), a) && equal(e.combine(a, e.empty), a)));
+  holds('subtract', fc.property(opts.gen, opts.gen, (a, b) => equal(e.subtract(e.combine(a, b), b), a)));
+
+  const simulated = Array.from({ length: Math.max(1, draws) }, (_, i) => opts.simulate(createRng(seed * 7919 + i)));
+  const measured = simulated.map((sim) => sim.sessions.map((slice) => e.measure(slice, ctx)));
+  const folded = measured.map((ms) => ms.reduce((acc, m) => e.combine(acc, m), e.empty));
+  const valuesOf = (i: number): ProfileValues => simulated[i]!.values ?? opts.values;
+
+  measured.slice(0, 10).forEach((ms, i) => {
+    const right = ms.reduceRight((acc, m) => e.combine(m, acc), e.empty);
+    if (!equal(folded[i]!, right) || !equal(folded[i]!, tree(e, ms))) fail('fold', `draw ${i}: folding its ${ms.length} sessions one by one differs from combining them`);
+  });
+
+  const estimates = folded.map((s, i) => {
+    const read = lookupIn(valuesOf(i));
+    return e.estimate(s, read, read, ctx);
+  });
+  measured.forEach((ms, i) => {
+    const read = lookupIn(valuesOf(i));
+    if (ms.length > 0) {
+      const broken = zeroPointBroken(opts.zeroPoints, e.entries, e.estimate(e.combine(e.empty, ms[0]!), read, read, ctx));
+      if (broken !== undefined) fail('zeroPoint', `draw ${i}, after one session: ${broken}`);
+    }
+    const broken = zeroPointBroken(opts.zeroPoints, e.entries, estimates[i]!);
+    if (broken !== undefined) fail('zeroPoint', `draw ${i}, after ${ms.length} sessions: ${broken}`);
+  });
+
+  const parentCtx: ParentContext = { zeroPoints: opts.zeroPoints, entries: opts.entries, ...(opts.rating !== undefined && { rating: opts.rating }) };
+  for (const key of e.entries) {
+    for (const [kind, ref] of Object.entries(e.parents[key] ?? {}) as [ProfileKind, ParentRef][]) {
+      const population = POPULATION_OF[kind] !== undefined;
+      for (const profile of opts.newProfiles?.[kind] ?? NEW_PROFILES[kind]) {
+        const values = withoutOwn(valuesOf(0), profile, e.entries, opts.entries);
+        const read = lookupIn(values);
+        const stat = population ? opts.noData(profile) : e.combine(folded[0]!, opts.noData(profile));
+        const out = e.estimate(stat, read, read, ctx);
+        const v = out[profile]?.[key];
+        if (v === undefined) fail('noDataParent', `${profile} (${kind}) without data: the estimate holds no ${key}`);
+        const expected = parentExpectation(ref, { profile, key, kind }, lookupIn(out, values), parentCtx);
+        if (typeof expected === 'string') fail('noDataParent', `${profile} (${kind}), ${key}: ${expected}`);
+        const diff = differs(v, expected);
+        if (diff !== undefined) fail('noDataParent', `${profile} (${kind}) without data, ${key} from ${JSON.stringify(ref)}: ${diff}`);
+        if (population) continue;
+        const without = e.estimate(folded[0]!, read, read, ctx);
+        for (const [other, byKey] of Object.entries(without)) {
+          if (other === profile) continue;
+          for (const [k, before] of Object.entries(byKey)) {
+            if (!closeTo(out[other]?.[k], before)) fail('othersUnchanged', `adding ${profile} without data moved ${other}'s ${k}`);
+          }
+        }
+      }
+    }
+  }
+
+  const tally = new Map<EntryKey, { hit: number; n: number }>();
+  simulated.forEach((sim, i) => {
+    for (const [profile, byKey] of Object.entries(sim.truth)) {
+      for (const [key, truth] of Object.entries(byKey)) {
+        const t = tally.get(key) ?? { hit: 0, n: 0 };
+        const v = estimates[i]![profile]?.[key];
+        const value = numberOf(v);
+        t.n += 1;
+        if (v !== undefined && value !== undefined && Math.abs(value - truth) <= 2 * v.total) t.hit += 1;
+        tally.set(key, t);
+      }
+    }
+  });
+  for (const [key, { hit, n }] of tally) if (hit < 0.9 * n) fail('recovery', `${key}: ${hit} of ${n} truths within 2 total spreads`);
+}
+
+/** The property `check` breaks, or `undefined` when it passes; any other throw propagates. */
+export const brokenProperty = (check: () => void): CheckProperty | undefined => {
+  try {
+    check();
+    return undefined;
+  } catch (error) {
+    if (error instanceof EstimatorCheckError) return error.property;
+    throw error;
+  }
+};
