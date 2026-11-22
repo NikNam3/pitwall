@@ -52,6 +52,8 @@ export const USAGE = `usage: pitwall <live|replay|tap|reprocess|import> …
   plans open --qualifying <session> [--team n] [--practice <session>|none …] [--laps n --sets carried|fresh]
                             open a planning round on a qualifying and a practice basis, with its race assumptions
                             <session> is <sessionUid>/<weekendId>; --feed defaults to the bridge's only feed
+  profiles check <estimatorId> [--leave session|round] [--track id] [--from-neutral] [--json <out.json>] [--against <today.json>]
+                            the held-out check of one estimator over the complete stored sessions; stores and publishes nothing
 
 The WebSocket server listens on 127.0.0.1 only. Ports, the UDP bind address and the data directory
 come from PITWALL_WS_PORT, PITWALL_UDP_PORT, PITWALL_UDP_HOST (default 0.0.0.0) and PITWALL_DATA_DIR.`;
