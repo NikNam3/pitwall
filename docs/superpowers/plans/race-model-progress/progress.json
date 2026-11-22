@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-22T21:30+01:00",
+ "updated": "2026-11-22T21:35+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -70,13 +70,14 @@
     {
      "id": "M4",
      "name": "Profile store",
-     "state": "review",
-     "updated": "2026-11-22T21:22+01:00"
+     "state": "merged",
+     "updated": "2026-11-22T21:35+01:00"
     },
     {
      "id": "M11",
      "name": "Held-out check harness",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-11-22T21:35+01:00"
     },
     {
      "id": "F3",
