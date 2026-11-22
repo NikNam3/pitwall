@@ -1,6 +1,6 @@
-# Contract change 3: driver defaults (draft, 2026-11-22)
+# Contract change 3: driver defaults (2026-11-22)
 
-Status: **draft, for the user's approval.** It changes `docs/architecture.md` as changed by contract changes 1 and 2 (2026-11-22) for the user's decision of 2026-11-22: the driver profiles form one tree whose root, **driver defaults**, holds what every driver shares and is the parent of every person and of the AI driver population. Every text below is the new wording, word for word, in the contract's terse style. On approval, in this order (C0): the contract and ADR 0015 change as below; the spec, design and plan follow (§5); only then does F1 start.
+Status: **approved by the user on 2026-11-22 and applied** (`docs/architecture.md`, ADR 0015). It changes `docs/architecture.md` as changed by contract changes 1 and 2 (2026-11-22) for the user's decision of 2026-11-22: the driver profiles form one tree whose root, **driver defaults**, holds what every driver shares and is the parent of every person and of the AI driver population. Every text below is the new wording, word for word, in the contract's terse style. On approval, in this order (C0): the contract and ADR 0015 change as below; the spec, design and plan follow (§5); only then does F1 start.
 
 Clauses not listed stay as they are.
 
