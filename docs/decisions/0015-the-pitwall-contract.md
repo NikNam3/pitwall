@@ -52,6 +52,8 @@ Live testing and nine review waves (2026-10-30/31) showed one root cause behind 
 - **C89.** Open review questions looped for eight waves; asking only whether the contract was violated converges and points every finding at a clause (user).
 - **C90.** A change to any module that can change the log alters stored history; computing the rules version from their source makes the rebuild automatic (user).
 
+- **Compaction (2026-11-22).** The contract is loaded into every agent's context and had grown to about 10,000 words, half of it added for the basis, profiles and planning; each rule is stated once and the glossary only defines. Preselection defaults and the race model's learning choices are product rules that change with the model and the UX, not the architecture; in the contract each change of them stopped the sub-project (C0), so they live in a product spec (`docs/specs/2026-11-22-basis-profiles-planning.md`) and leave the review question (user, 2026-11-22). C34 and C57 are merged into C28 and C53; their numbers stay as pointers.
+
 ## Consequences
 
 - The race-model contract change (2026-11-22) leaves calibration sets, the priors store and driver profiles in the code until the race-model migration removes them; `docs/superpowers/specs/2026-11-22-race-model-contract-change.md` §5 lists where. Its first plan is the pit-loss pilot.
