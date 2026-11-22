@@ -304,7 +304,7 @@ function withRecordedRealism(config: FeatureConfig, recordingPath: string, log: 
   return typeof enabled === 'boolean' ? { ...config, realism: { ...config.realism, enabled } } : config;
 }
 
-/** A projected decision as the plan decision it was given as (without its frame); `undefined` for a calibration choice. */
+/** A projected decision as the plan decision it was given as (without its frame); `undefined` for any other decision. */
 const planDecisionOf = (record: DecisionRecord): PlanDecision | undefined => {
   switch (record.kind) {
     case 'calibrationChosen':
@@ -318,6 +318,8 @@ const planDecisionOf = (record: DecisionRecord): PlanDecision | undefined => {
     case 'planCleared':
       return { kind: record.kind, carId: record.carId };
     case 'basisChosen':
+    case 'snapshotChosen':
+    case 'association':
       return undefined;
   }
 };

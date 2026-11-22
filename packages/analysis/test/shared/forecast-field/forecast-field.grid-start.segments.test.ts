@@ -54,6 +54,7 @@ async function endedView(file: string): Promise<EngineView> {
     config: {},
     priors: known(priors(), 0),
     drivers: state.cars.map(() => unknown('notApplicable')),
+    profiles: unknown('notApplicable'),
     track: texasTrack(),
     outputs: new Map(),
   };

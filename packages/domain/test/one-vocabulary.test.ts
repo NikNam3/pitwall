@@ -1,6 +1,7 @@
 // One vocabulary, one copy each (SP4.3c Task 1, spec §5.3; C43, C68): the plan's Step 4 grep as a test. `ourCars`,
-// `pointAt` and `tyreTypeOf` are domain helpers and every reader calls them; `SessionKind`, `SESSION_KIND_LABEL`,
-// `formatSessionKind`, `cornersFromGameOrder` and the tyre-type tables are gone; `DrsOffReason` is declared once (the
+// `pointAt` and `tyreTypeOf` are domain helpers and every reader calls them; the old `SessionKind`, `SESSION_KIND_LABEL`,
+// `formatSessionKind`, `cornersFromGameOrder` and the tyre-type tables are gone (`SessionKind` now names C12a's session
+// kind, declared once in the domain's profile types, race-model Task F1); `DrsOffReason` is declared once (the
 // race-control span detail); the ui's weekend-phase names come from the kit's `formatWeekendPhase` and
 // `isSprintShootout`, its ms → s from `msToSeconds`. Belongs in `packages/domain/test/` (this worker's hooks could
 // not write `packages/domain/test`).
@@ -31,8 +32,14 @@ const matching = (pattern: RegExp): string[] => SOURCES.filter((s) => pattern.te
 const source = (file: string): string => readFileSync(join(ROOT, file), 'utf8');
 
 describe('one vocabulary (SP4.3c Task 1)', () => {
-  it('the deleted names appear in no source: SessionKind, SESSION_KIND_LABEL, formatSessionKind, cornersFromGameOrder, TYPE_OF', () => {
-    expect(matching(/\bSessionKind\b|\bSESSION_KIND_LABEL\b|\bformatSessionKind\b|\bcornersFromGameOrder\b|\bTYPE_OF\b/)).toEqual([]);
+  it('the deleted names appear in no source: SESSION_KIND_LABEL, formatSessionKind, cornersFromGameOrder, TYPE_OF', () => {
+    expect(matching(/\bSESSION_KIND_LABEL\b|\bformatSessionKind\b|\bcornersFromGameOrder\b|\bTYPE_OF\b/)).toEqual([]);
+  });
+
+  // The old `SessionKind` (a second session vocabulary beside the weekend phase) stays deleted; the name is now the
+  // condition list's session kind (C12a, race-model Task F1), declared once, in the domain's profile types.
+  it('SessionKind is declared once, in the domain\'s profile types', () => {
+    expect(matching(/type SessionKind\s*=/)).toEqual(['packages/domain/src/profiles.ts']);
   });
 
   it('the deleted copies are gone', () => {

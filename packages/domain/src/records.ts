@@ -1,6 +1,7 @@
 // History entries (spec 6.3): append-only facts about the session.
 import type { DamageParts } from './analyses/damage.ts';
 import type { SessionBasis } from './basis.ts';
+import type { ProfileId, ProfileRole } from './profiles.ts';
 import type { ActualCompound, VisualCompound } from './compounds.ts';
 import type { TyreSet } from './car.ts';
 import type { Corners } from './corners.ts';
@@ -164,7 +165,8 @@ export type MiniSectorCrossing = {
  * priors snapshot it chose (`null` without one, C62a); the snapshot's entries live in the priors sidecar.
  * `planCommitted` carries the whole policy the user chose for one of our cars, thresholds included, as they saw it
  * (SP4.3b spec §8.2): followed exactly until replaced or cleared; `planCleared` drops the car's plan. `basisChosen`
- * names the basis the user chose (C62): its sessions, never their data.
+ * names the basis the user chose (C62): its sessions, never their data. `snapshotChosen` names the run snapshot in force
+ * from then on by its fingerprint (C62a), `association` the profile (or none) one profile role names from then on (C62c).
  */
 export type DecisionRecord =
   | { kind: 'calibrationChosen'; setId: string | null; snapshot: string | null; frame: FrameNumber }
@@ -172,7 +174,9 @@ export type DecisionRecord =
   | { kind: 'planSaved'; carId: CarId; slot: Slot; policy: Policy; frame: FrameNumber }
   | { kind: 'planRemoved'; carId: CarId; slot: Slot; frame: FrameNumber }
   | { kind: 'planCleared'; carId: CarId; frame: FrameNumber }
-  | { kind: 'basisChosen'; basis: SessionBasis; frame: FrameNumber };
+  | { kind: 'basisChosen'; basis: SessionBasis; frame: FrameNumber }
+  | { kind: 'snapshotChosen'; snapshot: string; frame: FrameNumber }
+  | { kind: 'association'; role: ProfileRole; profile: ProfileId | null; frame: FrameNumber };
 
 /** A decision as it enters the engine, before the recorder gives it its frame (C10): one kind at a time. */
 export type GivenDecision = DecisionRecord extends infer D ? (D extends DecisionRecord ? Omit<D, 'frame'> : never) : never;

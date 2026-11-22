@@ -1,5 +1,5 @@
 // UI state shared by the bridge and every window (spec 7.2, 7.5, 7.7, 7.8). JSON-safe.
-import type { CalibrationSource, CarId, FeedId, InsightCategory, PersonId, Policy, RaceAssumptions, RoundRace, SessionBasis, SessionRef, StoredSessionRef, Slot, TeamId } from '@pitwall/domain';
+import type { CalibrationSource, CarId, EntryKey, FeedId, InsightCategory, PersonId, Policy, ProfileId, ProfileRole, RaceAssumptions, RoundRace, SessionBasis, SessionRef, StoredSessionRef, Slot, TeamId } from '@pitwall/domain';
 
 export type WindowId = string;
 export type Geometry = { screen: number; x: number; y: number; width: number; height: number };
@@ -87,7 +87,28 @@ export type UiAction =
   /** Saves the round's (or the race board's) slot choices as a saved plan of the team; `replaces` names the plan it overwrites. */
   | { kind: 'plans.save'; feedId: FeedId; name?: string; replaces?: string }
   | { kind: 'plans.rename'; feedId: FeedId; id: string; name: string }
-  | { kind: 'plans.delete'; feedId: FeedId; id: string };
+  | { kind: 'plans.delete'; feedId: FeedId; id: string }
+  // Profiles and learning (C62a, C62c, C76; race-model design): the bridge's profile store validates each against the
+  // profiles, the stored sessions and the entries' declarations and rejects an invalid one with a reason (C73). Sessions
+  // are named by `SessionRef` (C62): one session stored by two feeds is one reference.
+  /** A new person's driver profile (`driver:person:<slug>`, the slug derived by the bridge from `name`); created by the user (C62a). */
+  | { kind: 'profiles.person.create'; name: string }
+  /** Overrides an entry's value and/or total spread in one profile, within the entry's declared range; `note` says why. */
+  | { kind: 'profiles.override.set'; profile: ProfileId; key: EntryKey; value?: number; total?: number; note: string }
+  | { kind: 'profiles.override.clear'; profile: ProfileId; key: EntryKey }
+  /** Excludes a stored session from learning `profile`; `profiles.include` undoes it. */
+  | { kind: 'profiles.exclude' | 'profiles.include'; profile: ProfileId; session: SessionRef }
+  /** Computes a learning preview (`profiles.preview`) of `profiles` (or all) from `sessions`; saves nothing (C62a). */
+  | { kind: 'profiles.learn.preview'; profiles: ProfileId[] | 'all'; sessions: SessionRef[] }
+  /** Saves the preview of fingerprint `preview` as the learned values (C62a). */
+  | { kind: 'profiles.learn.save'; preview: string }
+  /** Names the profile (or none) one profile role of the running session names from now on: an `association` decision on every feed of the session (C62c, C76). */
+  | { kind: 'profiles.association.set'; role: ProfileRole; profile: ProfileId | null }
+  /** Corrects a stored session's association after the session: the bridge's data, never a fact of its log (C24, C62c). */
+  | { kind: 'profiles.association.correct'; session: SessionRef; role: ProfileRole; profile: ProfileId | null };
 
 /** The driver-profile uiActions (C62c), for the CLI's and the driver-profile panel's edits; answered as every uiAction (`ActionOutcome`, C73). */
 export type DriverAction = Extract<UiAction, { kind: `drivers.${string}` }>;
+
+/** The profile uiActions (C62a, C62c), the profile store's; answered as every uiAction (`ActionOutcome`, C73). */
+export type ProfileAction = Extract<UiAction, { kind: `profiles.${string}` }>;

@@ -3,7 +3,7 @@
 // starting point at every case's frame (`forecast-field`: the projection cut, the forecast units run as of it, the
 // build, as `startingPointAt` does; the forecast tables' policies are the rivals' plain policies on it), runs the plain
 // forecast (`raceForecast`) and scores it against what happened. No state between runs (C31).
-import { carDriverSpans } from '@pitwall/domain';
+import { carDriverSpans, unknown } from '@pitwall/domain';
 import type {
   CarId,
   ForecastScoreReport,
@@ -124,7 +124,8 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
   let at: SessionTime = 0;
   for (const l of history.laps) at = Math.max(at, l.completedAt);
 
-  const base: AsOfView = { ...input, frame: 'now', at, outputs: new Map() };
+  // no run snapshot reaches the job yet (C62a; race-model Plan 2): its as-of units read none
+  const base: AsOfView = { ...input, profiles: unknown('notApplicable'), frame: 'now', at, outputs: new Map() };
   // within this run only: the cases predicted on one frame share its build
   const builds = new Map<FrameNumber, Built>();
   const buildAt = (frame: FrameNumber, time: SessionTime): Built => {

@@ -20,6 +20,7 @@ import {
   type RaceEventKind,
   type ProfileSnapshot,
   type RunPriors,
+  type RunSnapshots,
   type SessionState,
   type SessionTime,
   type Span,
@@ -389,6 +390,9 @@ export const NO_PRIORS: RunPriors = { start: null, snapshots: {} };
 /** The run's profile snapshot of a run without any (C62c): every `view.drivers` slot is `notApplicable`. */
 export const NO_DRIVERS: ProfileSnapshot | null = null;
 
+/** The run's snapshots of a run without any (C62a): `view.profiles` is `notApplicable`. */
+export const NO_PROFILES: RunSnapshots | null = null;
+
 /** The view's situation by default: a race, no span open (the session phase is in the projection's spans, C20). */
 export const RACING: EngineView['situation'] = { weekendPhase: { kind: 'race', format: 'grandPrix' }, byMachine: {} };
 
@@ -399,7 +403,8 @@ export const RACING: EngineView['situation'] = { weekendPhase: { kind: 'race', f
  * `outputs` are the upstream calculators' outputs; `delta` defaults to "everything in `history` is new"; `situation`
  * defaults to `RACING`. Feed is idle and healthy; `feed` overrides it. `track` defaults to `unknown('notApplicable')`
  * (no track file). `changed` is empty; no weekend context; `priors` defaults to `unknown('notApplicable')` (no priors
- * snapshot, C62a); `drivers` to `unknown('notApplicable')` for every slot (no profile snapshot, C62c).
+ * snapshot, C62a); `drivers` to `unknown('notApplicable')` for every slot (no profile snapshot, C62c); `profiles` to
+ * `unknown('notApplicable')` (no run snapshot, C62a).
  */
 export function engineView({
   cars = [],
@@ -415,6 +420,7 @@ export function engineView({
   track = unknown('notApplicable'),
   priors = unknown('notApplicable'),
   drivers,
+  profiles = unknown('notApplicable'),
 }: {
   cars?: CarState[];
   history?: Partial<Projection>;
@@ -429,6 +435,7 @@ export function engineView({
   track?: EngineView['track'];
   priors?: EngineView['priors'];
   drivers?: EngineView['drivers'];
+  profiles?: EngineView['profiles'];
 } = {}): EngineView {
   const base: EngineState = initialState({
     feedId: feedId('test'),
@@ -459,6 +466,7 @@ export function engineView({
     priors,
     track,
     drivers: drivers ?? slots.map(() => unknown('notApplicable')),
+    profiles,
   };
 }
 

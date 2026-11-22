@@ -4,7 +4,7 @@
 // baseline never predicts a stop, and stop timing is scored by the experiments. A predicted stop on the last lap, and
 // another car's predicted stop, leave the case in. The natural experiments are unchanged, and after a flashback the
 // report equals a run without the undone frames (C33).
-import type { Policy } from '@pitwall/domain';
+import { unknown, type Policy } from '@pitwall/domain';
 import { createRng, projectionAsOf, runAsOf, type AsOfView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { actualStops, naturalExperiments } from '../../src/forecast-score/experiments.ts';
@@ -42,7 +42,7 @@ function predictedStops(input: ScoreInput): Map<number, number[][]> {
   for (const c of forecastCases(history, HORIZONS)) {
     if (out.has(c.lap)) continue;
     const cut = projectionAsOf({ history, situation }, c.predictFrame);
-    const asOf: AsOfView = { ...input, history: cut.history, situation: cut.situation, frame: c.predictFrame, at: c.predictAt, outputs: new Map() };
+    const asOf: AsOfView = { ...input, profiles: unknown('notApplicable'), history: cut.history, situation: cut.situation, frame: c.predictFrame, at: c.predictAt, outputs: new Map() };
     const outputs = runAsOf(FORECAST_UNITS, asOf);
     const start = buildStartingPoint(asOf, outputs);
     if (!start.known) continue;

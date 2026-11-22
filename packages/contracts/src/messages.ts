@@ -27,9 +27,10 @@ export type ClientMessage =
 /**
  * What a uiAction's owner answers: accepted, or rejected with a reason and, for an invalid one, a message (C73).
  * `linkLost` is never sent by the bridge: the UI's connection settles an action with it when the link was not open or
- * closed before the answer; it carries no message (the UI words it, C68).
+ * closed before the answer; it carries no message (the UI words it, C68). `notYet`: an action the contract declares whose
+ * owner does not handle it yet (the profile actions until race-model Task M4).
  */
-export type ActionOutcome = { ok: true } | { ok: false; reason: 'invalid' | 'notSupported' | 'linkLost'; message?: string };
+export type ActionOutcome = { ok: true } | { ok: false; reason: 'invalid' | 'notSupported' | 'notYet' | 'linkLost'; message?: string };
 
 /** What a starting bridge is doing before it serves: rebuilding stored sessions (C61), `done` of `total` recordings. */
 export type StartupProgress = { step: 'rebuild'; done: number; total: number };

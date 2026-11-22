@@ -64,6 +64,7 @@ export function qualifyingAsOf(race: BuilderRace, spec: QualifyingSpec): AsOfVie
     config: now.config,
     priors: now.priors,
     drivers: now.drivers,
+    profiles: now.profiles,
     track: now.track,
     basis: now.basis,
     outputs: new Map(),

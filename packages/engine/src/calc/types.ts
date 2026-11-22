@@ -1,4 +1,4 @@
-import type { DriverProfile, Insight, Known, PriorsSnapshot, SessionTime, TrackData } from '@pitwall/domain';
+import type { DriverProfile, Insight, Known, PriorsSnapshot, RunSnapshot, SessionTime, TrackData } from '@pitwall/domain';
 import type { FrameMetrics } from '../frame/metrics.ts';
 import type { HistoryDelta, Projection } from '../log/types.ts';
 import type { Situation } from '../situations/situation.ts';
@@ -50,7 +50,7 @@ export type FeedMetricsView = FrameMetrics & {
  * Everything a calculator or analysis may see (C39), read-only: the live state, the situation (the machine's open spans
  * and the weekend phase, C20), the history (the projection, C28; with `situation` it answers membership, so the view is
  * a `MembershipSource`, C26), the delta and change tags, the basis's sessions, the config, the priors, the
- * track, the driver profiles, the feed health and the outputs of the units it reads.
+ * track, the driver profiles, the run snapshot (`profiles`), the feed health and the outputs of the units it reads.
  */
 export type EngineView = {
   /** The live state (C8): values only; no open trackers, log, signals (C13), projection or frame number. */
@@ -82,6 +82,12 @@ export type EngineView = {
    * it applies to is the car-driver sub-machine's (C17). A unit that reads it declares `drivers` in its `reads`.
    */
   drivers: readonly Known<DeepReadonly<DriverProfile>>[];
+  /**
+   * The run snapshot in force (C39, C62a): the snapshot the projection's newest `snapshotChosen` decision names, else the
+   * session-start one; `notApplicable` without one. Holds every profile's values and the start association; which
+   * profile a role names at a frame is the association's (C62c). A unit that reads it declares `decisions` in its `reads`.
+   */
+  profiles: Known<DeepReadonly<RunSnapshot>>;
   feed: FeedMetricsView;
   /** Outputs of the calculators run before this one in the same pass. */
   outputs: ReadonlyMap<CalculatorId, unknown>;

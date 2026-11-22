@@ -1,4 +1,4 @@
-import type { GameSettings, Insight, ProfileSnapshot, RunPriors, SessionTime } from '@pitwall/domain';
+import { unknown, type GameSettings, type Insight, type Known, type ProfileSnapshot, type RunPriors, type RunSnapshot, type RunSnapshots, type SessionTime } from '@pitwall/domain';
 import type { HistoryDelta } from '../log/types.ts';
 import type { Snapshotable } from '../runner/snapshotable.ts';
 import type { ChangeTag } from '../step/types.ts';
@@ -14,12 +14,20 @@ import type { Cadence, Calculator, CalculatorId, ChangeTrigger, EngineView, Insi
  * What the scheduler is given per frame: an `EngineView` without the calculator outputs, which it keeps itself, with
  * the run's priors (C62a: the session-start snapshot and every picked one) instead of the view's snapshot, which it
  * picks from the projection's decisions, and with the run's profile snapshot (C62c; `null` without one) instead of the
- * view's per-slot profiles, which it builds with `driversOf`.
+ * view's per-slot profiles, which it builds with `driversOf`, and with the run's snapshots (C62a: the snapshot sidecar;
+ * `null` without one) instead of the view's snapshot in force, which it picks with `profilesOf`.
  */
-export type SchedulerInput = Omit<EngineView, 'outputs' | 'priors' | 'drivers'> & {
+export type SchedulerInput = Omit<EngineView, 'outputs' | 'priors' | 'drivers' | 'profiles'> & {
   priors: DeepReadonly<RunPriors>;
   drivers: DeepReadonly<ProfileSnapshot> | null;
+  profiles: DeepReadonly<RunSnapshots> | null;
 };
+
+/**
+ * The run snapshot in force (C62a). A stub until race-model Task M1: no unit reads it yet, so every view's is
+ * `notApplicable`, whatever the run's snapshots.
+ */
+const profilesOf = (_run: DeepReadonly<RunSnapshots> | null): Known<DeepReadonly<RunSnapshot>> => unknown('notApplicable');
 
 export type SchedulerResult = {
   /** The calculators that ran successfully, in registry order. */
@@ -331,6 +339,8 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
     const priors = priorsOf(input.history.decisions, input.priors);
     // Once per pass (C62c): per car slot its linked driver's profile from the run's snapshot.
     const drivers = driversOf(input.drivers, input.live.cars.length);
+    // Once per pass (C62a): the run snapshot in force.
+    const profiles = profilesOf(input.profiles);
 
     for (const { calc, slot } of this.#entries) {
       if (opts.only !== undefined && !opts.only.has(calc.id)) continue;
@@ -356,6 +366,7 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
         priors,
         track: input.track,
         drivers,
+        profiles,
         feed: input.feed,
         outputs: this.#outputs,
       };

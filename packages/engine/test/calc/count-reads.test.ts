@@ -32,7 +32,7 @@ const VIEW: EngineView = {
   config: {},
   priors: unknown('notApplicable'),
   track: unknown('notApplicable'),
-  drivers: [],
+  drivers: [], profiles: unknown('notApplicable'),
   outputs: new Map(),
 };
 

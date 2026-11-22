@@ -94,6 +94,7 @@ const uiServers: ServerMessage[] = [
   { type: 'actionResult', id: 'u1', ok: true },
   { type: 'actionResult', id: 'u2', ok: false, reason: 'invalid' },
   { type: 'actionResult', id: 'u3', ok: false, reason: 'notSupported' },
+  { type: 'actionResult', id: 'u4', ok: false, reason: 'notYet' },
 ];
 const ua = (action: unknown) => JSON.stringify({ type: 'uiAction', id: 'u', action });
 

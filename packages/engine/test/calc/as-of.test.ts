@@ -21,7 +21,7 @@ const viewWith = (outputs: AsOfView['outputs'] = new Map()): AsOfView => ({
   at: 0,
   config: {},
   priors: unknown('notApplicable'),
-  drivers: [],
+  drivers: [], profiles: unknown('notApplicable'),
   track: unknown('notApplicable'),
   basis: undefined,
   outputs,
