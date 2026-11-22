@@ -207,6 +207,8 @@ human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± 
 
 ### 8. The estimator: one per value
 
+> **Keys** (Plan 1 F8, 2026-11-22): entry names in this document are descriptive; the binding keys (`<owner unit>.<name>[.<qualifier>]`) are listed in `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md` once F8 has written it, and in Plan 1's F8 table until then.
+
 - **The invariant: every value has exactly one estimator,** used for learning, the basis and live. No unit estimates a value outside its estimator, and no value has a second way to be computed (finding 1: today's pit loss has a median in learning and a blend live).
 - **Values stay independent** (user, 2026-11-22: "otherwise we're collapsing the formulas unintentionally"). Each value is estimated **on its own, from the measurement that isolates it**: a difference that cancels every value it does not concern (two AI teammates in one car and session; a driver against the field in the same session; one track at two difficulties close in time; the game's own statement), with the values it needs fixed from earlier estimators (a cut). No joint solve lets values trade against each other (the track base against the car offsets, fuel against evolution).
 - **A block of several entries only where no measurement isolates them, or where the chain check (§9) shows a leak,** and the block states why. Three remain:

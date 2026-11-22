@@ -237,6 +237,8 @@ The "population's" parents and "the τ across all things of its kind" are entrie
 
 ### 5.2 Separating the driver from the car
 
+> **Keys** (Plan 1 F8, 2026-11-22): entry names in this document are descriptive; the binding keys (`<owner unit>.<name>[.<qualifier>]`) are listed in `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md` once F8 has written it, and in Plan 1's F8 table until then.
+
 One formula for every driver; only the parent of `p_d` differs:
 
 ```
@@ -295,6 +297,8 @@ Values tied by one constraint are estimated together: all car profiles are the c
 ## 7. The tyre profile and wetness
 
 ### 7.1 Entries (per actual compound)
+
+> **Keys** (Plan 1 F8, 2026-11-22): entry names in this document are descriptive; the binding keys (`<owner unit>.<name>[.<qualifier>]`) are listed in `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md` once F8 has written it, and in Plan 1's F8 table until then.
 
 | Entry | Meaning | Slicks C0–C6 | Inter | Wet | Source today |
 |---|---|---|---|---|---|

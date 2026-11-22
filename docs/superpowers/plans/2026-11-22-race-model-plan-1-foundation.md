@@ -248,13 +248,25 @@ Every entry of the design declared once, by its owner unit, so Plan 2's 20 estim
 | `wet-pace` | E19 | `wet-pace.slope` (tyre), `wet-pace.kappa` (driver) |
 | `track-wetness` (exists) | E20 | `track-wetness.wetting`, `track-wetness.drying` (track) |
 
-Plus the ratings as entries (`rating.overall`, `rating.pace`, … of type driver, owner `ratings`, `estimator: 'game-stated'`, declared from the ratings file, never learned).
+Plus the ratings as entries: `ratings.overall`, `ratings.pace`, `ratings.awareness`, `ratings.experience`, `ratings.racecraft` (driver, `scope: 'each'`), owner unit `ratings` (`packages/analysis/src/ratings/entries.ts`, `refined.ts`), estimator `ratings.game-stated`: declared from the ratings file, never learned (learning skips it; its `estimate` returns the profile value), so the key-prefix test holds for them too.
+
+**The catalogue's keys are binding.** The design and the math document name entries descriptively (`pace.ratingSlope.practice`, `pace.freshOffset`, `wear.factor`, `wet.slope`, `warmup.lap1`, …); those names are not keys. Keys follow `<owner unit>.<name>[.<qualifier>]` (design §2) and are the ones in the table above; once in a profile file or a snapshot sidecar a key never changes meaning (C62a). F8 also writes `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`, one row per entry: the design's or math's name (with its section), the key, owner unit, profile type, scope; Plan 2's briefs cite that file, never the design's names. Known renames:
+
+| Design / math name | Key |
+|---|---|
+| `pace.ratingSlope.practice\|qualifying\|race` (design §5, math §5.2) | `rating-slope.practice\|qualifying\|race` |
+| `pace.freshOffset`, `loss.perPct` (math §7.1) | `tyre-pace.freshOffset`, `tyre-pace.lossPerPct` |
+| `wear.factor` (math §7.1) | `wear-factors.tyre` |
+| `wear.dryingPerS`, `wear.heatPerC`, `neutralised.wearFactor` (math §7.1) | `wear-terms.dryingPerS`, `wear-terms.heatPerC`, `wear-terms.neutralised.sc\|vsc` |
+| `wet.slope` (design §4, math §7.1) | `wet-pace.slope` |
+| `warmup.lap1`, `warmup.lap2` (math §7.1) | `tyre-warmup.lap1`, `tyre-warmup.lap2` |
+| `pit-loss.stopMs`, `pit-loss.stopNoiseMs` (the dropped pilot) | `pit-stop.stopMs`, `pit-stop.noiseMs` |
 
 **Population entries** (contract change 2, 2026-11-22: `docs/superpowers/specs/2026-11-22-race-model-contract-change-2-population-profiles.md`): what every profile of a type shares is declared with `scope: 'population'` and lives in that type's population profile; a value shared by several types lives in the population of the type its estimator declares (`docs/specs/2026-11-22-basis-profiles-planning.md` §2). So: `session-levels.tauS`, `session-levels.tauW` → track population; `session-levels.difficultySlope`, `rating-slope.*` → AI driver population; each value kind's τ (`levels.round`, `levels.session` of its entries) and each family value (the slick family per tyre entry) → its type's population. Every `scope: 'each'` entry's parent is `population` unless the design's parent tree (math §4.2) names another (an AI driver's pace: the rating slope times its rating).
 
 **Declared defaults:** from math §15 and the design (each `from` names the source): pit — stop time 3320 ± 300 ms (research 26 §2), lane loss = track file `defaults.pitLossMs.<c>` − 3320 with total spread 15 % (research 26 §7b reading 2), in-lap share from the track file else 0.26 ± 0.1; rating slopes 0.025 / 0.026 / 0.036 % per point (practice: the qualifying value, spread 0.01); difficulty slope −0.08 % ± 0.02 % per point; τ_S 0.44 %, τ_W 0.21 %; tyre wear factor 0.64 ± 0.06 (mean of four corners); warm-up lap 1 410 ms, lap 2 0 (± 300, research 26 §7c: per compound unknown); loss per % 11 ms (inter), else the game reading; wet slope 1 (slick, definition, spread 0), 0.5 inter, 0.25 wet; inter drying wear +6 %/s; heat 0.042 %/lap; every entry without a number in the sources: `value: null` with the reason in `from` (C3), never a guess. Ranges: physically possible bounds per unit.
 
-- [ ] **Step 1:** Write the files; `pnpm gen`. Test `entries.test.ts`: "every key is unique and matches `<owner>.…`"; "every declared default lies in its range or is null"; "every entry's estimator id is owned by its owner unit"; "every parent names an existing entry, `population` or null, and every population entry's parent is null"; "a scope-population entry has a key no scope-each entry of its type uses"; "every skeleton returns the snapshot's value unrefined".
+- [ ] **Step 1:** Write the files and `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`; `pnpm gen`. Test `entries.test.ts`: "every key is unique and matches `<owner>.…`"; "every declared default lies in its range or is null"; "every entry's estimator id is owned by its owner unit"; "every parent names an existing entry, `population` or null, and every population entry's parent is null"; "a scope-population entry has a key no scope-each entry of its type uses"; "every skeleton returns the snapshot's value unrefined"; "every key in the entry-keys document exists in the catalogue and the other way round".
 - [ ] **Step 2:** `pnpm check` PASS; commit `feat(analysis): the race model's entry catalogue and refined-output skeletons (C62a, C81)`. Progress: F8 merged.
 
 ### Task M1: `view.profiles` and the estimator registry (worker, `packages/engine/src/calc/`)
