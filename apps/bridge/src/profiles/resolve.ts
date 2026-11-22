@@ -1,0 +1,50 @@
+// Resolution (C62a): an entry's value in one profile, per value and per spread independently: override, else learned,
+// else the declared default. Never a parent's value (C43). A learned value whose `against` names a zero point no longer
+// in force, or another reference-set version, resolves stale (math §9.3): flagged, never dropped.
+import { known, type EntryDeclaration, type Profile, type ProfileValue, type ZeroPoint } from '@pitwall/domain';
+
+/** A resolved value (C62a) with what it came from: `override` whenever any part of it is overridden. */
+export type ResolvedValue = ProfileValue & { resolvedFrom: 'override' | 'learned' | 'declared' };
+
+/**
+ * Whether a learned value's `against` (comma-separated `id[@version]` tokens) differs from the zero points in force: a
+ * token naming no zero point in force, or a mean-over zero point with another reference-set version (or none). Without
+ * known zero points (`undefined`) nothing is checked.
+ */
+export function againstDiffers(against: string, zeroPoints: readonly ZeroPoint[] | undefined): boolean {
+  if (zeroPoints === undefined) return false;
+  return against.split(',').map((t) => t.trim()).filter((t) => t !== '').some((token) => {
+    const at = token.indexOf('@');
+    const id = at < 0 ? token : token.slice(0, at);
+    const version = at < 0 ? undefined : token.slice(at + 1);
+    const zeroPoint = zeroPoints.find((z) => z.id === id);
+    if (zeroPoint === undefined) return true;
+    const inForce = 'meanOver' in zeroPoint.on ? zeroPoint.on.meanOver.version : undefined;
+    return version !== inForce;
+  });
+}
+
+/** Whether a learned value is stale: flagged so, or learned against other zero points than those in force. */
+export function isStaleValue(value: ProfileValue, zeroPoints: readonly ZeroPoint[] | undefined): boolean {
+  return value.stale || (value.source.kind === 'learned' && againstDiffers(value.source.against, zeroPoints));
+}
+
+/** `entry`'s value in `profile`, with `declared` its declared default there. */
+export function resolveValue(entry: EntryDeclaration, profile: Profile, declared: ProfileValue, zeroPoints: readonly ZeroPoint[] | undefined): ResolvedValue {
+  const stored = profile.values[entry.key];
+  const learned = stored === undefined ? undefined : isStaleValue(stored, zeroPoints) && !stored.stale ? { ...stored, stale: true } : stored;
+  const base: ResolvedValue = learned === undefined ? { ...declared, resolvedFrom: 'declared' } : { ...learned, resolvedFrom: 'learned' };
+  const override = profile.overrides[entry.key];
+  if (override === undefined) return base;
+  // An overridden value over an unknown one (a track without its file) takes the declared spread, not the unknown's 0.
+  const spreadOf = base.value.known || override.value === undefined ? base : { total: entry.declared.spread, own: entry.declared.spread };
+  const total = override.total ?? spreadOf.total;
+  const own = override.total === undefined ? spreadOf.own : spreadOf.total > 0 ? (spreadOf.own * override.total) / spreadOf.total : override.total;
+  return {
+    ...base,
+    value: override.value === undefined ? base.value : known(override.value, 0),
+    total, own,
+    source: { kind: 'override', note: override.note },
+    resolvedFrom: 'override',
+  };
+}

@@ -41,6 +41,11 @@ import { WsServer, type ActionOutcome, type ChooseAction, type EndSessionAction 
 import { recordingDecisions } from '../pipeline/decision-sidecars.ts';
 import { recordingProfiles } from '../pipeline/profile-sidecar.ts';
 import { ProfileStore } from '../drivers/store.ts';
+import { ProfileStore as ProfilesStore } from '../profiles/store.ts';
+import { committedTrackFiles } from '../profiles/defaults.ts';
+import { publishProfiles } from '../profiles/publish.ts';
+import { storedIds } from '../profiles/stored-ids.ts';
+import { ratingsFor } from '../ratings-files/load.ts';
 import { cliLogger, whenAborted, type CliIo } from './io.ts';
 import type { RebuildProgress } from './rebuild-database.ts';
 
@@ -252,6 +257,22 @@ export async function serve(opts: ServeOptions): Promise<number> {
       })
       : undefined;
     if (profiles) undo.push(() => profiles.close());
+    // The race model's profile store (C62a): the profiles in `<data dir>/profiles/`, every one a stored session names
+    // created on open, published as `profiles.list` and `profiles.values` (C54, C55). No unit declares an entry yet
+    // (the entry catalogue comes with F8), so its profiles hold no values until then.
+    const profileStore = stores && storage && opts.uiDir !== undefined
+      ? ProfilesStore.open(dirname(opts.uiDir), {
+        entries: [],
+        tracks: committedTrackFiles(TRACKS_DIR, (trackId, dir) => loadTrackFile(trackId, dir, calibrationLog)),
+        ratings: ratingsFor(null).file,
+        stored: () => storedIds(storage.db),
+        log: calibrationLog,
+      })
+      : undefined;
+    if (profileStore) {
+      undo.push(() => profileStore.close());
+      undo.push(publishProfiles(profileStore, hub));
+    }
     // A rebuild changes the stored projections the sets' sources and the persons' links rest on (C61).
     const rebuildThenRecompute = checkedRebuild && (async (row: StoredSessionRow) => {
       await checkedRebuild(row);
@@ -334,6 +355,8 @@ export async function serve(opts: ServeOptions): Promise<number> {
         }),
         // A driver-profile edit takes effect at the next session start (C62c, C75).
         ...(profiles && { drivers: profiles }),
+        // The profile actions are the race model's profile store's (C62a, C62c, C73).
+        ...(profileStore && { profiles: profileStore }),
         // A pick is a decision of the feed's running session (C76): the pipeline takes it.
         choose: (action: ChooseAction): ActionOutcome => {
           if (!feedIds.includes(action.feedId)) return { ok: false, reason: 'invalid', message: `no feed ${action.feedId}` };

@@ -6,6 +6,7 @@ import { CONTRACT_VERSION, TOPICS, decodeClientMessage, encodeMessage } from '@p
 import type { ClientMessage, FeedInfo, ProfileAction, ReplayControl, ServerMessage, UiAction } from '@pitwall/contracts';
 import { isCalibrationAction, type CalibrationStore } from '../calibration/store.ts';
 import { isDriverAction, type ProfileStore } from '../drivers/store.ts';
+import type { ProfileStore as ProfilesStore } from '../profiles/store.ts';
 import { isBasisAction, type BasisAction } from '../pipeline/basis-routing.ts';
 import { isPlanAction, type PlanAction } from '../pipeline/plan-routing.ts';
 import { isPlanningAction, type PlanningAction } from '../planning/planning.ts';
@@ -36,6 +37,8 @@ export type WsServerOptions = {
   calibration?: Pick<CalibrationStore, 'apply'>;
   /** The profile store that the `drivers.*` uiActions change (C62c, P3); without it they are answered with `notSupported`. */
   drivers?: Pick<ProfileStore, 'apply'>;
+  /** The profile store that the `profiles.*` uiActions change (C62a, C62c, C73); without it they are answered with `notYet`. */
+  profiles?: Pick<ProfilesStore, 'apply'>;
   /**
    * Takes `calibration.choose` (a decision, C76): `serve` hands it to the feed's pipeline (`FeedPipeline.commitDecision`),
    * never to the calibration store. Without it the action is answered with `notSupported`.
@@ -83,9 +86,13 @@ export type WsServerOptions = {
 /** Larger client messages close the connection with code 1009; real ones are a few hundred bytes. */
 const MAX_PAYLOAD_BYTES = 65_536;
 
-/** A profile uiAction (C62a, C62c): the profile store's; until race-model Task M4 routes them, each is answered `notYet`. */
+/** A profile uiAction (C62a, C62c): the profile store's; a server without one answers each `notYet`. */
 const isProfileAction = (action: UiAction): action is ProfileAction => action.kind.startsWith('profiles.');
 const NOT_YET: ActionOutcome = { ok: false, reason: 'notYet' };
+
+/** The profile store's answer on the wire (C73): `notYet` as it is, any other rejection `invalid` with the store's reason. */
+const profileOutcome = (result: ReturnType<ProfilesStore['apply']>): ActionOutcome =>
+  result.ok ? { ok: true } : result.reason === 'notYet' ? NOT_YET : { ok: false, reason: 'invalid', message: result.reason };
 
 type Send = (message: ServerMessage) => void;
 
@@ -189,8 +196,9 @@ export class WsServer {
           );
           return;
         }
-        // The driver-profile actions are the profile store's (C62c).
-        const owner = isProfileAction(action) ? NOT_YET
+        // The profile actions are the profile store's (C62a, C62c); the driver-profile actions the driver store's.
+        const { profiles } = this.options;
+        const owner = isProfileAction(action) ? (profiles === undefined ? NOT_YET : profileOutcome(profiles.apply(action)))
           : isPlanningAction(action) ? this.options.planning?.(action)
           : action.kind === 'calibration.choose'
           ? this.options.choose?.(action)
