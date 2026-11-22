@@ -347,7 +347,7 @@ type Estimator<S> = {
 ```
 
 - A **slice** is the part of a session's projection that concerns one role: the frames the association gives that role (the projection's membership, C26).
-- **The same estimator serves three uses:** learning (combine over stored sessions), the basis layer (combine over `view.basis`, skipping sessions the value was learned from; learning skips open weekends, decision R6), live (incremental; an accumulator that equals the from-scratch result because `combine` is associative, C31).
+- **The same estimator serves three uses:** learning (combine over stored sessions), the basis layer (combine over `view.basis` by level: this weekend's sessions into `W` and `u_v,w`, earlier weekends' sessions into the value's own level as history; sessions the value was learned from skipped; learning skips open weekends, decision R6), live (incremental; an accumulator that equals the from-scratch result because `combine` is associative, C31).
 - **Read values only at `estimate`** (C31): `measure` and `combine` never use a read value, so the statistic is a pure fold over projection entries (raw stop times; sums and cross-products of raw lap data, in logs for wear; raw values for robust and logistic estimators), and a live accumulator equals `init` over the current projection however the read values move during the session. The models are linear in the read values (in logs for wear) or keep raw values, so `estimate` can apply them afterwards.
 - **The cut:** an estimator fixes the values in its `reads` at their refined values; their uncertainty reaches it by multiple imputation: draw the read values `m` = 20–50 times, refit, pool (Rubin's rules):
   ```
@@ -430,7 +430,7 @@ A joint fit over all stages, judged by held-out predictive score stage by stage 
 
 ## 10. Live refinement
 
-- **One owner per estimator:** its unit outputs, per role, the refined value ± spread (with the covariance within a block): profile value (`T` etc.) ⊕ basis (`W` and the entries' weekend levels, from the basis sessions the value was not learned from; learning skips open weekends, R6) ⊕ live (`E` and the entries' session levels, incremental). Units read only its output (C43); nobody blends privately.
+- **One owner per estimator:** its unit outputs, per role, the refined value ± spread (with the covariance within a block): profile value (`T` etc.) ⊕ basis by level (this weekend's basis sessions → `W` and the entries' weekend levels; earlier weekends' basis sessions the value was not learned from → the value's own level as one more session of history, weight `1 / (SE² + τ_S² + τ_W² + drift² · age)`; learning skips open weekends, R6) ⊕ live (`E` and the entries' session levels, incremental). Units read only its output (C43); nobody blends privately.
 - The live chain: this session's AI laps refine track, tyre, car and AI driver values first (many consistent cars); human values on top.
 - **As fast as correct:** per mini-sector where the data allows.
 - Change within a session is modelled (evolution, wear with wetness); older laps weigh less only through drift and the models' inputs.
