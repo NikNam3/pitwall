@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 | F1 | types and contracts (supervisor, delegated) | 084f28f6, review fix 7e15c655 | 3 findings, fixed: C39 `view.profiles` is a `ProfilesView` (association at the frame, named + population profiles only), not the whole snapshot; C41 guard pinned by M1's test; C1a/C76 `profiles.association.set` gains `feedId` |
 | F5 | ratings file `f1-25-2025` (20 drivers, ids from Participants, cross-checked with the PDF; EA table 2026-05-20), loader, depcruise rule | 4f9986fc, b9021307, merge dc2ad3d3 | clean |
 | F7 | stretch helper `shared/pit-stretch` | test 9ebccffd, 966db599, fix d4fc7b02, merge 877157a8 | clean (supervisor fix before merge: the owners guard, C43: uses `lap-classes`' `isNeutralisedLap`) |
+| M2 | statistic families `shared/estimation` | test a2508732, 9e43968e, merge d34fd2c9 | clean |
+| F4 | forecast-score breakdown, coverage, PIT bins | test eabb7912, ea740608, merge c1a0db15 | clean |
 | F3 | garage panel mockups, **approved by the user as drawn** with the five recommended answers | 7490e8d9, merge 69c75dd2 | docs only |
 
 ## Rulings and user decisions
@@ -80,6 +82,7 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Follow-ups (not built)
 
+- F4: the slicer may use a confirmed lap record appended after the predict frame (it describes the crossing, C25/C26); whether design §13 wants the provisional record there is open. On an out-lap record the compound is the old set.
 - Reading one feed per session (`feedOf`) loses what only the other feed sees unhidden under realism (its own player car's values, C8). A per-car choice of feed (each car from the feed whose player car it is) would recover it; it changes no saved reference (profile data uses `SessionRef`). Decide in Plan 2 with learning (M7).
 
 ## How to resume
