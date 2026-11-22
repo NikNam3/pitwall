@@ -8,7 +8,7 @@
 
 **Tech stack:** TypeScript with Node type stripping (no `enum`, namespaces or parameter properties; relative imports end in `.ts`), pnpm monorepo, vitest + fast-check, better-sqlite3, Svelte 5 (mockups only here).
 
-**Spec:** `docs/superpowers/specs/2026-11-20-race-model-profiles-design.md` (revision 2, approved 2026-11-22), `docs/superpowers/specs/2026-11-22-race-model-math.md` (formulas; §3, §4.3, §8, §9, §11 matter here), `docs/superpowers/specs/2026-11-22-race-model-review-decisions.md` (decisions R1–R13), `docs/specs/2026-11-22-basis-profiles-planning.md` §2, research 26 (§7b, §7c: the stretch measure and the overnight lesson). Contract: `docs/architecture.md` (C62, C62a, C62b, C62c, C12a, C31, C39, C41, C43, C47, C54, C58, C60, C61, C76, C78, C80, C81, C84, C86, C88) and `docs/superpowers/specs/2026-11-22-race-model-contract-change.md` §5.
+**Spec:** contract change 2 (population profiles, approved 2026-11-22); `docs/superpowers/specs/2026-11-20-race-model-profiles-design.md` (revision 2, approved 2026-11-22), `docs/superpowers/specs/2026-11-22-race-model-math.md` (formulas; §3, §4.3, §8, §9, §11 matter here), `docs/superpowers/specs/2026-11-22-race-model-review-decisions.md` (decisions R1–R13), `docs/specs/2026-11-22-basis-profiles-planning.md` §2, research 26 (§7b, §7c: the stretch measure and the overnight lesson). Contract: `docs/architecture.md` (C62, C62a, C62b, C62c, C12a, C31, C39, C41, C43, C47, C54, C58, C60, C61, C76, C78, C80, C81, C84, C86, C88) and `docs/superpowers/specs/2026-11-22-race-model-contract-change.md` §5.
 
 ## How this plan runs (read first; the session that wrote it is gone)
 
@@ -59,9 +59,9 @@
 
 ```ts
 // packages/domain/src/profiles.ts
-export const PROFILE_TYPES = ['track', 'car', 'tyre', 'driver'] as const;   // + 'global' if the user agrees (F8's contract question)
+export const PROFILE_TYPES = ['track', 'car', 'tyre', 'driver'] as const;
 export type ProfileType = (typeof PROFILE_TYPES)[number];
-/** `track:<trackId>`, `car:<teamId>`, `tyre:<actualCompound>` (game id, inter 7, wet 8), `driver:ai:<driverId>`, `driver:person:<slug>`, `driver:default-human`. */
+/** `track:<trackId>`, `car:<teamId>`, `tyre:<actualCompound>` (game id, inter 7, wet 8), `driver:ai:<driverId>`, `driver:person:<slug>`; the population profiles (contract change 2) `track:population`, `car:population`, `tyre:population`, `driver:ai-population`, and `driver:default-human` (the human population's). */
 export type ProfileId = string;
 /** `<unit>.<name>[.<qualifier>]`; never changes meaning or unit. */
 export type EntryKey = string;
@@ -73,9 +73,11 @@ export type EntryUnit = 'ms' | 'pctLap' | 'share' | 'factor' | 'logFactor' | 'ms
 /** One entry, declared by its owner unit for every profile of `type` (C62a). */
 export type EntryDeclaration = {
   key: EntryKey; type: ProfileType; owner: string; estimator: string; unit: EntryUnit; range: readonly [number, number];
+  /** `each`: every profile of the type; `population`: the type's population profile only (what all of them share) */
+  scope: 'each' | 'population';
   /** value + spread when nothing is learned or overridden; `from` names the file or research it comes from */
   declared: { value: number | null; spread: number; from: string };
-  /** `null`: a root; `population`: the mean of its type's profiles (AI or human apart, math §4.2); else another entry */
+  /** `population` (the default for `scope: 'each'`): the same key in the type's population profile (the default human for persons); another entry; or `null`: a root resting on its declared default (every population entry) */
   parent: EntryKey | 'population' | null;
   levels: { round: boolean; session: boolean };
   teaches: readonly SessionKind[];
@@ -229,8 +231,8 @@ Every entry of the design declared once, by its owner unit, so Plan 2's 20 estim
 | `pit-loss` (exists) | E2 | `pit-loss.laneMs.green\|vsc\|sc`, `pit-loss.inLapShare` (track) |
 | `tyre-pace` | E3 | `tyre-pace.freshOffset`, `tyre-pace.lossPerPct` (tyre) |
 | `track-evolution` | E4 | `track-evolution.fuelEffect`, `track-evolution.evolution` (track; block) |
-| `session-levels` | E5, E8 | `session-levels.tauS`, `session-levels.tauW`, `session-levels.difficultySlope` (global), `session-levels.base` (track `T`) |
-| `rating-slope` | E6 | `rating-slope.practice\|qualifying\|race` (global) |
+| `session-levels` | E5, E8 | `session-levels.tauS`, `session-levels.tauW` (track population), `session-levels.difficultySlope` (AI driver population), `session-levels.base` (track `T`) |
+| `rating-slope` | E6 | `rating-slope.practice\|qualifying\|race` (AI driver population) |
 | `car-pace` | E7 | `car-pace.offset` (car; block), `car-pace.driverDeviation` (driver) |
 | `driver-pace` | E9, E11 | `driver-pace.difficultyDeviation`, `driver-pace.raceMode`, `driver-pace.humanPace` (driver) |
 | `tyre-warmup` | E10 | `tyre-warmup.lap1`, `tyre-warmup.lap2` (tyre) |
@@ -246,11 +248,11 @@ Every entry of the design declared once, by its owner unit, so Plan 2's 20 estim
 
 Plus the ratings as entries (`rating.overall`, `rating.pace`, … of type driver, owner `ratings`, `estimator: 'game-stated'`, declared from the ratings file, never learned).
 
-**Global values** (τ_S, τ_W, `δ_diff`, the rating slopes, every τ of a value kind): **contract question, answered by the user at this plan's review, before F1.** C62a lists one profile per track, team, compound, AI driver, person and the default human; a global value belongs to none of them. Proposed: a fifth kind of profile, one `global` profile pitwall creates, read by every session (glossary "profile type" and C62a gain `global`; C62c: no role, every run reads it). Until answered F1 and F8 do not start. Record the answer in the run log.
+**Population entries** (contract change 2, 2026-11-22: `docs/superpowers/specs/2026-11-22-race-model-contract-change-2-population-profiles.md`): what every profile of a type shares is declared with `scope: 'population'` and lives in that type's population profile; a value shared by several types lives in the population of the type its estimator declares (`docs/specs/2026-11-22-basis-profiles-planning.md` §2). So: `session-levels.tauS`, `session-levels.tauW` → track population; `session-levels.difficultySlope`, `rating-slope.*` → AI driver population; each value kind's τ (`levels.round`, `levels.session` of its entries) and each family value (the slick family per tyre entry) → its type's population. Every `scope: 'each'` entry's parent is `population` unless the design's parent tree (math §4.2) names another (an AI driver's pace: the rating slope times its rating).
 
 **Declared defaults:** from math §15 and the design (each `from` names the source): pit — stop time 3320 ± 300 ms (research 26 §2), lane loss = track file `defaults.pitLossMs.<c>` − 3320 with total spread 15 % (research 26 §7b reading 2), in-lap share from the track file else 0.26 ± 0.1; rating slopes 0.025 / 0.026 / 0.036 % per point (practice: the qualifying value, spread 0.01); difficulty slope −0.08 % ± 0.02 % per point; τ_S 0.44 %, τ_W 0.21 %; tyre wear factor 0.64 ± 0.06 (mean of four corners); warm-up lap 1 410 ms, lap 2 0 (± 300, research 26 §7c: per compound unknown); loss per % 11 ms (inter), else the game reading; wet slope 1 (slick, definition, spread 0), 0.5 inter, 0.25 wet; inter drying wear +6 %/s; heat 0.042 %/lap; every entry without a number in the sources: `value: null` with the reason in `from` (C3), never a guess. Ranges: physically possible bounds per unit.
 
-- [ ] **Step 1:** Write the files; `pnpm gen`. Test `entries.test.ts`: "every key is unique and matches `<owner>.…`"; "every declared default lies in its range or is null"; "every entry's estimator id is owned by its owner unit"; "every parent names an existing entry or population"; "every skeleton returns the snapshot's value unrefined".
+- [ ] **Step 1:** Write the files; `pnpm gen`. Test `entries.test.ts`: "every key is unique and matches `<owner>.…`"; "every declared default lies in its range or is null"; "every entry's estimator id is owned by its owner unit"; "every parent names an existing entry, `population` or null, and every population entry's parent is null"; "a scope-population entry has a key no scope-each entry of its type uses"; "every skeleton returns the snapshot's value unrefined".
 - [ ] **Step 2:** `pnpm check` PASS; commit `feat(analysis): the race model's entry catalogue and refined-output skeletons (C62a, C81)`. Progress: F8 merged.
 
 ### Task M1: `view.profiles` and the estimator registry (worker, `packages/engine/src/calc/`)
@@ -311,10 +313,10 @@ export class ProfileStore {
 export type StatsCache = { get(estimator: EstimatorId, version: number, session: SessionRef, feedCar: CarId, rulesVersion: string): Record<ProfileId, unknown> | undefined; put(…same…, stats: Record<ProfileId, unknown>): void; clear(): void };
 ```
 - Files: `PITWALL_DATA_DIR/profiles/<type>/<id-with-colons-as-underscores>.json` (`Profile`); the cache `PITWALL_DATA_DIR/profile-stats.sqlite` (`stats(estimator, version, session_key, feed_car, rules_version, stat_json)`; a cache, so it may record the feed it read), rebuilt freely (C32).
-- Defaults created on open, once each (R5, no copies): every track with a track file, the global profile (per the user's answer at F8), teams 0–9, actual compounds 16–22 plus inter 7 and wet 8, every AI driver id in the ratings file or seen in storage, `driver:default-human`. Persons only by `profiles.person.create`.
+- Defaults created on open, once each (R5, no copies): every track with a track file, teams 0–9, actual compounds 16–22 plus inter 7 and wet 8, every AI driver id in the ratings file or seen in storage, the four population profiles (`track:population`, `car:population`, `tyre:population`, `driver:ai-population`) and `driver:default-human` (contract change 2: created by the bridge). Persons only by `profiles.person.create`. A `scope: 'population'` entry is resolved only in its population profile; a `scope: 'each'` entry in every profile of its type.
 - Resolution per value and spread independently: override, else learned, else declared (C62a).
 - Publishes `profiles.list` and `profiles.values` on open and on every change (C54).
-- [ ] **Test phase** (temporary data dir only, C84): "open creates each default once; a second open creates none"; "person.create makes `driver:person:<slug>`, a second with the same name gets `-2`"; "override value with learned spread resolves each independently"; "an override outside the range is rejected" (C73); "a broken file: other profiles load, the file stays untouched, the profile resolves to declared defaults" (Review focus 1); "unrated AI driver: profile exists, rating values unknown" (Review focus 3); "markStale flags only values whose read fingerprints changed"; "the stats cache returns nothing after clear and equal results after a rebuild". FAIL; commit.
+- [ ] **Test phase** (temporary data dir only, C84): "open creates each default once, the four population profiles and the default human included; a second open creates none"; "a population entry resolves only in its population profile"; "person.create makes `driver:person:<slug>`, a second with the same name gets `-2`"; "override value with learned spread resolves each independently"; "an override outside the range is rejected" (C73); "a broken file: other profiles load, the file stays untouched, the profile resolves to declared defaults" (Review focus 1); "unrated AI driver: profile exists, rating values unknown" (Review focus 3); "markStale flags only values whose read fingerprints changed"; "the stats cache returns nothing after clear and equal results after a rebuild". FAIL; commit.
 - [ ] **Implement phase:** PASS; commit.
 
 ## Wave 2 of this plan (after M1, M3 and M4)
@@ -336,7 +338,7 @@ export type StatsCache = { get(estimator: EstimatorId, version: number, session:
 
 Run as soon as F1, F2, F5, F8, M1, M2, M3, M4 and M11 are merged, without waiting for F3, F4, F6, F7.
 
-- [ ] Write `docs/superpowers/plans/2026-11-22-race-model-handoff-plan-2.md`: (1) the integration branch's head and what is merged; (2) **every interface as built**, with file paths and exact signatures, where it differs from this plan (and why); (3) the rulings of the run (global profile, sprint rounds, anything else); (4) the owner-unit table of F8 as committed, with the skeleton calculators' ids; (5) open questions for the user; (6) what is still running (F3, F4, F6, F7) with their interfaces as fixed here; (7) what Plan 2's writer must read (this list, the graph page, the design §8 table, the math sections) and the known traps (names of the old mechanism; `pnpm gen` in worktrees; one score run at a time; research 26 §7c: E2 and E10 switch on together in Plan 3).
+- [ ] Write `docs/superpowers/plans/2026-11-22-race-model-handoff-plan-2.md`: (1) the integration branch's head and what is merged; (2) **every interface as built**, with file paths and exact signatures, where it differs from this plan (and why); (3) the rulings of the run (sprint rounds, anything else); (4) the owner-unit table of F8 as committed, with the skeleton calculators' ids; (5) open questions for the user; (6) what is still running (F3, F4, F6, F7) with their interfaces as fixed here; (7) what Plan 2's writer must read (this list, the graph page, the design §8 table, the math sections) and the known traps (names of the old mechanism; `pnpm gen` in worktrees; one score run at a time; research 26 §7c: E2 and E10 switch on together in Plan 3).
 - [ ] Mark the ready marker reached in `progress.json` (`plans[0].readyReached` = now), republish, commit on main; tell the user: "Plan 2 can be written now in a new session: start it with the handoff file."
 - [ ] Update memory `sp4-sections.md` (current state, the handoff file's path).
 

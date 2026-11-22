@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- User, 2026-11-22: **contract change 2 approved and applied**: population profiles (track, car, tyre, AI driver; the default human = the human population's, created by the bridge) hold what every profile of a type shares and are the parent of its entries (`docs/superpowers/specs/2026-11-22-race-model-contract-change-2-population-profiles.md`). Plan 1's F1, F8 and M4 adapted.
+
 - Plan review 2026-11-22 (finding 1): profile data names sessions by `SessionRef` (uid + weekend id), never `StoredSessionRef` (includes the feed; old mechanism); only the statistics cache records the feed. Fixed in the plan before F1.
 - Plan review 2026-11-22 (finding 3): the view's new `profiles` field ripples into the bridge pipeline and ~30 test files outside M1's scope; F1 makes the ripple as a C82 port (`SchedulerInput.profiles: … | null`, bridge passes `null` until M5, every view `unknown('notApplicable')`); M1 only replaces the stub. The engine never builds a declared-defaults snapshot (C1: declarations live in analysis); the bridge does (M5).
 

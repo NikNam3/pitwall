@@ -190,6 +190,8 @@ Every coefficient is its parent plus a deviation. Each estimator fits its value 
 
 ### 4.2 The parent tree
 
+The "population's" parents and "the τ across all things of its kind" are entries of the type's **population profile** (track, car, tyre, AI driver; the default human for humans; contract change 2, 2026-11-22). The car population's mean is fixed by `Σ C_c = 0`, so it holds only spreads.
+
 | Coefficient | Parent | Root |
 |---|---|---|
 | slick entry of C0…C6 | the slick family value | declared default |
