@@ -10,3 +10,5 @@ export { RACE_HAZARD } from './id.ts';
 
 /** The output: the hazard tables. */
 export type RaceHazardOutput = RaceHazard;
+export * from './entries.ts';
+export * from './refined.ts';

@@ -16,7 +16,16 @@ export const SESSION_KINDS = ['practice', 'qualifying', 'race'] as const;
 export type SessionKind = (typeof SESSION_KINDS)[number];
 /** The closed condition list (C12a). */
 export const CONDITIONS = ['wetness', 'neutralisation', 'sessionKind', 'raceDistance', 'aiDifficulty', 'equalCars'] as const;
-export type EntryUnit = 'ms' | 'pctLap' | 'share' | 'factor' | 'logFactor' | 'msPerPct' | 'msPerMs' | 'kgPerLap' | 'perLap' | 'perPoint' | 'count';
+/**
+ * An entry's unit (C4 where it applies). `pctLap`: a fraction of the track's base lap; `perPoint`: a fraction of the lap
+ * per rating or difficulty point; `pctLapPerLap`: a fraction of the lap per lap run; `msPerKg`: ms per kg of fuel;
+ * `msPerLap`: ms of wetness (the slick's scale) per lap; `perS`: a fraction of the wear rate per second of wetness lost;
+ * `pctPerLapPerC`: wear percentage points per lap per °C; `logOdds`: log-odds of a pass; `laps`: a duration in laps;
+ * `points`: the game's rating points; `dimensionless`: a distribution's shape.
+ */
+export type EntryUnit =
+  | 'ms' | 'pctLap' | 'share' | 'factor' | 'logFactor' | 'msPerPct' | 'msPerMs' | 'kgPerLap' | 'perLap' | 'perPoint' | 'count'
+  | 'pctLapPerLap' | 'msPerKg' | 'msPerLap' | 'perS' | 'pctPerLapPerC' | 'logOdds' | 'laps' | 'points' | 'dimensionless';
 /** Which kind of profile holds a value: an estimator declares its parents per kind (contract change 4), never by the frames a car is driven in this lap. */
 export type ProfileKind = 'track' | 'trackPopulation' | 'car' | 'carPopulation' | 'slick' | 'inter' | 'wet' | 'tyrePopulation' | 'aiDriver' | 'aiPopulation' | 'person' | 'driverDefaults';
 /**

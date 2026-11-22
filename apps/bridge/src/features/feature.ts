@@ -1,5 +1,5 @@
 import type { Computed, InsightEntry, MachineSpans, TopicName, TopicValue } from '@pitwall/contracts';
-import type { CarId, MachineId } from '@pitwall/domain';
+import type { CarId, EntryDeclaration, MachineId } from '@pitwall/domain';
 import type {
   Calculator,
   CalculatorId,
@@ -148,6 +148,8 @@ export type Feature = {
   priors?: PriorsDecl[];
   /** Its units' driver-profile declarations (`defineProfiles`, C62c), which the bridge's profile store runs over each person's linked sessions. */
   profiles?: ProfilesDecl[];
+  /** Its owner unit's race-model entries (C62a), τ entries included: what the profile store declares for every profile of each entry's type. */
+  entries?: readonly EntryDeclaration[];
 };
 
 export const defineFeature = (feature: Feature): Feature => feature;
