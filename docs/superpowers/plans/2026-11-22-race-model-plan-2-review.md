@@ -179,3 +179,20 @@ Revision 3 (`4ba5cb8a`), with contract change 5 as applied (`4571857f`) and Task
 **V11. The hard-linked recordings are not a copy.** `cp -al` shares inodes. A recording the user's bridge appends to (C59: a restarted run continues its session's recording) changes in the check data too. `cp -al` also needs the ledger and `~/.local/share/pitwall` on one filesystem.
 
 **V12. `liveStatistic` reads a unit not in its reads.** E16 and E18 take their live statistic from `mistakes`' output. M8's `refinedId` reads only `roundId(e)` and the refined calculators of `e.reads`, so the guarded view (C41) throws on `mistakes`.
+
+## Resolution of the review of revision 3 (Plan 2 revision 4, 2026-11-22)
+
+| Finding | Fix (plan section) |
+|---|---|
+| V1 | decision 9: level zero points over the AI drivers (`teamAiDrivers`, `sessionAiDriversPerCompound`); a person's level is measured afterwards with the AI values fixed; tests in E11 and E12, Review focus 5 |
+| V2 | the scheduler's derived triggers `basis` and `profiles` (M8, delegated `scheduler.ts`): round calculators rerun when the start snapshot enters, on snapshotChosen, association and basisChosen, never on a plan decision |
+| V3 | decision 8: pace, wear and fuel learn only from `dryLap` laps, judged by the game's weather facts (no rain so far in the session, slicks); no estimator reads a wetness estimate for it; E19 and E20 read dry-learned pace, so no cycle |
+| V4 | decision 1 narrowed: drift only on the six pooled driver entries; the pooled statistic is the per-session list (combine and subtract exact); ages only at `estimate` through `ctx.ages`; Kalman marginal likelihood on the (τ_S, drift) grid in the new shared task M2b, built before those estimators |
+| V5 | stated honestly in M5 and contract change 5 §3 (correction): after learning the bound is the sessions since each drifting profile's last learning; they are current already when the bridge idled (contract change 6) |
+| V6 | contract change 6 (draft): background rebuilds only while no session is served; waited-for sessions any time; R1 builds `setServing` |
+| V7 | decision 10: R1 runs on main, merges to main, reaches integ by `git merge main` |
+| V8 | one method (decision 3): every value held conditionally (own + secant sensitivities, linear or not); `sessionValue` uses `own`; every total is a diagonal of M2b's two-layer `chainCovariance`; no refits, `rubin` deleted |
+| V9 | the bridge widens only a value's own walk (own² and total² + drift²·age); joint covariances only in analysis code (M8, C7); the panel shows stored spreads |
+| V10 | the data checks are batched measurements (`check --all`, one chain run per fold, ≤ 20 min, after every third merge and at H3), not merge gates; the gate stays `checkEstimator` and `pnpm check` |
+| V11 | `cp --reflink=always` on the one btrfs volume: a true copy-on-write copy |
+| V12 | `liveFrom: { unit, statistic }`: the unit is a declared read of the refined calculator (C41) |

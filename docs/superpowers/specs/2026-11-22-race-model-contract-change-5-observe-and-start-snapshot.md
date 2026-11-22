@@ -63,4 +63,5 @@ New:
 - Two things keep it rare (Plan 2's P0, R0):
   - the rules version covers only the modules the log path imports: domain files by subpath, no longer the whole domain package through its index;
   - drift's declared default is 0, so a value that has never learned a drift needs no ages.
+- **Correction (third Plan 2 review, V5):** after the first learning every drifting value has a drift above 0, so the snapshot needs the sessions since each such profile's last learning. What keeps the wait rare is that those sessions are already current: the rebuild service rebuilds them while the bridge serves no session (contract change 6). The default 0 helps only before the first learning.
 - The ADR line gains: "from bridge start the rebuild service works through every stale session, newest first: waiting at first read alone made the first session after a code change wait for one replay after another (Plan 2 review F1)".
