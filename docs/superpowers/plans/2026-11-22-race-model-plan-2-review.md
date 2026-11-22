@@ -196,3 +196,27 @@ Revision 3 (`4ba5cb8a`), with contract change 5 as applied (`4571857f`) and Task
 | V10 | the data checks are batched measurements (`check --all`, one chain run per fold, ≤ 20 min, after every third merge and at H3), not merge gates; the gate stays `checkEstimator` and `pnpm check` |
 | V11 | `cp --reflink=always` on the one btrfs volume: a true copy-on-write copy |
 | V12 | `liveFrom: { unit, statistic }`: the unit is a declared read of the refined calculator (C41) |
+
+## Review of revision 4 (2026-11-22)
+
+Revision 4 (`52aa527a`) and contract change 6 (draft). The resolution closes V1–V12 as far as their own text goes; the scheduler's derived triggers have precedent (`leaderLap`, `sessionSettings`, `packages/engine/src/calc/scheduler.ts:146–152`). New findings only; no fixes.
+
+**Y1. `dryLap` reads a forecast's chance as rain.** Decision 8: a lap is dry only if every weather record so far has a code below light rain **and rain 0 %**. `WeatherRecord.rainPct` is "the nearest forecast sample's", the game's `m_rainPercentage` of a `WeatherForecastSample`: a chance of rain in a forecast slot, not rain that fell. A dry session whose forecast ever shows a chance above 0 % teaches no pace, wear or fuel from that record on, for the rest of the session.
+
+**Y2. `dryLap`'s "on slicks" removes every inter and wet tyre's data, and all of E13's.** E3–E14 count only `dryLap` laps, and a dry lap must be on slicks. So:
+- `tyre:7` and `tyre:8` never teach their fresh offset (E3), warm-up (E10), wear factor or track corrections (E12);
+- E13's drying wear ("drying laps") and inter carcass heat are wet or inter laps by definition, so they get no data at all.
+
+E13's row still names those measurements.
+
+**Y3. With one AI driver in a team, that driver's whole session swing goes to the car.** `teamAiDrivers` sums a team's AI drivers' session levels to 0. In a team of one human and one AI driver (the user's own team, usually) that forces the AI driver's level to 0, so the car's session level takes the AI driver's whole swing (≈ 0.37 % against the car's ≈ 0.16 %, math §3.1).
+- The human's prediction uses that car value, so the AI teammate's form on the day moves the human's predicted pace.
+- The car τ_S learned across such teams carries the driver swing.
+
+**Y4. M2b's grid is 2-D, but it estimates three hyperparameters.** `pooledDrift.estimate` returns `tauSession`, `tauRound` and `drift` posteriors from "a 2-D grid of (τ_S, drift), 121 × 121". A third axis at 121 points is about 1.8 million points, each a Kalman pass over the sessions, against the budget of ≤ 50 ms per estimate over 40 sessions.
+
+**Y5. R1 on main brings background rebuilds without the data lock.** R1 merges to main: main's idle bridge then rebuilds every stale session in the background. M12's data lock (`holdBridgeLock`, refusal beside a bridge) lives only on `race-model/integ`. On main, `pitwall reprocess`, `score` and the research scripts that rebuild open their own rebuild service on the same database beside it. That makes two rebuild services, against C61's "one rebuild service": the handoff's Q6, reopened on main.
+
+**Y6. A rebuild already running when a session starts keeps running.** `setServing(true)` pauses the queue, but the replay in flight (a whole recording) continues. The snapshot's prioritised needs wait behind it.
+
+**Y7. It is not stated whether one-profile learning relearns population τ and drift.** The six drifting entries' `drift.ai` and `drift.human` and every τ are population entries, estimated jointly across all profiles' session sequences. "One-profile learning holds the others at their saved values" does not say whether learning one AI driver or one person re-estimates them.
