@@ -254,3 +254,17 @@ Only `car-pace.offset` within `session-levels.base` runs with the chain (E8 read
 **Z5. A second bridge on one data dir is not specified.** `serve.ts` takes the lock at start, and a rebuild service in a process without the lock beside a live holder rebuilds nothing, waited-for sessions included. The plan does not say what a second bridge does at start: the desktop bridge and a `pitwall replay` in a terminal, or `pitwall dev`'s new child while the old one is still exiting. If it starts without the lock, it can never rebuild, so its snapshot's needs and its basis wait forever (C61: does without). On main, `reprocess` and `score` exit 2 whenever the desktop bridge is open, a change to today's workflow.
 
 **Z6. The newest stale session can starve.** Serving cancels the background rebuild in flight and discards its staged copy. Newest first, the same long recording heads the queue after every cancellation. With sessions started and stopped often (`pitwall dev` restarts, short test sessions), the head restarts from zero each time and may never finish, and nothing behind it runs.
+
+## Resolution of the review of revision 5 (Plan 2 revision 6, 2026-11-23)
+
+Root of Z1: a nesting's τs and drift are one variance model and were split across the container's and the members' estimators, against the chain. They are now their own block, learned before every value that uses them.
+
+| Finding | Fix (plan section) |
+|---|---|
+| Z1 | decision 9 "variance components before values": level-components blocks E21 `pace-levels.components` (car and driver session and round τs, driver drift) and E22 `wear-levels.components`, from the AI drivers' field-relative session deviations with each driver's value integrated out, upstream of E5, E7, E11 and of the wear corrections and driver factor; nested entries name the block's keys in `levelKeys` and read it in `reads` (C41); M2b's `nestedLevels` |
+| Z2 | provenance records every value an estimate used (reads, parents, level τs, drift, held population values), by `ValueRef` and fingerprint; relearning a population flags its members' values stale (decision 3, P0, M7a, M7) |
+| Z3 | decision 8: a dry lap also needs no AI-driven car on an inter or wet tyre: the game's AI picks tyres by its own track water; test "a session starting under overcast with the AI field on inters is not dry" |
+| Z4 | decision 8: each tyre is learned in its regime: slicks on dry laps; inters and wets (warm-up, wear, corrections, carcass heat) on `observedWetLap` laps where `w` is observed; a human's inter lap on a dry track teaches nothing |
+| Z5 | decision 11 and R1: one bridge per data dir (generalising today's `drivers/.lock` refusal, with a wait for `pitwall dev`'s exiting child); diagnostic CLIs and scripts beside a bridge are clients of its one rebuild service (`rebuild.request`), so nothing in today's workflow refuses |
+| Z6 | R1: serving never cancels a background rebuild in flight; only a waited-for request pre-empts it, which puts it back at the front; no restart loop starves the head |
+| (Y4, revisited) | hyperparameter fits with ≥ 2 dimensions use the penalised marginal likelihood (design §6's Chung-type alternative to the grid), Hessian spreads; one dimension keeps the grid |
