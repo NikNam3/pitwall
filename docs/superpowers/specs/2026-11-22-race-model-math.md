@@ -287,13 +287,20 @@ The wet slopes and offsets rest on one race each. The crossover is identified on
 
 ## 8. The estimator: one per block
 
-A **block** is a set of entries estimated together: one mergeable statistic per session, one solve, one owning unit, which declares the block's entries and alone outputs their refined values (C43). Every entry names its block. Entries share a block when their estimates depend on each other (one shared measurement, one constraint, one entry weighting another); a block of one entry is the simplest case. (Revision 2 first said "one per entry"; a review on 2026-11-22 found that it cannot express a joint solve such as the AI stage or the pit block, nor name its owner.)
+**The invariant: every value has exactly one estimator, its block's,** used for learning, the basis and live; no unit estimates a value outside its block.
+
+A **block** is a set of entries estimated together: one mergeable statistic per session, one solve, one owning unit, which declares the block's entries and alone outputs their refined values (C43). Every entry names its block. A block of one entry is the **default**; entries join a block only for a stated reason, listed by the block: one shared measurement, one constraint, one entry weighting another. Each entry declares its **role** in its block: a coefficient (the input it multiplies or the slice it is the level of, its parent, its statistic family) or a noise scale (what it scales). The block owns the observation model and the solve; the entries own their meaning, and value, spread, provenance and stale flag stay per entry. (Revision 2 first said "one per entry"; a review on 2026-11-22 found that it cannot express a joint solve such as the AI stage or the pit block, nor name its owner.)
 
 ### 8.1 The interface
 
 ```ts
+type EntryRole =
+  | { kind: 'coefficient'; input: InputId; parent: ParentRef; family: StatFamily }   // what it multiplies (or the slice it levels)
+  | { kind: 'noiseScale'; scales: EntryKey | 'observation' };                       // σ_stop, τ_W, τ_S
+
 type BlockEstimator<S> = {
-  entries: readonly EntryKey[];                       // the block's entries, declared by its owning unit
+  entries: Readonly<Record<EntryKey, EntryRole>>;     // the block's entries and their roles, declared by its owning unit
+  joinedBecause: readonly string[];                   // why these entries share a block (empty for a block of one)
   reads: readonly BlockId[];                          // other blocks' refined values it takes as fixed inputs (no cycles)
   measure(slices: SessionSlices, ctx: Ctx): S;        // one session, every role the block concerns: a mergeable statistic
   combine(a: S, b: S): S;  empty: S;                  // associative
