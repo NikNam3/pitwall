@@ -54,6 +54,7 @@ Each finding: the problem, then how it is resolved.
 | 31 | (outside review) The per-driver difficulty deviation overlaps the weekend level (one difficulty per weekend) | Kept (R8), stated honestly: the trend of a driver's weekend levels against difficulty across weekends at several difficulties; near 0 by its penalty until then |
 | 32 | (outside review) "Equal cars → every C_c = 0" assumes the equalised car is the average car; otherwise its offset distorts `T` and the levels | Such sessions teach driver values only: excluded from car values, `T` and the levels (R8) |
 | 33 | (outside review) No break for a new season in career mode; car development gets only the cars' low drift | Not now (R8): league lobbies have no car development; a user-set break would reuse the game-version break if needed |
+| 34 | (outside review, open points) live state per role (membership via C26 does it); C32, C84 missing from the contract list; no parent for an AI driver missing from the ratings file; compound offsets in s in math §7; parent tree without race mode, burn, noise, racecraft, stop time, and humans' τ; one β for 25 vs 36 ms; goal 2 broader than the cut; stale math §4.1, §10, §11, §1.3; glossary "level" and "session effect" | Fixed: role via membership (C26); C32, C84 in the contract list; missing AI driver → the AI population's mean as parent, wider τ; offsets in % of lap; parent tree completed, **humans' τ_v,S, τ_v,W from the human population, never the AI's**; **β per session kind** (R9); goal 2 = no difference at run time, learning ordered by frame kind; stale text corrected; glossary rows added |
 
 ## 3. The user's decisions
 
@@ -138,6 +139,12 @@ The user found "the average of a session" weak ("as if it's going to change way 
 | R8-Q1 | the per-AI-driver difficulty deviation overlaps the weekend level (reopens R2-Q5) | **keep, stated honestly:** a trend across weekends at several difficulties, held near 0 by its penalty until then |
 | R8-Q2 | equal-car-performance sessions | **driver values only:** excluded from car values, `T` and the levels |
 | R8-Q3 | a user-set "new season" break on car and AI-driver profiles | **not now** |
+
+### 3.12 Round 9 (2026-11-22)
+
+| Q | Question | Decision |
+|---|---|---|
+| R9 | one rating slope β for qualifying (25 ms/point) and race (36 ms/point)? | **one per session kind** (user: "the cleanest; make sure to name them and that they behave correctly"): `pace.ratingSlope.{practice,qualifying,race}`, each from AI teammates in its kind, net of what the model explains there; one family parent; a lap uses its session's slope, race simulations the race slope; `δ_d` shared, race mode holds what the race slope leaves; no slope for humans |
 
 ## 4. What the draft revision must change (by draft section)
 

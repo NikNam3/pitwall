@@ -15,7 +15,7 @@ The user wants one model where every world fact has a home, is visible, can be l
 ## Goals
 
 1. **No hidden constants.** Every number that describes the world is an entry of a profile, with a declared default and its source, visible and editable in the garage panel, learnable from stored sessions. Measuring knobs stay config (C47).
-2. **Fair.** No code path treats AI and human cars differently. They differ only by the profiles their roles name and the inputs the game gives (the AI difficulty acts on AI-driven frames because the game applies it there).
+2. **Fair.** No code path treats an AI and a human car differently at run time; they differ only by the profiles their roles name and the inputs the game gives (the AI difficulty acts on AI-driven frames because the game applies it there). Learning runs the same estimators on both and orders them by frame kind, AI-driven frames first, humans with the AI values fixed (the cut, §9): human data is the likelier to be wrong.
 3. **Clean code.** One profile mechanism (instead of today's calibration sets, driver profiles and the track file's run role), one association, **one estimator per value**, each from the measurement that isolates it, used for learning, the basis and live, and **one owning unit per estimator**, the one owner of its refined values.
 4. **Better accuracy.** Measured against the Texas race of 2026-11-18 (§16), with honest spreads (§13).
 
@@ -80,7 +80,8 @@ The user wants one model where every world fact has a home, is visible, can be l
 | **parent** | The value an entry's value is pulled toward by its spread τ: `x = parent + δ, δ ~ 0 ± τ` (math §4). The parent tree lives in learning and in the garage panel only. |
 | **profile value** | An entry's value in one profile, as stored (math §9.2): value, total spread (labelled parameter or predictive), own spread and sensitivities to the values it read (§8, §12), effective sample size or degrees of freedom, its block where it has one (with the covariance), provenance. Resolved override → learned → declared default, value and spread independently. |
 | **drift** | A profile's one value of how far its values may move per session driven (math §9.6). Humans high, AI drivers and cars low, tracks and tyres zero; a game-version change is a break. |
-| **level** | One layer of the session effect: track `T` (stored), weekend `W` and session `E` (computed, never stored), with spreads τ_W and τ_S (math §3). |
+| **session effect** | What every car shares in a session beyond the track's base pace: `W + E` (math §3). |
+| **level** | One layer of variation between sessions, never stored itself, only its spread: the shared levels `W` (weekend) and `E` (session) of the session effect, with τ_W, τ_S; and each entry's own levels `u_v,w`, `u_v,s`, with τ_v,W, τ_v,S (math §3, §3.1). |
 | **condition** | One of the closed list of inputs that change how entries act: wetness, neutralisation, session kind, race-distance setting, AI difficulty, equal car performance (math §14). |
 | **estimator** | A value's one way to turn data into value ± spread, from the measurement that isolates it, with earlier values fixed: `measure`, `combine`, `subtract`, `discount`, `estimate`, `fromValue` over a mergeable statistic (math §8.1). |
 | **refined value** | An entry's value for a role during a run: profile value ⊕ basis ⊕ this session, ± predictive spread; computed only by the unit that owns the entry's estimator (§10). |
@@ -132,7 +133,7 @@ Offsets that scale with the lap (the levels `W` and `E`, evolution, car, driver,
 - **One profile per thing** (decision R5, 2026-11-22). Every track, car (team), actual compound and AI driver has exactly one profile, created by pitwall; the user creates a profile per person, fresh from declared defaults. **No copies:** a second profile of one thing leaves the car zero point undefined (which Red Bull counts in `Σ C_c = 0`?) and the start association blind to it (every session would need a decision). A new season or game patch goes through drift with its game-version break (§9); lobbies with other car settings through the equal-car-performance guard. If copies are ever needed, they come as whole sets (all ten cars, all compounds) with the start association taken from the previous session, a design change.
 - **Entries** are declared by the unit that owns their estimator, per profile type for every profile of that type, by key (`<unit>.<name>[.<qualifier>]`), with unit of measure, range, declared default, spread, source, isolating measurement, reads and parent. A new entry is added for every profile of a type at once.
 - **What a stored value holds** (math §9.2): value, spread (parameter or predictive), its own spread given the values it read and its sensitivity to each of them (for the chained draws, §12), n_eff or df, covariance group and covariance, provenance (the sessions, the fingerprints of the values it was learned against, the zero-point reference `against: carSum0@90, r_ref`, the data window, the game version, the estimator version, the date). Override, learned value and declared default resolve independently for value and spread.
-- **Ratings** (math §5.1): a committed ratings file per game version (EA's published table; the 2025-season table of 2026-05-20 for the recordings so far), updated by hand; an unknown game version uses the newest file, shown amber (R2-Q6).
+- **Ratings** (math §5.1): a committed ratings file per game version (EA's published table; the 2025-season table of 2026-05-20 for the recordings so far), updated by hand; an unknown game version uses the newest file, shown amber (R2-Q6). **An AI driver missing from the file** (a new or replacement driver) gets the AI population's mean as its parent (as if rated `r_ref`), with a wider τ (τ_u plus the spread of the ratings times the slope), and its `rating.*` entries `unknown`.
 - **Storage.** Profiles and their learned values are **user data** under `PITWALL_DATA_DIR/` in their own files; per-session learning statistics are a cache (the drivers' per-session sample cache, `profiles.sqlite`, generalised), rebuilt freely. The track file (C62b) and the ratings files stay committed reference data that supply declared defaults.
 
 ### 3. Profile roles and the association
@@ -147,7 +148,7 @@ Offsets that scale with the lap (the levels `W` and `E`, evolution, car, driver,
 
 - The previous stored session is the newest that started before this one.
 - **Null means unassigned:** the role reads the default human profile's values; the top bar shows `unassigned n` for the running sessions' null human roles.
-- Which of a slot's two driver roles applies at a frame is the car-driver sub-machine's (C17). **One engine reader helper** resolves it (`driverRoleAt(car, frame)`, `profileFor(role)`); no unit repeats the lookup. **Live state is kept per role, not per slot**, so a human-to-AI handover never mixes laps.
+- Which of a slot's two driver roles applies at a frame is the car-driver sub-machine's (C17). **One engine reader helper** resolves it (`driverRoleAt(car, frame)`, `profileFor(role)`); no unit repeats the lookup. A human-to-AI handover never mixes laps: the projection's membership through the car-driver spans (C26) gives every lap its role.
 - Any driver profile can be put on either kind of frames; the code has no path for it, only the data is wrong.
 - An association decision is committed on every feed of the session; a feed that joins later gets the newest decision per role. Corrections and the final association are as in the glossary. Today's seat links migrate once into corrections of the stored sessions.
 
@@ -159,7 +160,7 @@ Conditions are a closed list, like the signal list (C12); a new one is a design 
 |---|---|---|
 | wetness `w` | lap time, wear | tyre `wet.slope`, `wear.dryingPerS`; driver κ |
 | neutralisation (green, VSC, SC) | pit loss, lap time, wear, burn | track lane loss per condition, neutralised lap time; tyre neutralised wear; SC/VSC burn |
-| session kind (practice, qualifying, race) | lap time | driver race mode; which session kinds teach which entries |
+| session kind (practice, qualifying, race) | lap time | driver race mode; the rating slope per kind (§5); which session kinds teach which entries |
 | race-distance setting | wear | none of its own: inside the game's `usableLife` |
 | AI difficulty | lap time on AI frames | the global slope + per-AI-driver deviation (§5) |
 | equal car performance (lobby setting) | lap time | such sessions teach **driver values only**: excluded from car values, `T` and the levels, since the equalised car need not be the average car and its offset would land in `W` and `E`; within a session that offset cancels, so driver values stay clean (R8; none of the 252 stored sessions uses it) |
@@ -171,11 +172,11 @@ A stop's neutralisation is judged by its in-lap and out-lap, not only by the fla
 One formula for every driver (math §5.2); only the parent of the driver's pace differs:
 
 ```
-AI driver d in car c:  p_d = β · (rating.pace_d − r_ref) + δ_d,     δ_d ~ 0 ± τ_u
+AI driver d in car c:  p_d = β_kind · (rating.pace_d − r_ref) + δ_d,     δ_d ~ 0 ± τ_u      (β_kind: the session kind's rating slope)
 human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± τ_human
 ```
 
-- **β** (pace per rating point) is learned in the AI stage from AI teammates (same car, same session). First estimate: about 25 ms per pace point in qualifying (r 0.62), about 36 ms in races (dirty-air inflated), research 25 re-checked on the projection (research 26 §6); in the % unit about 0.026 % of lap per point.
+- **The rating slope, one per session kind** (decision R9, 2026-11-22): `pace.ratingSlope.practice`, `pace.ratingSlope.qualifying`, `pace.ratingSlope.race` (global, % of lap per pace-rating point). Each is the pace difference per rating point in sessions of its kind, net of whatever the model already explains there (in races: net of the modelled interaction; until the interaction model exists the race slope still carries dirty air, and relearning removes it without the meaning changing). Each is measured on its own: AI teammates in one car, only in sessions of its kind. The three share a parent (one family value, a learned spread between kinds), so a kind with thin data (practice: programmes make its gaps noisy) stays near the others. A lap uses its own session's slope; race simulations (planning from qualifying included) use the race slope. The driver's own deviation `δ_d` is shared by every kind; race mode `m_d` holds only what the race slope leaves. Humans have no rating: no slope applies to them. Measured: qualifying about 25 ms per point (≈ 0.026 %, r 0.62), race about 36 ms (≈ 0.036 %, r 0.77, dirty air not yet modelled), practice not measured (research 25, 26 §6).
 - **The car** `C_c` takes what both AI teammates share beyond their ratings; `Σ_c C_c = 0` over all teams. A human's pace is measured against the same car: cleanest with an AI teammate. A team change just works: `C_c` changes, `p_h` does not.
 - **Accepted assumption:** the rating effect is linear and the same in every car; a team whose two AI drivers both miss their ratings the same way counts it as car pace.
 - **AI difficulty:** one **global** slope `δ_diff` with a per-AI-driver deviation pulled hard toward it (R2-Q5; kept in R8, stated honestly: it shows only as a trend of the driver's weekend levels across weekends at several difficulties, and until then rests on its penalty). Its size, measured: **about −0.08 % of lap per point** (−0.8 % per 10 points; Suzuka 2026-11-06, difficulty 65 and 90 run 47 minutes apart, research 26 §4); the declared default with a spread of about ±0.02 % per point, learned in the AI stage. It is estimated in the **levels block** with `T` and τ_W (§8): one track's field level at different difficulties, weekend against weekend, with τ_S fixed, and human laps across lobbies as further data (the same person and car against itself; no human value is learned there). Without it the weekend level absorbs the lobby's difficulty (research 26 §5).
@@ -227,7 +228,7 @@ human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± 
 | | loss per % wear (tyre) | the game's `lapDeltaTime`, fitted against new set of a compound (research 22 §6) | – |
 | | **γ and evolution (track): block** | a session's laps against lap number and fuel, everything else differenced out against the field | offsets, loss per % |
 | | τ_S (global) | the spread of the field's level between push sessions (practice, qualifying) of one weekend: one track, one difficulty, one weekend level, so `T`, `δ_diff` and `W` cancel | γ, evolution |
-| | β (global) | AI teammates' lap difference, same car and session, against their rating difference | offsets, loss per %, γ |
+| | rating slope per session kind: practice, qualifying, race (global; one family parent) | AI teammates' lap difference, same car, in sessions of that kind, against their rating difference | offsets, loss per %, γ |
 | | **`C_c` (car): block of all cars** | each team's AI mean against the field in a session, minus the rating-based pace; `Σ C_c = 0` | β |
 | | AI driver deviation `δ_d` (driver) | the driver against its rating-and-car prediction in the session | β, `C_c` |
 | | **`T` (track), τ_W, `δ_diff` (global): block** | the weekends' field levels with every offset fixed, by track and lobby difficulty; one marginal-likelihood fit with τ_S fixed; human laps across lobbies (the same person and car against itself) enter as further data on `δ_diff` | all above |
@@ -334,6 +335,8 @@ To be drafted word for word with the first plan and approved by the user (decisi
 - **C62b:** the track files and the ratings files (one per game version) are committed reference data that supply declared defaults; the run snapshot replaces the track file's sidecar role.
 - **C39:** the view's `priors` and `drivers` become `profiles`: per profile role, the run snapshot's profile at the frame (association decisions applied); the role helper.
 - **C31 (no change; the design is checked against it):** live estimators are incremental units whose accumulators hold only read-independent statistics; read values enter at `estimate` (§8).
+- **C32:** across runs the persistent derived data also include the per-session learning statistics (a cache, rebuilt freely); learned profile values are user data, not derived data.
+- **C84:** "no test reads the priors store, the profile store …" becomes the profile files and the per-session statistics cache; a test that needs profiles passes them explicitly (declared defaults or a committed fixture).
 - **C43:** each estimator's unit is the one owner of its refined values; an estimator reads others only through their output, without cycles (C41).
 - **C80:** an estimator belongs to one unit; its folder declares its entries.
 - **C47:** config holds measuring knobs only; world facts are entries. A diagnostic command may also run a recording with given profiles in place of its run snapshot, storing and publishing nothing.

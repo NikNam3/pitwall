@@ -47,7 +47,7 @@ Read with:
 
 | Stored (profiles, user data) | Computed, never stored in a profile |
 |---|---|
-| `T_track`, τ_W, τ_S, every entry's value, total and own spread, sensitivities, n_eff or df, block, provenance | weekend effect `W`, session effect `E` (fitted per weekend/session in learning and set aside; estimated live in a run) |
+| `T_track`, τ_W, τ_S, the τ pair (τ_v,W, τ_v,S) per entry kind (AI and human populations apart), every entry's value, total and own spread, sensitivities, n_eff or df, block, provenance | weekend effect `W`, session effect `E` (fitted per weekend/session in learning and set aside; estimated live in a run) |
 | | refined values in a run (§10) |
 | | per-session learning statistics (a cache, rebuilt freely) |
 
@@ -184,7 +184,7 @@ v_s = v + u_v,w + u_v,s,   u_v,w ~ 0 ± τ_v,W,   u_v,s ~ 0 ± τ_v,S       one 
 
 ### 4.1 The rule
 
-Every coefficient is its parent plus a deviation. Learning fits all laps with one penalty `(δ/τ)²` per deviation: one penalised least-squares solve (§9.4). Multiplicative parts (wear, rates) do this in logs, so a deviation reads "x % above or below its parent".
+Every coefficient is its parent plus a deviation. Each estimator fits its value with one penalty `(δ/τ)²` per deviation toward its parent (the chain of independent estimators, §8, §9.4; a block fits its values together). Multiplicative parts (wear, rates) do this in logs, so a deviation reads "x % above or below its parent".
 
 ### 4.2 The parent tree
 
@@ -193,13 +193,21 @@ Every coefficient is its parent plus a deviation. Learning fits all laps with on
 | slick entry of C0…C6 | the slick family value | declared default |
 | inter, wet entries | — | declared default (thin data) |
 | track's wear correction per compound | track's overall correction | 1× (AI field average) |
-| AI driver pace `p_d` | `β · (rating.pace_d − r_ref)` | — (β learned) |
+| AI driver pace `p_d` | `β_kind · (rating.pace_d − r_ref)`, the session kind's rating slope | — (slopes learned) |
+| AI driver missing from the ratings file | the AI population's mean (as if rated `r_ref`), τ widened by the ratings' spread × the slope | — |
+| rating slopes per session kind | one family value, spread between kinds learned | weak prior |
 | human pace `p_h` | the default human's `p` | declared default |
 | driver wear factor (AI driver) | the AI driver population's | 1× |
 | driver wear factor (human) | the default human's | 1× |
 | driver wet value κ (human) | the default human's κ | 0 |
 | driver wet value κ (AI driver) | the AI population's κ | 0 |
 | per-AI-driver difficulty deviation | global slope `δ_diff` | — |
+| race mode `m_d` | AI: the AI population's race mode; human: the default human's | 0 |
+| burn factor | AI: the AI population's; human: the default human's | 1× |
+| noise and small mistakes (imperfection), big-mistake rate | AI: the AI population's; human: the default human's | declared default |
+| racecraft | AI: the AI population's (later the racecraft rating, §5.5); human: the default human's | 0 (the field) |
+| stop time (stationary) | the driver population's (pooled, one population: AI and human alike) | the game's measured median |
+| session and weekend level spreads τ_v,S, τ_v,W | AI driver: the AI population's τ; **human: the human population's τ** (the default human's), never the AI's | weak prior |
 | each τ (between-thing spread) | the τ across all things of its kind | weak prior (§4.3) |
 | the default human's values | learned from **all** human frames: the human population | declared default |
 
@@ -228,11 +236,11 @@ Every coefficient is its parent plus a deviation. Learning fits all laps with on
 One formula for every driver; only the parent of `p_d` differs:
 
 ```
-AI driver d in car c:  t = S + C_c + p_d + …,   p_d = β · (rating.pace_d − r_ref) + δ_d,   δ_d ~ 0 ± τ_u
+AI driver d in car c:  t = S + C_c + p_d + …,   p_d = β_kind · (rating.pace_d − r_ref) + δ_d,   δ_d ~ 0 ± τ_u
 human h in car c:      t = S + C_c + p_h + …,   p_h = p_defaultHuman + δ_h,              δ_h ~ 0 ± τ_human
 ```
 
-- **β** (time per rating point) from AI teammates: same car and session, so `t_d1 − t_d2 = β · (r_d1 − r_d2) + (δ_d1 − δ_d2)`. Nine or ten pairs per session. Measured so far: about 25 ms per pace point in qualifying (r 0.62), about 36 in races (inflated by dirty air) (research 25, re-checked on the projection in research 26 §6); in the % unit about 0.026 % of lap per point.
+- **The rating slope per session kind** `β_kind`, kind ∈ {practice, qualifying, race} (decision R9; keys `pace.ratingSlope.<kind>`), each from AI teammates in sessions of its kind: same car and session, so `t_d1 − t_d2 = β_kind · (r_d1 − r_d2) + (δ_d1 − δ_d2)`. Nine or ten pairs per session. Each means the pace per rating point in its kind, net of what the model explains there (races: net of the modelled interaction; until it exists the race slope carries dirty air). One family parent with a learned spread between kinds. A lap uses its session's slope; race simulations use the race slope; `δ_d` is shared by all kinds and race mode `m_d` holds only what the race slope leaves. Measured: qualifying about 25 ms per point (≈ 0.026 %, r 0.62), race about 36 ms (≈ 0.036 %, r 0.77), practice not measured (research 25, 26 §6).
 - **δ_d**: what the rating does not explain (for example Lawson faster than Hadjar against their ratings), pulled toward 0 by τ_u.
 - **C_c**: the team's AI laps minus their rating-based pace, compared across teams in the same session; `Σ_c C_c = 0` over all teams (§6.1). Because each AI driver is held near its rating, the car takes what both teammates share (the soft form of "δ sums to zero within a team").
 - **Humans:** `p_h` = the human's laps minus `S + C_c`. Cleanest with an AI teammate, whose laps carry the lobby's difficulty and the human's do not: `p_h = t_h − t_AI + β · (r_AI − r_ref) + δ_AI + (δ_diff + δ_diff,AI) · (D − 90)` (outside review, 2026-11-22). A team change just works: `C_c` changes, `p_h` does not.
@@ -286,7 +294,7 @@ Values tied by one constraint are estimated together: all car profiles are the c
 
 | Entry | Meaning | Slicks C0–C6 | Inter | Wet | Source today |
 |---|---|---|---|---|---|
-| `pace.freshOffset` | fresh-set pace vs C3, dry | per compound | +3.5 s | +8.1 s | the game's `lapDeltaTime` per track where available (a direct measurement, stage 1); else the profile value |
+| `pace.freshOffset` | fresh-set pace vs C3, dry, % of lap | per compound | +3.7 % (3.5 s at a 95 s lap) | +8.5 % (8.1 s) | the game's `lapDeltaTime` per track where available (a direct measurement, stage 1); else the profile value |
 | `wet.slope` | ms lost per ms of w | **1** (definition) | 0.5 | 0.25 | research 19, one race each |
 | `wear.factor` | AI field's wear vs the game's rate | per compound (≈ 0.64 in the mean of four corners) | own | own | research 26 §2 (research 22: 0.86 worst corner) |
 | `wear.dryingPerS` | wear rise per s of wetness lost | unknown | +6 % | unknown | research 21 |
@@ -306,8 +314,8 @@ tyre part = freshOffset_k(track) + loss_k · wear% + warm_k(set age) + (slope_k 
 ### 7.3 Dry, semi-wet and wet races: one formula
 
 - **Dry:** w = 0; every wet term vanishes. Strategy is stint lengths from wear.
-- **Semi-wet** (w about 3–10 s): slick = dry + w; inter = dry + 3.5 s + 0.5 w; they cross at **w = 7 s**. The strategy asks on which lap w crosses 7 s, net of pit loss, over the weather paths. On a drying track inter wear rises (+6 % per s lost) and inters overheat, pulling the switch to slicks earlier. κ_d lifts slicks and inters equally: it does not move the crossover, it moves the driver against rivals. If data shows a driver worse specifically on slicks in the damp, κ gets the one allowed qualifier: tyre class.
-- **Wet** (w about 10–16 s): inter = 3.5 + 0.5 × 16 = 11.5 s, wet = 8.1 + 0.25 × 16 = 12.1 s. With today's numbers the wet tyre wins only above w ≈ 18 s, above the model's ceiling of 16 s: the model never picks wets.
+- **Semi-wet** (w about 3–10 s; `w` stays in ms of the slick's scale): slick = dry + w; inter = dry + 3.7 % · T + 0.5 w; they cross at **w = 2 × 3.7 % · T**, about **7 s** at a 95 s lap (8 s at Spa, 5.3 s at Monaco). The strategy asks on which lap w crosses 7 s, net of pit loss, over the weather paths. On a drying track inter wear rises (+6 % per s lost) and inters overheat, pulling the switch to slicks earlier. κ_d lifts slicks and inters equally: it does not move the crossover, it moves the driver against rivals. If data shows a driver worse specifically on slicks in the damp, κ gets the one allowed qualifier: tyre class.
+- **Wet** (w about 10–16 s; a 95 s lap): inter = 3.5 + 0.5 × 16 = 11.5 s, wet = 8.1 + 0.25 × 16 = 12.1 s (offsets 3.7 % and 8.5 % of the lap). With today's numbers the wet tyre wins only above w ≈ 18 s, above the model's ceiling of 16 s: the model never picks wets.
 
 ### 7.4 The identification limit
 
@@ -420,7 +428,7 @@ A joint fit over all stages, judged by held-out predictive score stage by stage 
 
 ## 10. Live refinement
 
-- **One owner per estimator:** its unit outputs, per role, the refined value ± spread (with the covariance within a block): profile value (`T` etc.) ⊕ basis (`W`, minus overlapping sessions) ⊕ live (`E`, incremental). Units read only its output (C43); nobody blends privately.
+- **One owner per estimator:** its unit outputs, per role, the refined value ± spread (with the covariance within a block): profile value (`T` etc.) ⊕ basis (`W` and the entries' weekend levels, from the basis sessions the value was not learned from; learning skips open weekends, R6) ⊕ live (`E` and the entries' session levels, incremental). Units read only its output (C43); nobody blends privately.
 - The live chain: this session's AI laps refine track, tyre, car and AI driver values first (many consistent cars); human values on top.
 - **As fast as correct:** per mini-sector where the data allows.
 - Change within a session is modelled (evolution, wear with wetness); older laps weigh less only through drift and the models' inputs.
@@ -428,7 +436,7 @@ A joint fit over all stages, judged by held-out predictive score stage by stage 
 
 ## 11. Snapshots and replay
 
-- At session start the run snapshot holds every stored profile resolved (value, spread, n_eff/df, covariance, source) and the start association.
+- At session start the run snapshot holds every stored profile resolved (value, total spread, own spread `σ_own`, sensitivities `s_ij`, n_eff/df, covariance within a block, source), each spread **already widened by drift** for the sessions since it was learned and frozen there (C38: a replay never recomputes it), and the start association.
 - **Mid-session edits** (decision Q3 B): an edit or a new profile makes a new snapshot; the bridge adds it to the sidecar by fingerprint and commits a decision naming it (as C62a does today). A profile created mid-session is then usable with its own values, never declared defaults.
 - Decoding is generic (key → value); a key the code wants that the snapshot lacks gets the declared default, marked "not in this recording"; extra keys are kept and ignored. Old sidecars decode where keys match.
 
