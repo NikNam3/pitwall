@@ -35,7 +35,7 @@ Each finding: the problem, then how it is resolved.
 | 12 | "Calibration amended" hides a reversal: calibration's store recomputes on mismatch, learned values must never | Learned values in **their own user-data files**; reuse the drivers' per-session sample cache (`profiles.sqlite`) for per-session statistics |
 | 13 | "Learning runs as a job" clashes with C51 (a job is an analysis's work bound to a topic) | Learning is a **bridge worker** (like the rebuild service), not a C51 job |
 | 14 | §12 ties about 14 independent bugs to the end state | Left for the redesign (decision R1-Q6 B) |
-| 15 | (outside review of revision 2, 2026-11-22, forwarded by the user) One estimator per entry does not fit one joint solve: the AI stage and live refinement solve tyre, track, car and driver entries of different units together, and nothing names that solve's owner (C43, C80); even the pit-loss pilot estimates lane loss, σ_stop and stop time together | **One estimator per block:** a set of entries with one mergeable statistic, one solve and one owning unit; each entry names its block; blocks read blocks without cycles; the pit block is the pilot (design §8, math §8) |
+| 15 | (outside review of revision 2, 2026-11-22, forwarded by the user) One estimator per entry does not fit one joint solve: the AI stage and live refinement solve tyre, track, car and driver entries of different units together, and nothing names that solve's owner (C43, C80); even the pit-loss pilot estimates lane loss, σ_stop and stop time together | First answered by blocks (one solve per set of entries); then **decided by the user (R4, below): one estimator per value**, each from the measurement that isolates it, earlier values fixed (a cut); blocks only where nothing isolates (the cars; γ with evolution); the joint solve becomes the offline check (design §8, math §8) |
 
 ## 3. The user's decisions
 
@@ -87,6 +87,13 @@ The user found "the average of a session" weak ("as if it's going to change way 
 | R3-Q2 | the weekend level, small once the difficulty term is in (τ_W 0.21 % against τ_S 0.44 %) | **keep three levels, τ_W learned**; the difficulty term comes before the levels |
 | R3-Q3 | stop time per driver (no AI driver effect in the data) | **all drivers, pooled** (user: fairness: the same entry for AI drivers and humans, pooling shrinks AI drivers to the population) |
 | R3-Q4 | spike findings for the pilot and the defaults | **all three taken:** the track file's pit-loss defaults get a wide declared spread (~15 %); green stops with ≥ 2 s neutralised on the in- or out-lap are not green; the wear factor's declared default restated in the one measure the model uses (mean of four corners: 0.56–0.69, research 22's 0.86 is another measure) |
+
+### 3.7 Round 4: blocks (2026-11-22)
+
+| Q | Question | Decision |
+|---|---|---|
+| R4-Q1 | the outside review's blocks undermine "one estimator per value"? | the invariant stays: every value one estimator, used for learning, the basis and live |
+| R4-Q2 | the lap-time block (17 entry kinds, ~300 coefficients) | **split as much as possible** (user: "the important thing that needs to survive the structure is that values stay independent; otherwise we're collapsing the formulas unintentionally"): each value from its isolating measurement, earlier values fixed; the AI stage a one-pass chain; blocks only for the cars and for γ with evolution; the joint solve the offline check |
 
 ## 4. What the draft revision must change (by draft section)
 

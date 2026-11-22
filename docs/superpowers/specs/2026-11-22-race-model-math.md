@@ -248,9 +248,9 @@ Only constants of different owners that add into one measured number need a zero
 | pass chance, dirty air | AI field average racecraft = 0 | track pass difficulty; driver racecraft |
 | SC / VSC hazard | track only | drivers through their own incidents |
 
-### 6.2 Constraints live in blocks
+### 6.2 Constraints make blocks
 
-Values tied by one constraint are in one block and learned together: all car profiles share the lap-time block's `Σ = 0`, so a one-profile run never moves the zero point.
+Values tied by one constraint are estimated together: all car profiles are the car block (`Σ = 0`), so a one-profile run never moves the zero point.
 
 ## 7. The tyre profile and wetness
 
@@ -285,38 +285,34 @@ tyre part = freshOffset_k(track) + loss_k · wear% + warm_k(set age) + (slope_k 
 
 The wet slopes and offsets rest on one race each. The crossover is identified only when two tyre classes run at the same wetness, and `w` itself is identified only while slicks run (their slope is fixed at 1). The structure is ready; the data is missing: a drying race or wet start with switches on different laps, and a heavy-rain session with inters and wets together.
 
-## 8. The estimator: one per block
+## 8. The estimator: one per value
 
-**The invariant: every value has exactly one estimator, its block's,** used for learning, the basis and live; no unit estimates a value outside its block.
+**The invariant: every value has exactly one estimator,** used for learning, the basis and live; no unit estimates a value outside it.
 
-A **block** is a set of entries estimated together: one mergeable statistic per session, one solve, one owning unit, which declares the block's entries and alone outputs their refined values (C43). Every entry names its block. A block of one entry is the **default**; entries join a block only for a stated reason, listed by the block: one shared measurement, one constraint, one entry weighting another. Each entry declares its **role** in its block: a coefficient (the input it multiplies or the slice it is the level of, its parent, its statistic family) or a noise scale (what it scales). The block owns the observation model and the solve; the entries own their meaning, and value, spread, provenance and stale flag stay per entry. (Revision 2 first said "one per entry"; a review on 2026-11-22 found that it cannot express a joint solve such as the AI stage or the pit block, nor name its owner.)
+**Values stay independent** (user, 2026-11-22). Each value is estimated on its own from the measurement that isolates it (a difference that cancels every value it does not concern, or the game's own statement), with the values it needs fixed from earlier estimators (a cut). A **block** (several values in one estimator) exists only where no measurement isolates them, with the reason stated: the cars (`Σ C_c = 0`) and a track's fuel effect γ with its evolution (both run with the lap number in a race). The chain order and each value's isolating measurement: design §8. (History: revision 2 first said "one per entry" without saying how the AI stage's joint solve fits; a review on 2026-11-22 proposed blocks; the user chose independence: "split as much as possible", so the joint solve became the offline check, §9.7.)
 
 ### 8.1 The interface
 
 ```ts
-type EntryRole =
-  | { kind: 'coefficient'; input: InputId; parent: ParentRef; family: StatFamily }   // what it multiplies (or the slice it levels)
-  | { kind: 'noiseScale'; scales: EntryKey | 'observation' };                       // σ_stop, τ_W, τ_S
-
-type BlockEstimator<S> = {
-  entries: Readonly<Record<EntryKey, EntryRole>>;     // the block's entries and their roles, declared by its owning unit
-  joinedBecause: readonly string[];                   // why these entries share a block (empty for a block of one)
-  reads: readonly BlockId[];                          // other blocks' refined values it takes as fixed inputs (no cycles)
-  measure(slices: SessionSlices, ctx: Ctx): S;        // one session, every role the block concerns: a mergeable statistic
+type Estimator<S> = {
+  entries: readonly EntryKey[];                       // one entry; several only for a block, with the reason
+  blockBecause?: string;                              // why no measurement isolates them (Σ C_c = 0; γ with evolution)
+  isolatedBy: string;                                 // the measurement that isolates the value (declared, shown in the panel)
+  reads: readonly EstimatorId[];                      // earlier estimators' refined values it fixes (no cycles): the chain
+  measure(slices: SessionSlices, ctx: Ctx): S;        // one session, the roles the value concerns: a mergeable statistic
   combine(a: S, b: S): S;  empty: S;                  // associative
   subtract(a: S, b: S): S;                            // exact leave-one-session-out, overlap removal
   discount(s: S, factor: number): S;                  // drift / layer boundaries (§9.6)
-  estimate(s: S, priors: BlockValues): BlockEstimate; // per role and entry: value ± spread, n_eff/df, parameter or predictive; covariance within the block
-  fromValues(v: BlockValues): S;                      // stored values as priors
+  estimate(s: S, prior: Values): Estimate;            // per role: value ± spread, n_eff/df, parameter or predictive (covariance within a block)
+  fromValue(v: Values): S;                            // stored values as priors
 };
 ```
 
 - A **slice** is the part of a session's projection that concerns one role: the frames the association gives that role (the projection's membership, C26).
-- **The same estimator serves three uses:** learning (combine over stored sessions), the basis layer (combine over `view.basis`, minus sessions the profile already rests on), live (incremental; the block's accumulator equals the from-scratch result because `combine` is associative, C31).
-- **Blocks read blocks:** fixed inputs from other blocks' refined values, declared in `reads`, acyclic; that order is the chain (§9.4).
-- One generic property test over the block registry: `combine` is associative; incremental equals from scratch; `subtract(combine(a, b), b) = a`.
+- **The same estimator serves three uses:** learning (combine over stored sessions), the basis layer (combine over `view.basis`, minus sessions the profile already rests on), live (incremental; an accumulator that equals the from-scratch result because `combine` is associative, C31).
+- **The cut:** an estimator fixes the values in its `reads` at their refined values; their uncertainty reaches its spread by multiple imputation (20–50 draws) or inflation.
+- Two generic tests over the estimator registry: `combine` is associative, incremental equals from scratch, `subtract(combine(a, b), b) = a`; and recovery: simulated data with known values, every estimator in chain order recovers its value within its spread (no cut leaks).
 - The garage preview is free: each session's own `estimate(measure(session))` against `estimate(combined)` (replaces today's per-entry `residual`).
-- First cut of the blocks: design §8 (pit, lap time, wear, fuel, hazards, interaction, imperfection, wetness dynamics); the pit block is the pilot.
 
 ### 8.2 Statistic families
 
@@ -324,7 +320,7 @@ type BlockEstimator<S> = {
 |---|---|---|
 | normal | (Σw, Σwx, Σwx²) or (n, mean, M2) merged by Chan–Golub–LeVeque | precision-weighted mean; Student-t predictive with df |
 | rate | (events, exposure laps) | gamma–Poisson posterior; negative binomial predictive |
-| joint linear fit | per session (XᵀWX, XᵀWy, yᵀWy, n) and the sums its own level needs (Xᵀ1, 1ᵀy, the session's n), so the session and weekend levels are integrated out for any τ_S, τ_W | penalised solve; τ by grid; covariance from the inverse |
+| linear fit (the blocks) | per session (XᵀWX, XᵀWy, yᵀWy, n) and the sums its own level needs (Xᵀ1, 1ᵀy, the session's n), so the session and weekend levels are integrated out for any τ_S, τ_W | penalised solve; τ by grid; covariance from the inverse |
 | pooled sessions | per-session (estimate, variance) list, or Σw, Σwy, Σwy², Σw² | between-session τ (§4.3), predictive √(τ² + SE²) |
 | robust centre | the raw values per slice (tens per slice) | Student-t or Huber weights over the raw values, or trimming at cutoffs from the prior; situations remove domain outliers first |
 
@@ -332,7 +328,7 @@ The median is not mergeable from fixed-size summaries; where today uses a median
 
 ### 8.3 Fixed blends are replaced
 
-Today's pit loss `(n·median + 2·prior)/(n + 2)` is the precision-weighted formula with `k = σ²/s_prior²` fixed at 2: a prior always worth two stops. With per-stop noise σ_stop an entry of the pit block, estimated with the lane loss it weights, and the prior's own spread, `k` follows the prior's quality (a track-file guess gives way after one stop; a well-learned value holds against one bad stop), and the result carries a spread. The same replaces the 8-lap noise shrink, the 3-lap/5 % wear switch, the first-green-lap pace switch and the 20 pseudo-episodes of the pass curve.
+Today's pit loss `(n·median + 2·prior)/(n + 2)` is the precision-weighted formula with `k = σ²/s_prior²` fixed at 2: a prior always worth two stops. With per-stop noise σ_stop its own estimator (the spread of a session's stops around their own centre), read by the lane loss's, and the prior's own spread, `k` follows the prior's quality (a track-file guess gives way after one stop; a well-learned value holds against one bad stop), and the result carries a spread. The same replaces the 8-lap noise shrink, the 3-lap/5 % wear switch, the first-green-lap pace switch and the 20 pseudo-episodes of the pass curve.
 
 ## 9. Learning
 
@@ -357,10 +353,10 @@ A learned value is flagged stale, never dropped or recomputed, when:
 ### 9.4 The chain
 
 1. **Game-stated or directly measured:** pit-lane time per track, stationary time per driver, fuel per lap, compound offsets from `lapDeltaTime`, the ratings (§5.1).
-2. **The AI stage: each block's one joint solve on AI-driven frames**, blocks in the order of their reads; the lap-time block's penalised least squares covers tyre, track, car and AI driver values, β, the difficulty slope, τ_W, τ_S, evolution, γ, the wet slopes in one solve; the wear block in logs; rate blocks as counts; the penalties from the parent tree (§4); τ by the grid posterior. Not an iteration "until stable": that is Gauss–Seidel and stalls where blocks are near-collinear (track base against car offsets; fuel against tyre age against evolution). Alternating fits remain only inside genuinely nonlinear blocks (interaction), checked against a joint solve.
-3. **Humans,** each block again on human-driven frames with its AI-stage values fixed: a cut model (research 24), right because human data is the likelier to be wrong. The AI stage's uncertainty reaches human spreads by multiple imputation (20–50 draws of the AI-stage values, refit, pool) or by inflation.
+2. **The AI stage: the estimators in chain order on AI-driven frames, one pass** (design §8), each from its isolating measurement with the earlier values fixed; in logs for wear and rates; the joint solve over all of them is the offline check (§9.7); the penalties from the parent tree (§4); τ by the grid posterior. Not an iteration "until stable": that is Gauss–Seidel and stalls where values are near-collinear; one pass of isolating estimators does not iterate, and where no measurement isolates (fuel against evolution) the values form a block.
+3. **Humans,** each estimator again on human-driven frames with its AI-stage values fixed: a cut model (research 24), right because human data is the likelier to be wrong. The AI stage's uncertainty reaches human spreads by multiple imputation (20–50 draws of the AI-stage values, refit, pool) or by inflation.
 
-- **One-profile learning** solves, in every block the profile has entries in, for that profile with every other held at its saved values; the preview shows how far it sits from the block's joint solution. Profiles tied by a block's constraint (all car profiles) are learned together. **Fit everything** solves all stages and saves together.
+- **One-profile learning** runs the profile's estimators with every other profile held at its saved values. The car profiles are learned together (their block). **Fit everything** solves all stages and saves together.
 - **Session kinds teach components** (research 23 §2.13): each entry declares which session kinds teach it; practice and qualifying teach push pace and the components of race pace; race mode comes from weekends with both.
 - **Guards:** a minimum of data per stage; sessions that disagree strongly are flagged; equal-car-performance sessions are excluded from driver learning; values hidden by realism are skipped, never read around.
 
@@ -379,11 +375,11 @@ A learned value is flagged stale, never dropped or recomputed, when:
 
 ### 9.7 Offline checks
 
-A joint fit over all stages, judged by held-out predictive score stage by stage (AI values on held-out AI laps, then human laps), not by goodness of fit; leave-one-session-out and leave-future-out validation; offline sweeps may run on ETH Euler.
+A joint fit over all stages, judged by held-out predictive score stage by stage (AI values on held-out AI laps, then human laps), not by goodness of fit; leave-one-session-out and leave-future-out validation; offline sweeps may run on ETH Euler. The joint solve of all values also checks the chain: a chained value that disagrees with it beyond its spread names a cut that leaks (§8.1).
 
 ## 10. Live refinement
 
-- **One owner per block:** the block's unit outputs, per role and entry of its block, the refined value ± spread (with the block's covariance): profile value (`T` etc.) ⊕ basis (`W`, minus overlapping sessions) ⊕ live (`E`, incremental). Units read only its output (C43); nobody blends privately.
+- **One owner per estimator:** its unit outputs, per role, the refined value ± spread (with the covariance within a block): profile value (`T` etc.) ⊕ basis (`W`, minus overlapping sessions) ⊕ live (`E`, incremental). Units read only its output (C43); nobody blends privately.
 - The live chain: this session's AI laps refine track, tyre, car and AI driver values first (many consistent cars); human values on top.
 - **As fast as correct:** per mini-sector where the data allows.
 - Change within a session is modelled (evolution, wear with wetness); older laps weigh less only through drift and the models' inputs.
