@@ -20,9 +20,10 @@ Data files `sessions.json`, `stops.json` are gitignored; regenerate with `node -
 
 ## 0. Data found on the way
 
-- **The raw log is not the projection.** The DB stores the log with 69 void facts; reading `facts` directly (as the
-  research 23/25 scripts did) counts facts a flashback undid. 22 laps and several stops are hidden by the projection
-  (Singapore 132101: four stops stored twice, once voided). The research 25 scripts (`~/dev/personal/pitwall-research/ai-teammates-2026-11-21/`)
+- **Research scripts must read the projection, not the log.** By design the DB stores the append-only log (C24): a
+  flashback appends a void fact and removes nothing (C27), and readers see the projection (C28, C34). The research
+  23/25 scripts queried the `facts` table directly, so they counted facts a flashback undid (69 void facts; 22 laps,
+  and in Singapore 132101 four stops that appear twice, once voided). This spike reads the projection; the research 25 scripts
   are re-run on the projection in §6.
 - **Usable sessions:** 38 sessions with ≥ 15 projected laps: 6 qualifying (Austin 2, Suzuka 3, Las Vegas 1, most
   one-shot), 8 practice, and races of which 6 have ≥ 10 AI drivers with ≥ 8 clean laps (Singapore, Austin ×3, Las Vegas,
