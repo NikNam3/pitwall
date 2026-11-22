@@ -243,7 +243,7 @@ human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± 
 | fuel | base burn (track); SC, VSC burn (track); burn factor (driver) | field burn on green laps; on neutralised laps; the driver against the field | in that order |
 | pit (the pilot) | stop time (driver, pooled) | the game's stationary time | – |
 | | σ_stop (track, parent global) | the spread of a session's stops around their own centre | stop time |
-| | lane loss per condition (track) | stop losses (in-lap + out-lap − 2 × reference) by condition | stop time, σ_stop, pace |
+| | lane loss per condition (track) | stop losses by condition: in-lap + out-lap − 2 × the car's own reference, the mean of its last pace laps before the in-lap (today's `referencePaceMs`: raw laps, no model value; the measured loss includes part of the fresh-tyre gain, and the model uses it that way, never adding that gain again) | stop time, σ_stop |
 | | in-lap share (track) | in-lap loss over the stop's loss | lane loss |
 | hazards | each rate its own (track: SC, VSC chance and durations; driver: retirements, big mistakes) | counts over exposure | – |
 | interaction | pass difficulty (track); racecraft (driver) | the field's pass rate; the driver against the field | in that order |
@@ -347,7 +347,7 @@ To be drafted word for word with the first plan and approved by the user (decisi
 
 ## Left to the builder (the plans)
 
-- **The order of building and the split into sub-projects.** Dependencies: the contract change first; the profile mechanism (types, entries, values, snapshot, decoding) and the estimator interface before any unit moves onto it; roles and association before driver-specific entries; the mistake detector before the imperfection distribution; `forecast-score`'s breakdown early, so every step is measured against the accuracy target. **The first plan is a pilot on pit loss end to end** (its four estimators in chain order: stop time, σ_stop, lane loss, in-lap share; their unit as the owner of refined values; snapshot; learning with preview; panel): research 26 §1 shows the clearest fixed-blend failure and measurable σ_stop and τ, and its chain of estimators across two profile types (driver, track) is the pattern every other quantity follows.
+- **The order of building and the split into sub-projects.** Dependencies: the contract change first; the profile mechanism (types, entries, values, snapshot, decoding) and the estimator interface before any unit moves onto it; roles and association before driver-specific entries; the mistake detector before the imperfection distribution; `forecast-score`'s breakdown early, so every step is measured against the accuracy target. **The first plan is a pilot on pit loss end to end** (its four estimators in chain order: stop time, σ_stop, lane loss, in-lap share; their unit as the owner of refined values; snapshot; learning with preview; panel): research 26 §1 shows the clearest fixed-blend failure and measurable σ_stop and τ, and its chain of estimators across two profile types (driver, track) is the pattern every other quantity follows; it reads no lap-model value (the reference is raw laps), so it needs nothing of the pace chain.
 - **The exact storage layout** of profiles and the cache, within C58 and C60.
 - **The estimator and entry catalogue:** the estimators in chain order (from §8's first cut) with each one's isolating measurement and reads, their owning units, and the entries with declared defaults, spreads, sources and parents, from research 23's per-quantity sections and the numbers in math §15; each world fact there becomes an entry, each knob stays config.
 - **The fitting details:** the solver, the multiple-imputation count, the minimum-data guards, the drift defaults per type.
@@ -365,6 +365,7 @@ From the decisions record §6, as far as still open:
 |---|---|
 | driver and car effects within a weekend | first measured (research 26 §7): AI driver τ_v,W ≈ 0.17–0.26 %, car noisy; thin (5–6 weekends with two session kinds); separating form, driver-by-track fit and per-driver difficulty needs repeated tracks at one difficulty |
 | the wet slopes and the crossover | data gap: a drying race or wet start, a heavy-rain session with inters and wets together |
+| a model-based reference for the stop loss | today's reference is raw laps on worn tyres, so the loss includes part of the fresh-tyre gain; once the lap model exists, a reference from it (fresh-tyre pace) may replace it, as a new entry key (a changed meaning) |
 | pit loss against same-track history | three Austin races cannot decide k (research 26 §1); more races with stops on one track |
 | which ratings table each recording's game version used | the 2025-season table assumed |
 | retirements: car against driver | depends on the game's RTMT reasons |

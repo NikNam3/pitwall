@@ -106,6 +106,7 @@ condition ∈ { green, vsc, sc }; in-lap share_track splits the loss between in-
 
 - Lane and stationary times are game-stated (LapData `pitLaneTimeInLaneInMS`, `pitStopTimerInMS`), stage 1 of learning (§9.4).
 - Stop noise σ_stop is its own entry (per track or global; measured 1.1–1.9 s per stop, research 26 §1), so a session's few stops are weighted against the prior by spread (§8.3), never by a fixed k.
+- **The stop loss is measured from raw laps:** in-lap + out-lap − 2 × the car's own reference (the mean of its last pace laps before the in-lap, `referencePaceMs`), no lap-model value, so the pit estimators need nothing of the pace chain (outside review, 2026-11-22). The reference laps are on worn tyres and the out-lap on fresh ones, so the loss includes part of the fresh-tyre gain; the simulator uses the loss with that meaning and never adds that gain again for the out-lap. A model-based reference later is a new key.
 - `stationary_d` is an entry of **every** driver, pooled (decision R3-Q3): the AI drivers show no effect (3.32 s, ± 9 ms between races, no driver beyond noise, research 26 §2), so pooling holds them at the population value.
 - The condition is judged by the stop's in-lap and out-lap: ≥ 2 s under SC or VSC on either is not green (R3-Q4).
 - The track file's lane-loss defaults are real-F1 values 9–26 % off the game: declared spread about 15 % (R3-Q4).
