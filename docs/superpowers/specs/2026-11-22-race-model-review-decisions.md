@@ -56,7 +56,7 @@ Each finding: the problem, then how it is resolved.
 | 33 | (outside review) No break for a new season in career mode; car development gets only the cars' low drift | Not now (R8): league lobbies have no car development; a user-set break would reuse the game-version break if needed |
 | 34 | (outside review, open points) live state per role (membership via C26 does it); C32, C84 missing from the contract list; no parent for an AI driver missing from the ratings file; compound offsets in s in math §7; parent tree without race mode, burn, noise, racecraft, stop time, and humans' τ; one β for 25 vs 36 ms; goal 2 broader than the cut; stale math §4.1, §10, §11, §1.3; glossary "level" and "session effect" | Fixed: role via membership (C26); C32, C84 in the contract list; missing AI driver → the AI population's mean as parent, wider τ; offsets in % of lap; parent tree completed, **humans' τ_v,S, τ_v,W from the human population, never the AI's**; **β per session kind** (R9); goal 2 = no difference at run time, learning ordered by frame kind; stale text corrected; glossary rows added |
 | 35 | (outside review, 2026-11-22) The pit-loss reference bakes a stop-specific fresh-tyre gain (old set's wear, new compound) into a track value, widens σ_stop, and leaks a tyre effect into a track entry (against R4) | **Lane loss over the stretch against the field** (R10): stopping car's time between the mini-sector boundaries around pit entry and exit, minus the field's median over the same boundaries in that lap, minus stationary; tyre effects of a stop go through the lap model's tyre entries; supersedes finding 30's raw-lap reference; validated in the pilot first |
-| 36 | (outside review, 2026-11-22) Earlier-weekend basis sessions (C62's last confirmed choice) are fed into this weekend's level `W`, the wrong level; R6 makes it common | **The basis by level:** this weekend's basis sessions → `W` and `u_v,w`; earlier weekends' → the value's own level as one more session of history, weight `1/(SE² + τ_S² + τ_W² + drift²·age)`, skipped if the value was learned from them |
+| 36 | (outside review, 2026-11-22) Earlier-weekend basis sessions (C62's last confirmed choice) are fed into this weekend's level `W`, the wrong level; R6 makes it common | First answered by "the basis by level": this weekend's basis sessions → `W` and `u_v,w`; earlier weekends' → the value's own level as one more session of history, weight `1/(SE² + τ_S² + τ_W² + drift²·age)`, skipped if the value was learned from them ; **then simplified by the user (R11): the basis feeds the model only with this weekend's sessions**; earlier weekends reach it only through learning; no skip rule |
 
 ## 3. The user's decisions
 
@@ -153,6 +153,12 @@ The user found "the average of a session" weak ("as if it's going to change way 
 | Q | Question | Decision |
 |---|---|---|
 | R10 | how to measure lane loss without the stop's tyre change inside it | **the lane against the field over the same stretch** (mini-sector boundaries around pit entry and exit, same lap, minus stationary); a new key; the pilot validates it first |
+
+### 3.14 Round 11 (2026-11-22)
+
+| Q | Question | Decision |
+|---|---|---|
+| R11 | earlier-weekend basis sessions (C62): skip if learned, else history? | **the basis feeds the race model only with this weekend's sessions**; earlier weekends reach it only through learning (their weekends are closed); weekend evidence from the basis, history from the profiles, no session in both; no skip rule |
 
 ## 4. What the draft revision must change (by draft section)
 
