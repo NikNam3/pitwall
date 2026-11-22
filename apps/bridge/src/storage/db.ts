@@ -8,7 +8,7 @@ export { SchemaVersionError };
 
 export type Db = Database.Database;
 
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 /** A session's weekend-phase kind as its row stores it: the weekend-phase span's kind; `none` while pending or without one. */
 export type StoredSessionKind = WeekendPhaseKind | 'none';
@@ -27,20 +27,23 @@ CREATE TABLE weekends (weekend_id TEXT PRIMARY KEY, season_id TEXT NOT NULL, tra
  * Keyed by session uid, weekend id and the feed's player car: the game reuses a session uid across online weekends, and
  * two feeds of one session are stored side by side (C1a). The row holds only values from the recording, the player
  * car, the teammate the engine placed (the newest live.teammateCar of the session's run, NULL without one), the rules
- * version of its log, whether that log is complete and its weekend-phase kind (C32, C43, C61, C62). The kind is last,
- * where schema 6's in-place migration adds it.
+ * version of its log, whether that log is complete, its weekend-phase kind and the basis it started on (start_basis:
+ * JSON SessionBasis, the start of its recording's basis sidecar; NULL without one) (C32, C43, C61, C62). The kind,
+ * then the start basis, are last, where schema 6's and schema 7's in-place migrations add them.
  */
 CREATE TABLE sessions (
   session_uid TEXT NOT NULL, weekend_id TEXT NOT NULL REFERENCES weekends(weekend_id), player_car INTEGER NOT NULL,
   teammate_car INTEGER, track_id INTEGER NOT NULL, started_at TEXT NOT NULL, pwrec_path TEXT, settings TEXT NOT NULL /* JSON */,
-  rules_version TEXT NOT NULL, complete INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'none', PRIMARY KEY (session_uid, weekend_id, player_car)) STRICT;
+  rules_version TEXT NOT NULL, complete INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'none', start_basis TEXT /* JSON */,
+  PRIMARY KEY (session_uid, weekend_id, player_car)) STRICT;
 CREATE INDEX sessions_by_weekend ON sessions (weekend_id, started_at);
 /*
- * Every slot's team and race number (C62) and its driver name (shown only, never part of the key; NULL when the game
- * names none), as the session's Participants last named them.
+ * Every slot's team and race number (C62), its driver name (shown only, never part of the key; NULL when the game
+ * names none) and the game's driver id (C62c; NULL where the game sends 255: none, a human), as the session's
+ * Participants last named them. The driver id is last, where schema 7's in-place migration adds it.
  */
 CREATE TABLE cars (
-  ${SESSION_REF}, car_id INTEGER NOT NULL, team_id INTEGER NOT NULL, race_number INTEGER NOT NULL, name TEXT,
+  ${SESSION_REF}, car_id INTEGER NOT NULL, team_id INTEGER NOT NULL, race_number INTEGER NOT NULL, name TEXT, driver_id INTEGER,
   PRIMARY KEY (session_uid, weekend_id, player_car, car_id), ${SESSION_FK}) STRICT;
 CREATE INDEX cars_by_key ON cars (team_id, race_number);
 /* The log (C21, C24): one row per fact, by its list and its position in it; append-only. */
@@ -109,11 +112,30 @@ function migrate6To7(db: Db): void {
   }
 }
 
+/**
+ * The rules version schema 7 → 8 marks every migrated session with: no computed rules version equals it, so each
+ * session is stale (C61) and rebuilt from its recording when first used, which fills its driver ids and start basis.
+ */
+const MIGRATED_FROM_7 = 'schema-7: rebuild';
+
+/**
+ * Schema 7 → 8 in place (C24, C60: every stored session, car and fact kept): `cars.driver_id` and
+ * `sessions.start_basis` are added, NULL for every existing row, and every session is marked stale by its rules version
+ * (`MIGRATED_FROM_7`; its completeness unchanged, so none is taken for a live session to continue, C59). A session
+ * without a recording stays stale, unserved: its NULL driver ids are never read as humans. Nothing is rebuilt here: a
+ * stale session is rebuilt when first used (C61). Runs inside the migration's transaction.
+ */
+function migrate7To8(db: Db): void {
+  db.exec('ALTER TABLE cars ADD COLUMN driver_id INTEGER');
+  db.exec('ALTER TABLE sessions ADD COLUMN start_basis TEXT');
+  db.prepare('UPDATE sessions SET rules_version = ?').run(MIGRATED_FROM_7);
+}
+
 const OF_KEY = 'session_uid = @sessionUid AND weekend_id = @weekendId AND player_car = @playerCar';
 
 /**
- * Opens (creating it if empty) the pitwall database; a schema-6 one is migrated in place to schema 7, a database of any
- * other schema version is refused.
+ * Opens (creating it if empty) the pitwall database; a schema-6 one is migrated in place to schema 7 and on to 8, a
+ * schema-7 one to 8; a database of any other schema version is refused.
  */
 export function openDatabase(path: string): Db {
   const db = new Database(path);
@@ -126,9 +148,10 @@ export function openDatabase(path: string): Db {
         db.exec(DDL);
         db.pragma(`user_version = ${SCHEMA_VERSION}`);
       })();
-    } else if (version === 6) {
+    } else if (version === 6 || version === 7) {
       db.transaction(() => {
-        migrate6To7(db);
+        if (version === 6) migrate6To7(db);
+        migrate7To8(db);
         db.pragma(`user_version = ${SCHEMA_VERSION}`);
       })();
     } else if (version !== SCHEMA_VERSION) {
