@@ -321,17 +321,18 @@ type Estimator<S> = {
   blockBecause?: string;                              // why no measurement isolates them (Σ C_c = 0; γ with evolution)
   isolatedBy: string;                                 // the measurement that isolates the value (declared, shown in the panel)
   reads: readonly EstimatorId[];                      // earlier estimators' refined values it fixes (no cycles): the chain
-  measure(slices: SessionSlices, ctx: Ctx): S;        // one session, the roles the value concerns: a mergeable statistic
+  measure(slices: SessionSlices, ctx: Ctx): S;        // one session, the roles the value concerns: a mergeable statistic that uses NO read value (C31)
   combine(a: S, b: S): S;  empty: S;                  // associative
   subtract(a: S, b: S): S;                            // exact on per-session statistics (leave-one-session-out); never on a stored value
   discount(s: S, factor: number): S;                  // drift / layer boundaries (§9.6)
-  estimate(s: S, prior: Values): Estimate;            // per role: value ± spread, n_eff/df, parameter or predictive (covariance within a block)
+  estimate(s: S, prior: Values, reads: Values): Estimate; // applies the current read values; per role: value ± spread, n_eff/df, parameter or predictive (covariance within a block)
   fromValue(v: Values): S;                            // stored values as priors
 };
 ```
 
 - A **slice** is the part of a session's projection that concerns one role: the frames the association gives that role (the projection's membership, C26).
 - **The same estimator serves three uses:** learning (combine over stored sessions), the basis layer (combine over `view.basis`, against the snapshot's value learned without the basis sessions: `fromValue` cannot give a session back, so the bridge leaves them out from the per-session statistics when it builds the snapshot), live (incremental; an accumulator that equals the from-scratch result because `combine` is associative, C31).
+- **Read values only at `estimate`** (C31): `measure` and `combine` never use a read value, so the statistic is a pure fold over projection entries (raw stop times; sums and cross-products of raw lap data, in logs for wear; raw values for robust and logistic estimators), and a live accumulator equals `init` over the current projection however the read values move during the session. The models are linear in the read values (in logs for wear) or keep raw values, so `estimate` can apply them afterwards.
 - **The cut:** an estimator fixes the values in its `reads` at their refined values; their uncertainty reaches it by multiple imputation: draw the read values `m` = 20–50 times, refit, pool (Rubin's rules):
   ```
   v̂ = mean of the m refits;   σ_own² = W = mean within-refit variance;   B = variance between the refits
@@ -372,7 +373,7 @@ value, spread (labelled parameter or predictive), its own spread given the value
 ### 9.3 Staleness
 
 A learned value is flagged stale, never dropped or recomputed, when:
-- the per-session statistics it rests on changed (compared by fingerprint, so a rules-version rebuild that changes nothing flags nothing);
+- the per-session statistics it rests on changed (compared by fingerprint, so a rules-version rebuild that changes nothing flags nothing); a changed read value does not change them, only the estimate;
 - a value it was learned against changed since (residual-type entries such as race mode change meaning otherwise);
 - its estimator version changed;
 - a session it rests on was excluded, or its association corrected.

@@ -45,6 +45,7 @@ Each finding: the problem, then how it is resolved.
 | 22 | "Difficulty before the levels" has no meaning in a joint solve | Stated as a chain position: `δ_diff` estimated before `T` and the τ's by its own isolating measurement (same track, different difficulties, close in time; human laps as a yardstick, no human value learned) |
 | 23 | The equal-car-performance exclusion is backwards | Excluded from **car** learning only; equal car performance joins the closed condition list (every `C_c = 0`): the cleanest sessions for driver values |
 | 24 | The drift-widened spread depends on a session count in storage that changes after the run (C38) | Spreads frozen in the run snapshot at session start (drift-widened, leave-basis-out); a replay never recomputes them |
+| 25 | (outside review, 2026-11-22) The live estimators break C31: an estimator fixes read values that its owners refine during the session; laps folded with an old value make incremental differ from scratch, and the accumulator holds another unit's output (C31.2); the contract list does not mention C31 | C31 kept (user asked whether it makes sense: yes, it is what makes rewind and replay exact). **Read values enter only at `estimate`, never at `measure`:** statistics are read-independent (raw values, sums and cross-products; the models are linear in the read values or in logs); C31 named in the contract list as a clause the design is checked against, unchanged. Bonus: a relearned earlier value no longer invalidates per-session statistics |
 
 ## 3. The user's decisions
 
