@@ -214,7 +214,7 @@ For drivers the tree is `driver defaults` → persons and `driver defaults` → 
 | burn factor | AI: the AI population's; human: the default human's | 1× |
 | noise and small mistakes (imperfection), big-mistake rate | AI: the AI population's; human: the default human's | declared default |
 | racecraft | AI: the AI population's (later the racecraft rating, §5.5); human: the default human's | 0 (the field) |
-| stop time (stationary) | driver defaults' (pooled over all drivers: AI and human alike; contract change 3) | the game's measured median |
+| stop time (stationary) | AI: the AI population's (3.32 s); human: driver defaults' (2.5 s); the game's crew differs by who drives (user, 2026-11-22, R14; supersedes R3-Q3's pooling) | the game's measured median |
 | session and weekend level spreads τ_v,S, τ_v,W | AI driver: the AI population's τ; **human: the human population's τ** (the default human's), never the AI's | weak prior |
 | each τ (between-thing spread) | the τ across all things of its kind | weak prior (§4.3) |
 | the default human's values | learned from **all** human frames: the human population | declared default |

@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- User, 2026-11-22 (R14): stop time per driver profile, learned per profile, parent per kind: AI driver population 3320 ± 50 ms, driver defaults 2500 ± 100 ms (humans 2.5 s in 99 % of stops). Supersedes R3-Q3's pooling. Known limit: stop time is the game's behaviour by who drives, so a person's profile put on AI frames would predict 2.5 s.
+
 - User, 2026-11-22 (after review findings on driver populations): **parents written out, not inferred.** Every each-entry declares its parent per profile kind (math §4.2 row by row), every population entry its holder and frames; `pooled`, `driverFrames`-for-populations and the nearest-holder search are gone; `parentOf` is a table lookup. The fairness guard (F8 test): a driver entry's AI and person parents take one of three shapes (pooled; each kind's own population; rating-based for AI with driver defaults for persons), `frames: 'ai'` only on the game-input list, every τ paired across kinds. Supersedes the two rulings below on `driverFrames`/`pooled`.
 
 - Plan review 2026-11-22: driver each-entries declare `pooled` (stop time: true, R3-Q3); which profiles hold an entry's population value follows from the declaration (`holdersOf`, M1), and a profile's parent for an entry is the nearest profile above it holding the key (`parentFor`, M1; the store's `homeOf` uses it). No key name is special-cased.

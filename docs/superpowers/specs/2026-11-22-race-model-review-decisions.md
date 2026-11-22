@@ -179,6 +179,12 @@ The user found "the average of a session" weak ("as if it's going to change way 
 |---|---|---|
 | R13 | the pit-loss pilot after Task 0a (GO) and the overnight experiment (research 26 §7c: the stretch lane loss alone makes rejoin slightly worse, the old measure carried the out-lap's tyre effect) | **drop the pilot as its own step; plan the full project, one plan per sub-project** (user: "note down anything we learned from the pilot and trash it and start implementing the full project"; "let's not write one plan for the full project"); the lane loss ships with the tyre entries that take the stop's tyre part; every step guarded by `pitwall score` through the simulator |
 
+### 3.17 Round 14 (2026-11-22)
+
+| Q | Question | Decision |
+|---|---|---|
+| R14 | stop time: one pooled population (R3-Q3) | **per kind** (user: "human stop times are 2.5 seconds 99 % of the time, AI stop times about 3.3 s 99 % of the time; make sure the driver profiles have the stop time value so it can be learned for each driver profile"): one entry for every driver profile, learned per profile; parent the AI driver population (3.32 s) or driver defaults (2.5 s). Supersedes R3-Q3's pooling (its data, research 26 §2, was AI-only). Fairness holds: same entry, same estimator; today's human-only code path (`HUMAN_STOP_SAVING_MS`) goes |
+
 ## 4. What the draft revision must change (by draft section)
 
 | Draft section | Change |
