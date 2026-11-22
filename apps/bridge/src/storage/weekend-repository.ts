@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { known, unknown, type CarId, type CarKey, type Known, type SessionBasis, type SessionRef, type SessionUid, type TrackData, type WeekendPhase } from '@pitwall/domain';
+import { known, unknown, type CarId, type CarKey, type DecisionRecord, type Known, type SessionBasis, type SessionRef, type SessionUid, type TrackData, type WeekendPhase } from '@pitwall/domain';
 import { projectionOfLog } from '@pitwall/engine/log';
 import type { DeepReadonly, Projection, ProjectionState, BasisContext, StoredSession } from '@pitwall/engine/readers';
 import { createLogger, type Logger } from '../log.ts';
@@ -19,6 +19,8 @@ type SessionDbRow = {
   rules_version: string;
   complete: number;
   kind: string;
+  /** JSON `SessionBasis`; NULL without a basis sidecar. */
+  start_basis: string | null;
 };
 
 /** The basis that names `sessions` (C62): per session its weekend-phase span's kind; the practice ones and the newest qualifying. */
@@ -27,7 +29,7 @@ const basisOf = (sessions: readonly StoredSession[]): SessionBasis => {
   return { practice: ofKind('practice'), qualifying: ofKind('qualifying').at(-1) ?? null };
 };
 
-type CarDbRow = { car_id: number; team_id: number; race_number: number; name: string | null };
+type CarDbRow = { car_id: number; team_id: number; race_number: number; name: string | null; driver_id: number | null };
 
 export type WeekendRepositoryOptions = {
   /** Where the warnings about sessions that cannot be served go. Default: nowhere. */
@@ -103,7 +105,7 @@ export class WeekendRepository {
     this.#rebuild = opts.rebuild;
     this.#rulesVersion = opts.rulesVersion;
     this.#track = opts.track ?? (() => unknown('notApplicable'));
-    const sessionColumns = `s.session_uid, s.weekend_id, w.season_id, s.player_car, s.teammate_car, s.track_id, s.started_at, s.pwrec_path, s.settings, s.rules_version, s.complete, s.kind`;
+    const sessionColumns = `s.session_uid, s.weekend_id, w.season_id, s.player_car, s.teammate_car, s.track_id, s.started_at, s.pwrec_path, s.settings, s.rules_version, s.complete, s.kind, s.start_basis`;
     const sessionsFrom = `FROM sessions s JOIN weekends w ON w.weekend_id = s.weekend_id`;
     this.#statements = {
       weekendSessions: db.prepare(`SELECT ${sessionColumns} ${sessionsFrom} WHERE s.weekend_id = ? ORDER BY s.started_at, s.session_uid, s.player_car`),
@@ -153,7 +155,7 @@ export class WeekendRepository {
       // Every stored session of one session ref, of any player car.
       refSessions: db.prepare(`SELECT ${sessionColumns} ${sessionsFrom} WHERE s.session_uid = @sessionUid AND s.weekend_id = @weekendId ORDER BY s.player_car`),
       newestTrack: db.prepare(`SELECT track_id FROM sessions ORDER BY started_at DESC, session_uid DESC, player_car DESC LIMIT 1`).pluck(),
-      cars: db.prepare(`SELECT car_id, team_id, race_number, name FROM cars WHERE ${OF_SESSION} ORDER BY car_id`),
+      cars: db.prepare(`SELECT car_id, team_id, race_number, name, driver_id FROM cars WHERE ${OF_SESSION} ORDER BY car_id`),
       facts: db.prepare(`SELECT list, record FROM facts WHERE ${OF_SESSION} ORDER BY list, seq`),
     };
   }
@@ -349,6 +351,22 @@ export class WeekendRepository {
     return { context: { basis: basisOf(sessions), player: { teamId: player.teamId, raceNumber: player.raceNumber }, sessions }, incomplete };
   }
 
+  /**
+   * What the session's final basis is computed from (C62, C62c): the basis it started on (`startBasis`, from its basis
+   * sidecar; `null` without one) and its projection's `basisChosen` decisions in order (C28: a decision a flashback
+   * voided is not among them, C27a).
+   */
+  finalBasisInputs(key: SessionKey): { startBasis: SessionBasis | null; decisions: DecisionRecord[] } {
+    const row = this.#row(key);
+    if (row === undefined) return { startBasis: null, decisions: [] };
+    // The caller makes the session current first, as for `contextOf`; a stale one is read as stored (C61).
+    if (isStale(row, this.#rulesVersion)) {
+      this.#log.warn({ sessionUid: row.sessionUid, weekendId: row.weekendId, playerCar: row.playerCar }, 'stored session stale, its final basis read as stored');
+    }
+    const decisions = this.#projectionOfStored(key).decisions.filter((d) => d.kind === 'basisChosen') as DecisionRecord[];
+    return { startBasis: row.startBasis, decisions };
+  }
+
   #canRebuild(row: StoredSessionRow): boolean {
     return this.#rebuild !== undefined && row.pwrecPath !== null && existsSync(row.pwrecPath);
   }
@@ -376,6 +394,7 @@ export class WeekendRepository {
       carId: c.car_id as CarId,
       carKey: { teamId: c.team_id, raceNumber: c.race_number },
       driver: c.name === null ? unknown('notReceived') : known(c.name, 0),
+      driverId: c.driver_id,
     }));
   }
 
@@ -394,6 +413,7 @@ export class WeekendRepository {
       rulesVersion: row.rules_version,
       complete: row.complete === 1,
       kind: row.kind as StoredSessionKind,
+      startBasis: row.start_basis === null ? null : (JSON.parse(row.start_basis) as SessionBasis),
     };
   }
 }

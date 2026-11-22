@@ -34,9 +34,9 @@ const car = (n: number): CarId => n as CarId;
  * name as the stored row reads it (SP4.1a fx2: `known(name, 0)`; a slot without one `unknown('notReceived')`).
  */
 const CARS = [
-  { carId: car(0), carKey: { teamId: 0, raceNumber: 44 }, driver: known('Driver Zero', 0) },
-  { carId: car(1), carKey: { teamId: 0, raceNumber: 63 }, driver: known('Driver One', 0) },
-  { carId: car(2), carKey: { teamId: 1, raceNumber: 16 }, driver: known('Rival Two', 0) },
+  { carId: car(0), carKey: { teamId: 0, raceNumber: 44 }, driver: known('Driver Zero', 0), driverId: null },
+  { carId: car(1), carKey: { teamId: 0, raceNumber: 63 }, driver: known('Driver One', 0), driverId: null },
+  { carId: car(2), carKey: { teamId: 1, raceNumber: 16 }, driver: known('Rival Two', 0), driverId: null },
 ];
 const day = (d: number): string => `2026-10-${String(d).padStart(2, '0')}T20:00:00.000Z`;
 const range = (from: number, to: number): number[] => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -64,7 +64,7 @@ function trackSession(uid: string, o: {
     sessionUid: uid as SessionUid, weekendId: o.weekendId ?? 'W1', seasonId: 'S1', playerCar: car(0),
     teammateCar: o.teammateCar === undefined ? car(1) : o.teammateCar, trackId: o.trackId ?? TRACK,
     startedAt: o.startedAt, pwrecPath: null, settings: {}, kind: 'practice', cars: o.cars ?? CARS, rulesVersion: 'current', complete: true,
-    phase: o.phase ?? { kind: 'race', format: 'grandPrix' }, stale: false, projection, track: unknown('notApplicable'),
+    phase: o.phase ?? { kind: 'race', format: 'grandPrix' }, stale: false, projection, track: unknown('notApplicable'), startBasis: null,
   };
   return o.stale === true ? staleOf(session) : session;
 }
@@ -76,7 +76,7 @@ function trackSession(uid: string, o: {
 function staleOf(s: TrackSession): TrackSession {
   return {
     sessionUid: s.sessionUid, weekendId: s.weekendId, seasonId: s.seasonId, playerCar: s.playerCar, teammateCar: s.teammateCar, trackId: s.trackId, startedAt: s.startedAt, kind: s.kind,
-    pwrecPath: s.pwrecPath, settings: s.settings, cars: s.cars, rulesVersion: 'old', complete: s.complete, track: s.track,
+    pwrecPath: s.pwrecPath, settings: s.settings, cars: s.cars, rulesVersion: 'old', complete: s.complete, track: s.track, startBasis: s.startBasis,
     stale: true, projection: undefined,
   };
 }
@@ -653,10 +653,10 @@ describe('CalibrationStore', () => {
   it('suggestions take the stored teammate, not every slot of the player\'s team', () => {
     // Cars 0 (the player), 1 and 2 are of one team; the engine placed car 2 as the teammate. Car 3 is a rival.
     const cars = [
-      { carId: car(0), carKey: { teamId: 0, raceNumber: 44 }, driver: unknown('notReceived') },
-      { carId: car(1), carKey: { teamId: 0, raceNumber: 63 }, driver: unknown('notReceived') },
-      { carId: car(2), carKey: { teamId: 0, raceNumber: 12 }, driver: unknown('notReceived') },
-      { carId: car(3), carKey: { teamId: 1, raceNumber: 16 }, driver: unknown('notReceived') },
+      { carId: car(0), carKey: { teamId: 0, raceNumber: 44 }, driver: unknown('notReceived'), driverId: null },
+      { carId: car(1), carKey: { teamId: 0, raceNumber: 63 }, driver: unknown('notReceived'), driverId: null },
+      { carId: car(2), carKey: { teamId: 0, raceNumber: 12 }, driver: unknown('notReceived'), driverId: null },
+      { carId: car(3), carKey: { teamId: 1, raceNumber: 16 }, driver: unknown('notReceived'), driverId: null },
     ];
     const stints = [0, 1, 2, 3].map((n) => ({ car: n, firstLap: 1, lastLap: 5 }));
     const placed = trackSession('placed', { startedAt: day(2), cars, teammateCar: car(2), stints });
@@ -684,9 +684,9 @@ describe('CalibrationStore', () => {
 
   it('a source of a same-team slot that is not the stored teammate is rejected', () => {
     const cars = [
-      { carId: car(0), carKey: { teamId: 0, raceNumber: 44 }, driver: unknown('notReceived') },
-      { carId: car(1), carKey: { teamId: 0, raceNumber: 63 }, driver: unknown('notReceived') },
-      { carId: car(2), carKey: { teamId: 0, raceNumber: 12 }, driver: unknown('notReceived') },
+      { carId: car(0), carKey: { teamId: 0, raceNumber: 44 }, driver: unknown('notReceived'), driverId: null },
+      { carId: car(1), carKey: { teamId: 0, raceNumber: 63 }, driver: unknown('notReceived'), driverId: null },
+      { carId: car(2), carKey: { teamId: 0, raceNumber: 12 }, driver: unknown('notReceived'), driverId: null },
     ];
     const s1 = trackSession('1', { startedAt: day(1), cars, teammateCar: car(2), stints: [0, 1, 2].map((n) => ({ car: n, firstLap: 1, lastLap: 5 })) });
     const t = setup({ sessions: [s1] });
