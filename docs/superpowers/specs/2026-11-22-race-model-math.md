@@ -61,8 +61,8 @@ For lap `ℓ` of car `c` driven by driver `d` in session `s`:
 
 ```
 t = T_track + W_weekend + E_session + evo_track(session progress)      session effect (§3)
-  + C_c                                                                   car
-  + p_d                                                                   driver pace (§5)
+  + C_c + u_c,s                                                           car, and its own swing this session (§3.1)
+  + p_d + u_d,s                                                           driver pace (§5), and its own swing this session (§3.1)
   + δ_diff · (D_s − 90)            on AI-driven frames only               AI difficulty (§5.4)
   + m_d · [race session]                                                  race mode (push → race pace)
   + offset_k(track) + loss_k · wear% + warm_k(set age)                    tyre (§7)
@@ -74,7 +74,7 @@ t = T_track + W_weekend + E_session + evo_track(session progress)      session e
   + imperfection ε_d ≥ 0  +  big events                                   driver noise (§2.7)
 ```
 
-- In the stored form the %-offsets multiply the base lap: `t = T · (1 + W + E + evo + C_c + p_d + δ_diff·(D − 90) + m_d + offset_k) + the ms terms` (design §1).
+- In the stored form the %-offsets multiply the base lap: `t = T · (1 + W + E + evo + (C_c + u_c,s) + (p_d + u_d,s) + δ_diff·(D − 90) + m_d + offset_k) + the ms terms` (design §1).
 - The difficulty term applies to AI frames because the game applies the difficulty to the AI; that is an input the game gives, not a code path for AI cars (goal "fair").
 - `p_d` is push pace (what practice and qualifying teach); `m_d` is the race-mode gap, learned across weekends with both.
 - Track evolution between sessions is systematic and lives in `evo_track`; what remains of a session's deviation is random (`E`).
@@ -85,7 +85,7 @@ The wear rate is a product, so it is written and learned in logs:
 
 ```
 wear/lap = 70/usableLife_k × factor_k × track_k × driver_d × (1 + drying_k · wetness lost) × neutralised_k
-log wear = log(70/usableLife_k) + log factor_k + log track_k + log driver_d + drying_k · Δw + log neutralised_k
+log wear = log(70/usableLife_k) + log factor_k + log track_k + log driver_d + drying_k · Δw + log neutralised_k + u_wear,s + u_wear,d,s
 ```
 
 - `70/usableLife_k` is the game's own rate (TyreSets; it already includes track, compound and the race-distance setting; research 22).
@@ -155,6 +155,27 @@ E ~ 0 ± τ_S       what one session adds: rubber, the day's temperature, wind
 - **Learning τ_S and τ_W:** τ_S from the spread of sessions within a weekend (after evolution); τ_W from the spread of weekend means beyond what τ_S explains. Boundary-avoiding estimator (§4.3). Measured on the stored weekends after the difficulty term: τ_W 0.21 % [0.06, 0.50], τ_S 0.44 % [0.29, 0.66], P(τ_W > τ_S) 0.18 (research 26 §5); kept and learned (decision R3-Q2): a small τ_W makes `W` ≈ 0.
 - **Double counting:** if `T` was learned from sessions of this same weekend, the basis layer subtracts their statistics before estimating `W` (§8.1).
 - **Planning before the weekend:** the session effect is `T` ± √(SE_T² + τ_W² + τ_S²), so the planning forecast is honestly wide.
+
+### 3.1 Session levels per value
+
+`W` and `E` are what every car shares. Values of one car, one driver or one compound also move between sessions by their own amount (second outside review, 2026-11-22; research 26 §2–3):
+
+```
+v_s = v + u_v,s,   u_v,s ~ 0 ± τ_v,S          one τ per value kind, stored (global, like τ_S)
+```
+
+| Value | `τ_v,S` measured | Source |
+|---|---|---|
+| AI driver pace `p_d` (own) | ≈ 0.37 % (0.40 % total, minus the car's share) | research 26 §2, §3 |
+| car pace `C_c` (own) | ≈ 0.16 % | research 26 §3 (team τ 0.31 % against 0.40/√2 for independent drivers) |
+| the AI field's wear factor (per compound) | ≈ 6 % (0.059 in logs) | research 26 §2 |
+| a driver's wear factor | unmeasured (persistent effect ≈ 2.4 %) | research 26 §2 |
+| stationary time | ≈ 9 ms: negligible | research 26 §2 |
+
+- **Estimation:** the pooled-sessions family (§8.2): per session the value's own estimate ± its within-session SE, then `v` and `τ_v,S` (grid posterior, §4.3); the spread of `v` counts sessions, not laps. Laps are never treated as independent given `v`.
+- **Live:** `u_v,s` is the value's third layer (§10), prior 0 ± `τ_v,S`, refined by this session's laps.
+- **Prediction of a new session:** `v ± √(SE_v² + τ_v,S²)`: the predictive spread (§4.3).
+- Weekend levels per value (`u_v,w`) are left out until data shows them: the shared `τ_W` is already small (research 26 §5).
 
 ## 4. Parents and pooling
 
@@ -399,7 +420,7 @@ A joint fit over all stages, judged by held-out predictive score stage by stage 
   ```
   draw_i = v̂_i + Σ_j s_ij · (draw_j − v̂_j) + σ_own,i · z_i        j over the values estimator i read; z_i standard (Student-t with its df)
   ```
-  a block's values jointly from its covariance; the noise scale drawn too (Student-t predictive); then the laps. The chain keeps the correlations it creates (a high β moves the car values computed from it); independent marginals overstate sums such as `T + C_c + p_d`, and per-lap draws average the uncertainty away.
+  a block's values jointly from its covariance; each value's session level `u_v,s` from `τ_v,S` (less what the session has already shown); the noise scale drawn too (Student-t predictive); then the laps. The chain keeps the correlations it creates (a high β moves the car values computed from it); independent marginals overstate sums such as `T + C_c + p_d`, and per-lap draws average the uncertainty away.
 - One seeded sub-stream per race index (C2). The strategy DP uses point values.
 - The forecasts are wide while values are amber or poorly learned and narrow as learning and live data improve them; the whole-race spread is scored to check that width.
 
@@ -432,7 +453,7 @@ Temperature is not a condition: research 21 found no measurable effect on wear w
 | AI teammate gaps | up to 0.4–0.7 s a lap (Verstappen–Tsunoda 0.39 s qualifying, 0.77 s race) | research 25 |
 | AI field spread against difficulty | 0.4–0.7 % of lap at every difficulty band; order unchanged | research 25 |
 | AI difficulty slope (global) | ≈ −0.08 % of lap per point (−0.8 % per 10 points) | research 26 §4 |
-| AI driver pace between sessions | τ ≈ 0.40 s (0.40 %), 3× the in-race SE; about 0.16 s of it shared with the teammate | research 26 §2, §3 |
+| AI driver pace between sessions | τ ≈ 0.40 s (0.40 %), 3× the in-race SE; about 0.16 s of it the car's own swing, 0.37 s the driver's (§3.1) | research 26 §2, §3 |
 | session levels | τ_W ≈ 0.21 % [0.06, 0.50], τ_S ≈ 0.44 % [0.29, 0.66], after the difficulty term | research 26 §5 |
 | AI wear against the game's rate | 0.56–0.69 × 70/usableLife in the mean of four corners (median ≈ 0.64; τ between sessions ≈ 6 %); 0.86 in the worst corner | research 26 §2, research 22 |
 | AI driver wear factor vs the field | persistent effect ≈ 2.4 % | research 26 §2 |
