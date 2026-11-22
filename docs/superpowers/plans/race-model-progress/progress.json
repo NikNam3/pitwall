@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-22T20:14+01:00",
+ "updated": "2026-11-22T20:24+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -34,8 +34,8 @@
     {
      "id": "F2",
      "name": "Storage schema 8",
-     "state": "review",
-     "updated": "2026-11-22T20:14+01:00"
+     "state": "merged",
+     "updated": "2026-11-22T20:24+01:00"
     },
     {
      "id": "F5",
@@ -46,13 +46,14 @@
     {
      "id": "F8",
      "name": "Entry catalogue + skeletons",
-     "state": "todo"
+     "state": "implement",
+     "updated": "2026-11-22T20:22+01:00"
     },
     {
      "id": "M1",
      "name": "view.profiles + estimator registry",
-     "state": "implement",
-     "updated": "2026-11-22T19:54+01:00"
+     "state": "review",
+     "updated": "2026-11-22T20:22+01:00"
     },
     {
      "id": "M2",
@@ -69,7 +70,8 @@
     {
      "id": "M4",
      "name": "Profile store",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-11-22T20:24+01:00"
     },
     {
      "id": "M11",

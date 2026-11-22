@@ -17,6 +17,7 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 | F7 | stretch helper `shared/pit-stretch` | test 9ebccffd, 966db599, fix d4fc7b02, merge 877157a8 | clean (supervisor fix before merge: the owners guard, C43: uses `lap-classes`' `isNeutralisedLap`) |
 | M2 | statistic families `shared/estimation` | test a2508732, 9e43968e, merge d34fd2c9 | clean |
 | F4 | forecast-score breakdown, coverage, PIT bins | test eabb7912, ea740608, merge c1a0db15 | clean |
+| F2 | storage schema 8: driver id per slot (NULL for 255 and for a slot without a participant), start basis, `finalBasisInputs`; schema 7 migrated in place, sessions stale until rebuilt | test d0bbd43d, port 300565a2, d801a185, fix 3dc3c772, merge 7669e70d | clean; note: a caller of `finalBasisInputs` makes the session current first (C61) |
 | F3 | garage panel mockups, **approved by the user as drawn** with the five recommended answers | 7490e8d9, merge 69c75dd2 | docs only |
 
 ## Rulings and user decisions
