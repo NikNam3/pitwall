@@ -47,7 +47,7 @@ Read with:
 
 | Stored (profiles, user data) | Computed, never stored in a profile |
 |---|---|
-| `T_track`, τ_W, τ_S, every entry's value, spread, n_eff or df, covariance group, provenance | weekend effect `W`, session effect `E` (fitted per weekend/session in learning and set aside; estimated live in a run) |
+| `T_track`, τ_W, τ_S, every entry's value, total and own spread, sensitivities, n_eff or df, block, provenance | weekend effect `W`, session effect `E` (fitted per weekend/session in learning and set aside; estimated live in a run) |
 | | refined values in a run (§10) |
 | | per-session learning statistics (a cache, rebuilt freely) |
 
@@ -332,7 +332,12 @@ type Estimator<S> = {
 
 - A **slice** is the part of a session's projection that concerns one role: the frames the association gives that role (the projection's membership, C26).
 - **The same estimator serves three uses:** learning (combine over stored sessions), the basis layer (combine over `view.basis`, minus sessions the profile already rests on), live (incremental; an accumulator that equals the from-scratch result because `combine` is associative, C31).
-- **The cut:** an estimator fixes the values in its `reads` at their refined values; their uncertainty reaches its spread by multiple imputation (20–50 draws) or inflation.
+- **The cut:** an estimator fixes the values in its `reads` at their refined values; their uncertainty reaches it by multiple imputation: draw the read values `m` = 20–50 times, refit, pool (Rubin's rules):
+  ```
+  v̂ = mean of the m refits;   σ_own² = W = mean within-refit variance;   B = variance between the refits
+  total spread² = W + (1 + 1/m) · B;   s_ij = regression slope of the refits on the draws of value j
+  ```
+  `σ_own` and `s_ij` are what the chained Monte Carlo draw uses (§12); the total spread is for the value used or shown on its own. Inflation (no refits) is allowed only with sensitivities from the estimator's own derivative.
 - Two generic tests over the estimator registry: `combine` is associative, incremental equals from scratch, `subtract(combine(a, b), b) = a`; and recovery: simulated data with known values, every estimator in chain order recovers its value within its spread (no cut leaks).
 - The garage preview is free: each session's own `estimate(measure(session))` against `estimate(combined)` (replaces today's per-entry `residual`).
 
@@ -427,6 +432,7 @@ A joint fit over all stages, judged by held-out predictive score stage by stage 
   draw_i = v̂_i + Σ_j s_ij · (draw_j − v̂_j) + σ_own,i · z_i        j over the values estimator i read; z_i standard (Student-t with its df)
   ```
   a block's values jointly from its covariance; each value's session level `u_v,s` from `τ_v,S` (less what the session has already shown); the noise scale drawn too (Student-t predictive); then the laps. The chain keeps the correlations it creates (a high β moves the car values computed from it); independent marginals overstate sums such as `T + C_c + p_d`, and per-lap draws average the uncertainty away.
+- **Only `σ_own` enters the draw, never the total spread:** the inherited part arrives through `s_ij · (draw_j − v̂_j)`; adding it again through the total spread counts the earlier stage twice (a human's `p_h` against the AI stage's `S + C_c`).
 - One seeded sub-stream per race index (C2). The strategy DP uses point values.
 - The forecasts are wide while values are amber or poorly learned and narrow as learning and live data improve them; the whole-race spread is scored to check that width.
 
