@@ -173,6 +173,7 @@ v_s = v + u_v,w + u_v,s,   u_v,w ~ 0 ± τ_v,W,   u_v,s ~ 0 ± τ_v,S       one 
 | stationary time | ≈ 9 ms: negligible | research 26 §2 |
 
 - **Estimation:** the pooled-sessions family (§8.2): per session the value's own estimate ± its within-session SE, then `v` and `τ_v,S` (grid posterior, §4.3); the spread of `v` counts sessions, not laps. Laps are never treated as independent given `v`.
+- **Zero points of the levels** (§6.1; outside review, 2026-11-22): each level follows its value's constraint, as `Σ C_c = 0` does for the cars: car levels sum to 0 over the teams in a session (the shared part is `E`), driver levels over a team's drivers in a session (the shared part is the car's level), the same per weekend, and driver wear levels over the session's drivers per compound. Without them the levels trade against `E`, `W` and each other and separate only through their penalties (§4: every nested level needs a zero point). The split of research 26 §3 (driver 0.37 %, car 0.16 % of a 0.40 % swing) is this structure.
 - **Live:** `u_v,s` is the value's third layer (§10), prior 0 ± `τ_v,S`, refined by this session's laps.
 - **Prediction of a new session:** `v ± √(SE_v² + τ_v,S²)`: the predictive spread (§4.3).
 - **Weekend levels per value, declared too:** `v_s = v + u_v,w + u_v,s`, `u_v,w ~ 0 ± τ_v,W`, τ learned like every other. First measurement (research 26 §7, check 7; deviations of the same driver in two sessions of one weekend against two of different weekends): AI driver τ_v,W ≈ 0.17–0.26 % (qualifying/race 0.26 %, practice/qualifying 0.24 %, both clearly above 0; practice/race 0.17 %, not); car 0–0.26 %, noisy. So about 0.2–0.25 % of a driver's 0.40 % per-session swing is shared within a weekend. A weekend is one track and one lobby difficulty, so this level mixes the driver's form, the driver-by-track fit and the per-driver difficulty deviation; within one weekend they act alike, and five or six weekends cannot separate them (a data gap).
@@ -262,6 +263,9 @@ Only constants of different owners that add into one measured number need a zero
 |---|---|---|
 | lap time: track + car + driver | `Σ_c C_c = 0` over **all** teams (never the cars present in one session); AI drivers at `r_ref`; difficulty 90; base state | track `T`: pace of the average car with an `r_ref` driver at difficulty 90, base state; car: offset from the average car; driver: offset from an `r_ref` driver |
 | session effect | `W` and `E` mean 0 | `T` absorbs the long-run level; `W`, `E` are never stored |
+| car levels `u_c,s`, `u_c,w` | `Σ_c u_c,s = 0` over the ten teams in each session; `Σ_c u_c,w = 0` per weekend | what every car shares is `E` (`W`) |
+| driver levels `u_d,s`, `u_d,w` | `Σ u_d,s = 0` over the drivers of one team's cars in the session, by their frames (AI, human, both after a handover); the same per weekend | what a team's drivers share is the car's level |
+| wear levels `u_wear,d,s` | `Σ u_wear,d,s = 0` over the drivers in the session, per compound | what every driver shares is the field's wear level `u_wear,s` |
 | AI difficulty | 90 = 0 | the global slope; per-AI-driver deviations |
 | compound | actual compound C3 = 0 | tyre profiles: fresh offset against C3 |
 | wetness scale | the slick's wet slope = 1 (definition) | inter and wet slopes relative to it; driver κ on top of it |
