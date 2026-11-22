@@ -13,10 +13,13 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 | Task | What | Commits | Review |
 |---|---|---|---|
 | F1 | types and contracts (supervisor, delegated) | 084f28f6, review fix 7e15c655 | 3 findings, fixed: C39 `view.profiles` is a `ProfilesView` (association at the frame, named + population profiles only), not the whole snapshot; C41 guard pinned by M1's test; C1a/C76 `profiles.association.set` gains `feedId` |
+| F5 | ratings file `f1-25-2025` (20 drivers, ids from Participants, cross-checked with the PDF; EA table 2026-05-20), loader, depcruise rule | 4f9986fc, b9021307, merge dc2ad3d3 | clean |
+| F7 | stretch helper `shared/pit-stretch` | test 9ebccffd, 966db599, fix d4fc7b02, merge 877157a8 | clean (supervisor fix before merge: the owners guard, C43: uses `lap-classes`' `isNeutralisedLap`) |
 | F3 | garage panel mockups, **approved by the user as drawn** with the five recommended answers | 7490e8d9, merge 69c75dd2 | docs only |
 
 ## Rulings and user decisions
 
+- Ruling (run): M3 `finalBasis(startBasis, decisions, ownWeekendEarlier: { ref, kind }[], kind)` (a bare `SessionRef` cannot tell practice from qualifying); M3's conditions use `lap-classes`' helpers, never `scShare`/`vscShare` (owners guard, C43). M2: `linear` takes τ_S, τ_W as inputs (grid in Plan 2), sessions carry their round, Huber cutoff k·σ, τ grid = prior ± 8 log-sd. F2: `startBasis` on storage rows only; every migrated session stale, also one without a recording; `finalBasisInputs` callers make the session current. F4: a case's compound on an out-lap record is the old set (what was known; follow-up); coverage and PIT stay empty until a sampled forecast. F6: a loss's `at`/`frame` = the segment's closing crossing; the supervisor added `mistakes` to the analysis index and the incremental rewind property.
 - Ruling (run): after F1's review, `EngineView.profiles: Known<ProfilesView>` (`{ snapshot, association, values }`, C39); M1's `profilesOf` applies the projection's association decisions; `profileFor(view, role)`. F4: a case is sliced by the newest lap record at its predict frame; an unnamed slot is `car <id>`. F7: the helper applies `currentCrossings` itself (C25).
 - Run note: the machine rebooted at ~16:15 mid-run; F4/F7 test commits survived, F2/F6/M2/M3 test phases resumed from their uncommitted work, F5's `pnpm check` reruns.
 - Ruling (run): F5's id 10 seen as HULKENBERG and HÜLKENBERG is one driver, not a pairing conflict; names compared normalized (NFD, marks stripped, uppercase); the file keeps the game's majority spelling.
