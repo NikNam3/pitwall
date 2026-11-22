@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- User, 2026-11-22 (after review findings on driver populations): **parents written out, not inferred.** Every each-entry declares its parent per profile kind (math §4.2 row by row), every population entry its holder and frames; `pooled`, `driverFrames`-for-populations and the nearest-holder search are gone; `parentOf` is a table lookup. The fairness guard (F8 test): a driver entry's AI and person parents take one of three shapes (pooled; each kind's own population; rating-based for AI with driver defaults for persons), `frames: 'ai'` only on the game-input list, every τ paired across kinds. Supersedes the two rulings below on `driverFrames`/`pooled`.
+
 - Plan review 2026-11-22: driver each-entries declare `pooled` (stop time: true, R3-Q3); which profiles hold an entry's population value follows from the declaration (`holdersOf`, M1), and a profile's parent for an entry is the nearest profile above it holding the key (`parentFor`, M1; the store's `homeOf` uses it). No key name is special-cased.
 
 - Plan review 2026-11-22: the store resolves override → learned → declared default only (C62a); a parent's value enters only through the owning estimator's refined value (C43; no data: parent ± τ, math §4.3), so a new AI driver races at the population value from Plan 2 on while its file shows the declared default. Which profile is a parent: `parentProfileOf` in the domain (F1), structure only.
