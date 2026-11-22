@@ -5,6 +5,7 @@
 // profile value); a stop it cannot measure has no entry, never 0 (C3).
 import { currentCrossings, type CarId, type LapRecord, type MiniSectorCrossing, type Ms, type PitStopRecord } from '@pitwall/domain';
 import type { DeepReadonly } from '@pitwall/engine/readers';
+import { isNeutralisedLap } from '../../lap-classes/index.ts';
 import { median } from '../stats.ts';
 
 type Crossing = DeepReadonly<MiniSectorCrossing>;
@@ -35,9 +36,9 @@ function lowerBound(list: readonly Crossing[], t: number): number {
   return lo;
 }
 
-/** A valid green lap of the race, neither in-lap nor out-lap, neutralised for less than `maxNeutralisedMs`. */
+/** A valid green lap of the race, neither in-lap nor out-lap, neutralised for less than `maxNeutralisedMs` (`lap-classes`' judgement, C43). */
 const clean = (l: Lap | undefined, maxNeutralisedMs: number): l is Lap =>
-  l !== undefined && l.valid.lap && !l.inLap && !l.outLap && l.lapTimeMs > 0 && (l.scShare + l.vscShare) * l.lapTimeMs < maxNeutralisedMs;
+  l !== undefined && l.valid.lap && !l.inLap && !l.outLap && l.lapTimeMs > 0 && !isNeutralisedLap(l, { maxNeutralisedMs });
 
 /** The stopping car's own boundaries around the stop: the last at or before entry, the first at or after exit, the timing line between. */
 function ownBoundaries(own: readonly Crossing[], stop: DeepReadonly<PitStopRecord>): { from: Crossing; to: Crossing; line: Crossing | undefined } | undefined {
