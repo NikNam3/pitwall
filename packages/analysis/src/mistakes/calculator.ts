@@ -1,5 +1,127 @@
-// Type-only stub of the F6 test phase: the implement phase replaces it with the incremental calculator (C31).
-import type { MistakesOutput } from '@pitwall/domain';
-import type { IncrementalCalculator } from '@pitwall/engine/readers';
+// `mistakes` (F6): per mini-sector per car, the time lost against the car's own reference for that segment (the 20th
+// percentile of its times of the segment over its last 5 clean green laps before the segment's lap; a rolling window
+// stands in for a state correction, which would read the lap model, C31.2), classified, first match wins:
+// `neutralised` (an SC, VSC or red flag, or a yellow in the segment's marshal zone), `contact` (a collision or a damage
+// jump in the segment), `traffic` (within `trafficGapMs` behind another car at its start), else `own`; `big` over
+// `bigLossMs`. A segment without a reference has no entry (C3), nor one with no racing pace (a pit visit: the behaviour
+// table's `excluded`). Incremental (C31): the accumulator folds the projection alone (`fold.ts`); `output` adds what the
+// open spans say (C20). A calculator: no topic (C42).
+import type { CarId, MachineId, MiniSectorLoss, MistakesOutput, OpenSpan } from '@pitwall/domain';
+import { openSpansOf, type DeepReadonly, type EngineView, type IncrementalCalculator } from '@pitwall/engine/readers';
+import { DAMAGE_CONFIG } from '../damage/config.ts';
+import {
+  covers,
+  emptyMistakes,
+  foldMistakes,
+  referenceLapsOf,
+  rowOf,
+  segmentEnd,
+  segmentsAround,
+  segmentStart,
+  SPAN_MACHINES,
+  zoneStartOf,
+  type FoldConfig,
+  type MistakesAcc,
+  type Segment,
+} from './fold.ts';
+import { MISTAKES, MISTAKES_CONFIG } from './index.ts';
 
-export declare const mistakesCalculator: IncrementalCalculator<unknown, MistakesOutput>;
+export type { MistakesAcc } from './fold.ts';
+
+const ZONE_FLAGS = 'zone-flags';
+
+const foldConfigOf = (view: EngineView): FoldConfig => {
+  const { jumpPct, jumpWindowMs } = DAMAGE_CONFIG.read(view);
+  return { jumpPct, jumpWindowMs, trafficGapMs: MISTAKES_CONFIG.read(view).trafficGapMs };
+};
+
+const init = (view: EngineView): MistakesAcc => foldMistakes(emptyMistakes(), view, foldConfigOf(view));
+
+/** An open span with an effect on the mini-sectors it covers. */
+type OpenEffect = { machine: MachineId; span: DeepReadonly<OpenSpan>; effect: 'neutralised' | 'excluded' };
+
+/** The open spans (C20) whose row has an effect. */
+function openEffects(view: EngineView): OpenEffect[] {
+  const list: OpenEffect[] = [];
+  for (const machine of SPAN_MACHINES) {
+    for (const span of openSpansOf(view, machine)) {
+      const effect = rowOf(machine, span.kind);
+      if (effect !== 'measured') list.push({ machine, span, effect });
+    }
+  }
+  return list;
+}
+
+/**
+ * Where each marshal zone ends on the lap: at the next zone's start, the last one at the line. The zones' starts come
+ * from their closed spans (the fold's) and their open ones (every zone has one while the session runs).
+ */
+function zoneEndsOf(acc: MistakesAcc, view: EngineView): (zone: number) => number {
+  const starts = new Map<number, number>();
+  acc.zoneStarts.forEach((start, zone) => starts.set(zone, start));
+  for (const span of openSpansOf(view, ZONE_FLAGS)) {
+    const start = zoneStartOf(span);
+    if (span.zone !== undefined && start !== undefined) starts.set(span.zone, start);
+  }
+  const sorted = [...new Set(starts.values())].sort((a, b) => a - b);
+  return (zone) => {
+    const start = starts.get(zone);
+    return start === undefined ? 0 : (sorted.find((s) => s > start) ?? 1);
+  };
+}
+
+/** Per mini-sector of the car (by index) what the open spans covering it say, `excluded` over `neutralised`. */
+function openOverlay(car: { segments: readonly Segment[] }, carId: CarId, effects: readonly OpenEffect[], zoneEnd: (zone: number) => number): Map<number, OpenEffect['effect']> {
+  const overlay = new Map<number, OpenEffect['effect']>();
+  for (const { machine, span, effect } of effects) {
+    if (span.carId !== undefined && span.carId !== carId) continue;
+    for (const [i, seg] of segmentsAround(car.segments, span.startFrame, Number.POSITIVE_INFINITY)) {
+      if (!covers(machine, span, seg)) continue;
+      if (span.zone !== undefined) {
+        // only the segments of the flagged zone; a zone whose start is unknown places no yellow
+        const start = zoneStartOf(span);
+        if (start === undefined || !(segmentEnd(seg.segment) > start && segmentStart(seg.segment) < zoneEnd(span.zone))) continue;
+      }
+      if (effect === 'excluded' || !overlay.has(i)) overlay.set(i, effect);
+    }
+  }
+  return overlay;
+}
+
+function output(acc: MistakesAcc, view: EngineView): MistakesOutput {
+  const { bigLossMs } = MISTAKES_CONFIG.read(view);
+  const effects = openEffects(view);
+  const zoneEnd = zoneEndsOf(acc, view);
+  const byCar: MiniSectorLoss[][] = [];
+  const referenceLaps: number[] = [];
+  for (let id = 0; id < acc.cars.length; id++) {
+    const carId = id as CarId;
+    const car = acc.cars[id];
+    const entries: MiniSectorLoss[] = [];
+    byCar.push(entries);
+    referenceLaps.push(referenceLapsOf(acc, carId));
+    if (car === undefined) continue;
+    const overlay = openOverlay(car, carId, effects, zoneEnd);
+    car.segments.forEach((seg, i) => {
+      const open = overlay.get(i);
+      if (seg.lossMs === null || seg.excluded || open === 'excluded') return;
+      const yellow = seg.yellowZones.some((zone) => segmentStart(seg.segment) < zoneEnd(zone));
+      const kind = seg.neutralised || yellow || open === 'neutralised' ? 'neutralised' : seg.contact ? 'contact' : seg.traffic ? 'traffic' : 'own';
+      entries.push({ carId, lap: seg.lap, segment: seg.segment, at: seg.endAt, frame: seg.endFrame, lossMs: seg.lossMs, kind, big: seg.lossMs > bigLossMs });
+    });
+  }
+  return { byCar, referenceLaps };
+}
+
+/** Per car its mini-sectors' losses against its own reference, by cause (F6). */
+export const mistakesCalculator: IncrementalCalculator<MistakesAcc, MistakesOutput> = {
+  id: MISTAKES,
+  kind: 'incremental',
+  reads: ['miniSectors', 'laps', 'events', ...SPAN_MACHINES.map((machine) => `spans:${machine}` as const)],
+  // a mini-sector closes about every 1.8 s per car: four runs a second keep every loss current, as `incidents`' do
+  cadence: { hz: 4 },
+  init,
+  // a flashback starts the fold over (C30, C31.5)
+  update: (acc, delta, view) => (delta.rewound !== undefined ? init(view) : foldMistakes(acc, view, foldConfigOf(view))),
+  output,
+};

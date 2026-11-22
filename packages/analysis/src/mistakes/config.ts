@@ -1,5 +1,9 @@
-// Type-only stub of the F6 test phase: the implement phase replaces it with `defineConfig('mistakes', ...)`.
-import type { ConfigKey } from '@pitwall/engine/readers';
+// Defaults of `mistakes` (F6, C47): its measuring knobs.
+import { defineConfig } from '@pitwall/engine/readers';
 
-/** `trafficGapMs`: behind another car within this at a segment's start is traffic (1000); `bigLossMs`: a loss over this is big (5000). */
-export declare const MISTAKES_CONFIG: ConfigKey<{ trafficGapMs: number; bigLossMs: number }>;
+export const MISTAKES_CONFIG = defineConfig('mistakes', {
+  /** Behind another car within this at a mini-sector's start (its gap at that boundary), the segment is traffic. Source: race-model plan F6. */
+  trafficGapMs: 1000,
+  /** A loss over this is big. Source: race-model plan F6. */
+  bigLossMs: 5000,
+});
