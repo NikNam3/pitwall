@@ -19,6 +19,7 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 | F4 | forecast-score breakdown, coverage, PIT bins | test eabb7912, ea740608, merge c1a0db15 | clean |
 | F2 | storage schema 8: driver id per slot (NULL for 255 and for a slot without a participant), start basis, `finalBasisInputs`; schema 7 migrated in place, sessions stale until rebuilt | test d0bbd43d, port 300565a2, d801a185, fix 3dc3c772, merge 7669e70d | clean; note: a caller of `finalBasisInputs` makes the session current first (C61) |
 | M1 | `view.profiles` (`ProfilesView`), `profilesOf`, roles helpers, estimator registry, `checkEstimator` | test 402e88a5, 7c06a00a, readers 062e9765, merge 15d1e6d2, review fix 4978d703 | 1 finding fixed: C26, `driverRoleAt` takes membership from `situationAt` |
+| M3 | slices, rounds (sprint rounds merge, open until every race complete), conditions, `finalBasis`, `feedOf` | test 1750b534, f8456545, `stopCondition` e2badb8b (supervisor), merge 09590aa9 | clean |
 | F3 | garage panel mockups, **approved by the user as drawn** with the five recommended answers | 7490e8d9, merge 69c75dd2 | docs only |
 
 ## Rulings and user decisions
