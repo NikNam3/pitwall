@@ -159,13 +159,23 @@ export type SessionSlice = {
 };
 export type FrameRange = { from: FrameNumber; to?: FrameNumber };
 export type ReadValue = (profile: ProfileId, key: EntryKey) => ProfileValue | undefined;
+/** Values by profile and entry: what `estimate` returns and `fromValue` takes. */
+export type ProfileValues = Record<ProfileId, Record<EntryKey, ProfileValue>>;
+/**
+ * One estimator (math §8.1). Its entries may belong to profiles of different types and to population profiles: each
+ * entry carries its own type and scope (F1's `EntryDeclaration`), so the estimator has no type of its own. A block
+ * (several entries, `blockBecause` stated) solves all its values at once, across profiles: the cars (Σ C_c = 0), γ with
+ * evolution, the levels T (each track), τ_W (track population) and δ_diff (AI driver population) (design §8).
+ */
 export type Estimator<S> = {
   id: EstimatorId; unit: string; entries: readonly EntryKey[]; blockBecause?: string; isolatedBy: string;
-  reads: readonly EstimatorId[]; profileType: ProfileType; kind: 'quick' | 'incremental'; version: number;
-  measure(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx): Record<ProfileId, S>;
+  reads: readonly EstimatorId[]; kind: 'quick' | 'incremental'; version: number;
+  /** One session's statistic, over every profile the session's roles name for this estimator; uses no read value (C31). */
+  measure(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx): S;
   empty: S; combine(a: S, b: S): S; subtract(a: S, b: S): S; discount(s: S, factor: number): S;
-  estimate(s: S, profile: ProfileId, prior: Readonly<Record<EntryKey, ProfileValue>>, read: ReadValue, ctx: EstimatorCtx): Record<EntryKey, ProfileValue>;
-  fromValue(v: Readonly<Record<EntryKey, ProfileValue>>): S;
+  /** Every profile the statistic concerns, solved together (a block's covariance in each value's `block`); `prior` gives the current values it starts from, `read` the values it fixes. */
+  estimate(s: S, prior: ReadValue, read: ReadValue, ctx: EstimatorCtx): ProfileValues;
+  fromValue(v: Readonly<ProfileValues>): S;
 };
 export type EstimatorCtx = { config: EngineView['config'] };
 ```
@@ -292,7 +302,7 @@ Plus the ratings as entries: `ratings.overall`, `ratings.pace`, `ratings.awarene
 
 **Interfaces:**
 - Produces: `defineEstimator<S>(unit: string, e: Omit<Estimator<S>, 'unit'>): Estimator<S>` (throws when `entries.length > 1` without `blockBecause`); `chainOrder(es: readonly Estimator<unknown>[]): Estimator<unknown>[]` (by `reads`; throws on a cycle naming both ids); `profilesOf(decisions, run: DeepReadonly<RunSnapshots>): Known<DeepReadonly<RunSnapshot>>` (newest `snapshotChosen` in the projection, else `run.start`; a fingerprint missing from `snapshots` → `unknown('notApplicable')`; `at` 0); `valueOf(snapshot, profile, key): ProfileValue | undefined`; `driverRoleAt(history, car, frame): 'ai' | 'human' | undefined`, `roleFramesOf(history, car): { ai: FrameRange[]; human: FrameRange[] }` and `profileFor(snapshot, association, role): ProfileId | null` in `roles.ts`, exported from `@pitwall/engine/readers` (the one reader helper of C39: no other code derives roles from the car-driver spans); `Feature.estimators?: readonly Estimator<unknown>[]`; `checkEstimator(e, gen, simulate)` in `estimator-properties.ts`: fast-check, `combine` associative, `combine(empty, a) = a`, `subtract(combine(a, b), b) = a`, folding sessions one by one = combining all, and recovery (`simulate(known)` → estimates within 2 total spreads in ≥ 90 % of 200 draws). Plan 2's estimators all call it.
-- [ ] **Test phase:** "no run snapshots (null): notApplicable on every frame"; "start snapshot without a decision"; "newest snapshotChosen wins"; "a voided decision falls back" (Review focus 4); "unknown fingerprint is notApplicable"; "at is 0 on every frame"; "chainOrder sorts by reads"; "chainOrder throws on a cycle naming both ids"; "a block needs blockBecause"; "reading view.profiles without 'decisions' throws UndeclaredReadError" (C39); "driverRoleAt follows the car-driver spans across a handover"; "roleFramesOf gives the same frames driverRoleAt answers, an open span included"; `checkEstimator` on a toy normal-mean estimator passes and on a broken (non-associative) one fails. FAIL; commit.
+- [ ] **Test phase:** "no run snapshots (null): notApplicable on every frame"; "start snapshot without a decision"; "newest snapshotChosen wins"; "a voided decision falls back" (Review focus 4); "unknown fingerprint is notApplicable"; "at is 0 on every frame"; "chainOrder sorts by reads"; "chainOrder throws on a cycle naming both ids"; "a block needs blockBecause"; "a toy block whose entries live in a track profile, the track population and the AI driver population estimates all three in one call and registers without a type of its own"; "reading view.profiles without 'decisions' throws UndeclaredReadError" (C39); "driverRoleAt follows the car-driver spans across a handover"; "roleFramesOf gives the same frames driverRoleAt answers, an open span included"; `checkEstimator` on a toy normal-mean estimator passes and on a broken (non-associative) one fails. FAIL; commit.
 - [ ] **Implement phase:** the scheduler resolves `profilesOf` once per pass, like `priorsOf`, when `SchedulerInput.profiles` is not null. The engine never builds a snapshot itself: entry declarations live in analysis, which the engine may not import (C1); a snapshot of declared defaults is the bridge's (M5, Plan 2, from M4's `resolvedAll`). As-of views get the profiles their caller passes. PASS; commit.
 
 ### Task M2: statistic families (worker, `packages/analysis/src/shared/estimation/`)
@@ -342,7 +352,7 @@ export class ProfileStore {
   onChange(listener: (ids: ProfileId[]) => void): () => void;
   close(): void;
 }
-export type StatsCache = { get(estimator: EstimatorId, version: number, session: SessionRef, feedCar: CarId, rulesVersion: string): Record<ProfileId, unknown> | undefined; put(…same…, stats: Record<ProfileId, unknown>): void; clear(): void };
+export type StatsCache = { get(estimator: EstimatorId, version: number, session: SessionRef, feedCar: CarId, rulesVersion: string): unknown | undefined; put(…same…, stat: unknown): void; clear(): void };   // one statistic per estimator and session (the estimator's own `S`)
 ```
 - Files: `PITWALL_DATA_DIR/profiles/<type>/<id-with-colons-as-underscores>.json` (`Profile`); the cache `PITWALL_DATA_DIR/profile-stats.sqlite` (`stats(estimator, version, session_key, feed_car, rules_version, stat_json)`; a cache, so it may record the feed it read), rebuilt freely (C32).
 - Profiles exist for **every** track, team, compound and AI driver a session can name (C62a: one per team, not only the ten F1 teams: My Team, F2 and custom-lobby cars have other team ids). Created once each (R5, no copies), by one idempotent function both paths call (`ensure(ids)` inside the store: the open's scan of `stored()`, and `ensureFor` at session start): on open, every track with a track file or seen in storage, every team id seen in storage plus the F1 teams 0–9, actual compounds 16–22 plus inter 7 and wet 8, every AI driver id in the ratings file or seen in storage, the four population profiles (`track:population`, `car:population`, `tyre:population`, `driver:ai-population`) and `driver:defaults` (contract changes 2, 3: created by the bridge). Persons only by `profiles.person.create`. Where a value resolves and where a learned value is saved: a `scope: 'population'` entry in `<type>:population`, for drivers in the population its `driverFrames` names (`ai` → `driver:ai-population`, `human` and `both` → `driver:defaults`); a `scope: 'each'` entry in every profile of its type, its parent one level up (AI driver → `driver:ai-population` → `driver:defaults`; person → `driver:defaults`). One function in the store, `homeOf(entry, profile)`, answers both questions; nothing else decides it.
@@ -358,7 +368,7 @@ export type StatsCache = { get(estimator: EstimatorId, version: number, session:
 **Files:** Create `apps/bridge/src/profiles/check/{held-out.ts,stored-slices.ts,report.ts}`, `apps/bridge/src/cli/commands/profiles.ts` (subcommand `check`); tests `apps/bridge/test/profiles/check.test.ts`.
 
 **Interfaces:**
-- Produces: `heldOut(estimator: Estimator<unknown>, sessions: { ref; slice: SessionSlice; round: string }[], leave: 'session' | 'round', read: ReadValue, ctx): { perHeldOut: { held: string; predicted: ProfileValue; measured: Known<number>; z: Known<number> }[]; meanAbs: number; coverage80: number; n: number }`: for each held-out unit, `combine` the rest (through `subtract` from the total, exact on per-session statistics), `estimate`, compare with the held-out session's own estimate in the estimator's own measurement; `coverage80` = the share of held-out values inside the 80 % predictive interval (design §13: τ checked by leaving one out).
+- Produces: `heldOut(estimator: Estimator<unknown>, sessions: { ref; slice: SessionSlice; round: string }[], leave: 'session' | 'round', read: ReadValue, ctx): { perHeldOut: { held: string; profile: ProfileId; key: EntryKey; predicted: ProfileValue; measured: Known<number>; z: Known<number> }[]; meanAbs: number; coverage80: number; n: number }`: for each held-out unit, `combine` the rest (through `subtract` from the total, exact on per-session statistics), `estimate`, compare, per profile and entry the held-out session concerns, with that session's own `estimate(measure(session))` in the estimator's own measurement; `coverage80` = the share of held-out values inside the 80 % predictive interval (design §13: τ checked by leaving one out).
 - CLI: `pitwall profiles check <estimatorId> [--leave session|round] [--track <id>] [--json <file>] [--against <file of today's numbers>]`: reads complete stored sessions read-only through the weekend repository (projections, C28), reads the values the estimator fixes from the profile store (M4, resolved), builds slices (M3) with each session's association (until M6: AI frames → `driver:ai:<driverId>`, human frames → unassigned), one feed per session uid + weekend id (Review focus 5), prints the report; stores and publishes nothing (C47's diagnostic rule).
 - Every estimator task of Plan 2 is done only when its `checkEstimator` tests pass **and** its `pitwall profiles check` report is in the task's report, against today's number where one exists.
 - [ ] **Test phase:** synthetic slices with a toy estimator: "leave-one-session-out equals refitting without that session"; "coverage80 of well-specified simulated data is 0.8 ± 0.1"; "two feeds count once"; "a session of an open round is left out of the training sets (never learned from, C62a) but may be predicted". FAIL; commit.

@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- Plan review 2026-11-22: the estimator interface follows math §8.1 again: no `profileType` (each entry carries its type), `measure` gives one statistic per session, `estimate` returns every profile it concerns at once (`ProfileValues`), so a block may span profiles of different types (the levels block: T per track, τ_W in the track population, δ_diff in the AI driver population). The statistics cache holds one statistic per estimator and session; the held-out check reports per profile and entry.
+
 - User, 2026-11-22: **contract change 3 approved and applied**: driver defaults (the renamed default human) is the root of the driver profiles, parent of every person and of the AI driver population; pooled values (stop time, R3-Q3) live there; each τ declared per population, never pooled. Plan 1: `driver:defaults`; one pace entry `driver-pace.offset` for every driver (E7 = the car block only, E11 = driver pace on AI then human frames); race mode for every driver; `driverFrames: 'ai'` only for the ratings, the difficulty deviation and the AI slopes.
 
 - User, 2026-11-22: **contract change 2 approved and applied**: population profiles (track, car, tyre, AI driver; the default human = the human population's, created by the bridge) hold what every profile of a type shares and are the parent of its entries (`docs/superpowers/specs/2026-11-22-race-model-contract-change-2-population-profiles.md`). Plan 1's F1, F8 and M4 adapted.
