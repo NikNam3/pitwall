@@ -15,7 +15,7 @@ import { FEATURES } from '../../../src/features/index.generated.ts';
 import { FeedJobs, jobCalculatorId } from '../../../src/jobs/feed-jobs.ts';
 import type { JobResult } from '../../../src/jobs/job-runner.ts';
 import { demandOf } from '../../../src/pipeline/demand.ts';
-import { NO_DRIVERS, NO_PRIORS } from '../../../../../test-support/builders/index.ts';
+import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../../test-support/builders/index.ts';
 import type { BuilderRace } from '../../../../../test-support/builders/long-race.ts';
 import { generated, SMALL, viewOf } from '../../../../../packages/analysis/test/forecast-score/support.ts';
 
@@ -37,7 +37,7 @@ const RACE: BuilderRace = generated({ ...SMALL, laps: 6, field: SMALL.field.map(
 /** The scheduler's input after `frame` (the view with its append frames and track file), its delta optionally replaced. */
 function inputOf(frame: FrameNumber, delta?: SchedulerInput['delta']): SchedulerInput {
   const { outputs: _outputs, priors: _priors, drivers: _drivers, ...view } = viewOf(RACE, frame);
-  return { ...view, ...(delta && { delta }), priors: NO_PRIORS, drivers: NO_DRIVERS };
+  return { ...view, ...(delta && { delta }), priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES };
 }
 
 /** The frames whose new lap records include the leader's (`positionAtEnd` 1). */

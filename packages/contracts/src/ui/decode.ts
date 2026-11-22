@@ -1,6 +1,6 @@
 // Structural validation of UI state (spec 7.2). Input is untrusted: decoders return `undefined`, never throw,
 // and rebuild values from the known fields only. Widget names and option values are the UI's business.
-import { NOISE_COMPOUNDS, PLAN_SLOTS, type Slot, type CalibrationSource, type CarId, type FeedId, type EnteredSample, type InsightCategory, type NoiseCompound, type Policy, type RaceAssumptions, type RaceConditions, type RoundRace, type SessionBasis, type SessionRef, type StoredSessionRef, type SessionUid } from '@pitwall/domain';
+import { NOISE_COMPOUNDS, PLAN_SLOTS, type Slot, type CalibrationSource, type CarId, type FeedId, type EnteredSample, type InsightCategory, type NoiseCompound, type Policy, type ProfileRole, type RaceAssumptions, type RaceConditions, type RoundRace, type SessionBasis, type SessionRef, type StoredSessionRef, type SessionUid } from '@pitwall/domain';
 import type { CarRef, Geometry, LinkGroup, PanelSpec, TimeWindow, UiAction, Workbook, WorkbookWindow } from './types.ts';
 
 type Json = Record<string, unknown>;
@@ -242,6 +242,65 @@ export const decodeUiAction = (raw: unknown): UiAction | undefined => {
       return isString(raw.feedId) && isString(raw.id) && isString(raw.name) ? { kind: raw.kind, feedId: raw.feedId as FeedId, id: raw.id, name: raw.name } : undefined;
     case 'plans.delete':
       return isString(raw.feedId) && isString(raw.id) ? { kind: raw.kind, feedId: raw.feedId as FeedId, id: raw.id } : undefined;
+    // The profile actions (C62a, C62c, C73, C76): only their shape; the bridge's profile store checks profiles, keys,
+    // ranges and sessions.
+    case 'profiles.person.create':
+      return isString(raw.name) ? { kind: raw.kind, name: raw.name } : undefined;
+    case 'profiles.override.set': {
+      if (!isString(raw.profile) || !isString(raw.key) || !isString(raw.note)) return undefined;
+      const action: Extract<UiAction, { kind: 'profiles.override.set' }> = { kind: raw.kind, profile: raw.profile, key: raw.key, note: raw.note };
+      if (raw.value !== undefined) {
+        if (!isNumber(raw.value)) return undefined;
+        action.value = raw.value;
+      }
+      if (raw.total !== undefined) {
+        if (!isNumber(raw.total)) return undefined;
+        action.total = raw.total;
+      }
+      return action;
+    }
+    case 'profiles.override.clear':
+      return isString(raw.profile) && isString(raw.key) ? { kind: raw.kind, profile: raw.profile, key: raw.key } : undefined;
+    case 'profiles.exclude':
+    case 'profiles.include': {
+      const session = decodeBasisRef(raw.session);
+      return isString(raw.profile) && session !== undefined ? { kind: raw.kind, profile: raw.profile, session } : undefined;
+    }
+    case 'profiles.learn.preview': {
+      const profiles = raw.profiles === 'all' ? 'all' : mapAll(raw.profiles, (p) => (isString(p) ? p : undefined));
+      const sessions = mapAll(raw.sessions, decodeBasisRef);
+      return profiles !== undefined && sessions !== undefined ? { kind: raw.kind, profiles, sessions } : undefined;
+    }
+    case 'profiles.learn.save':
+      return isString(raw.preview) ? { kind: raw.kind, preview: raw.preview } : undefined;
+    case 'profiles.association.set': {
+      const role = decodeProfileRole(raw.role);
+      return role !== undefined && (raw.profile === null || isString(raw.profile)) ? { kind: raw.kind, role, profile: raw.profile } : undefined;
+    }
+    case 'profiles.association.correct': {
+      const session = decodeBasisRef(raw.session);
+      const role = decodeProfileRole(raw.role);
+      return session !== undefined && role !== undefined && (raw.profile === null || isString(raw.profile))
+        ? { kind: raw.kind, session, role, profile: raw.profile }
+        : undefined;
+    }
+    default:
+      return undefined;
+  }
+};
+
+/** A profile role (C62c): the track, or a car slot's car, AI driver or human driver, or an actual compound (a game id). */
+const decodeProfileRole = (raw: unknown): ProfileRole | undefined => {
+  if (!isObject(raw)) return undefined;
+  switch (raw.kind) {
+    case 'track':
+      return { kind: 'track' };
+    case 'car':
+    case 'aiDriver':
+    case 'humanDriver':
+      return isCarSlot(raw.car) ? { kind: raw.kind, car: raw.car as CarId } : undefined;
+    case 'tyre':
+      return isInteger(raw.compound) && raw.compound >= 0 ? { kind: 'tyre', compound: raw.compound } : undefined;
     default:
       return undefined;
   }

@@ -5,7 +5,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { expect } from 'vitest';
 import { unknown } from '@pitwall/domain';
-import { NO_DRIVERS, NO_PRIORS } from '../../../../test-support/builders/index.ts';
+import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../test-support/builders/index.ts';
 import { priorsOf } from '../../src/calc/priors.ts';
 import {
   CalculatorRegistry,
@@ -61,7 +61,7 @@ export const input = (t: number, changed: ChangeTag[] = ['timing'], d = delta(),
   basis: undefined,
   feed,
   config,
-  priors: NO_PRIORS, drivers: NO_DRIVERS,
+  priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES,
   track: unknown('notApplicable'),
 });
 
@@ -84,6 +84,7 @@ export const inputOf = (
   config: o.config ?? {},
   priors: o.priors ?? NO_PRIORS,
   drivers: NO_DRIVERS,
+  profiles: NO_PROFILES,
   track: unknown('notApplicable'),
 });
 
@@ -95,6 +96,8 @@ export const viewOfInput = (input: SchedulerInput, outputs: EngineView['outputs'
   ...input,
   priors: priorsOf(input.history.decisions, input.priors),
   drivers: driversOfInput(input),
+  // the scheduler's stub until race-model Task M1 (C62a): no run snapshot is in force
+  profiles: unknown('notApplicable'),
   outputs,
 });
 
@@ -636,7 +639,7 @@ export function projectionStep(r: Pick<StepResult, 'state' | 'changed' | 'delta'
     basis: undefined,
     feed: throwing('feed') as SchedulerInput['feed'],
     config: {},
-    priors: NO_PRIORS, drivers: NO_DRIVERS,
+    priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES,
     track: unknown('notApplicable'),
   });
 }

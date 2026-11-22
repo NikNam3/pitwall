@@ -97,6 +97,7 @@ function sessionView(phase: WeekendPhase, times: readonly Timed[], weekend?: Bas
     config: {},
     priors: unknown('notApplicable'),
     drivers: Array.from({ length: SLOTS }, () => unknown('notApplicable')),
+    profiles: unknown('notApplicable'),
     track: unknown('notApplicable'),
     basis: weekend,
     outputs: new Map(),

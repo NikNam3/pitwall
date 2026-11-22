@@ -15,7 +15,7 @@ import { FEATURES } from '../../../src/features/index.generated.ts';
 import { FeedJobs, jobCalculatorId } from '../../../src/jobs/feed-jobs.ts';
 import { jobSeed, type JobResult } from '../../../src/jobs/job-runner.ts';
 import { demandOf } from '../../../src/pipeline/demand.ts';
-import { NO_DRIVERS, NO_PRIORS } from '../../../../../test-support/builders/index.ts';
+import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../../test-support/builders/index.ts';
 import { generated, OURS, PARAMS, PLAYER, TEAMMATE, viewAtFrame, type ViewSpec } from '../../../../../packages/analysis/test/strategy/support.ts';
 import { UNDERCUT_TEST_CAP, undercutView } from '../../../../../packages/analysis/test/undercut/support.ts';
 import { run } from '../../../../../packages/analysis/src/undercut/job.ts';
@@ -77,7 +77,7 @@ function inputOf(frame: FrameNumber, spec: ViewSpec = {}, delta?: SchedulerInput
   const prev = frame > 1 ? viewOf(frame - 1, spec) : undefined;
   const { outputs: _outputs, priors: _priors, drivers: _drivers, ...view } = cur;
   const config = { ...view.config, undercut: { maxScenarioPolicies: UNDERCUT_TEST_CAP } };
-  return { ...view, config, priors: NO_PRIORS, drivers: NO_DRIVERS, changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
+  return { ...view, config, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES, changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
 }
 
 /** Per frame after the first: whether a lap record of ours was appended, and the frame's change tags. */

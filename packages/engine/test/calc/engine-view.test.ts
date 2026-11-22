@@ -1,8 +1,9 @@
 // The view (C39): everything a calculator or analysis may see is the live state, the situation (the open spans, C20),
 // the projection with its membership (C26, C28), the delta, the change tags, the basis's sessions, the config,
-// the priors, the track, the feed health and the outputs of the units it reads. Nothing else.
+// the priors, the track, the driver profiles, the run snapshot (`profiles`), the feed health and the outputs of the units
+// it reads. Nothing else.
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { unknown, type CarId, type Known, type PriorsSnapshot } from '@pitwall/domain';
+import { unknown, type CarId, type Known, type PriorsSnapshot, type RunSnapshot } from '@pitwall/domain';
 import {
   CalculatorRegistry,
   membershipOf,
@@ -24,7 +25,7 @@ import { gridStart, run, script } from '../situations/script.ts';
 import { input, inputOf, viewOf } from '../support/scheduler.ts';
 
 /** The parts of the view (C39). */
-const PARTS = ['live', 'situation', 'history', 'delta', 'changed', 'basis', 'config', 'priors', 'track', 'drivers', 'feed', 'outputs'] as const;
+const PARTS = ['live', 'situation', 'history', 'delta', 'changed', 'basis', 'config', 'priors', 'track', 'drivers', 'profiles', 'feed', 'outputs'] as const;
 type Part = (typeof PARTS)[number];
 
 /** A race from the grid to 60 frames after lights out: closed session-phase spans, open ones, every car's spans. */
@@ -63,6 +64,10 @@ describe('EngineView: the C39 parts', () => {
     expectTypeOf<EngineView['priors']>().toEqualTypeOf<Known<DeepReadonly<PriorsSnapshot>>>();
   });
 
+  it('`profiles` is the run snapshot in force, read-only (C39, C62a)', () => {
+    expectTypeOf<EngineView['profiles']>().toEqualTypeOf<Known<DeepReadonly<RunSnapshot>>>();
+  });
+
   it('a unit gets the view with exactly these parts, each the scheduler input\'s, and the outputs of the units before it', () => {
     const seen: EngineView[] = [];
     const s = new Scheduler(CalculatorRegistry.build([{ kind: 'quick', id: 'probe', reads: ['timing'], cadence: 'frame', compute: (v) => (seen.push(v), 0) }]));
@@ -74,6 +79,8 @@ describe('EngineView: the C39 parts', () => {
     for (const part of ['live', 'situation', 'history', 'basis', 'config', 'track', 'feed'] as const) expect(view![part], part).toBe(given[part]);
     // the scheduler picks `priors` from the run's priors (C62a); the input holds no snapshot
     expect(view!.priors).toEqual(unknown('notApplicable'));
+    // the scheduler's run snapshot in force: none until race-model Task M1 (C62a)
+    expect(view!.profiles).toEqual(unknown('notApplicable'));
     expect([...view!.changed]).toEqual([...given.changed]);
     expect(view!.delta).toEqual(given.delta);
     expect(view!.outputs).toBeInstanceOf(Map);
@@ -129,7 +136,7 @@ describe('openSpansOf', () => {
   it('reads only the situation: a view whose situation has the spans gives them, whatever its projection holds', () => {
     const span = { machine: 'car-status', id: 0, carId: 2 as CarId, kind: 'competing', start: 0, confirmed: true, detail: undefined, startFrame: 1 } as const;
     const situation: Situation = { weekendPhase: { kind: 'race', format: 'grandPrix' }, byMachine: { 'car-status': [span] } };
-    const view: EngineView = { ...inputOf(race().last), situation, priors: unknown('notApplicable'), drivers: [], outputs: new Map() };
+    const view: EngineView = { ...inputOf(race().last), situation, priors: unknown('notApplicable'), drivers: [], profiles: unknown('notApplicable'), outputs: new Map() };
     expect(openSpansOf(view, 'car-status', 2 as CarId)).toEqual([span]);
     expect(openSpansOf(view, 'car-status', 3 as CarId)).toEqual([]);
   });

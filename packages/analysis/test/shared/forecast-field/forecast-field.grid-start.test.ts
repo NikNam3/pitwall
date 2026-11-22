@@ -139,6 +139,7 @@ function qualifyingView(o: { nextForecast?: ForecastSample[]; weatherNow?: null 
     config: {},
     priors: unknown('notApplicable'),
     drivers: Array.from({ length: CARS }, () => unknown('notApplicable')),
+    profiles: unknown('notApplicable'),
     track: TRACK,
     basis: undefined,
     outputs: new Map(),

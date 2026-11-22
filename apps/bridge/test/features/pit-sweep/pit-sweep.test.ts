@@ -20,7 +20,7 @@ import { FEATURES } from '../../../src/features/index.generated.ts';
 import { FeedJobs, jobCalculatorId } from '../../../src/jobs/feed-jobs.ts';
 import type { JobResult } from '../../../src/jobs/job-runner.ts';
 import { demandOf } from '../../../src/pipeline/demand.ts';
-import { NO_DRIVERS, NO_PRIORS } from '../../../../../test-support/builders/index.ts';
+import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../../test-support/builders/index.ts';
 import { generated, OURS, PARAMS, PLAYER, TEAMMATE, viewAtFrame, type ViewSpec } from '../../../../../packages/analysis/test/strategy/support.ts';
 import { SWEEP_CAP, sweepViewAt } from '../../../../../packages/analysis/test/pit-sweep/support.ts';
 import { run } from '../../../../../packages/analysis/src/pit-sweep/job.ts';
@@ -86,7 +86,7 @@ function inputOf(frame: FrameNumber, spec: ViewSpec = {}, delta?: SchedulerInput
   const cur = viewOf(frame, spec);
   const prev = frame > 1 ? viewOf(frame - 1, spec) : undefined;
   const { outputs: _outputs, priors: _priors, drivers: _drivers, ...view } = cur;
-  return { ...view, priors: NO_PRIORS, drivers: NO_DRIVERS, changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
+  return { ...view, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES, changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
 }
 
 /** Per frame after the first: whether one of the job's triggers changed, and whether only mini-sector crossings grew without a lap record of ours. */

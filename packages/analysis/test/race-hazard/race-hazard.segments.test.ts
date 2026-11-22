@@ -49,6 +49,7 @@ async function lastView(): Promise<EngineView> {
     config: {},
     priors: unknown('notApplicable'),
     drivers: state.cars.map(() => unknown('notApplicable')),
+    profiles: unknown('notApplicable'),
     track: known(spa(), 0),
     outputs: new Map(),
   };

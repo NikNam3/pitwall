@@ -41,7 +41,7 @@ export type AsOfFixed = {
 };
 
 /** What an "as of frame N" form reads (C39 minus live, delta, changed, feed): the projection cut at N and the situation at N. */
-export type AsOfView = Pick<EngineView, 'config' | 'priors' | 'drivers' | 'track' | 'basis'> & {
+export type AsOfView = Pick<EngineView, 'config' | 'priors' | 'drivers' | 'profiles' | 'track' | 'basis'> & {
   fixed: AsOfFixed;
   history: Projection;
   situation: Situation;
@@ -82,6 +82,7 @@ export function asOfNow(view: EngineView): AsOfView {
     get config() { return view.config; },
     get priors() { return view.priors; },
     get drivers() { return view.drivers; },
+    get profiles() { return view.profiles; },
     get track() { return view.track; },
     get basis() { return view.basis; },
     get outputs() { return view.outputs; },
@@ -180,8 +181,11 @@ export function asOfEnded(view: EngineView, race: AsOfRace): AsOfView {
   });
 }
 
-/** A stored session's whole projection as an `AsOfView` (frame `'now'`), its situation the one at the session's end. */
-export function asOfStored(session: StoredDriverSession, ctx: ProfileCtx): AsOfView {
+/**
+ * A stored session's whole projection as an `AsOfView` (frame `'now'`), its situation the one at the session's end;
+ * `profiles` is the run snapshot its reader gives it (C62a), `notApplicable` without one.
+ */
+export function asOfStored(session: StoredDriverSession, ctx: ProfileCtx, profiles: AsOfView['profiles'] = unknown('notApplicable')): AsOfView {
   return {
     history: session.projection,
     situation: { weekendPhase: session.phase, byMachine: situationAtEnd(session.projection) },
@@ -190,6 +194,7 @@ export function asOfStored(session: StoredDriverSession, ctx: ProfileCtx): AsOfV
     config: ctx.config,
     priors: unknown('notApplicable'),
     drivers: [],
+    profiles,
     track: session.track,
     basis: undefined,
     outputs: new Map(),

@@ -3,7 +3,7 @@
 import { WebSocket, WebSocketServer } from 'ws';
 import type { FeedId } from '@pitwall/domain';
 import { CONTRACT_VERSION, TOPICS, decodeClientMessage, encodeMessage } from '@pitwall/contracts';
-import type { ClientMessage, FeedInfo, ReplayControl, ServerMessage, UiAction } from '@pitwall/contracts';
+import type { ClientMessage, FeedInfo, ProfileAction, ReplayControl, ServerMessage, UiAction } from '@pitwall/contracts';
 import { isCalibrationAction, type CalibrationStore } from '../calibration/store.ts';
 import { isDriverAction, type ProfileStore } from '../drivers/store.ts';
 import { isBasisAction, type BasisAction } from '../pipeline/basis-routing.ts';
@@ -82,6 +82,10 @@ export type WsServerOptions = {
 
 /** Larger client messages close the connection with code 1009; real ones are a few hundred bytes. */
 const MAX_PAYLOAD_BYTES = 65_536;
+
+/** A profile uiAction (C62a, C62c): the profile store's; until race-model Task M4 routes them, each is answered `notYet`. */
+const isProfileAction = (action: UiAction): action is ProfileAction => action.kind.startsWith('profiles.');
+const NOT_YET: ActionOutcome = { ok: false, reason: 'notYet' };
 
 type Send = (message: ServerMessage) => void;
 
@@ -186,7 +190,8 @@ export class WsServer {
           return;
         }
         // The driver-profile actions are the profile store's (C62c).
-        const owner = isPlanningAction(action) ? this.options.planning?.(action)
+        const owner = isProfileAction(action) ? NOT_YET
+          : isPlanningAction(action) ? this.options.planning?.(action)
           : action.kind === 'calibration.choose'
           ? this.options.choose?.(action)
           : isPlanAction(action) ? this.options.plan?.(action)

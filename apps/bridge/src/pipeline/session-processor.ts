@@ -7,6 +7,7 @@ import {
   ourCars,
   sessionUidString,
   trackDataOf,
+  unknown,
   type CalibrationActiveValue,
   type CarId,
   type DecisionRecord,
@@ -261,6 +262,8 @@ export class SessionProcessor {
       priors: priorsOf(input.history.decisions, input.priors),
       track: input.track,
       drivers: driversOf(input.drivers, input.live.cars.length),
+      // as the scheduler gives it (C62a): no run snapshot is in force until race-model Task M1 and M5
+      profiles: unknown('notApplicable'),
       feed: input.feed,
       outputs: new Map(),
     };
@@ -515,6 +518,8 @@ export class SessionProcessor {
       track: this.#track,
       // The run's profile snapshot (C62c), fixed once taken.
       drivers: this.#drivers ?? null,
+      // The run's snapshots (C62a): none until race-model Task M5 builds them.
+      profiles: null,
     };
   }
 

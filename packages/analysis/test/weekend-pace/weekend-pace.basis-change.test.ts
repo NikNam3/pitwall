@@ -8,7 +8,7 @@ import { carId, type DecisionRecord, type FrameNumber, type WeekendPace } from '
 import { Scheduler } from '@pitwall/engine';
 import { CalculatorRegistry, projectionLengths, type BasisContext, type ChangeTag, type EngineView, type SchedulerInput } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
-import { NO_DRIVERS, NO_PRIORS } from '../../../../test-support/builders/index.ts';
+import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../test-support/builders/index.ts';
 import { guarded } from '../../../engine/test/support/scheduler.ts';
 import { degradationCalculator, WEEKEND_PACE, weekendPaceCalculator } from '../../src/index.ts';
 import { calc, KEY, qualiLap, qualifying, seats, valueOf, viewOf } from './support.ts';
@@ -44,7 +44,7 @@ function inputOf(view: EngineView, o: { at: number; changed: ChangeTag[]; previo
     changed: new Set(o.changed),
     delta: { before, after, ...(o.rewound === true && { rewound: { frameId: 2, at: 2_000 as never } }) },
     priors: NO_PRIORS,
-    drivers: NO_DRIVERS,
+    drivers: NO_DRIVERS, profiles: NO_PROFILES,
   } as SchedulerInput;
 }
 
