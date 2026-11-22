@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- User, 2026-11-22: **one declared default per entry**; differences between AI drivers and humans are learned (driver defaults from human frames, the AI driver population from AI frames), never declared. Corrects the R14 note above that put 2.5 s and 3.32 s into the declared defaults: stop time has one default (3320 ± 1000 ms, AI-only source, wide). The only extension: a declared default may name a field of a committed file (track file per track, ratings file per AI driver), as C62a/C62b already say.
+
 - User, 2026-11-22: human values may default to AI numbers but must stay learnable: spread 0 only on zero points and game-stated values; AI-sourced human defaults carry wide spreads; human τ never defaults to the AI τ (AI drivers vary far less), own wide prior; between-person τ wide (2–3 persons). F8 Step 0 measures the human values (research 26 §7d); guard tests in F8; M2 tests a 2-group τ stays wide; Plan 2's E2/E10 checks split AI and human.
 
 - User, 2026-11-22 (R14): stop time per driver profile, learned per profile, parent per kind: AI driver population 3320 ± 50 ms, driver defaults 2500 ± 100 ms (humans 2.5 s in 99 % of stops). Supersedes R3-Q3's pooling. Known limit: stop time is the game's behaviour by who drives, so a person's profile put on AI frames would predict 2.5 s.
