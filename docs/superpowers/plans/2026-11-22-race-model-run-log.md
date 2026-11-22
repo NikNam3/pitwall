@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- User, 2026-11-22: **contract change 3 approved and applied**: driver defaults (the renamed default human) is the root of the driver profiles, parent of every person and of the AI driver population; pooled values (stop time, R3-Q3) live there; each τ declared per population, never pooled. Plan 1: `driver:defaults`; one pace entry `driver-pace.offset` for every driver (E7 = the car block only, E11 = driver pace on AI then human frames); race mode for every driver; `driverFrames: 'ai'` only for the ratings, the difficulty deviation and the AI slopes.
+
 - User, 2026-11-22: **contract change 2 approved and applied**: population profiles (track, car, tyre, AI driver; the default human = the human population's, created by the bridge) hold what every profile of a type shares and are the parent of its entries (`docs/superpowers/specs/2026-11-22-race-model-contract-change-2-population-profiles.md`). Plan 1's F1, F8 and M4 adapted.
 - Plan review 2026-11-22: M3's `sliceOf` needs M1's role helper; M3's implement phase waits for M1's merge (tests in parallel), M1 adds `roleFramesOf`, and M3's brief forbids its own role logic (C39).
 - Plan review 2026-11-22: F5's driver ids come from the game's Participants packets in the stored recordings, cross-checked against the PDF's appendix (the struct `.txt` has no names); any conflict goes to the user; all twenty 2025 drivers rated from EA's table (`ratings.py` lacks Russell and Antonelli); a test pins the pairing on the committed fixtures.

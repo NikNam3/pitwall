@@ -68,6 +68,9 @@ The user wants one model where every world fact has a home, is visible, can be l
 
 ## Glossary (new or changed terms)
 
+> **Renamed** (contract change 3, 2026-11-22): the default human is now **driver defaults**, the root of the driver profiles: parent of every person and of the AI driver population; it holds what every driver shares (pooled, such as stop time) and the human population's values. Where this document says "default human", read driver defaults.
+
+
 | Term | Meaning |
 |---|---|
 | **profile** | One named, stored set of entries about one thing: a track, a car (team), an actual compound, or a driver (an AI driver, a person, or the default human). It has an id, a profile type, entries, exclusions and a drift value. |

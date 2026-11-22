@@ -178,7 +178,7 @@
     },
     {
      "id": "E7",
-     "name": "Cars C_c + δ_d",
+     "name": "Cars C_c (block)",
      "state": "todo"
     },
     {
@@ -198,7 +198,7 @@
     },
     {
      "id": "E11",
-     "name": "Human pace p_h",
+     "name": "Driver pace (AI, then human)",
      "state": "todo"
     },
     {

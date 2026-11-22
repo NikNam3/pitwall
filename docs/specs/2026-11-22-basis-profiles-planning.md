@@ -13,7 +13,7 @@ Per kind (practice, qualifying), the preselection is the newer of the session's 
 - Learning skips sessions the user excludes, equal-car-performance sessions for car and level entries, and values hidden by realism; a session counts for a profile's age only if its role had at least the configured number of clean laps.
 - The run snapshot's spreads are each widened by its drift for the sessions since it was learned.
 - A session learned before a round named it counts, for each value learned from it, as history only.
-- A value shared by several profile types lives in the population profile of the type its estimator declares: τ_S and τ_W in the track population, the AI difficulty slope and the rating slopes in the AI driver population (contract change 2, 2026-11-22).
+- A value shared by several profile types lives in the population profile of the type its estimator declares: τ_S and τ_W in the track population, the AI difficulty slope and the rating slopes in the AI driver population (contract change 2, 2026-11-22). What every driver shares, pooled over AI and human frames (stop time), lives in driver defaults, the root of the driver profiles (contract change 3).
 
 Details and reasons: `docs/superpowers/specs/2026-11-22-race-model-math.md` §9, `2026-11-20-race-model-profiles-design.md` §9.
 

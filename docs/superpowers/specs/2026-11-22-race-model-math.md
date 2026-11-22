@@ -18,6 +18,9 @@ Read with:
 
 ## 1. What is stored where
 
+> **Renamed** (contract change 3, 2026-11-22): the default human is now **driver defaults**, the root of the driver profiles: parent of every person and of the AI driver population; it holds what every driver shares (pooled, such as stop time) and the human population's values. Where this document says "default human", read driver defaults.
+
+
 ### 1.1 Profile types (four)
 
 | Type | One profile per | Holds |
@@ -191,6 +194,7 @@ Every coefficient is its parent plus a deviation. Each estimator fits its value 
 ### 4.2 The parent tree
 
 The "population's" parents and "the τ across all things of its kind" are entries of the type's **population profile** (track, car, tyre, AI driver; the default human for humans; contract change 2, 2026-11-22). The car population's mean is fixed by `Σ C_c = 0`, so it holds only spreads.
+For drivers the tree is `driver defaults` → persons and `driver defaults` → AI driver population → AI drivers (contract change 3): "the default human's" below reads driver defaults', and the AI driver population's own parent is driver defaults.
 
 | Coefficient | Parent | Root |
 |---|---|---|
@@ -210,7 +214,7 @@ The "population's" parents and "the τ across all things of its kind" are entrie
 | burn factor | AI: the AI population's; human: the default human's | 1× |
 | noise and small mistakes (imperfection), big-mistake rate | AI: the AI population's; human: the default human's | declared default |
 | racecraft | AI: the AI population's (later the racecraft rating, §5.5); human: the default human's | 0 (the field) |
-| stop time (stationary) | the driver population's (pooled, one population: AI and human alike) | the game's measured median |
+| stop time (stationary) | driver defaults' (pooled over all drivers: AI and human alike; contract change 3) | the game's measured median |
 | session and weekend level spreads τ_v,S, τ_v,W | AI driver: the AI population's τ; **human: the human population's τ** (the default human's), never the AI's | weak prior |
 | each τ (between-thing spread) | the τ across all things of its kind | weak prior (§4.3) |
 | the default human's values | learned from **all** human frames: the human population | declared default |
