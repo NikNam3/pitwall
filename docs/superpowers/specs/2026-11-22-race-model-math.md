@@ -1,6 +1,6 @@
 # The race model: math and structure (working document, 2026-11-22)
 
-Status: working document, not approved design text. It records the race model's math and structure as the user and Claude settled it from 2026-11-20 to 2026-11-22, while reviewing the draft design `2026-11-20-race-model-profiles-design.md`. That draft is revised after the spike (see the companion `2026-11-22-race-model-review-decisions.md`, "Next steps"); this document is the revision's source for every formula. Where a choice is still open it says so.
+Status: working document, not approved design text. It records the race model's math and structure as the user and Claude settled it from 2026-11-20 to 2026-11-22, while reviewing the draft design `2026-11-20-race-model-profiles-design.md`. That draft is revised after the spike (see the companion `2026-11-22-race-model-review-decisions.md`, "Next steps"); this document is the revision's source for every formula. Where a choice is still open it says so. Updated 2026-11-22 with the spike (research 26) and decisions R3, for revision 2 of the draft.
 
 Read with:
 - `2026-11-22-race-model-review-decisions.md`: the review findings, every user decision with its reason, the contract scope, open items.
@@ -10,7 +10,7 @@ Read with:
 
 ## 0. Conventions
 
-- **Units.** Formulas are written additively in ms. Whether pace offsets (car, driver, compound, β per rating point) are stored in ms or in % of lap time is decided by the spike (decision Q3 C); things that do not scale with lap length (pit loss, stationary time) stay in ms either way.
+- **Units.** Pace offsets (car, driver, AI difficulty, race mode, a compound's fresh offset, β per rating point) are in **% of lap**, fractions of the track's base lap (decision R3-Q1; the spike could not tell ms and % apart on the stored tracks, research 26 §3). Terms that do not scale with the lap (wear loss per %, wetness on the slick's ms scale, fuel per kg, pit loss, stationary time) stay in ms. Formulas below are written additively for reading; a %-offset `x` contributes `x · T` ms; the levels `W`, `E` and the evolution are %-offsets too (their τ in %, research 26 §5).
 - **w** is track wetness on the slick's scale: the ms a slick loses at this wetness (research 19, 21). w = 0 is a dry track.
 - **Indices.** `s` session, `k` actual tyre compound (C0–C6, inter, wet), `c` car (team), `d` driver (an AI driver or a human), `ℓ` lap.
 - **"Parent + deviation".** A value written `x = parent + δ, δ ~ 0 ± τ` is pulled toward its parent by its spread τ (§4).
@@ -23,7 +23,7 @@ Read with:
 | Type | One profile per | Holds |
 |---|---|---|
 | `track` | track (a default profile per track; copies allowed) | base pace `T`, evolution, fuel effect γ, pit-lane loss per condition and in-lap share, wear correction per compound, wetting and drying rates, SC and VSC hazard, neutralised lap time, pass difficulty |
-| `car` | team (team id; a default per team) | car pace `C_c`; later car-only values (straight-line speed); mechanical reliability if the game's retirement reasons allow the split (§2.9) |
+| `car` | team (team id; a default per team) | car pace `C_c`; later car-only values (straight-line speed); mechanical reliability if the game's retirement reasons allow the split (§2.6) |
 | `tyre` | actual compound C0–C6, inter, wet | fresh offset, wet slope, wear factor, drying and heat wear terms, loss per % of wear, warm-up, neutralised wear factor (§7) |
 | `driver` | AI driver (keyed by the game's driver id), person, plus one default human profile | pace `p_d`, race mode, wear factor, wet value κ, burn factor, stop time, noise and mistakes, racecraft; for AI drivers also the game's ratings as entries (§5) |
 
@@ -74,6 +74,7 @@ t = T_track + W_weekend + E_session + evo_track(session progress)      session e
   + imperfection ε_d ≥ 0  +  big events                                   driver noise (§2.7)
 ```
 
+- In the stored form the %-offsets multiply the base lap: `t = T · (1 + W + E + evo + C_c + p_d + δ_diff·(D − 90) + m_d + offset_k) + the ms terms` (design §1).
 - The difficulty term applies to AI frames because the game applies the difficulty to the AI; that is an input the game gives, not a code path for AI cars (goal "fair").
 - `p_d` is push pace (what practice and qualifying teach); `m_d` is the race-mode gap, learned across weekends with both.
 - Track evolution between sessions is systematic and lives in `evo_track`; what remains of a session's deviation is random (`E`).
@@ -88,9 +89,9 @@ log wear = log(70/usableLife_k) + log factor_k + log track_k + log driver_d + dr
 ```
 
 - `70/usableLife_k` is the game's own rate (TyreSets; it already includes track, compound and the race-distance setting; research 22).
-- `factor_k` (tyre): the AI field's wear against the game's rate (research 22: about 0.86). `track_k`: the track's correction per compound, parent the track's overall correction, parent 1. `driver_d`: the driver's factor against the AI field (1×).
+- `factor_k` (tyre): the AI field's wear against the game's rate, in the model's one measure, the **mean of the four corners**: 0.56–0.69, median about 0.64 (research 26 §2; research 22's 0.86 is the worst corner, decision R3-Q4). `track_k`: the track's correction per compound, parent the track's overall correction, parent 1. `driver_d`: the driver's factor against the AI field (1×).
 - Inters also carry the heat term (`heatPerC` per °C of carcass above the reference; research 20).
-- The game's wear figure is the mean of the four corners; the model uses one measure consistently (research 23a).
+- The game's wear figure is the mean of the four corners; the model uses that one measure (research 23a, design §1). Between sessions the field factor moves about 6 % (τ 0.059 in logs against an SE of 0.013, research 26 §2): a session effect of wear, learned like `E`.
 
 ### 2.3 Fuel
 
@@ -104,7 +105,10 @@ condition ∈ { green, vsc, sc }; in-lap share_track splits the loss between in-
 ```
 
 - Lane and stationary times are game-stated (LapData `pitLaneTimeInLaneInMS`, `pitStopTimerInMS`), stage 1 of learning (§9.4).
-- Stop noise σ_stop is its own entry (per track or global), so a session's few stops are weighted against the prior by spread (§8.3), never by a fixed k.
+- Stop noise σ_stop is its own entry (per track or global; measured 1.1–1.9 s per stop, research 26 §1), so a session's few stops are weighted against the prior by spread (§8.3), never by a fixed k.
+- `stationary_d` is an entry of **every** driver, pooled (decision R3-Q3): the AI drivers show no effect (3.32 s, ± 9 ms between races, no driver beyond noise, research 26 §2), so pooling holds them at the population value.
+- The condition is judged by the stop's in-lap and out-lap: ≥ 2 s under SC or VSC on either is not green (R3-Q4).
+- The track file's lane-loss defaults are real-F1 values 9–26 % off the game: declared spread about 15 % (R3-Q4).
 
 ### 2.5 Wetness dynamics
 
@@ -148,7 +152,7 @@ E ~ 0 ± τ_S       what one session adds: rubber, the day's temperature, wind
   next session's prior: T + W ± √(τ_S² + var(W)),  var(W) = 1 / (1/τ_W² + 1/(τ_S² + m²))
   ```
   Worked example (illustrative): τ_W 400, τ_S 250, `T` ± 100, practice +600 ± 50 → `W` ≈ +430; race prior `T` + 430 ± 330 ms; before the weekend `T` ± 480 ms. Without the weekend level, practice is one more Texas session and moves `T` by about 1/k.
-- **Learning τ_S and τ_W:** τ_S from the spread of sessions within a weekend (after evolution); τ_W from the spread of weekend means beyond what τ_S explains. Boundary-avoiding estimator (§4.3).
+- **Learning τ_S and τ_W:** τ_S from the spread of sessions within a weekend (after evolution); τ_W from the spread of weekend means beyond what τ_S explains. Boundary-avoiding estimator (§4.3). Measured on the stored weekends after the difficulty term: τ_W 0.21 % [0.06, 0.50], τ_S 0.44 % [0.29, 0.66], P(τ_W > τ_S) 0.18 (research 26 §5); kept and learned (decision R3-Q2): a small τ_W makes `W` ≈ 0.
 - **Double counting:** if `T` was learned from sessions of this same weekend, the basis layer subtracts their statistics before estimating `W` (§8.1).
 - **Planning before the weekend:** the session effect is `T` ± √(SE_T² + τ_W² + τ_S²), so the planning forecast is honestly wide.
 
@@ -204,7 +208,7 @@ AI driver d in car c:  t = S + C_c + p_d + …,   p_d = β · (rating.pace_d −
 human h in car c:      t = S + C_c + p_h + …,   p_h = p_defaultHuman + δ_h,              δ_h ~ 0 ± τ_human
 ```
 
-- **β** (time per rating point) from AI teammates: same car and session, so `t_d1 − t_d2 = β · (r_d1 − r_d2) + (δ_d1 − δ_d2)`. Nine or ten pairs per session. Measured so far: about 25 ms per pace point in qualifying (r 0.62), about 40 in races (inflated by dirty air) (research 25).
+- **β** (time per rating point) from AI teammates: same car and session, so `t_d1 − t_d2 = β · (r_d1 − r_d2) + (δ_d1 − δ_d2)`. Nine or ten pairs per session. Measured so far: about 25 ms per pace point in qualifying (r 0.62), about 36 in races (inflated by dirty air) (research 25, re-checked on the projection in research 26 §6); in the % unit about 0.026 % of lap per point.
 - **δ_d**: what the rating does not explain (for example Lawson faster than Hadjar against their ratings), pulled toward 0 by τ_u.
 - **C_c**: the team's AI laps minus their rating-based pace, compared across teams in the same session; `Σ_c C_c = 0` over all teams (§6.1). Because each AI driver is held near its rating, the car takes what both teammates share (the soft form of "δ sums to zero within a team").
 - **Humans:** `p_h` = the human's laps minus `S + C_c`. Cleanest with an AI teammate: `p_h = t_h − t_AI + β · (r_AI − r_ref) + δ_AI`. A team change just works: `C_c` changes, `p_h` does not.
@@ -219,7 +223,8 @@ Car-dependent pace-like entries (wear factor, burn factor) are relative to the A
 
 - One **global** slope `δ_diff` (pace per difficulty point) with a per-AI-driver deviation pulled hard toward it (decision Q5 A).
 - Data (research 25): the AI field's spread (0.4–0.7 % of lap) and order are the same at difficulty 62–65, 80–83 and 90; per-driver slopes are small (±0.3 % per 10 points) and unrelated to rating: consistent with one global slope. Only 3 sessions at 90.
-- The slope's size cancels within a session; it needs a reference that does not depend on difficulty (human laps against the AI field across lobbies, or one track at different difficulties across weekends): a spike item.
+- The slope's size cancels within a session. Measured on references that do not depend on difficulty (research 26 §4): **about −0.08 % of lap per point** (−0.8 % per 10 points); Suzuka 2026-11-06, difficulty 65 and 90 run 47 minutes apart, −0.82 % per 10 points; human-referenced −0.64 ± 0.26 (biased toward 0 by the humans' improvement). Declared default −0.08 ± 0.02 % per point.
+- The difficulty term enters before the levels (§3): without it the weekend level absorbs the lobby's difficulty (research 26 §5).
 
 ### 5.5 The same pattern later
 
@@ -255,7 +260,7 @@ Values tied by one constraint are learned together: all car profiles are one lea
 |---|---|---|---|---|---|
 | `pace.freshOffset` | fresh-set pace vs C3, dry | per compound | +3.5 s | +8.1 s | the game's `lapDeltaTime` per track where available (a direct measurement, stage 1); else the profile value |
 | `wet.slope` | ms lost per ms of w | **1** (definition) | 0.5 | 0.25 | research 19, one race each |
-| `wear.factor` | AI field's wear vs the game's rate | per compound (≈ 0.86) | own | own | research 22 |
+| `wear.factor` | AI field's wear vs the game's rate | per compound (≈ 0.64 in the mean of four corners) | own | own | research 26 §2 (research 22: 0.86 worst corner) |
 | `wear.dryingPerS` | wear rise per s of wetness lost | unknown | +6 % | unknown | research 21 |
 | `wear.heatPerC` | wear rise per °C of carcass above reference | — | 0.042 %/lap | — | research 20 |
 | `loss.perPct` | pace loss per % wear | per compound | 11 ms/% steady | own | game reading, research 22 |
@@ -408,10 +413,16 @@ Temperature is not a condition: research 21 found no measurable effect on wear w
 
 | Number | Value | Source |
 |---|---|---|
-| β, time per pace-rating point | ≈ 25 ms (qualifying, r 0.62); ≈ 40 ms in races (dirty-air inflated) | research 25 |
+| β, time per pace-rating point | ≈ 25 ms (qualifying, r 0.62); ≈ 36 ms in races (dirty-air inflated); ≈ 0.026 % of lap per point | research 25, 26 §6 |
 | AI teammate gaps | up to 0.4–0.7 s a lap (Verstappen–Tsunoda 0.39 s qualifying, 0.77 s race) | research 25 |
 | AI field spread against difficulty | 0.4–0.7 % of lap at every difficulty band; order unchanged | research 25 |
-| AI wear against the game's rate | 0.86 × 70/usableLife (r 0.977) | research 22 |
+| AI difficulty slope (global) | ≈ −0.08 % of lap per point (−0.8 % per 10 points) | research 26 §4 |
+| AI driver pace between sessions | τ ≈ 0.40 s (0.40 %), 3× the in-race SE; about 0.16 s of it shared with the teammate | research 26 §2, §3 |
+| session levels | τ_W ≈ 0.21 % [0.06, 0.50], τ_S ≈ 0.44 % [0.29, 0.66], after the difficulty term | research 26 §5 |
+| AI wear against the game's rate | 0.56–0.69 × 70/usableLife in the mean of four corners (median ≈ 0.64; τ between sessions ≈ 6 %); 0.86 in the worst corner | research 26 §2, research 22 |
+| AI driver wear factor vs the field | persistent effect ≈ 2.4 % | research 26 §2 |
+| stationary time | 3.32 s, ± 9 ms between races; no AI driver effect | research 26 §2 |
+| pit-lane loss, game against the track file | Austin −9 %, Singapore +14 %, Miami +26 % (2 stops); σ_stop 1.1–1.9 s | research 26 §1 |
 | race-distance setting | medium length wears about 2.1× full | research 21 |
 | temperature on wear | no measurable effect | research 21 |
 | slick/inter crossover | w = 7 s (inter 3.5 s + 0.5 w) | research 19, 21 |
