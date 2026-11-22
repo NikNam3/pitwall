@@ -71,13 +71,15 @@ export type SessionKind = (typeof SESSION_KINDS)[number];
 export const CONDITIONS = ['wetness', 'neutralisation', 'sessionKind', 'raceDistance', 'aiDifficulty', 'equalCars'] as const;
 export type EntryUnit = 'ms' | 'pctLap' | 'share' | 'factor' | 'logFactor' | 'msPerPct' | 'msPerMs' | 'kgPerLap' | 'perLap' | 'perPoint' | 'count';
 /** Which kind of profile holds a value: decides an entry's parent (never the frames a car is driven in this lap). */
-export type ProfileKind = 'track' | 'trackPopulation' | 'car' | 'carPopulation' | 'tyre' | 'tyrePopulation' | 'aiDriver' | 'aiPopulation' | 'person' | 'driverDefaults';
+export type ProfileKind = 'track' | 'trackPopulation' | 'car' | 'carPopulation' | 'slick' | 'inter' | 'wet' | 'tyrePopulation' | 'aiDriver' | 'aiPopulation' | 'person' | 'driverDefaults';
 /**
- * An entry's parent for one kind of profile (math §4.2, row by row): the same key in another profile; `rating`, for AI
- * drivers only: the rating-based value its owning estimator applies (rating slope × rating; a game input, design §5);
- * or `null`: a root resting on its declared default.
+ * An entry's parent for one kind of profile (math §4.2, row by row): a key in a profile (`self`: the same profile; the
+ * key may differ: a track's wear correction per compound → its overall correction; an AI driver's difficulty slope →
+ * the AI population's `session-levels.difficultySlope`); `rating`, AI drivers only: rating slope of the session kind ×
+ * (`ratings.pace` − `r_ref`), applied by the owning estimator (a game input, design §5); or `null`: a root resting on its
+ * declared default. A family value (the slick family) is the each-entry's own key in the population profile.
  */
-export type ParentRef = ProfileId | 'rating' | null;
+export type ParentRef = { profile: ProfileId | 'self'; key: EntryKey } | { rating: true } | null;
 /** One entry, declared by its owner unit (C62a). */
 export type EntryDeclaration = {
   key: EntryKey; type: ProfileType; owner: string; estimator: string; unit: EntryUnit; range: readonly [number, number];
@@ -90,12 +92,15 @@ export type EntryDeclaration = {
   holder?: ProfileId;
   /**
    * `scope: 'each'` only: its parent per kind of profile, written out from math §4.2. Driver entries spell out all four
-   * driver kinds; another type's kind may be omitted, which means C62a's default (the same key one level up,
-   * `parentProfileOf`). The fairness guard (F8) allows exactly three shapes for `aiDriver` and `person`:
-   * pooled (the same profile for both, for a value AI drivers and humans share); each kind's own population
-   * (`driver:ai-population` and `driver:defaults`); or `rating` for AI drivers with `driver:defaults` for persons (pace).
+   * driver kinds, tyre entries all four tyre kinds (slicks share a family, inter and wet stand alone); another kind
+   * may be omitted, which means C62a's default (the same key one level up, `parentProfileOf`). The fairness guard (F8)
+   * allows exactly three shapes for `aiDriver` and `person`: the same reference for both (pooled, or a shared parent
+   * such as the difficulty slope); each kind's own population with the same key (`driver:ai-population` and
+   * `driver:defaults`); or `rating` for AI drivers with `driver:defaults` for persons (pace).
    */
   parents?: Partial<Record<ProfileKind, ParentRef>>;
+  /** `scope: 'population'` only: its parent (the rating slopes per session kind → `rating-slope.family`), else a root. */
+  parent?: ParentRef;
   /**
    * Driver entries only (required there, absent otherwise): the frames the entry concerns (C62c roles). Each-entry: the
    * frames it acts on and learns from; population entry: the frames it learns from (`both`: every driver's, pooled).
@@ -291,9 +296,9 @@ Every entry of the design declared once, by its owner unit, so Plan 2's 20 estim
 | `session-levels` | E5, E8 | `session-levels.tauS`, `session-levels.tauW` (track population), `session-levels.difficultySlope` (AI driver population), `session-levels.base` (track `T`) |
 | `rating-slope` | E6 | `rating-slope.practice\|qualifying\|race` (AI driver population) |
 | `car-pace` | E7 | `car-pace.offset` (car; block) |
-| `driver-pace` | E9, E11 | `driver-pace.offset` (every driver: one pace entry, AI frames then human frames; parent of an AI driver's the rating slope times its rating, of a person's driver defaults; design §5), `driver-pace.difficultyDeviation`, `driver-pace.raceMode` (driver) |
+| `driver-pace` | E9, E11 | `driver-pace.offset` (every driver: one pace entry, AI frames then human frames; parent of an AI driver's the rating slope times its rating, of a person's driver defaults; design §5), `driver-pace.difficultySlope`, `driver-pace.raceMode` (driver) |
 | `tyre-warmup` | E10 | `tyre-warmup.lap1`, `tyre-warmup.lap2` (tyre) |
-| `wear-factors` | E12 | `wear-factors.tyre` (tyre), `wear-factors.trackCorrection.<compound>` (track), `wear-factors.driver` (driver) |
+| `wear-factors` | E12 | `wear-factors.tyre` (tyre), `wear-factors.trackCorrection` and `wear-factors.trackCorrection.<compound>` (track), `wear-factors.driver` (driver) |
 | `wear-terms` | E13 | `wear-terms.dryingPerS`, `wear-terms.heatPerC`, `wear-terms.neutralised.sc\|vsc` (tyre) |
 | `fuel` (exists) | E14 | `fuel.base`, `fuel.sc`, `fuel.vsc` (track), `fuel.burnFactor` (driver) |
 | `race-hazard` (exists) | E15 | `race-hazard.sc`, `race-hazard.vsc`, `race-hazard.scLaps`, `race-hazard.vscLaps` (track) |
@@ -317,24 +322,37 @@ Plus the ratings as entries: `ratings.overall`, `ratings.pace`, `ratings.awarene
 | `warmup.lap1`, `warmup.lap2` (math §7.1) | `tyre-warmup.lap1`, `tyre-warmup.lap2` |
 | `pit-loss.stopMs`, `pit-loss.stopNoiseMs` (the dropped pilot) | `pit-stop.stopMs`, `pit-stop.noiseMs` |
 
-**Parents and holders, written out** (contract changes 2 and 3; math §4.2 row by row): every each-entry spells out its `parents`, every population entry its `holder` (and `frames` for drivers); nothing is inferred. A value shared by several types lives in the population of the type its estimator concerns (`docs/specs/2026-11-22-basis-profiles-planning.md` §2). The driver rows:
+**Parents and holders, written out** (contract changes 2 and 3; math §4.2 row by row): every each-entry spells out its `parents`, every population entry its `holder`, `parent` (and `frames` for drivers); nothing is inferred. Below, "P · K" = key K in profile P, "· same" = the entry's own key, "self" = the same profile. A value shared by several types lives in the population of the type its estimator concerns (`docs/specs/2026-11-22-basis-profiles-planning.md` §2). The driver rows:
 
 | Entry | Scope | `frames` | `parents.aiDriver` | `parents.person` | `parents.aiPopulation` | `parents.driverDefaults` |
 |---|---|---|---|---|---|---|
-| `pit-stop.stopMs` | each | both | `driver:ai-population` | `driver:defaults` | null | null |
-| `driver-pace.offset` | each | both | `rating` | `driver:defaults` | null | null |
-| `driver-pace.raceMode`, `wear-factors.driver`, `fuel.burnFactor`, `race-interaction.racecraft`, `imperfection.*`, `incident-rates.*`, `wet-pace.kappa` | each | both | `driver:ai-population` | `driver:defaults` | null | null |
-| `driver-pace.difficultyDeviation` | each | ai | `driver:ai-population` | `driver:ai-population` | null | null |
+| `pit-stop.stopMs` | each | both | `driver:ai-population` · same | `driver:defaults` · same | null | null |
+| `driver-pace.offset` | each | both | `rating` | `driver:defaults` · same | null | null |
+| `driver-pace.raceMode`, `wear-factors.driver`, `fuel.burnFactor`, `race-interaction.racecraft`, `imperfection.*`, `incident-rates.*`, `wet-pace.kappa` | each | both | `driver:ai-population` · same | `driver:defaults` · same | null | null |
+| `driver-pace.difficultySlope` (the driver's own slope; its deviation from δ_diff is what learning moves) | each | ai | `driver:ai-population` · `session-levels.difficultySlope` | the same | null | null |
 | `ratings.*` | each | ai | null | null | null | null |
 
 | Population entry | `holder` | `frames` |
 |---|---|---|
-| `rating-slope.practice\|qualifying\|race`, `session-levels.difficultySlope` | `driver:ai-population` | ai |
+| `rating-slope.practice\|qualifying\|race` (parent self · `rating-slope.family`) | `driver:ai-population` | ai |
+| `rating-slope.family` (a root), `session-levels.difficultySlope` (δ_diff, a root) | `driver:ai-population` | ai |
 | each driver value kind's τ (`<key>.tauSession`, `<key>.tauRound`), AI | `driver:ai-population` | ai |
 | the same τ, humans | `driver:defaults` | human |
 | `session-levels.tauS`, `session-levels.tauW` | `track:population` | – |
-| each tyre entry's family value and τ | `tyre:population` | – |
+| each tyre entry's τ (the family value is the each-entry's own key in `tyre:population`, below) | `tyre:population` | – |
 | each track and car value kind's τ | `track:population`, `car:population` | – |
+
+The tyre and track rows with a parent other than "one level up, same key":
+
+| Entry | `parents.slick` | `parents.inter`, `parents.wet` | `parents.tyrePopulation` |
+|---|---|---|---|
+| `tyre-pace.freshOffset`, `tyre-pace.lossPerPct`, `wear-factors.tyre`, `tyre-warmup.*`, `wear-terms.*` | `tyre:population` · same (the slick family value) | null (inter and wet stand alone) | null |
+| `wet-pace.slope` | none: `definition` 1 for slicks | null | null |
+
+| Entry | `parents.track` | `parents.trackPopulation` |
+|---|---|---|
+| `wear-factors.trackCorrection.<compound>` | self · `wear-factors.trackCorrection` (the track's overall correction) | null |
+| `wear-factors.trackCorrection` (overall; add it to the `wear-factors` row of the owner table) | `track:population` · same | null (1× by definition across tracks) |
 
 Stop time is the game's behaviour by who drives (the game's crew is faster for a human-driven car), so a person's profile put on AI frames would still predict 2.5 s; a known limit (design §3 allows it, nobody does it), recorded in the run log.
 
@@ -352,7 +370,7 @@ Where the AI field is the zero point (wear 1×, racecraft 0, pace at `r_ref`; ma
 **Spreads stay wide where nothing outside pitwall knows the value**, so learning can always show a difference or a difference of about 0; a spread of 0 only for `definition`. Human and AI values that differ are found by learning (driver defaults from human frames, the AI driver population from AI frames), never declared.
 
 
-- [ ] **Step 1:** Write the files and `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`; `pnpm gen`. Test `entries.test.ts`: "every key is unique and matches `<owner>.…`"; "every declared default lies in its range or is unknown with a reason"; "every entry's estimator id is owned by its owner unit"; "every parent names an existing entry, `population` or null, and every population entry's parent is null"; "a scope-population entry has a key no scope-each entry of its type uses"; "every driver entry declares frames, no other entry does"; **the fairness guard:** "every driver each-entry spells out parents for aiDriver and person, and they take one of three shapes: the same profile for both (pooled); driver:ai-population and driver:defaults (each kind's own population); rating and driver:defaults (pace)"; "frames ai only on the game-input list (ratings.*, driver-pace.difficultyDeviation, rating-slope.*, session-levels.difficultySlope)"; "every driver τ learned from one kind's frames has its counterpart for the other kind"; "every population entry names a holder, every each-entry no holder"; **the no-hardcoding guard:** "every declared default's from is file, game, definition, literature or neutral, and none cites pitwall's own research"; "a spread of 0 only on definition defaults"; "every neutral default has a wide spread (the entry's range / 4 or more)"; "a file-based default names a field the file's type has"; "every human τ has its own prior, not the AI's"; "every entry has an expected value with its source in the entry-keys document, or the note that none is known yet"; "every skeleton returns the snapshot's value unrefined"; "every key in the entry-keys document exists in the catalogue and the other way round".
+- [ ] **Step 1:** Write the files and `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`; `pnpm gen`. Test `entries.test.ts`: "every key is unique and matches `<owner>.…`"; "every declared default lies in its range or is unknown with a reason"; "every entry's estimator id is owned by its owner unit"; "every parent names an existing entry, `population` or null, and every population entry's parent is null"; "a scope-population entry has a key no scope-each entry of its type uses"; "every driver entry declares frames, no other entry does"; **the fairness guard:** "every driver each-entry spells out parents for aiDriver and person, and they take one of three shapes: the same reference for both; driver:ai-population and driver:defaults with the same key; rating and driver:defaults with the same key"; "every parent reference names a key the named profile holds (an each-entry of its type, or a population entry it holds)"; "every tyre each-entry spells out parents for slick, inter and wet"; "frames ai only on the game-input list (ratings.*, driver-pace.difficultySlope, rating-slope.*, session-levels.difficultySlope)"; "every driver τ learned from one kind's frames has its counterpart for the other kind"; "every population entry names a holder, every each-entry no holder"; **the no-hardcoding guard:** "every declared default's from is file, game, definition, literature or neutral, and none cites pitwall's own research"; "a spread of 0 only on definition defaults"; "every neutral default has a wide spread (the entry's range / 4 or more)"; "a file-based default names a field the file's type has"; "every human τ has its own prior, not the AI's"; "every entry has an expected value with its source in the entry-keys document, or the note that none is known yet"; "every skeleton returns the snapshot's value unrefined"; "every key in the entry-keys document exists in the catalogue and the other way round".
 - [ ] **Step 2:** `pnpm check` PASS; commit `feat(analysis): the race model's entry catalogue and refined-output skeletons (C62a, C81)`. Progress: F8 merged.
 
 ### Task M1: `view.profiles` and the estimator registry (worker, `packages/engine/src/calc/`)
@@ -362,8 +380,8 @@ Where the AI field is the zero point (wear 1×, racecraft 0, pace at `r_ref`; ma
 **Files:** Create `packages/engine/src/calc/estimators.ts`, `run-snapshot.ts`, `roles.ts`; Modify `calc/scheduler.ts` (F1's stub replaced by `profilesOf`), `readers.ts`; Test `packages/engine/test/calc/{estimators,run-snapshot,roles}.test.ts`, `packages/engine/test/support/estimator-properties.ts`.
 
 **Interfaces:**
-- Produces: `defineEstimator<S>(unit: string, e: Omit<Estimator<S>, 'unit'>): Estimator<S>` (throws when `entries.length > 1` without `blockBecause`); `chainOrder(es: readonly Estimator<unknown>[]): Estimator<unknown>[]` (by `reads`; throws on a cycle naming both ids); `profilesOf(decisions, run: DeepReadonly<RunSnapshots>): Known<DeepReadonly<RunSnapshot>>` (newest `snapshotChosen` in the projection, else `run.start`; a fingerprint missing from `snapshots` → `unknown('notApplicable')`; `at` 0); `valueOf(snapshot, profile, key): ProfileValue | undefined`; `driverRoleAt(history, car, frame): 'ai' | 'human' | undefined`, `roleFramesOf(history, car): { ai: FrameRange[]; human: FrameRange[] }` and `profileFor(snapshot, association, role): ProfileId | null` in `roles.ts`, exported from `@pitwall/engine/readers` (the one reader helper of C39: no other code derives roles from the car-driver spans); `parentOf(entry: EntryDeclaration, profile: ProfileId): ParentRef` in `roles.ts`: `entry.parents[profileKindOf(profile)]`, else C62a's default (`parentProfileOf(profile)`, same key); a table lookup, structure only, never a value (C43); the store and the estimators both use it; `Feature.estimators?: readonly Estimator<unknown>[]`; `checkEstimator(e, gen, simulate)` in `estimator-properties.ts`: fast-check, `combine` associative, `combine(empty, a) = a`, `subtract(combine(a, b), b) = a`, folding sessions one by one = combining all, and recovery (`simulate(known)` → estimates within 2 total spreads in ≥ 90 % of 200 draws). Plan 2's estimators all call it.
-- [ ] **Test phase:** "no run snapshots (null): notApplicable on every frame"; "start snapshot without a decision"; "newest snapshotChosen wins"; "a voided decision falls back" (Review focus 4); "unknown fingerprint is notApplicable"; "at is 0 on every frame"; "chainOrder sorts by reads"; "chainOrder throws on a cycle naming both ids"; "a block needs blockBecause"; "parentOf reads the declared parent per profile kind and falls back to one level up only where none is declared"; "a toy block whose entries live in a track profile, the track population and the AI driver population estimates all three in one call and registers without a type of its own"; "reading view.profiles without 'decisions' throws UndeclaredReadError" (C39); "driverRoleAt follows the car-driver spans across a handover"; "roleFramesOf gives the same frames driverRoleAt answers, an open span included"; `checkEstimator` on a toy normal-mean estimator passes and on a broken (non-associative) one fails. FAIL; commit.
+- Produces: `defineEstimator<S>(unit: string, e: Omit<Estimator<S>, 'unit'>): Estimator<S>` (throws when `entries.length > 1` without `blockBecause`); `chainOrder(es: readonly Estimator<unknown>[]): Estimator<unknown>[]` (by `reads`; throws on a cycle naming both ids); `profilesOf(decisions, run: DeepReadonly<RunSnapshots>): Known<DeepReadonly<RunSnapshot>>` (newest `snapshotChosen` in the projection, else `run.start`; a fingerprint missing from `snapshots` → `unknown('notApplicable')`; `at` 0); `valueOf(snapshot, profile, key): ProfileValue | undefined`; `driverRoleAt(history, car, frame): 'ai' | 'human' | undefined`, `roleFramesOf(history, car): { ai: FrameRange[]; human: FrameRange[] }` and `profileFor(snapshot, association, role): ProfileId | null` in `roles.ts`, exported from `@pitwall/engine/readers` (the one reader helper of C39: no other code derives roles from the car-driver spans); `parentOf(entry: EntryDeclaration, profile: ProfileId): ParentRef` in `roles.ts`: `entry.parents[profileKindOf(profile)]` (`self` resolved to `profile`) or, for a population entry, `entry.parent`; where none is declared C62a's default `{ profile: parentProfileOf(profile), key: entry.key }`; a table lookup, structure only, never a value (C43); the store and the estimators both use it; the store and the estimators both use it; `Feature.estimators?: readonly Estimator<unknown>[]`; `checkEstimator(e, gen, simulate)` in `estimator-properties.ts`: fast-check, `combine` associative, `combine(empty, a) = a`, `subtract(combine(a, b), b) = a`, folding sessions one by one = combining all, and recovery (`simulate(known)` → estimates within 2 total spreads in ≥ 90 % of 200 draws). Plan 2's estimators all call it.
+- [ ] **Test phase:** "no run snapshots (null): notApplicable on every frame"; "start snapshot without a decision"; "newest snapshotChosen wins"; "a voided decision falls back" (Review focus 4); "unknown fingerprint is notApplicable"; "at is 0 on every frame"; "chainOrder sorts by reads"; "chainOrder throws on a cycle naming both ids"; "a block needs blockBecause"; "parentOf: a track's per-compound wear correction → self · its overall correction; a slick → tyre:population · same key; inter and wet → null; an AI driver's difficulty slope → driver:ai-population · session-levels.difficultySlope; a rating slope → self · rating-slope.family; an undeclared kind → one level up, same key"; "a toy block whose entries live in a track profile, the track population and the AI driver population estimates all three in one call and registers without a type of its own"; "reading view.profiles without 'decisions' throws UndeclaredReadError" (C39); "driverRoleAt follows the car-driver spans across a handover"; "roleFramesOf gives the same frames driverRoleAt answers, an open span included"; `checkEstimator` on a toy normal-mean estimator passes and on a broken (non-associative) one fails. FAIL; commit.
 - [ ] **Implement phase:** the scheduler resolves `profilesOf` once per pass, like `priorsOf`, when `SchedulerInput.profiles` is not null. The engine never builds a snapshot itself: entry declarations live in analysis, which the engine may not import (C1); a snapshot of declared defaults is the bridge's (M5, Plan 2, from M4's `resolvedAll`). As-of views get the profiles their caller passes. PASS; commit.
 
 ### Task M2: statistic families (worker, `packages/analysis/src/shared/estimation/`)
