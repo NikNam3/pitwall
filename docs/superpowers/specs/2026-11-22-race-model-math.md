@@ -193,6 +193,8 @@ Every coefficient is its parent plus a deviation. Each estimator fits its value 
 
 ### 4.2 The parent tree
 
+> **Parents** (contract change 4, 2026-11-22): a value's parent is declared by its estimator, per kind of profile, and checked by C86's "no data → parent" property; the table below is the specification Plan 2's estimators implement. The profile tree only says which profiles exist and where shared values live ("above/below").
+
 The "population's" parents and "the τ across all things of its kind" are entries of the type's **population profile** (track, car, tyre, AI driver; the default human for humans; contract change 2, 2026-11-22). The car population's mean is fixed by `Σ C_c = 0`, so it holds only spreads.
 For drivers the tree is `driver defaults` → persons and `driver defaults` → AI driver population → AI drivers (contract change 3): "the default human's" below reads driver defaults', and the AI driver population's own parent is driver defaults.
 

@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- User, 2026-11-22: **contract change 4 approved and applied**: a value's parent belongs to its estimator (`Estimator.parents` per profile kind; C86: no data → declared parent); the profile tree says above/below (`profileAbove`). Plan 1: entries lose `parents`/`parent`, `parentOf` goes, the fairness guard and the no-data property move into `checkEstimator` (M1), F8's parent tables become the entry-keys document's specification for Plan 2's estimators. Supersedes the parent rulings above.
+
 - Plan review 2026-11-22: a parent is a full reference (profile or `self`, and a key), `rating`, or null; tyre kinds split into slick, inter, wet; population entries may have a parent. Rows: slick → `tyre:population` · same key (the family value); inter, wet → null; a track's per-compound wear correction → self · its overall correction (new entry `wear-factors.trackCorrection`); an AI driver's own difficulty slope (`driver-pace.difficultySlope`, renamed from `difficultyDeviation`) → `driver:ai-population` · `session-levels.difficultySlope`; rating slopes → self · `rating-slope.family`.
 
 - User, 2026-11-22: **never hardcode what we have learned.** Declared defaults come only from outside pitwall's own learning (committed files, game statements, definitions/zero points, literature) or are neutral with wide spreads; our research numbers become each entry's `expected` value, which Plan 2's checks and Plan 3's first learning must rediscover. F8's Step 0 (measuring human values for defaults) is dropped. Supersedes the stop-time default (3320 ± 1000) and the human-default spread rules above.
