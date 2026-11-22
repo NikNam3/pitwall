@@ -78,28 +78,28 @@ Root cause shared by A1, A2, A3, B2, B3, D2: revision 1 ran refinement through `
 
 Revision 2 (`2ded1129`) and contract change 5 (`docs/superpowers/specs/2026-11-22-race-model-contract-change-5-observe-and-start-snapshot.md`), against the same sources. The resolution closes A1–A10, B1–B3, C1, C2, D1, D2; D3's correction is right (`engine/src/calc` is outside the rules version's walk). New findings only; no fixes.
 
-### E. Statistics
+### K. Statistics
 
-**E1. Drift is circular in learning.** M7a weights every session by `1 / (SE² + τ_S² + (d·τ_S)² · age)` with `d` the profile's `drift.*` value, and E21 (`drift.variogram`) learns `d` last, from the same chain's observations. The first learn uses the declared `d`, saves a learned one; the next learn with nothing new uses the learned `d`, so the weights and every value change. M7a's "a second learn with nothing new changes nothing" holds only in a synthetic test without E21 registered. The `d` a value was learned with is not in its provenance (`reads` covers read values, not weights), so a changed `d` stales nothing.
+**K1. Drift is circular in learning.** M7a weights every session by `1 / (SE² + τ_S² + (d·τ_S)² · age)` with `d` the profile's `drift.*` value, and E21 (`drift.variogram`) learns `d` last, from the same chain's observations. The first learn uses the declared `d`, saves a learned one; the next learn with nothing new uses the learned `d`, so the weights and every value change. M7a's "a second learn with nothing new changes nothing" holds only in a synthetic test without E21 registered. The `d` a value was learned with is not in its provenance (`reads` covers read values, not weights), so a changed `d` stales nothing.
 
-**E2. The declared drift default is not neutral in effect.** `d` 0.5 ± 0.25 gives a walk variance of 0.25·τ_S² per session driven. AI drivers drive every session, so a value learned 4 sessions ago carries a whole extra session level and one learned 20 sessions ago about ±2.2 τ_S. Until E21 has learned, this default decides how much history counts in learning and how wide every run snapshot is.
+**K2. The declared drift default is not neutral in effect.** `d` 0.5 ± 0.25 gives a walk variance of 0.25·τ_S² per session driven. AI drivers drive every session, so a value learned 4 sessions ago carries a whole extra session level and one learned 20 sessions ago about ±2.2 τ_S. Until E21 has learned, this default decides how much history counts in learning and how wide every run snapshot is.
 
-**E3. Learning reads upstream at `v`, refinement at `θ_s`.** M7a: `read` = this run's values of earlier estimators (the learned `v`). M8: observing basis session `b` reads the upstream `bySession[b]`, the live session reads upstream `live`. In learning, each session's observation of a downstream value therefore carries the upstream value's session level (the car's `u_c,s` in each driver's per-session offset), and the downstream `τ_S` is learned with it inside. Refinement then applies the upstream `θ_s` explicitly and widens by the inflated downstream `τ_S`: the upstream session swing is counted twice in spreads of sums such as `C̃_c + p̃_d`.
+**K3. Learning reads upstream at `v`, refinement at `θ_s`.** M7a: `read` = this run's values of earlier estimators (the learned `v`). M8: observing basis session `b` reads the upstream `bySession[b]`, the live session reads upstream `live`. In learning, each session's observation of a downstream value therefore carries the upstream value's session level (the car's `u_c,s` in each driver's per-session offset), and the downstream `τ_S` is learned with it inside. Refinement then applies the upstream `θ_s` explicitly and widens by the inflated downstream `τ_S`: the upstream session swing is counted twice in spreads of sums such as `C̃_c + p̃_d`.
 
-**E4. Level zero points appear only for the car block.** Math §3.1: driver levels sum to 0 over a team's drivers per session, and driver wear levels over the session's drivers per compound. Revision 2 pins only "car levels sum to 0 per session in observe's covariance" (E7). E11 and E12 have no such rule or test, so a car's session level can land in both drivers' levels.
+**K4. Level zero points appear only for the car block.** Math §3.1: driver levels sum to 0 over a team's drivers per session, and driver wear levels over the session's drivers per compound. Revision 2 pins only "car levels sum to 0 per session in observe's covariance" (E7). E11 and E12 have no such rule or test, so a car's session level can land in both drivers' levels.
 
-**E5. `bySession[b]` uses `y_b` twice.** "`bySession[b]`: the round value, widened by `τ_S²`, updated by `y_b` alone." The round value already contains `y_b`. A downstream estimator observing basis session `b` reads an upstream `θ_b` pulled twice toward `y_b` and with too small a spread.
+**K5. `bySession[b]` uses `y_b` twice.** "`bySession[b]`: the round value, widened by `τ_S²`, updated by `y_b` alone." The round value already contains `y_b`. A downstream estimator observing basis session `b` reads an upstream `θ_b` pulled twice toward `y_b` and with too small a spread.
 
-**E6. Delta-method totals ignore covariances between read values.** `deltaSpreads(…, readsTotal: (ref) => number)` takes one variance per `ValueRef`.
+**K6. Delta-method totals ignore covariances between read values.** `deltaSpreads(…, readsTotal: (ref) => number)` takes one variance per `ValueRef`.
 - Block reads lose their covariance: E8 fixes every car's `car-pace.offset`; under `Σ C_c = 0` their sum has almost no variance, the diagonal sum a large one.
 - Shared upstream paths count twice: E11 reads `rating-slope.*` and `car-pace.offset`, and `car-pace` itself read `rating-slope`. The slope's uncertainty enters through the car's total and directly, as if independent.
 - "Exact for read-linear models" does not hold for E2 (σ_stop sets the robust cutoff), the pooled τ, or E17's logistic.
 
 Totals are saved in profile files and are what `coverage80` judges. M7a's test plants one linear slope among 30 independent reads.
 
-**E7. M8's sensitivities mix derivatives with respect to different quantities.** An observation's sensitivities are to the reads' session values (`bySession`, `live`); the prior's are the snapshot value's, to the reads' learned `v`. Both are summed under one `ValueRef`. C7 applies the sum to `draw_j − v̂_j` of the live values.
+**K7. M8's sensitivities mix derivatives with respect to different quantities.** An observation's sensitivities are to the reads' session values (`bySession`, `live`); the prior's are the snapshot value's, to the reads' learned `v`. Both are summed under one `ValueRef`. C7 applies the sum to `draw_j − v̂_j` of the live values.
 
-**E8. The wetness measurement depends on a filter knob.** E13, E19 and E20 measure through C8's `wetnessHistory`, which is to equal live track-wetness, a random-walk Kalman filter whose `processNoiseMs` is config. The learned wetting and drying rates then depend on that knob and on the filter's lag on a rise: not an isolating measurement.
+**K8. The wetness measurement depends on a filter knob.** E13, E19 and E20 measure through C8's `wetnessHistory`, which is to equal live track-wetness, a random-walk Kalman filter whose `processNoiseMs` is config. The learned wetting and drying rates then depend on that knob and on the filter's lag on a rise: not an isolating measurement.
 
 ### F. Bridge and data
 
