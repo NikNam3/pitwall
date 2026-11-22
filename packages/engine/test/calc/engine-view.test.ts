@@ -79,7 +79,7 @@ describe('EngineView: the C39 parts', () => {
     for (const part of ['live', 'situation', 'history', 'basis', 'config', 'track', 'feed'] as const) expect(view![part], part).toBe(given[part]);
     // the scheduler picks `priors` from the run's priors (C62a); the input holds no snapshot
     expect(view!.priors).toEqual(unknown('notApplicable'));
-    // the scheduler's run snapshot in force: none until race-model Task M1 (C62a)
+    // the scheduler picks `profiles` from the run's snapshots (C62a); the input holds none
     expect(view!.profiles).toEqual(unknown('notApplicable'));
     expect([...view!.changed]).toEqual([...given.changed]);
     expect(view!.delta).toEqual(given.delta);
