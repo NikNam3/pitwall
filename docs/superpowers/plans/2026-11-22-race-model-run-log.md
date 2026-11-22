@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- User, 2026-11-22: **the amended default rule** (replaces "never cite our research"): (1) a declared default may use our research, source in `from`; (2) its spread covers how much the profiles it serves may differ, AI against human included, plus between-session/round variation, never the research's standard error (AI-only research = humans unknown, wide; stop time 3.32 ± 1.0 s); (3) `expected` stays for the checks; (4) the rediscovery check learns once from neutral starting values (`--from-neutral`, M11; Plan 2 checks; Plan 3's first learning).
+
 - Plan review 2026-11-22: zero points are constraints defined in one place (`ZERO_POINTS`, F8; design §6), never stored values or declared defaults; parents may point to one (`{ zeroPoint }`: exact, spread 0, so no data → zero point ± τ_between); `checkEstimator` checks every estimator keeps its zero points exactly. The `definition` default kind is gone; spread 0 only on ratings-file defaults.
 
 - Plan review 2026-11-22: "no data → parent" is exact: value = parent's value, total = √(τ_between² + parent's total²), own = τ_between, sensitivity 1 to the parent (rating parents: β·(rating − r_ref), sensitivity rating − r_ref); root parents: declared default ± its spread. Written into M1's `checkEstimator` with three numeric tests.
