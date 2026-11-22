@@ -73,3 +73,46 @@ Root cause shared by A1, A2, A3, B2, B3, D2: revision 1 ran refinement through `
 | D1 | M7a: the held-out check learns every upstream estimator on the training fold first; checks run at merge in chain order, two runs per id |
 | D2 | `EntryDeclaration.refined` (false for τ, drift, ratings) and population entries are never refined from one session |
 | D3 | all of Plan 2's domain changes in P0's one commit; S1 rebuilds the check data after P0 and W1 and again after any later change in the rules version's walk. Correction to the finding: `engine/src/calc` is not in the walk (208 files: protocol, domain through its index, engine frame/step/situations/recorders/log/runner/state/signals/util), so an estimator-type change alone stales nothing |
+
+## Review of revision 2 (2026-11-22)
+
+Revision 2 (`2ded1129`) and contract change 5 (`docs/superpowers/specs/2026-11-22-race-model-contract-change-5-observe-and-start-snapshot.md`), against the same sources. The resolution closes A1–A10, B1–B3, C1, C2, D1, D2; D3's correction is right (`engine/src/calc` is outside the rules version's walk). New findings only; no fixes.
+
+### E. Statistics
+
+**E1. Drift is circular in learning.** M7a weights every session by `1 / (SE² + τ_S² + (d·τ_S)² · age)` with `d` the profile's `drift.*` value, and E21 (`drift.variogram`) learns `d` last, from the same chain's observations. The first learn uses the declared `d`, saves a learned one; the next learn with nothing new uses the learned `d`, so the weights and every value change. M7a's "a second learn with nothing new changes nothing" holds only in a synthetic test without E21 registered. The `d` a value was learned with is not in its provenance (`reads` covers read values, not weights), so a changed `d` stales nothing.
+
+**E2. The declared drift default is not neutral in effect.** `d` 0.5 ± 0.25 gives a walk variance of 0.25·τ_S² per session driven. AI drivers drive every session, so a value learned 4 sessions ago carries a whole extra session level and one learned 20 sessions ago about ±2.2 τ_S. Until E21 has learned, this default decides how much history counts in learning and how wide every run snapshot is.
+
+**E3. Learning reads upstream at `v`, refinement at `θ_s`.** M7a: `read` = this run's values of earlier estimators (the learned `v`). M8: observing basis session `b` reads the upstream `bySession[b]`, the live session reads upstream `live`. In learning, each session's observation of a downstream value therefore carries the upstream value's session level (the car's `u_c,s` in each driver's per-session offset), and the downstream `τ_S` is learned with it inside. Refinement then applies the upstream `θ_s` explicitly and widens by the inflated downstream `τ_S`: the upstream session swing is counted twice in spreads of sums such as `C̃_c + p̃_d`.
+
+**E4. Level zero points appear only for the car block.** Math §3.1: driver levels sum to 0 over a team's drivers per session, and driver wear levels over the session's drivers per compound. Revision 2 pins only "car levels sum to 0 per session in observe's covariance" (E7). E11 and E12 have no such rule or test, so a car's session level can land in both drivers' levels.
+
+**E5. `bySession[b]` uses `y_b` twice.** "`bySession[b]`: the round value, widened by `τ_S²`, updated by `y_b` alone." The round value already contains `y_b`. A downstream estimator observing basis session `b` reads an upstream `θ_b` pulled twice toward `y_b` and with too small a spread.
+
+**E6. Delta-method totals ignore covariances between read values.** `deltaSpreads(…, readsTotal: (ref) => number)` takes one variance per `ValueRef`.
+- Block reads lose their covariance: E8 fixes every car's `car-pace.offset`; under `Σ C_c = 0` their sum has almost no variance, the diagonal sum a large one.
+- Shared upstream paths count twice: E11 reads `rating-slope.*` and `car-pace.offset`, and `car-pace` itself read `rating-slope`. The slope's uncertainty enters through the car's total and directly, as if independent.
+- "Exact for read-linear models" does not hold for E2 (σ_stop sets the robust cutoff), the pooled τ, or E17's logistic.
+
+Totals are saved in profile files and are what `coverage80` judges. M7a's test plants one linear slope among 30 independent reads.
+
+**E7. M8's sensitivities mix derivatives with respect to different quantities.** An observation's sensitivities are to the reads' session values (`bySession`, `live`); the prior's are the snapshot value's, to the reads' learned `v`. Both are summed under one `ValueRef`. C7 applies the sum to `draw_j − v̂_j` of the live values.
+
+**E8. The wetness measurement depends on a filter knob.** E13, E19 and E20 measure through C8's `wetnessHistory`, which is to equal live track-wetness, a random-walk Kalman filter whose `processNoiseMs` is config. The learned wetting and drying rates then depend on that knob and on the filter's lag on a rise: not an isolating measurement.
+
+### F. Bridge and data
+
+**F1. The start snapshot's wait is unbounded; contract change 5 states "a few seconds".** `needsOf` includes, for every learned value, the sessions after its newest learned session (age in sessions driven). AI drivers drive every session, so after any change in the rules version's walk this is nearly every session stored since the last learn, across all tracks. They rebuild one at a time, each a whole-recording replay. Meanwhile `view.profiles` is `notApplicable`, and `ensureFor` waits too. In Plan 3 every consumer on profiles is unknown for that time, possibly a whole race. The contract change is approved on its §3 cost statement.
+
+**F2. Check-data rebuilds act on the user's real recordings.** Stored rows hold the absolute `pwrec_path` (`apps/bridge/src/storage/db.ts:36`); S1 copies the database and `profiles/`, not the recordings. Every rebuild in the check data replays the user's real recordings, and whatever sidecar a rebuild writes lands beside them. M5 does not say whether the declared-defaults snapshot of a recording without a snapshot sidecar is written; if it is, the user's own bridge reads it later as the recording's snapshot.
+
+**F3. A recording without a snapshot sidecar enters at record 0, before its slots are known.** The declared-defaults snapshot carries a start association, which needs the slots (M6's `startAssociation`).
+
+**F4. W1's scope cannot add a fact list.** A `weather` list touches the log's `Lists` type and the projection (`packages/engine/src/log/types.ts`, the projection module), storage's reader and writer, and the change tags (C40): engine core and storage, supervisor-owned (C78), the engine part inside the rules version's walk. P0's single commit covers the domain only. S1's order (after P0 and W1) waits on these.
+
+### G. Speed
+
+**G1. The refine budget leaves out the basis.** Revision 2 merges the round part into the one estimator calculator, cadence `[...live, 'decisions']`, so `round` and `bySession` (an `observe` over each basis session) are recomputed on every live pass. A quick unit keeps nothing between passes (C31). The ≤ 2 ms budget is set at lap 70 of the long-race builder with no basis sessions; two or three full basis sessions are not in it.
+
+**G2. A check run has no budget.** `heldOut` now reruns the whole upstream chain on every training fold. Leave-round-out has a fold per round, and rounds of one are rounds. A downstream check (E10, E19: every pace estimator upstream) reruns nearly every estimator per fold, E4's and E8's 121 × 121 τ grids included. These runs are serial, at merge, on the chain's merge path.
