@@ -24,6 +24,10 @@ const OPTIONS = {
   catalogue: { type: 'string' },
   name: { type: 'string' },
   json: { type: 'string' },
+  leave: { type: 'string' },
+  track: { type: 'string' },
+  'from-neutral': { type: 'boolean' },
+  against: { type: 'string' },
   compare: { type: 'string' },
   runs: { type: 'string' },
   practice: { type: 'string', multiple: true },
@@ -57,6 +61,7 @@ const COMMANDS: Record<string, () => Promise<{ run: Command }>> = {
   strategy: () => import('./commands/strategy.ts'),
   basis: () => import('./commands/basis.ts'),
   plans: () => import('./commands/plans.ts'),
+  profiles: () => import('./commands/profiles.ts'),
 };
 
 /** SQLite codes of a file that is not (or no longer) a database. */

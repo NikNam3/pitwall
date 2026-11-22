@@ -136,3 +136,4 @@ export * from './tyre-warmup/index.ts';
 export * from './wear-factors/index.ts';
 export * from './wear-terms/index.ts';
 export * from './wet-pace/index.ts';
+export { feedOf, finalBasis, rounds, sliceOf, type EarlierSession, type Round, type RoundSession, type SliceInput } from './shared/slices/index.ts';
