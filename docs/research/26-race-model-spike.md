@@ -12,6 +12,7 @@ Status: research reference, 2026-11-22. The spike the race-model decisions asked
 | 4 difficulty slope | −0.8 % of lap per 10 points (Suzuka one day; humans −0.64 ± 0.26) | declared default δ_diff |
 | 5 τ_W vs τ_S | after difficulty: τ_W 0.21 % [0.06, 0.50], τ_S 0.44 % [0.29, 0.66] | weekend level weak; difficulty before levels |
 | 6 research 25 | β quali unchanged 25 ms/pt; race 36 (was 40) | numbers updated |
+| 8 lane loss over the stretch (added, pilot Task 0a) | σ_stop 0.13–0.37 s (old 0.86–2.73 s); Austin races agree within 0.1 s; stretch + stationary ≈ the track file (−2.5 %, +4 %); early stops +0.5–1.7 s; SC/VSC stops ≈ green against the field | **go** for the pilot; research 26 §1's k ≈ 0.1–0.5 was an artefact of the old measure |
 | 7 weekend levels (added) | AI driver τ_v,W ≈ 0.17–0.26 % of a 0.40 % per-session swing; car noisy | earlier sessions shift a driver's race prior by about a third of what they showed |
 
 Method notes. Data: `~/.local/share/pitwall/pitwall.db`, read-only, every complete race, qualifying and practice
@@ -239,6 +240,29 @@ race of the same weekend they act alike. Worked through (τ_d,W 0.22 %, τ_d,S 0
 race prior shifts +0.13 % and narrows from ± 0.40 to ± 0.38 %. For the field (§5) practice at +600 ms shifts the race
 prior by about +110 ms and narrows it by about 2 %. Earlier sessions shift priors by about a third of what they showed;
 the race's own laps do most of the narrowing.
+
+## 7b. Task 0a of the pit-loss pilot: lane loss over the stretch (check 8) — GO
+
+Scripts `extract-crossings.ts` → `crossings.json` (gitignored), `check8_stretch_lane_loss.py` → `check8_stretch_lane_loss.txt`, `stops_stretch.json` (gitignored); leave-one-race-out with check 1's code: `STOPS=stops_stretch.json OUT=check8_loro.txt python3 check1_pitloss.py`.
+
+**Method** (design R10, findings 35, 43): per counted stop, the car's last mini-sector boundary at or before pit-lane entry and first at or after exit; its elapsed time between them; every car that made no stop in the stop's lap or the next, its elapsed time between its own crossings of the same two segments nearest in time; the median, scaled by the car's pace ratio to the field over its last 3 clean green laps; loss = elapsed − scaled median − stationary.
+
+| Race | stretch: n, median, robust SD | old in-lap + out-lap: n, median, robust SD | track file (real F1, incl. stationary) |
+|---|---|---|---|
+| Singapore 132101 | 26, 19 630, **196** ms | 24, 25 136, 1 277 | 22 036 |
+| Austin 547952 | 46, 16 428, **212** | 46, 17 733, 1 082 | 20 208 |
+| Austin 303722 | 12, 16 529, **374** | 12, 19 360, 859 | 20 208 |
+| Austin 203671 | 18, 16 532, **129** | 17, 18 573, 2 727 | 20 208 |
+| Miami 619431 | 2, 16 250 | 2, 24 529 | 19 398 |
+
+**Reading.**
+1. **σ_stop falls 5–20×** (0.13–0.37 s against 0.86–2.73 s) and **the three Austin races agree within 0.1 s** (16.43, 16.53, 16.53 s). The go criterion (σ_stop at most the old one; no race median moving without a reason) holds by a wide margin.
+2. **The track file was not wrong; the old measure was.** Stretch loss + the game's stationary time (3.32 s) = 19.7 s at Austin, 22.9 s at Singapore, against the file's real-F1 20.2 and 22.0 s (−2.5 %, +4 %). Research 26 §1's "file 9–26 % off" (and so its k ≈ 0.1–0.5) came from the in-lap + out-lap measure, which mixes in the fresh-tyre gain and traffic (paired difference stretch − old: −1.2 to −5.5 s per race). Against the stretch measure the file is a good prior (about ±1 s). The declared default needs the file's stationary time replaced by the game's (lane = file total − real-F1 stationary, then + the game's stop time where a total is wanted).
+3. **Leave one race out** (clean filter, no learned bias, mean absolute error over 4 races, Miami out): against history (Austin) **69 ms at n = 0** (old measure: 822–1014 ms); against the file 3.4 s at n = 0 (the file's real stationary and other differences), 0.43–0.49 s after 1–2 stops with a robust centre (old: 0.9–1.8 s). With 1–5 stops against history the error grows to 0.3–0.7 s: see 4.
+4. **Early stops read high:** stops in the first ~13 laps are 0.5–1.7 s above the race's later ones (Austin 547952 laps 4–13: 16.8, 18.1, 17.5; 203671 lap 6: 17.0); likely damage repairs (front wing) or a bunched field. A race's first stops are exactly these, so "the first n stops" is the worst sample. For the pilot: check damage (CarDamage) on those stops, and consider the stop's lap as an input or a guard.
+5. **Gross outliers:** two Austin stops of 116–118 s (lap 14, repairs or garage), one of 9.4 s: the robust centre and a sanity range (for example ±40 % of the prior) handle them; the plain mean does not (MAE 10.6 s at n = 5).
+6. **SC and VSC stops** lose about as much against the (also neutralised) field as green ones on these few stops: Austin SC 16.0–16.5 s (green 16.4), Singapore VSC 19.1 s (green 19.6); Miami SC splits into 14.4–15.3 s and 21.1–21.5 s (the second group likely queued behind a teammate: double stacking). Against the track file's SC 9.1 s and VSC 12.1 s this is a large difference. Most of these stops were made early in the neutralisation (in-lap 27–68 s neutralised), when the field had not yet slowed for the whole stretch. A question for the user (§11), not a model change.
+7. A stop with a neutralised out-lap but a green stretch reads like a green stop (Singapore lap 41: 19.6–19.9 s): on the stretch measure the condition is the stretch's, not the lap's.
 
 ## 7. Questions for the user (findings that touch a decision)
 
