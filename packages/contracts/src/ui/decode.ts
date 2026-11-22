@@ -275,7 +275,9 @@ export const decodeUiAction = (raw: unknown): UiAction | undefined => {
       return isString(raw.preview) ? { kind: raw.kind, preview: raw.preview } : undefined;
     case 'profiles.association.set': {
       const role = decodeProfileRole(raw.role);
-      return role !== undefined && (raw.profile === null || isString(raw.profile)) ? { kind: raw.kind, role, profile: raw.profile } : undefined;
+      return isString(raw.feedId) && role !== undefined && (raw.profile === null || isString(raw.profile))
+        ? { kind: raw.kind, feedId: raw.feedId as FeedId, role, profile: raw.profile }
+        : undefined;
     }
     case 'profiles.association.correct': {
       const session = decodeBasisRef(raw.session);

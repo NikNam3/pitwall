@@ -116,6 +116,13 @@ export type ProfileRole =
 export type Association = { track: ProfileId; car: (ProfileId | null)[]; tyre: Record<number, ProfileId>; aiDriver: (ProfileId | null)[]; humanDriver: (ProfileId | null)[] };
 /** Every profile resolved, drift-widened at session start and frozen (C62a, C38). */
 export type RunSnapshot = { fingerprint: string; values: Record<ProfileId, Record<EntryKey, ProfileValue>>; start: Association };
+/**
+ * What a unit sees of the profiles (C39), from the run snapshot in force (`snapshot`, its fingerprint): `association` =
+ * the snapshot's start association with the projection's newest `association` decision per role applied (C62c);
+ * `values` = the values of every profile that association names for a role, and of every population profile; no other
+ * profile reaches a unit. A unit finds a role's profile only through the engine's reader helper.
+ */
+export type ProfilesView = { snapshot: string; association: Association; values: Record<ProfileId, Record<EntryKey, ProfileValue>> };
 /** The snapshot sidecar `<recording>.snapshot.json`. */
 export type RunSnapshots = { start: string; snapshots: Record<string, RunSnapshot> };
 

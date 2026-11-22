@@ -1,4 +1,4 @@
-import type { DriverProfile, Insight, Known, PriorsSnapshot, RunSnapshot, SessionTime, TrackData } from '@pitwall/domain';
+import type { DriverProfile, Insight, Known, PriorsSnapshot, ProfilesView, SessionTime, TrackData } from '@pitwall/domain';
 import type { FrameMetrics } from '../frame/metrics.ts';
 import type { HistoryDelta, Projection } from '../log/types.ts';
 import type { Situation } from '../situations/situation.ts';
@@ -83,11 +83,12 @@ export type EngineView = {
    */
   drivers: readonly Known<DeepReadonly<DriverProfile>>[];
   /**
-   * The run snapshot in force (C39, C62a): the snapshot the projection's newest `snapshotChosen` decision names, else the
-   * session-start one; `notApplicable` without one. Holds every profile's values and the start association; which
-   * profile a role names at a frame is the association's (C62c). A unit that reads it declares `decisions` in its `reads`.
+   * The profiles a unit may see (C39, C62a, C62c): from the run snapshot in force (the one the projection's newest
+   * `snapshotChosen` decision names, else the session-start one), the association at the frame and the values of every
+   * profile it names for a role plus every population profile's; `notApplicable` without a snapshot. A unit that reads
+   * it declares `decisions` in its `reads`.
    */
-  profiles: Known<DeepReadonly<RunSnapshot>>;
+  profiles: Known<DeepReadonly<ProfilesView>>;
   feed: FeedMetricsView;
   /** Outputs of the calculators run before this one in the same pass. */
   outputs: ReadonlyMap<CalculatorId, unknown>;

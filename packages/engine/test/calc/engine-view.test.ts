@@ -3,7 +3,7 @@
 // the priors, the track, the driver profiles, the run snapshot (`profiles`), the feed health and the outputs of the units
 // it reads. Nothing else.
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { unknown, type CarId, type Known, type PriorsSnapshot, type RunSnapshot } from '@pitwall/domain';
+import { unknown, type CarId, type Known, type PriorsSnapshot, type ProfilesView } from '@pitwall/domain';
 import {
   CalculatorRegistry,
   membershipOf,
@@ -65,7 +65,7 @@ describe('EngineView: the C39 parts', () => {
   });
 
   it('`profiles` is the run snapshot in force, read-only (C39, C62a)', () => {
-    expectTypeOf<EngineView['profiles']>().toEqualTypeOf<Known<DeepReadonly<RunSnapshot>>>();
+    expectTypeOf<EngineView['profiles']>().toEqualTypeOf<Known<DeepReadonly<ProfilesView>>>();
   });
 
   it('a unit gets the view with exactly these parts, each the scheduler input\'s, and the outputs of the units before it', () => {

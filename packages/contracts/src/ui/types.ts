@@ -103,7 +103,7 @@ export type UiAction =
   /** Saves the preview of fingerprint `preview` as the learned values (C62a). */
   | { kind: 'profiles.learn.save'; preview: string }
   /** Names the profile (or none) one profile role of the running session names from now on: an `association` decision on every feed of the session (C62c, C76). */
-  | { kind: 'profiles.association.set'; role: ProfileRole; profile: ProfileId | null }
+  | { kind: 'profiles.association.set'; feedId: FeedId; role: ProfileRole; profile: ProfileId | null }
   /** Corrects a stored session's association after the session: the bridge's data, never a fact of its log (C24, C62c). */
   | { kind: 'profiles.association.correct'; session: SessionRef; role: ProfileRole; profile: ProfileId | null };
 

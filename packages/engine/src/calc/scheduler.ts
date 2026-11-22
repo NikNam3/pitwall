@@ -1,4 +1,4 @@
-import { unknown, type GameSettings, type Insight, type Known, type ProfileSnapshot, type RunPriors, type RunSnapshot, type RunSnapshots, type SessionTime } from '@pitwall/domain';
+import { unknown, type GameSettings, type Insight, type Known, type ProfileSnapshot, type RunPriors, type ProfilesView, type RunSnapshots, type SessionTime } from '@pitwall/domain';
 import type { HistoryDelta } from '../log/types.ts';
 import type { Snapshotable } from '../runner/snapshotable.ts';
 import type { ChangeTag } from '../step/types.ts';
@@ -27,7 +27,7 @@ export type SchedulerInput = Omit<EngineView, 'outputs' | 'priors' | 'drivers' |
  * The run snapshot in force (C62a). A stub until race-model Task M1: no unit reads it yet, so every view's is
  * `notApplicable`, whatever the run's snapshots.
  */
-const profilesOf = (_run: DeepReadonly<RunSnapshots> | null): Known<DeepReadonly<RunSnapshot>> => unknown('notApplicable');
+const profilesOf = (_run: DeepReadonly<RunSnapshots> | null): Known<DeepReadonly<ProfilesView>> => unknown('notApplicable');
 
 export type SchedulerResult = {
   /** The calculators that ran successfully, in registry order. */
