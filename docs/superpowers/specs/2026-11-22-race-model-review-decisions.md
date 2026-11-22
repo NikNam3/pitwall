@@ -49,6 +49,7 @@ Each finding: the problem, then how it is resolved.
 | 26 | (outside review, 2026-11-22) Two cycles in the chain: `T` weighted by τ_W, τ_S, which read `T`; `δ_diff`'s noise is τ_S, estimated after it | τ_S first, from push sessions within weekends (`T`, `δ_diff`, `W` cancel); **`T`, τ_W, `δ_diff` one block** (the weekends differ by all three at once; difficulty changes only between weekends), one marginal-likelihood fit with τ_S fixed, human laps as further data on `δ_diff`; supersedes finding 22's "`δ_diff` by its own measurement before `T`"; rule added: a value's own between-session τ belongs to its own estimator |
 | 27 | (outside review, 2026-11-22) The new levels have no zero points: car levels overlap `E`, driver levels overlap their car's; they separate only through penalties, against math §4 | Zero points added (math §6.1): car levels sum to 0 over the teams per session (and weekend), driver levels over a team's drivers per session (and weekend), driver wear levels over the session's drivers per compound; the levels follow their value's constraint |
 | 28 | (outside review, 2026-11-22) The leave-basis-out snapshot (finding 20) is a relearning run at every session start: when (C61: a running session never waits), how long (no speed target), and the user never previewed or checked its values | **Dropped** (decision R6): learning skips sessions of an open weekend, so a session reaches this weekend's race only through the basis and the profiles only after the weekend; the basis layer skips sessions a value was learned from (C62's earlier-weekend choices); no relearn at session start; supersedes finding 20 |
+| 29 | (outside review, 2026-11-22) The per-save chain check disagrees by design in the human stage (a joint solve over all frames lets human laps move AI values) and puts a full ~300-coefficient solver behind every save, the solver R4 moved out | **Offline only** (decision R7): a cut-respecting joint solve (AI stage on AI frames, human stage with AI fixed) and the known-values test in the test suite and offline sweeps; a leak found there is a design change (corrected measurement or a stated block); supersedes the per-save check of 2026-11-22 (c47f4301) |
 
 ## 3. The user's decisions
 
@@ -119,6 +120,12 @@ The user found "the average of a session" weak ("as if it's going to change way 
 | Q | Question | Decision |
 |---|---|---|
 | R6 | a practice learned into a profile on Saturday would count twice in Sunday's race (inside the long-run value and as this weekend's evidence) | **no learning mid-weekend:** learning skips sessions of an open weekend (user: practice still reaches the race through the weekend levels); the basis layer skips sessions a value was learned from |
+
+### 3.10 Round 7: where the chain check runs (2026-11-22)
+
+| Q | Question | Decision |
+|---|---|---|
+| R7 | the per-save chain check (joint solve) fails by construction for human values and puts a second solver behind every save | **offline only:** a cut-respecting joint solve and the known-values test in the test suite and offline sweeps; no check behind a save (a score check per save was offered and not taken) |
 
 ## 4. What the draft revision must change (by draft section)
 

@@ -412,9 +412,9 @@ A learned value is flagged stale, never dropped or recomputed, when:
 
 ### 9.7 Offline checks
 
-A joint fit over all stages, judged by held-out predictive score stage by stage (AI values on held-out AI laps, then human laps), not by goodness of fit; leave-one-session-out and leave-future-out validation; offline sweeps may run on ETH Euler. The joint solve of all values also checks the chain: a chained value that disagrees with it beyond its spread names a cut that leaks (§8.1).
+A joint fit over all stages, judged by held-out predictive score stage by stage (AI values on held-out AI laps, then human laps), not by goodness of fit; leave-one-session-out and leave-future-out validation; offline sweeps may run on ETH Euler. The cut-respecting joint solve also checks the chain (above): a chained value that disagrees with it beyond its spread names a cut that leaks (§8.1).
 
-**The chain check on every learning run** (design §9): the joint solve over the same sessions and the known-values recovery test run with each learning run, not only offline. A chained value that disagrees with the joint solve by more than `k_check · √(σ_chain² + σ_joint²)` (a measuring knob) blocks saving until explained (a session excluded, an isolating measurement corrected) or until its values become a block with the leak as the stated reason.
+**The chain check is offline** (decision R7; design §9): a joint solve that **respects the cut** (the AI stage on AI-driven frames only; the human stage with the AI values fixed) and the known-values recovery test, in the test suite and offline sweeps, never behind a save. A chained value that disagrees by more than `k_check · √(σ_chain² + σ_joint²)` names a leak: correct the isolating measurement, or make the values a block with the leak as the stated reason (a design change). (Outside review, 2026-11-22: a per-save joint solve over all frames disagrees with every human value by construction and puts a second full solver behind every save.)
 
 ## 10. Live refinement
 
