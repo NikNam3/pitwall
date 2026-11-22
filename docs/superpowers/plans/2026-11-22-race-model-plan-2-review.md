@@ -234,3 +234,23 @@ The root of Y3 (and of V1 and K4 before it): levels were given hard zero points 
 | Y5 | R1 carries the data lock into the rebuild service itself: any other process's rebuild service beside a running bridge rebuilds nothing; reprocess and score exit 2 (on main with R1) |
 | Y6 | R1: serving starts → the background rebuild in flight is cancelled, its staged copy discarded; waited-for sessions start at once |
 | Y7 | M7a: one-profile learning holds every population entry (τs, drift, family values, slopes) at its saved value (`pooledDrift`'s `hold`); populations relearn only when learned themselves or in fit-everything |
+
+## Review of revision 5 (2026-11-23)
+
+Revision 5 (`21fc3ed8`). The resolution closes Y1–Y7 as far as their own text goes. New findings only; no fixes.
+
+**Z1. Two of the three nestings run against the chain.** A container's observation carries its members' `τ_member²/n` (decision 9), so the container's estimator needs the members' session τ.
+- `driver-pace.offset` sits within `car-pace.offset`. E7 (car) is upstream of E11 (driver), since E11 reads `car-pace.offset`, so E7 needs `driver-pace.offset.tauSession.ai`, a value E11 learns.
+- `wear-factors.driver` sits within `wear-factors.trackCorrection`. The correction's estimator is upstream of the driver estimator, which reads it.
+
+Only `car-pace.offset` within `session-levels.base` runs with the chain (E8 reads E7). τ comes through `view.profiles` or `held`, not through `reads`, so neither `chainOrder` nor the guarded view (C41) sees it. In one learn, E7 uses the member τ saved by the previous learn, and E11 then relearns that τ. The next learn with nothing new therefore changes the car values: M7a's "a second learn with nothing new changes nothing" fails the way K1 did. Live, the car's refinement uses the snapshot's τ_d, which is consistent but rests on the previous learn.
+
+**Z2. Held population τs and drift are not in a value's provenance.** One-profile learning holds every population entry at its saved value (`pooledDrift`'s `hold`, Y7), and a profile's value is estimated given those. They are not recorded in `ValueSource.reads` (read values of upstream estimators only) or anywhere else. Relearning the population profile changes the τ and drift every member value was estimated with, and flags none of them stale (design §9.3: "a value it was learned against changed").
+
+**Z3. Dry is judged by the weather code alone.** A lap is dry while `m_weather` has stayed below light rain in every record so far, on any tyre. Nothing checks the track itself: a session that starts on a wet track under `overcast` (after rain in an earlier session, if the game carries water over) counts as dry from its first lap. The field running on inters is not evidence either way, because tyres no longer count. The plan cites no recording that shows a session cannot start wet.
+
+**Z4. Inter and wet tyre values are learned on a dry track and applied on a wet one.** E12 learns `tyre:7` and `tyre:8` wear factors and their track corrections from dry laps only, so from inters and wets on a dry track, where they wear and overheat fastest. E10 does the same for their warm-up. E13's inter carcass heat term learns only from not-dry laps, so the dry-track overheating it exists for never enters it. In a wet race the model applies the dry-track factors.
+
+**Z5. A second bridge on one data dir is not specified.** `serve.ts` takes the lock at start, and a rebuild service in a process without the lock beside a live holder rebuilds nothing, waited-for sessions included. The plan does not say what a second bridge does at start: the desktop bridge and a `pitwall replay` in a terminal, or `pitwall dev`'s new child while the old one is still exiting. If it starts without the lock, it can never rebuild, so its snapshot's needs and its basis wait forever (C61: does without). On main, `reprocess` and `score` exit 2 whenever the desktop bridge is open, a change to today's workflow.
+
+**Z6. The newest stale session can starve.** Serving cancels the background rebuild in flight and discards its staged copy. Newest first, the same long recording heads the queue after every cancellation. With sessions started and stopped often (`pitwall dev` restarts, short test sessions), the head restarts from zero each time and may never finish, and nothing behind it runs.
