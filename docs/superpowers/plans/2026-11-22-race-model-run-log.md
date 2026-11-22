@@ -12,11 +12,13 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 | Task | What | Commits | Review |
 |---|---|---|---|
-| F1 | types and contracts (supervisor, delegated) | 084f28f6 | pending |
+| F1 | types and contracts (supervisor, delegated) | 084f28f6, review fix 7e15c655 | 3 findings, fixed: C39 `view.profiles` is a `ProfilesView` (association at the frame, named + population profiles only), not the whole snapshot; C41 guard pinned by M1's test; C1a/C76 `profiles.association.set` gains `feedId` |
 | F3 | garage panel mockups, **approved by the user as drawn** with the five recommended answers | 7490e8d9, merge 69c75dd2 | docs only |
 
 ## Rulings and user decisions
 
+- Ruling (run): after F1's review, `EngineView.profiles: Known<ProfilesView>` (`{ snapshot, association, values }`, C39); M1's `profilesOf` applies the projection's association decisions; `profileFor(view, role)`. F4: a case is sliced by the newest lap record at its predict frame; an unnamed slot is `car <id>`. F7: the helper applies `currentCrossings` itself (C25).
+- Run note: the machine rebooted at ~16:15 mid-run; F4/F7 test commits survived, F2/F6/M2/M3 test phases resumed from their uncommitted work, F5's `pnpm check` reruns.
 - Ruling (run): F5's id 10 seen as HULKENBERG and HÜLKENBERG is one driver, not a pairing conflict; names compared normalized (NFD, marks stripped, uppercase); the file keeps the game's majority spelling.
 - Ruling (run): F1 kept the plan's name `SessionKind` and narrowed the SP4.3c one-vocabulary guard to "declared only in `domain/profiles.ts`"; F1 added the `notYet` action outcome (contract version 16).
 - Ruling (run): F2 migrates a schema-7 database in place and marks its sessions stale, so they rebuild on first use (C61); M1's test phase writes `checkEstimator` whole (test/support is read-only in implement), taking the zero points as an argument (C1); M3: rounds sharing a session merge, open until every race in it is complete.

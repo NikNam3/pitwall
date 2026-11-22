@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-22T15:59+01:00",
+ "updated": "2026-11-22T19:14+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -28,8 +28,8 @@
     {
      "id": "F1",
      "name": "Types and contracts",
-     "state": "review",
-     "updated": "2026-11-22T15:59+01:00"
+     "state": "merged",
+     "updated": "2026-11-22T19:14+01:00"
     },
     {
      "id": "F2",
@@ -85,8 +85,8 @@
     {
      "id": "F4",
      "name": "forecast-score breakdown",
-     "state": "test",
-     "updated": "2026-11-22T15:59+01:00"
+     "state": "implement",
+     "updated": "2026-11-22T19:14+01:00"
     },
     {
      "id": "F6",
@@ -97,8 +97,8 @@
     {
      "id": "F7",
      "name": "Stretch helper",
-     "state": "test",
-     "updated": "2026-11-22T15:59+01:00"
+     "state": "implement",
+     "updated": "2026-11-22T19:14+01:00"
     }
    ]
   },
