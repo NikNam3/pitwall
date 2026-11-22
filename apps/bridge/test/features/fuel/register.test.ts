@@ -15,9 +15,9 @@ const state = (kg: number) => ({
 });
 
 describe("fuel feature", () => {
-  it("registers the calculator fuel and binds fuel.car to it", () => {
+  it("registers the calculator fuel (and its refined-output skeleton, race model F8) and binds fuel.car to it", () => {
     expect(fuel.name).toBe("fuel");
-    expect(fuel.calculators.map((c) => c.id)).toEqual(["fuel"]);
+    expect(fuel.calculators.map((c) => c.id)).toEqual(["fuel", "fuel-refined"]);
     expect(fuel.topics).toHaveLength(1);
     expect(fuel.topics[0]).toMatchObject({
       topic: "fuel.car",

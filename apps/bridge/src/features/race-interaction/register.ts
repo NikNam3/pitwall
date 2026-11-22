@@ -1,4 +1,4 @@
-import { RACE_INTERACTION_CONFIG, RACE_INTERACTION_PRIORS, raceInteractionCalculator } from '@pitwall/analysis';
+import { RACE_INTERACTION_CONFIG, RACE_INTERACTION_ENTRIES, RACE_INTERACTION_PRIORS, raceInteractionCalculator, raceInteractionRefinedCalculator } from '@pitwall/analysis';
 import { defineFeature } from '../feature.ts';
 
 /**
@@ -8,8 +8,10 @@ import { defineFeature } from '../feature.ts';
  */
 export default defineFeature({
   name: 'race-interaction',
-  calculators: [raceInteractionCalculator],
+  calculators: [raceInteractionCalculator, raceInteractionRefinedCalculator],
   topics: [],
   config: [RACE_INTERACTION_CONFIG],
   priors: [RACE_INTERACTION_PRIORS],
+  // the race model's entries and the skeleton of their refined output (Plan 1 F8)
+  entries: RACE_INTERACTION_ENTRIES,
 });

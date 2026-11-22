@@ -1,4 +1,4 @@
-import { PIT_LOSS_CONFIG, PIT_LOSS_PRIORS, pitLossCalculator } from '@pitwall/analysis';
+import { PIT_LOSS_CONFIG, PIT_LOSS_ENTRIES, PIT_LOSS_PRIORS, pitLossCalculator, pitLossRefinedCalculator } from '@pitwall/analysis';
 import { defineFeature } from '../feature.ts';
 
 /**
@@ -7,8 +7,10 @@ import { defineFeature } from '../feature.ts';
  */
 export default defineFeature({
   name: 'pit-loss',
-  calculators: [pitLossCalculator],
+  calculators: [pitLossCalculator, pitLossRefinedCalculator],
   topics: [],
   config: [PIT_LOSS_CONFIG],
   priors: [PIT_LOSS_PRIORS],
+  // the race model's entries and the skeleton of their refined output (Plan 1 F8)
+  entries: PIT_LOSS_ENTRIES,
 });

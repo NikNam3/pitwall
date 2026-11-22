@@ -9,3 +9,5 @@ export const FUEL = 'fuel';
 
 /** The output: the topic's value per car; the binding's `select` picks `params.carId`. */
 export type FuelOutput = Record<CarId, FuelState>;
+export * from './entries.ts';
+export * from './refined.ts';

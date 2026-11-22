@@ -3,6 +3,7 @@ node_modules/
 external/
 .idea/
 apps/bridge/src/features/index.generated.ts
+packages/analysis/src/shared/entries/index.generated.ts
 packages/contracts/src/topics/index.generated.ts
 .stryker-tmp/
 reports/

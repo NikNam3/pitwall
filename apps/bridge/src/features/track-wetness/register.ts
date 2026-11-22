@@ -1,4 +1,4 @@
-import { TRACK_WETNESS_CONFIG, TRACK_WETNESS_PRIORS, trackWetnessCalculator } from '@pitwall/analysis';
+import { TRACK_WETNESS_CONFIG, TRACK_WETNESS_ENTRIES, TRACK_WETNESS_PRIORS, trackWetnessCalculator, trackWetnessRefinedCalculator } from '@pitwall/analysis';
 import { defineFeature } from '../feature.ts';
 
 /**
@@ -8,8 +8,10 @@ import { defineFeature } from '../feature.ts';
  */
 export default defineFeature({
   name: 'track-wetness',
-  calculators: [trackWetnessCalculator],
+  calculators: [trackWetnessCalculator, trackWetnessRefinedCalculator],
   topics: [],
   config: [TRACK_WETNESS_CONFIG],
   priors: [TRACK_WETNESS_PRIORS],
+  // the race model's entries and the skeleton of their refined output (Plan 1 F8)
+  entries: TRACK_WETNESS_ENTRIES,
 });
