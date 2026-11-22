@@ -1,6 +1,6 @@
-# Contract change 2: population profiles (draft, 2026-11-22)
+# Contract change 2: population profiles (2026-11-22)
 
-Status: **draft, for the user's approval.** It changes `docs/architecture.md` as changed on 2026-11-22 (contract change 1, `2026-11-22-race-model-contract-change.md`) for the user's decision of 2026-11-22: values every profile of a type shares get a population profile per type (not one global profile). Every text below is the new wording, word for word, in the contract's terse style. On approval, in this order (C0): the contract and ADR 0015 change as below; the spec and design notes in §4 follow; Plan 1 is adapted (§5); only then does F1 start.
+Status: **approved by the user on 2026-11-22 and applied** (`docs/architecture.md`, ADR 0015). It changes `docs/architecture.md` as changed on 2026-11-22 (contract change 1, `2026-11-22-race-model-contract-change.md`) for the user's decision of 2026-11-22: values every profile of a type shares get a population profile per type (not one global profile). Every text below is the new wording, word for word, in the contract's terse style. On approval, in this order (C0): the contract and ADR 0015 change as below; the spec and design notes in §4 follow; Plan 1 is adapted (§5); only then does F1 start.
 
 Clauses not listed stay as they are.
 
