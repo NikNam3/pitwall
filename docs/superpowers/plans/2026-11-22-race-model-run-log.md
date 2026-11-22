@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- Plan review 2026-11-22: mean-over zero points average over a fixed, versioned reference set (`f1-25-teams`, `f1-25-2025-grid`, `f1-25-calendar`), never over every profile of a kind (which grows as M4 creates profiles); profiles outside the set are measured in its frame; values record the sets in `against`, and a different set flags them stale.
+
 - User, 2026-11-22: **the amended default rule** (replaces "never cite our research"): (1) a declared default may use our research, source in `from`; (2) its spread covers how much the profiles it serves may differ, AI against human included, plus between-session/round variation, never the research's standard error (AI-only research = humans unknown, wide; stop time 3.32 ± 1.0 s); (3) `expected` stays for the checks; (4) the rediscovery check learns once from neutral starting values (`--from-neutral`, M11; Plan 2 checks; Plan 3's first learning).
 
 - Plan review 2026-11-22: zero points are constraints defined in one place (`ZERO_POINTS`, F8; design §6), never stored values or declared defaults; parents may point to one (`{ zeroPoint }`: exact, spread 0, so no data → zero point ± τ_between); `checkEstimator` checks every estimator keeps its zero points exactly. The `definition` default kind is gone; spread 0 only on ratings-file defaults.
