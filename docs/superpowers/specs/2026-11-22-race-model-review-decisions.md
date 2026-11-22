@@ -48,6 +48,7 @@ Each finding: the problem, then how it is resolved.
 | 25 | (outside review, 2026-11-22) The live estimators break C31: an estimator fixes read values that its owners refine during the session; laps folded with an old value make incremental differ from scratch, and the accumulator holds another unit's output (C31.2); the contract list does not mention C31 | C31 kept (user asked whether it makes sense: yes, it is what makes rewind and replay exact). **Read values enter only at `estimate`, never at `measure`:** statistics are read-independent (raw values, sums and cross-products; the models are linear in the read values or in logs); C31 named in the contract list as a clause the design is checked against, unchanged. Bonus: a relearned earlier value no longer invalidates per-session statistics |
 | 26 | (outside review, 2026-11-22) Two cycles in the chain: `T` weighted by τ_W, τ_S, which read `T`; `δ_diff`'s noise is τ_S, estimated after it | τ_S first, from push sessions within weekends (`T`, `δ_diff`, `W` cancel); **`T`, τ_W, `δ_diff` one block** (the weekends differ by all three at once; difficulty changes only between weekends), one marginal-likelihood fit with τ_S fixed, human laps as further data on `δ_diff`; supersedes finding 22's "`δ_diff` by its own measurement before `T`"; rule added: a value's own between-session τ belongs to its own estimator |
 | 27 | (outside review, 2026-11-22) The new levels have no zero points: car levels overlap `E`, driver levels overlap their car's; they separate only through penalties, against math §4 | Zero points added (math §6.1): car levels sum to 0 over the teams per session (and weekend), driver levels over a team's drivers per session (and weekend), driver wear levels over the session's drivers per compound; the levels follow their value's constraint |
+| 28 | (outside review, 2026-11-22) The leave-basis-out snapshot (finding 20) is a relearning run at every session start: when (C61: a running session never waits), how long (no speed target), and the user never previewed or checked its values | **Dropped** (decision R6): learning skips sessions of an open weekend, so a session reaches this weekend's race only through the basis and the profiles only after the weekend; the basis layer skips sessions a value was learned from (C62's earlier-weekend choices); no relearn at session start; supersedes finding 20 |
 
 ## 3. The user's decisions
 
@@ -112,6 +113,12 @@ The user found "the average of a session" weak ("as if it's going to change way 
 | Q | Question | Decision |
 |---|---|---|
 | R5 | copies (a second profile of one thing) break `Σ C_c = 0` and the start association | **no copies:** one profile per track, car, compound and AI driver; persons their own; seasons and patches through drift with the game-version break |
+
+### 3.9 Round 6: counting a session once (2026-11-22)
+
+| Q | Question | Decision |
+|---|---|---|
+| R6 | a practice learned into a profile on Saturday would count twice in Sunday's race (inside the long-run value and as this weekend's evidence) | **no learning mid-weekend:** learning skips sessions of an open weekend (user: practice still reaches the race through the weekend levels); the basis layer skips sessions a value was learned from |
 
 ## 4. What the draft revision must change (by draft section)
 
