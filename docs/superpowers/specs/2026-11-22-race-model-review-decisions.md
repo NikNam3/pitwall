@@ -173,6 +173,12 @@ The user found "the average of a session" weak ("as if it's going to change way 
 |---|---|---|
 | R12 | what "this weekend" is when a league round spans several days and game weekend ids | **a round is defined by its names** (user: "the quali must name its practice and the race must name its quali and practice, so each weekend tells you exactly how they belong together; a random practice, quali or race alone belongs to no weekend, but that doesn't mean they can't be learned from"); weekend levels and the open-round rule keyed on rounds |
 
+### 3.16 Round 13 (2026-11-22)
+
+| Q | Question | Decision |
+|---|---|---|
+| R13 | the pit-loss pilot after Task 0a (GO) and the overnight experiment (research 26 §7c: the stretch lane loss alone makes rejoin slightly worse, the old measure carried the out-lap's tyre effect) | **drop the pilot as its own step; plan the full project, one plan per sub-project** (user: "note down anything we learned from the pilot and trash it and start implementing the full project"; "let's not write one plan for the full project"); the lane loss ships with the tyre entries that take the stop's tyre part; every step guarded by `pitwall score` through the simulator |
+
 ## 4. What the draft revision must change (by draft section)
 
 | Draft section | Change |
@@ -233,7 +239,7 @@ To be drafted word for word with the first plan and approved by the user (C0). I
    4. the global difficulty slope's size: human laps against the AI field across lobbies; one track at different difficulties;
    5. τ_W against τ_S on the stored weekends.
 2. **Revise the draft** with §4 and the spike's results; the user approves it explicitly. **Revision 2 written 2026-11-22** (same file, `2026-11-20-race-model-profiles-design.md`), **approved by the user on 2026-11-22** after outside reviews (findings 15–43, rounds R4–R12); the math document updated with it.
-3. **The contract change** (§5), then the plans; the first plan a pilot on pit loss end to end (estimator, refined-value calculator, snapshot, learning with preview, panel).
+3. **The contract change** (§5): approved and applied 2026-11-22. Then the plans; the pilot on pit loss was dropped after Task 0a and the overnight experiment (R13, research 26 §7b, §7c): the project is planned per sub-project.
 
 ## 8. Where things are
 

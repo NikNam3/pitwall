@@ -1,5 +1,7 @@
 # Race model migration, plan 1: the pit-loss pilot
 
+> **Void (user, 2026-11-22):** the pilot is dropped as its own step after Task 0a (GO, research 26 §7b) and the overnight experiment (research 26 §7c); the full project is planned per sub-project instead. Its mechanism tasks are input for the first of those plans.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. In this repo every task runs as two separate `claude` processes (C82): a test worker, then an implement worker, each started in its own worktree with `PITWALL_PHASE` and `PITWALL_WORKER_SCOPE` (CLAUDE.md "Workflow"; memory: worker launch command). Briefs follow `docs/tasks/_template.md`.
 
 **Goal:** pit loss runs end to end on the profile mechanism of the new C62a: its four estimators (stop time, stop noise, lane loss per condition, in-lap share) learn from stored sessions with a preview, save into profiles, reach a run through the run snapshot, and give the refined values `pit-loss` publishes; the calibration set no longer holds pit loss.

@@ -14,6 +14,7 @@ Status: research reference, 2026-11-22. The spike the race-model decisions asked
 | 6 research 25 | β quali unchanged 25 ms/pt; race 36 (was 40) | numbers updated |
 | 8 lane loss over the stretch (added, pilot Task 0a) | σ_stop 0.13–0.37 s (old 0.86–2.73 s); Austin races agree within 0.1 s; stretch + stationary ≈ the track file (−2.5 %, +4 %); early stops +0.5–1.7 s; SC/VSC stops ≈ green against the field | **go** for the pilot; research 26 §1's k ≈ 0.1–0.5 was an artefact of the old measure |
 | 7 weekend levels (added) | AI driver τ_v,W ≈ 0.17–0.26 % of a 0.40 % per-session swing; car noisy | earlier sessions shift a driver's race prior by about a third of what they showed |
+| 9 the stretch lane loss through the simulator (added, §7c) | rejoin +0.15–0.18 places worse on both tracks, lap rows unchanged; the old measure carried the out-lap's tyre effect (Singapore +0.9 s, Austin −0.6 to −1.9 s against the field); today's cold term is one constant | lane loss ships with the tyre entries that take the stop's tyre part; every step is guarded by `pitwall score` through the simulator |
 
 Method notes. Data: `~/.local/share/pitwall/pitwall.db`, read-only, every complete race, qualifying and practice
 session **as its projection** (`extract-sessions.ts`: `projectionOfLog(logOfRows(rows))`, the engine's own module, so
@@ -263,6 +264,26 @@ Scripts `extract-crossings.ts` → `crossings.json` (gitignored), `check8_stretc
 5. **Gross outliers:** two Austin stops of 116–118 s (lap 14, repairs or garage), one of 9.4 s: the robust centre and a sanity range (for example ±40 % of the prior) handle them; the plain mean does not (MAE 10.6 s at n = 5).
 6. **SC and VSC stops** lose about as much against the (also neutralised) field as green ones on these few stops: Austin SC 16.0–16.5 s (green 16.4), Singapore VSC 19.1 s (green 19.6); Miami SC splits into 14.4–15.3 s and 21.1–21.5 s (the second group likely queued behind a teammate: double stacking). Against the track file's SC 9.1 s and VSC 12.1 s this is a large difference. Most of these stops were made early in the neutralisation (in-lap 27–68 s neutralised), when the field had not yet slowed for the whole stretch. A question for the user (§11), not a model change.
 7. A stop with a neutralised out-lap but a green stretch reads like a green stop (Singapore lap 41: 19.6–19.9 s): on the stretch measure the condition is the stretch's, not the lap's.
+
+## 7c. The pit-loss experiment through the simulator (overnight 2026-11-22; the pilot dropped after it)
+
+Temporary branch `experiment/pit-loss-fixes` (deleted; its diff kept as `pitwall-research/pit-loss-experiment-2026-11-22/experiment.patch`): today's `pit-loss` calculator with the stretch lane loss of §7b (+ the session's stationary median), the track file as the only prior, the precision-weighted blend (τ = 15 % of the prior, σ_stop default 300 ms, floor 150, the π/2 factor of a median from n ≥ 3), an outlier guard (±40 % of the prior), the in-lap share from the stretch. Scored with `pitwall score` against main 159dd7ce on the Texas race (two feeds of the same race) and Singapore (`pitwall-research/pit-loss-experiment-2026-11-22/`: `score.sh`, `compare.py`, `notes.md`). The user then dropped the pilot as its own step (2026-11-22): the full project is built instead; these findings carry into its plan.
+
+Error = actual − predicted (`forecast-score/tables.ts`): a rejoin bias > 0 means the simulator charges a stop too little.
+
+| Race | rejoin AI: mean abs / bias, main → experiment | undercut AI (ms) | lap-time rows |
+|---|---|---|---|
+| Singapore (n 32, 11) | 0.88 / +0.63 → 1.06 / +1.00 | 2682 / −1319 → 2719 / −1204 | unchanged (±1 ms) |
+| Austin car 00 (n 39, 26) | 2.13 / −0.59 → 2.28 / −0.79 | 8715 / −1952 → 8743 / −2350 | unchanged |
+| Austin car 01 (n 40, 27) | 2.17 / −0.57 → 2.33 / −0.82 | 8890 / −1423 → 9009 / −1651 | unchanged |
+
+**Reading.**
+1. **The right pit loss alone makes rejoin slightly worse** (+0.15–0.18 places) on both tracks, in opposite directions: Austin's stop already cost too much and gains ~2 s; Singapore's cost too little and loses ~2.2 s.
+2. **Why: the old measure carried the out-lap's tyre effect, which differs by track.** Check 9 (`pitwall-research/race-model-spike-2026-11-22/check9_outlap_remainder.py`): the rest of the out-lap after the stretch, car against the scaled field, is +0.9 s at Singapore (n 25) and −0.6 to −1.9 s at Austin (three races); the next lap −1.2 s and −2.0 to −2.4 s. Today's lap model gives every compound and track one cold term (`coldTyreLap1Ms` 410, lap 2 0, on the wrong lap). Check 9 is raw: it still holds the fresh-set gain (old set's wear, new compound), so whether the design's per-compound warm-up + fresh offset + wear explain the track difference is not yet shown.
+3. **Consequence for the build order:** the stretch lane loss must not reach the simulator before the tyre entries that take over the stop's tyre part (warm-up on the out-lap outside the stretch, finding 42; fresh offset; loss per % wear). They ship together, or the rejoin and undercut rows regress.
+4. **An estimator's own check is not enough.** Leave one race out on the lane loss (§7b) passed by a wide margin; only the simulator rows (rejoin, undercut, SC stop) showed the regression. Every migration step's accuracy guard runs `pitwall score` through the simulator, not only the estimator's error.
+5. **Pit loss is not the main rejoin error:** about 0.1 places per second of stop cost, against mean absolute errors of 0.9–2.2 places; undercut errors of 2.7–9 s and the SC stop's +11.9 s bias (Singapore, n 6; likely the SC stop loss counted twice, research 23) lie elsewhere.
+6. **Build notes for the stretch helper** (from the branch): a binary-search window of ±200 s of crossings around the stop; at least 3 cars to compare with; pace ratio over the car's last 3 clean green laps against the field's median (≥ 5 cars); the field excludes cars pitting in that lap or the next; penalty stops none; crossings must be in log order; the calculator's `reads` gains `miniSectors`; unit tests built without crossings need a defined fallback (none, `noReference`, not the old measure). Scoring three races takes ~65 min serially; a fresh worktree needs `pnpm gen` before `pitwall score`.
 
 ## 7. Questions for the user (findings that touch a decision)
 

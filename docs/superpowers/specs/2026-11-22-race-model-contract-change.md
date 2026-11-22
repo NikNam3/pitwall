@@ -1,6 +1,6 @@
 # Contract change: the race model on profiles (draft, 2026-11-22)
 
-Status: **approved by the user on 2026-11-22 and applied** (`docs/architecture.md`, ADR 0015). It changes `docs/architecture.md` for the approved design `2026-11-20-race-model-profiles-design.md` (revision 2, approved 2026-11-22). Every text below is the clause's new wording, word for word. On approval, in this order (C0): the contract and ADR 0015 change as below; the existing code is adapted by the race-model migration, whose first plan is the pit-loss pilot (`docs/superpowers/plans/2026-11-22-pit-loss-pilot.md`); only then is further code written.
+Status: **approved by the user on 2026-11-22 and applied** (`docs/architecture.md`, ADR 0015). It changes `docs/architecture.md` for the approved design `2026-11-20-race-model-profiles-design.md` (revision 2, approved 2026-11-22). Every text below is the clause's new wording, word for word. On approval, in this order (C0): the contract and ADR 0015 change as below; the existing code is adapted by the race-model migration, planned per sub-project (the pit-loss pilot, `docs/history/plans/2026-11-22-pit-loss-pilot.md`, was dropped on 2026-11-22: research 26 §7c); only then is further code written.
 
 Clauses not listed stay as they are. C31 does not change; the design is checked against it (design §8: read values enter only at `estimate`; raw-value estimators are quick units).
 
