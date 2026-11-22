@@ -1,6 +1,6 @@
 import type { FeedInfo, ReplayControl } from '@pitwall/contracts';
 import type { FeedId, StrategyOutput } from '@pitwall/domain';
-import { PLANNING_JOB, type StrategyInput } from '@pitwall/analysis';
+import { ALL_ENTRIES, PLANNING_JOB, ZERO_POINTS, type StrategyInput } from '@pitwall/analysis';
 import type { Job } from '@pitwall/engine/readers';
 import { dirname } from 'node:path';
 import { Planning, type PlanningAction } from '../planning/planning.ts';
@@ -258,11 +258,12 @@ export async function serve(opts: ServeOptions): Promise<number> {
       : undefined;
     if (profiles) undo.push(() => profiles.close());
     // The race model's profile store (C62a): the profiles in `<data dir>/profiles/`, every one a stored session names
-    // created on open, published as `profiles.list` and `profiles.values` (C54, C55). No unit declares an entry yet
-    // (the entry catalogue comes with F8), so its profiles hold no values until then.
+    // created on open, published as `profiles.list` and `profiles.values` (C54, C55); every unit's declared entries (the
+    // generated catalogue, C63) and the zero points learned values are checked against (stale on another version).
     const profileStore = stores && storage && opts.uiDir !== undefined
       ? ProfilesStore.open(dirname(opts.uiDir), {
-        entries: [],
+        entries: ALL_ENTRIES,
+        zeroPoints: ZERO_POINTS,
         tracks: committedTrackFiles(TRACKS_DIR, (trackId, dir) => loadTrackFile(trackId, dir, calibrationLog)),
         ratings: ratingsFor(null).file,
         stored: () => storedIds(storage.db),
