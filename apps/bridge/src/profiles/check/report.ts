@@ -14,16 +14,18 @@ export type CheckReportValue = { profile: ProfileId; key: EntryKey; learned: Kno
 /** Today's numbers of the same check (`--against <file>`), where one exists. */
 export type TodaysNumbers = { meanAbs?: number; coverage80?: number };
 
-/** A number of the check beside today's. */
-export type Against = { today: number; now: number };
+/** A number of the check beside today's; `now` unknown without a held-out value (C3). */
+export type Against = { today: number; now: Known<number> };
 
 export type CheckReport = {
   estimator: EstimatorId;
   leave: 'session' | 'round';
   fromNeutral: boolean;
   n: number;
-  meanAbs: number;
-  coverage80: number;
+  /** `unknown('insufficientData')` without a held-out value (`n` = 0, C3). */
+  meanAbs: Known<number>;
+  /** `unknown('insufficientData')` without a held-out value (`n` = 0, C3). */
+  coverage80: Known<number>;
   /** Held-out values of profiles whose only data is in the held-out unit: not predicted, not counted in `n`. */
   skipped: number;
   values: CheckReportValue[];
@@ -83,11 +85,11 @@ const knownText = (v: Known<number>, digits = 4): string => (v.known ? num(v.val
 export function reportText(report: CheckReport): string {
   const lines = [
     `pitwall profiles check ${report.estimator}  leave one ${report.leave} out${report.fromNeutral ? '  from neutral' : ''}`,
-    `held-out values ${report.n}  meanAbs ${num(report.meanAbs)}  coverage80 ${num(report.coverage80, 3)}  skipped ${report.skipped}`,
+    `held-out values ${report.n}  meanAbs ${knownText(report.meanAbs)}  coverage80 ${knownText(report.coverage80, 3)}  skipped ${report.skipped}`,
   ];
   if (report.against !== null) {
-    if (report.against.meanAbs !== undefined) lines.push(`  meanAbs     today ${num(report.against.meanAbs.today)}  now ${num(report.against.meanAbs.now)}`);
-    if (report.against.coverage80 !== undefined) lines.push(`  coverage80  today ${num(report.against.coverage80.today, 3)}  now ${num(report.against.coverage80.now, 3)}`);
+    if (report.against.meanAbs !== undefined) lines.push(`  meanAbs     today ${num(report.against.meanAbs.today)}  now ${knownText(report.against.meanAbs.now)}`);
+    if (report.against.coverage80 !== undefined) lines.push(`  coverage80  today ${num(report.against.coverage80.today, 3)}  now ${knownText(report.against.coverage80.now, 3)}`);
   }
   lines.push('', report.values.length === 0 ? 'no learned values' : 'learned values (profile  key  learned ± total  expected  learned − expected):');
   for (const v of report.values) {

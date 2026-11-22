@@ -26,9 +26,10 @@ export type HeldOutRow = { held: string; profile: ProfileId; key: EntryKey; pred
  * The check's result: every held-out value; `n` the values with a known z; `meanAbs` their mean |measured − predicted|
  * (in the entry's unit); `coverage80` the share with |z| ≤ `Z80`; `fitted` the estimate over every training session
  * (what learning would save); `skipped` the held-out values of profiles whose only data is in the held-out unit (no
- * prediction from the rest, so no row and not counted in `n`). Without a known z, `meanAbs` and `coverage80` are NaN.
+ * prediction from the rest, so no row and not counted in `n`). Without a known z (`n` = 0), `meanAbs` and `coverage80`
+ * are `unknown('insufficientData')` (C3).
  */
-export type HeldOutResult = { perHeldOut: HeldOutRow[]; meanAbs: number; coverage80: number; n: number; fitted: ProfileValues; skipped: number };
+export type HeldOutResult = { perHeldOut: HeldOutRow[]; meanAbs: Known<number>; coverage80: Known<number>; n: number; fitted: ProfileValues; skipped: number };
 
 /** A held-out session's name in `HeldOutRow.held`: `<sessionUid>/<weekendId>`. */
 export const heldName = (ref: SessionRef): string => `${ref.sessionUid}/${ref.weekendId}`;
@@ -99,8 +100,9 @@ export function heldOut(
   const inside = scored.filter((r) => Math.abs((r.z as { value: number }).value) <= Z80).length;
   return {
     perHeldOut,
-    meanAbs: n === 0 ? Number.NaN : abs.reduce((a, b) => a + b, 0) / n,
-    coverage80: n === 0 ? Number.NaN : inside / n,
+    // Type stub of the M11 fix round's test phase (still NaN with n = 0): the implement phase makes these unknown.
+    meanAbs: known(n === 0 ? Number.NaN : abs.reduce((a, b) => a + b, 0) / n, 0),
+    coverage80: known(n === 0 ? Number.NaN : inside / n, 0),
     n,
     fitted,
     skipped,
