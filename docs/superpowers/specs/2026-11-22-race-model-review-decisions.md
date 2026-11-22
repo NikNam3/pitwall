@@ -35,6 +35,7 @@ Each finding: the problem, then how it is resolved.
 | 12 | "Calibration amended" hides a reversal: calibration's store recomputes on mismatch, learned values must never | Learned values in **their own user-data files**; reuse the drivers' per-session sample cache (`profiles.sqlite`) for per-session statistics |
 | 13 | "Learning runs as a job" clashes with C51 (a job is an analysis's work bound to a topic) | Learning is a **bridge worker** (like the rebuild service), not a C51 job |
 | 14 | §12 ties about 14 independent bugs to the end state | Left for the redesign (decision R1-Q6 B) |
+| 15 | (outside review of revision 2, 2026-11-22, forwarded by the user) One estimator per entry does not fit one joint solve: the AI stage and live refinement solve tyre, track, car and driver entries of different units together, and nothing names that solve's owner (C43, C80); even the pit-loss pilot estimates lane loss, σ_stop and stop time together | **One estimator per block:** a set of entries with one mergeable statistic, one solve and one owning unit; each entry names its block; blocks read blocks without cycles; the pit block is the pilot (design §8, math §8) |
 
 ## 3. The user's decisions
 
