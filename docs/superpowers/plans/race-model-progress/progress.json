@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-22T14:00:00+01:00",
+ "updated": "2026-11-22T15:24+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -28,7 +28,8 @@
     {
      "id": "F1",
      "name": "Types and contracts",
-     "state": "todo"
+     "state": "implement",
+     "updated": "2026-11-22T15:24+01:00"
     },
     {
      "id": "F2",
@@ -38,7 +39,8 @@
     {
      "id": "F5",
      "name": "Ratings file",
-     "state": "todo"
+     "state": "implement",
+     "updated": "2026-11-22T15:24+01:00"
     },
     {
      "id": "F8",
@@ -73,7 +75,8 @@
     {
      "id": "F3",
      "name": "Garage panel mockups",
-     "state": "todo"
+     "state": "implement",
+     "updated": "2026-11-22T15:24+01:00"
     },
     {
      "id": "F4",
