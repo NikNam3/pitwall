@@ -100,9 +100,8 @@ export function heldOut(
   const inside = scored.filter((r) => Math.abs((r.z as { value: number }).value) <= Z80).length;
   return {
     perHeldOut,
-    // Type stub of the M11 fix round's test phase (still NaN with n = 0): the implement phase makes these unknown.
-    meanAbs: known(n === 0 ? Number.NaN : abs.reduce((a, b) => a + b, 0) / n, 0),
-    coverage80: known(n === 0 ? Number.NaN : inside / n, 0),
+    meanAbs: n === 0 ? unknown('insufficientData') : known(abs.reduce((a, b) => a + b, 0) / n, 0),
+    coverage80: n === 0 ? unknown('insufficientData') : known(inside / n, 0),
     n,
     fitted,
     skipped,
