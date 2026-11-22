@@ -1,0 +1,50 @@
+# Race model Plan 2: review findings (2026-11-22)
+
+Review of `docs/superpowers/plans/2026-11-22-race-model-plan-2-estimators.md` against the handoff (`2026-11-22-race-model-handoff-plan-2.md`), the design (§1–§17), the math (§3–§13) and the code on `race-model/integ` (`97b6454a`). Scope: bad decisions, and things that become costly to fix later and that the implementation agents would not find. Findings only; no fixes.
+
+## A. Interfaces and saved data (shape what every estimator, profile file and recording builds on)
+
+**A1. M8's round update omits τ_S: the basis moves the race prior about 5× too much.** M8's pinned toy test (`prior 1.00 ± 0.10, τ_W 0.05, one basis session 1.20 ± 0.10 → 1.1111 ± 0.0745`) gives the basis session data variance 0.01, with no session-level term. Math §3: `W ≈ x · τ_W² / (τ_W² + τ_S² + m²)`. With the measured τ_W 0.21 %, τ_S 0.44 %, m 0.05 % the design's weight is about 0.18; the plan's is about 0.95. Design §6's "earlier sessions shift priors by about a third of what they showed" becomes "almost all of it". The test pins the wrong number; E tasks test refinement only with no data. Every refined value inherits it, visible only as worse scores in Plan 3.
+
+**A2. The `Estimator` interface has no refine mode.** `estimate(s, prior, read, ctx)` with `EstimatorCtx = { config }` (`packages/engine/src/calc/estimator-types.ts`) serves learning (where τ is estimated) and live refinement (where τ is known). `pooled.estimate(s, prior, tauPrior)` re-estimates τ from one live session on top of M8's widening by τ (τ counted twice). E4 and E8's `linearTau` (121 × 121 grid) would run in `estimate` on every live pass, against the 2 ms budget per estimator. The E tasks' budget tests then fail with nothing in the workers' scope to change.
+
+**A3. A calculator cycle between `driver-pace` and `session-levels`.** E8 (`session-levels.levels`) reads `driver-pace.offset`; E9 (`driver-pace.difficulty-slope`, `race-mode`) reads `session-levels.levels`. The estimator chain has no cycle, but M8's `RefineSpec` makes one `<unit>-round` and one `<unit>-refined` calculator per unit, each reading the refined calculators of its estimators' reads, so the units read each other; `packages/engine/src/calc/registry.ts` throws `cycle`. It surfaces at E9's merge, the last of the pace chain.
+
+**A4. `ownFeeds` mixes frame numbers of different feeds.** `SessionSlice.roleFrames` is in the main feed's frame numbers; facts from `carProjection(slice, B)` carry feed B's own frame numbers (each feed's engine counts its own frames; feeds come from separate game clients). An estimator splitting B's own values by role through `slice.roleFrames` attributes them wrongly (C26). M12's test checks only that B's fuel comes from B's feed. `SessionSlice` is read by all twenty estimators.
+
+**A5. Session start depends on stored sessions that are stale after any code change.** The rules version keys all of `packages/protocol/src`, `packages/domain/src`, `packages/engine/src` (`apps/bridge/src/storage/rules-version.ts:54`); after any change there every stored session is stale, nothing rebuilds at bridge start (C61), and the statistics cache is keyed by rules version too. M5's `DrivenCounts` ("on a miss recomputed from the stored session's slice") and M6's `SeatHistory` / `finalOf` (human frames and association decisions come from projections) then either make the running session wait for rebuilds (C61: running session never waits) or start without them (drift counts missing; every human role null, reassigned by hand after every update). What comes out is frozen in the snapshot sidecar for good. No M5 or M6 test covers a stale store.
+
+**A6. The run snapshot takes effect at different frames live and in replay.** Live builds it "once the slots are known", so `view.profiles` is `notApplicable` for the first frames; replay reads the sidecar from frame 0. The sidecar format (`RunSnapshots { start, snapshots }`) records no position. Nothing reads `view.profiles` in Plan 2, so M5's topic-hash test passes; once Plan 3 reads it, live ≠ replay (C38). The format is written into every new recording.
+
+**A7. Drift has no source.** `Profile.drift` is a plain field of the profile file (`packages/domain/src/profiles.ts:115`), written `0` by the store (`apps/bridge/src/profiles/store.ts:39`); it is no entry, has no declared default, no override path and no estimator. M5's widening (`√(s² + drift² · driven)`) and M7's `driftWeight` are no-ops; the design's per-type defaults (§9.6: humans high, AI low, tracks and tyres zero) never apply. The field lives in the user's profile files.
+
+**A8. The saved value format cannot hold what C7 and staleness need.**
+- `ProfileValue.sensitivities: Record<EntryKey, number>` and `ValueSource.reads: Record<EntryKey, string>` are keyed by entry only. A driver value reads `tyre-pace.freshOffset` of several compound profiles and, for a person who drove two cars, `car-pace.offset` of two car profiles: one sensitivity and one fingerprint per key. C7's `ChainedValue.sensitivities` is keyed `'<profile>|<key>'`.
+- `ValueSource.learned` holds no fingerprint of the per-session statistics, so design §9.3's first staleness rule ("the per-session statistics it rests on changed, by fingerprint") cannot be evaluated for any value saved by M7.
+- Both are learned values = user data in profile files.
+
+**A9. M7's learning prior counts sessions twice.** "`prior` = the profile values being learned (fromValue of their current resolution)": relearning over sessions already in the value's provenance uses them as prior and as data, narrowing the spread on every learn. It contradicts M7's own test "a second learn with nothing new changes nothing" and the from-neutral rule; the implement worker gets tests it cannot pass by the brief.
+
+**A10. Rubin sensitivities from 20 draws with more read values than draws.** M7 computes `sensitivities` as the regression of m = 20 refits on the draws of the read values. E11 alone reads its car's `C_c`, four rating slopes, tyre values per compound and γ and evolution per track: more than 20 read values, so the regression is underdetermined. M7's test plants one read value. The sensitivities are saved as user data and drive C7's chained draw.
+
+## B. Consumers
+
+**B1. C2's "same `PitLosses` type, consumers need no change" is wrong twice.** `PitLosses` is per condition only (`packages/domain/src/analyses/pit-losses.ts:22`): it has no place for "refined stop time of the stopping car's driver role" (human 2.5 s, AI 3.3 s, R14). Rejoin applies today's human stop saving itself (`stopCostOfLoss(lossMs.value, ctx.human)`, `packages/analysis/src/rejoin/calculator.ts:149`), so a per-role stop time in `lossMs` counts it twice. `lossMs` also changes meaning silently (stretch only, no cold out-lap) while rejoin, crossover, strategy-overview and pit-losses read it raw without the lap model: research 26 §7c's failure ("alone it made rejoin worse"), hidden behind an unchanged type.
+
+**B2. C1's formula holds level terms nothing produces.** `lapTimeOnProfiles` adds `W`, `E`, `u_c,s`, `u_d,s` as separate terms, while M8 folds the levels into each refined value (refined `T` is this session's `T + W + E`; refined `C_c`, `p_d` include their own levels). No unit outputs `W` or `E`. C1's fixture tests pass either way; Plan 3's wiring then double-counts or zero-fills. C1 also keeps `weekend-pace` as a live pace estimator primed from refined values, which already contain this session's laps: those laps count twice, and pace has two estimators (design §8 invariant).
+
+**B3. C7's session level may count τ_S twice.** `drawChain` adds `u_v,s ~ 0 ± tauSession` per value. If it draws from M8's refined values (already widened by τ_S), that counts τ_S twice; if from profile values, live data is ignored. The plan does not say which. M8's refined outputs carry no own spread or sensitivities after refinement, which `ChainedValue` needs.
+
+## C. Blockers the workers will hit and cannot resolve in their scope
+
+**C1. E16 and E18 cannot meet their budget.** Their `measure` runs F6's `mistakes` fold from scratch over the slice; M8's refined calculators are quick, so live it reruns every pass. The from-scratch fold takes about 5 s (handoff §8, `packages/analysis/test/mistakes/mistakes.work.test.ts`) against ≤ 2 ms per pass.
+
+**C2. E20 has no data.** Its measurement is "wetness changes per lap against the weather (rain samples)". Weather and `rainPct` are live state only (`packages/domain/src/session.ts`); no fact list holds them (`packages/domain/src/records.ts`, `packages/engine/src/log/types.ts`), so neither stored sessions (learning, checks) nor `view.basis` can measure it.
+
+## D. Process
+
+**D1. Estimator checks run before anything is learned.** Each E task's four `pitwall profiles check` runs read upstream values as resolved in the check data dir, which are declared defaults until M7's learn-all. For downstream estimators "learned vs expected" then mostly measures the defaults' errors, and the supervisor rules estimators or expected values wrong on that basis. About 35 ids × 4 runs, one at a time, on the merge path.
+
+**D2. Population values in live refinement are unspecified.** M8 refines "the profiles the session's roles name"; block estimators also return population entries (E8: `session-levels.tauW`, `session-levels.difficultySlope` with each track's `base`; E6: the family). Whether a live block estimate moves them from one session is left to each worker.
+
+**D3. Domain or engine changes during Plan 2 make check-data stale again.** P0 changes `packages/domain/src/forecast.ts` and `packages/engine/src/calc/estimator-types.ts`, both keyed by the rules version; Step 4's reprocess precedes Step 5's commit. Any later supervisor change to `domain` or `engine` (worker requests) makes every session of the check data dir stale, and the next check rebuilds all of them first.
