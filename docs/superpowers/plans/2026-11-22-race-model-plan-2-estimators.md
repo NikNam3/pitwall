@@ -49,7 +49,7 @@ Both read exactly their estimator's reads, so the calculator graph is the chain 
 Plan 1's "How this plan runs" points 1–6 and 9 apply unchanged. Changes:
 
 1. **Before the first task:**
-   - the user approves contract change 5 and the decisions below, then this plan, each explicitly, and gives an explicit go;
+   - contract change 5 approved and applied (2026-11-22, P0's Step 1 done on main); the user approves the decisions below, then this plan, each explicitly, and gives an explicit go;
    - M11's fix round and Plan 1's H2 are done;
    - `git merge main` into `race-model/integ`.
 2. **Progress page:** `progress.json` carries Plan 2's task ids as below.
@@ -60,7 +60,7 @@ Plan 1's "How this plan runs" points 1–6 and 9 apply unchanged. Changes:
    - After P0's R0 step, the rules version's walk reaches only the modules the log path imports (protocol, engine `frame`, `step`, `situations`, `recorders`, `log`, `runner`, `state`, `signals`, `util`, and the domain files they import by subpath). A change to one of them makes every session of the check data stale: the supervisor batches such changes (workers' requests included) and runs S1's rebuild before the next check.
 4. **Merge order = chain order.** Tests and implementations run in parallel against fixture values. A task merges only once every estimator it reads is merged; its checks run at its merge, upstream learnable.
 5. **Ready marker:** M5, M6, M7, M10, X1 and C7 merged → H3 at once. **End:** H4, then stop.
-6. **Worker priority** when a slot frees (at most 8): W1, M12, M8, M7a, then M5, M6, C1, C2, M7, M10, X1, C7. Next the pace chain in order (E3, E4, E5, E6, E7, E11, E8, E9), then the rest.
+6. **Worker priority** when a slot frees (at most 8): R1 (alone, first), then W1, M12, M8, M7a, then M5, M6, C1, C2, M7, M10, X1, C7. Next the pace chain in order (E3, E4, E5, E6, E7, E11, E8, E9), then the rest.
 
 ## Decisions for the user (with contract change 5; reasons in the review's "Resolution" tables)
 
@@ -214,6 +214,22 @@ Every domain, engine-core and storage change of Plan 2 is made here, in one comm
 
   `pnpm gen:entries`; the entry-keys document updated in step.
 - [ ] **Step 9: verify and commit.** `pnpm gen && pnpm vitest related <changed files> --run --maxWorkers=3`, `pnpm typecheck`, `pnpm lint`, `pnpm depcruise`; commit on integ `feat(domain): Plan 2 contracts: observe, value refs, own feeds, drift per entry, level zero points, weather list, rules version on the log path (race model P0)`.
+
+### Task R1: rebuild from bridge start (worker, `apps/bridge/src/storage/`; first code task after P0's Step 1, C0)
+
+Contract change 5 (approved 2026-11-22) changed C61. Today `apps/bridge/src/storage/rebuild-service.ts` rebuilds a stale session only when a reader needs it, and `apps/bridge/src/cli/serve.ts:223` rebuilds nothing at start. C0 adapts this existing code before any further code.
+
+**Scope:** `apps/bridge/src/storage/rebuild-service.ts`, `apps/bridge/src/storage/stale-sessions.ts` (as needed), delegated `apps/bridge/src/cli/serve.ts`; tests `apps/bridge/test/storage/rebuild-service.test.ts`.
+- **Interfaces:** `RebuildService.startBackground(sessions: readonly SessionRef[] /* every stale complete session, newest first */): void` (one at a time, off the frame thread, C58); `prioritise(refs: readonly SessionRef[]): void` (moves waited-for sessions to the front); a reader's first read of a stale session = `prioritise([ref])` plus waiting for it, as today. M5's snapshot needs use `prioritise`.
+- [ ] **Test phase:**
+  - "at bridge start every stale complete session is queued, newest first";
+  - "a reader's first read moves its session to the front";
+  - "one rebuild at a time; the frame thread never waits";
+  - "a session that turns stale while the bridge runs is queued too";
+  - "a rebuild writes nothing beside the recording".
+
+  FAIL; commit.
+- [ ] **Implement phase:** PASS; the comments at `rebuild-service.ts:2` and `serve.ts:223` say the new rule; commit. Merges before any other code task of this plan.
 
 ### Task W1: the weather recorder (worker, `packages/engine/src/recorders/weather/`; after P0)
 
@@ -416,7 +432,7 @@ Every domain, engine-core and storage change of Plan 2 is made here, in one comm
   - it is marked "not in this recording" and **built in memory, never written**: replays, rebuilds and checks write nothing beside a recording (F2; C59: sidecars come from live sessions only).
 - **Mid-session:** a store change → snapshot appended + `snapshotChosen` on every feed of the session, decoded by `decodeGivenDecision` in the same change (C59, C76).
 - **Age:** the per-session `driven` statistic (statistics cache, estimator id `driven`, rules-version keyed), from current sessions only. That is why the needed sessions are made current first.
-- **The rebuild queue at bridge start** (contract change 5 revision 2, C61): the bridge queues every stale session newest first at start; `apps/bridge/src/storage/` (delegated) gives the queue its `prioritise(refs)`.
+- **The rebuild queue** is R1's: `prioritise(needs)` moves the snapshot's needs to the front.
 - [ ] **Test phase:**
   - "the start snapshot waits for its stale sessions while frames flow, then enters at the recorded record index" (Review focus 4);
   - "replay hands it over at the same record index: the topic stream of live and replay are equal" (review A6);
@@ -682,7 +698,7 @@ The draw follows the model's two layers (design §12; review K7, B3).
 ## Order and parallelism
 
 1. Contract change 5 (revision 2) and the decisions approved → P0.
-2. Then W1, M12, M8 in parallel; S1 after P0 and W1; M7a after M12 and M8.
+2. R1 first (C0: existing code follows the changed C61 before further code). Then W1, M12, M8 in parallel; S1 after P0 and W1; M7a after M12 and M8.
 3. After P0: M5, M6, M9, every consumer, and every estimator's test phase. Estimator implement phases come after M8, their merges in chain order, their checks at merge (after M7a and S1).
 4. M7 after M7a and M6. M10 after M5 (implement after M7). X1 after C1, C2 and M7a. C7 after C1, C3, C6 and M7a.
 5. Ready marker → H3. Last merge → H4. At most 8 workers.

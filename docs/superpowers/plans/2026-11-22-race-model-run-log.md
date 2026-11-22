@@ -92,6 +92,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 - User, 2026-11-22 (Plan 2's writing session): handoff §5 answers: Q1 B (track files keep the total-loss fields, wide lane-loss spreads; the user first chose A, then B once a lane-loss field turned out to need a source outside our learning); Q2 one family τ `rating-slope.family.tauBetween` replaces the three per-kind τs (P0); Q3 B (checks with `--track`, peak memory logged, a fix only near the limit); Q4 B (each car's own values from its own feed: `SessionSlice.ownFeeds`, P0/M12/M7); Q5 A (F4's slicer as built); Q6 (b) (a diagnostic CLI refuses to rebuild beside a running bridge, M12). Plan 2 written: `docs/superpowers/plans/2026-11-22-race-model-plan-2-estimators.md`, awaiting the user's explicit approval.
 
+- User, 2026-11-22: **contract change 5 approved** (`docs/superpowers/specs/2026-11-22-race-model-contract-change-5-observe-and-start-snapshot.md`, revision 2): C62a gains `observe`, the start snapshot enters once the stored sessions it reads are current (record index in the sidecar), refinement updates the snapshot value by observations through the levels with τ fixed, population entries not refined; C61 rebuilds every stale session from bridge start, newest first. Applied to `docs/architecture.md` and ADR 0015 on main. C0: Plan 2's R1 adapts the rebuild service before any further code. Plan 2 revision 3's decisions 1–7 and the plan itself still await approval.
+
 ## Follow-ups (not built)
 
 - Plan 2 M7: basis is team-scoped (C76), so feeds of different teams may carry different bases for one session; rounds must merge every row's bases per session (M11 fix Q1, left as is in Plan 1).

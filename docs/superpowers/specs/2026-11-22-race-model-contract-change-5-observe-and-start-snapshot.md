@@ -1,6 +1,6 @@
 # Contract change 5: an estimator observes a session; the start snapshot enters once current (draft revision 2, 2026-11-22)
 
-Status: **draft, for the user's approval** (C0). It comes from the Plan 2 review (`docs/superpowers/plans/2026-11-22-race-model-plan-2-review.md`, findings A1, A2, A5, A6; revision 2: F1) and from rewriting Plan 2 on the model's own structure. Once approved: the contract and ADR 0015 change first, then Plan 2 runs.
+Status: **approved by the user 2026-11-22 and applied** (C0). It comes from the Plan 2 review (`docs/superpowers/plans/2026-11-22-race-model-plan-2-review.md`, findings A1, A2, A5, A6; revision 2: F1) and from rewriting Plan 2 on the model's own structure. Once approved: the contract and ADR 0015 change first, then Plan 2 runs.
 
 ## 1. Why
 
