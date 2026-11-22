@@ -218,6 +218,8 @@ Script `check6_research25_recheck.py` → `check6_research25_recheck.txt` (promp
 
 ## 7. Questions for the user (findings that touch a decision)
 
+Answered 2026-11-22 (decisions record §3.6, R3): 1 % of lap; 2 keep three levels, τ_W learned; 3 all drivers, pooled (fairness); 4 and 5 taken.
+
 1. **ms or % of lap (R2-Q3 C).** The spike cannot decide (§3). Options: (a) % of lap (offsets scale with lap length:
    a car or driver gap comes per corner, and the game's difficulty acts in % (§4); recommended), (b) ms, (c) keep it
    open until a short and a long track are recorded (Monaco/Spa-type).

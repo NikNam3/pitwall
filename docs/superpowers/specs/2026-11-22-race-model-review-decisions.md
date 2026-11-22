@@ -78,6 +78,15 @@ The user found "the average of a session" weak ("as if it's going to change way 
 - "Does the parenting idea work with the formulas?" → yes: the formulas are linear in their coefficients (multiplicative parts in logs), parents become penalties of one solve; each nested level needs its zero point (math §4).
 - "How do the levels work together?" → math §3 with a worked example.
 
+### 3.6 Round 3: after the spike (2026-11-22, research 26 §7)
+
+| Q | Question | Decision |
+|---|---|---|
+| R3-Q1 | pace offsets in ms or % of lap (R2-Q3 C; the spike cannot tell them apart on the stored tracks) | **% of lap** |
+| R3-Q2 | the weekend level, small once the difficulty term is in (τ_W 0.21 % against τ_S 0.44 %) | **keep three levels, τ_W learned**; the difficulty term comes before the levels |
+| R3-Q3 | stop time per driver (no AI driver effect in the data) | **all drivers, pooled** (user: fairness: the same entry for AI drivers and humans, pooling shrinks AI drivers to the population) |
+| R3-Q4 | spike findings for the pilot and the defaults | **all three taken:** the track file's pit-loss defaults get a wide declared spread (~15 %); green stops with ≥ 2 s neutralised on the in- or out-lap are not green; the wear factor's declared default restated in the one measure the model uses (mean of four corners: 0.56–0.69, research 22's 0.86 is another measure) |
+
 ## 4. What the draft revision must change (by draft section)
 
 | Draft section | Change |
@@ -116,11 +125,11 @@ To be drafted word for word with the first plan and approved by the user (C0). I
 
 | Item | Status |
 |---|---|
-| ms or % of lap for pace offsets | spike (R2-Q3 C) |
-| the size of the global difficulty slope | spike: needs a reference independent of difficulty |
-| τ_W against τ_S | spike: does the weekend level show in the data? |
-| pit loss: today's blend against the spread formula | spike, leave one race out |
-| between-session variation of a few values | spike |
+| ms or % of lap for pace offsets | **% of lap** (R3-Q1) |
+| the size of the global difficulty slope | ≈ −0.8 % of lap per 10 points (research 26 §4) |
+| τ_W against τ_S | weak after the difficulty term (research 26 §5); kept, learned (R3-Q2) |
+| pit loss: today's blend against the spread formula | research 26 §1: k ≈ 0.1–0.5 against the track file; undecided against same-track history (3 races) |
+| between-session variation of a few values | research 26 §2 |
 | the wet slopes and the crossover | **data gap:** a drying race or wet start with switches on different laps; a heavy-rain session with inters and wets together. Only the user can record them |
 | which ratings table matches the game version of each recording | the 2025-season table (2026-05-20) assumed for all recordings so far |
 | retirements: car (mechanical) against driver (incident) | open; depends on the game's RTMT reasons |
@@ -131,7 +140,7 @@ To be drafted word for word with the first plan and approved by the user (C0). I
 
 ## 7. Next steps
 
-1. **The spike** (awaiting the user's go): the full brief (method per check, data access, pitfalls, limits) is `~/dev/personal/pitwall-research/race-model-spike-2026-11-22/BRIEF.md`; scripts and results go there, one computation at a time (memory: limit parallel compute):
+1. **The spike: DONE 2026-11-22**, results in `docs/research/26-race-model-spike.md`, decisions R3 (§3.6). It was: the full brief (method per check, data access, pitfalls, limits) is `~/dev/personal/pitwall-research/race-model-spike-2026-11-22/BRIEF.md`; scripts and results go there, one computation at a time (memory: limit parallel compute):
    1. pit loss: today's blend against the spread formula with a learned stop σ, leave one race out;
    2. between-session variation of pace offset, wear factor and stop time;
    3. ms against % of lap: which carries car and driver offsets better across tracks;

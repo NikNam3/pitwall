@@ -1,5 +1,7 @@
 # Driver association and the AI profile: implementation plan
 
+> **Shelved 2026-11-20 (user):** superseded by the race-model end-state design in progress (profiles for tyres, tracks and drivers; profile roles and associations). Kept for reference only.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. In this repo every task runs as two separate `claude` processes (C82): a test worker, then an implement worker, each started in its own worktree with `PITWALL_PHASE` and `PITWALL_WORKER_SCOPE` (CLAUDE.md "Workflow"; memory: worker launch command). Briefs follow `docs/tasks/_template.md`.
 
 **Goal:** a person drives a car per session (a driver association, defaulted from the previous session), the AI is one driver of every AI-driven frame, and persons and the AI share one profile system whose samples are computed once per stored session, off the frame thread.
