@@ -155,8 +155,8 @@ E ~ 0 ± τ_S       what one session adds: rubber, the day's temperature, wind
   next session's prior: T + W ± √(τ_S² + var(W)),  var(W) = 1 / (1/τ_W² + 1/(τ_S² + m²))
   ```
   Worked example with the measured spreads (research 26 §5; a 100 s lap): τ_W 210 ms, τ_S 440 ms, practice +600 ± 50 → `W` ≈ +110 ms, var(W) ≈ 190² ms²; the race prior's field level moves to `T` + 110 and narrows only from ± 488 to ± 479 ms (± 498 to ± 490 with `T` ± 100). **For the field, practice barely moves the race** (third outside review, 2026-11-22); what an earlier session carries into the race is mainly each driver's and car's weekend level (§3.1).
-- **Learning τ_S and τ_W:** τ_S first, from the spread of push sessions within a weekend (after evolution; `T`, `δ_diff` and `W` cancel there); then `T`, τ_W and `δ_diff` together as one block from the weekends' levels, with τ_S fixed. Boundary-avoiding estimator (§4.3). Measured on the stored weekends after the difficulty term: τ_W 0.21 % [0.06, 0.50], τ_S 0.44 % [0.29, 0.66], P(τ_W > τ_S) 0.18 (research 26 §5); kept and learned (decision R3-Q2): a small τ_W makes `W` ≈ 0.
-- **Double counting** (decisions R6, R11): learning skips sessions of an open weekend (open until its race is stored complete or a later weekend starts), and the basis feeds the model only with this weekend's sessions (as `W` and the weekend levels). History reaches the model only through learning, weekend evidence only through the basis; no session is in both. An earlier weekend's basis session (C62) is used once it is learned. No value is relearned at session start.
+- **Learning τ_S and τ_W:** τ_S first, from the spread of push sessions within a weekend (after evolution; `T`, `δ_diff` and `W` cancel there; driven sessions only, one per kind per weekend, the most substantial, so restarts do not pull it down; pairs whose difficulties differ skipped); then `T`, τ_W and `δ_diff` together as one block from the weekends' levels, with τ_S fixed. Boundary-avoiding estimator (§4.3). Measured on the stored weekends after the difficulty term: τ_W 0.21 % [0.06, 0.50], τ_S 0.44 % [0.29, 0.66], P(τ_W > τ_S) 0.18 (research 26 §5); kept and learned (decision R3-Q2): a small τ_W makes `W` ≈ 0.
+- **Double counting** (decisions R6, R11): learning skips sessions of an open weekend (open until its last race (from the weekend structure) is stored complete or a later weekend starts), and the basis feeds the model only with this weekend's sessions (as `W` and the weekend levels). History reaches the model only through learning, weekend evidence only through the basis; no session is in both. An earlier weekend's basis session (C62) is used once it is learned. No value is relearned at session start.
 - **Planning before the weekend:** the session effect is `T` ± √(SE_T² + τ_W² + τ_S²), so the planning forecast is honestly wide.
 
 ### 3.1 Session levels per value
@@ -401,7 +401,7 @@ A learned value is flagged stale, never dropped or recomputed, when:
 3. **Humans,** each estimator again on human-driven frames with its AI-stage values fixed: a cut model (research 24), right because human data is the likelier to be wrong. The AI stage's uncertainty reaches human spreads by multiple imputation (20–50 draws of the AI-stage values, refit, pool) or by inflation.
 
 - **One-profile learning** runs the profile's estimators with every other profile held at its saved values. The car profiles are learned together (their block). **Fit everything** solves all stages and saves together.
-- **Session kinds teach components** (research 23 §2.13): each entry declares which session kinds teach it; practice and qualifying teach push pace and the components of race pace; race mode comes from weekends with both.
+- **Session kinds teach components** (research 23 §2.13): each entry declares which session kinds teach it; practice and qualifying teach push pace and the components of race pace (`δ_d` only from them, so it never absorbs race mode); race mode comes from weekends with both; each rating slope from its own kind.
 - **Guards:** a minimum of data per stage; sessions that disagree strongly are flagged; equal-car-performance sessions teach driver values only (excluded from car values, `T` and the levels: the equalised car need not be the average car; within a session the offset cancels); values hidden by realism are skipped, never read around.
 
 ### 9.5 Identifiability check before saving
@@ -413,7 +413,7 @@ A learned value is flagged stale, never dropped or recomputed, when:
 
 ### 9.6 Drift (one value per profile)
 
-- Each profile carries a **drift** value: how far its values may move per unit of age. Age is **sessions driven** since (decision Q4 a), plus a break at a game version change.
+- Each profile carries a **drift** value: how far its values may move per unit of age. Age is **sessions driven** since (decision Q4 a): a session counts for a profile only if its role had at least N clean laps there (a measuring knob), so restarts and aborted starts age no one; plus a break at a game version change.
 - One model for a session's estimate of a value: `y_i = v_now + walk_i + u_v,i + e_i`, the walk with variance `drift² · age_i`, the session level `u ~ 0 ± τ_v,S` (§3.1), the noise `e ~ 0 ± SE_i`. So:
   ```
   learning weight of session i:   1 / (SE_i² + τ_v,S² + drift² · age_i)
