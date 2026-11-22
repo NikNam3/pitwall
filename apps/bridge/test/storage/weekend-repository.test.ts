@@ -7,12 +7,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
+import type { DecisionRecord, SessionBasis, SessionUid } from '@pitwall/domain';
 import { createLogger } from '../../src/log.ts';
+import { basisSidecarPath } from '../../src/pipeline/basis-sidecar.ts';
 import { openDatabase, type SessionRow } from '../../src/storage/db.ts';
 import { StorageWriter } from '../../src/storage/storage-writer.ts';
 import { WeekendRepository } from '../../src/storage/weekend-repository.ts';
 import {
-  ASTON_14, FERRARI_16, MERCEDES_44, car, event, factRows, key, keyOf, lap, log, projected, session, slot, span, stint, stored, type Log,
+  ASTON_14, FERRARI_16, MERCEDES_44, car, event, factRows, key, keyOf, lap, log, projected, session, slot, span, stint, stored, voidFact, type Log,
 } from './records.ts';
 
 /** A logger whose lines the test reads. */
@@ -368,8 +370,8 @@ describe('the stored driver names and the newest track', () => {
     const { db, put } = storage();
     put(session('1', { cars: [slot(0, MERCEDES_44, 'Driver Zero'), slot(1, FERRARI_16)] }));
     expect(new WeekendRepository(db).sessionsOnTrack(26)[0]?.cars).toEqual([
-      { carId: car(0), carKey: MERCEDES_44, driver: { known: true, value: 'Driver Zero', at: 0 } },
-      { carId: car(1), carKey: FERRARI_16, driver: { known: false, reason: 'notReceived' } },
+      { carId: car(0), carKey: MERCEDES_44, driver: { known: true, value: 'Driver Zero', at: 0 }, driverId: null },
+      { carId: car(1), carKey: FERRARI_16, driver: { known: false, reason: 'notReceived' }, driverId: null },
     ]);
   });
 
@@ -383,5 +385,57 @@ describe('the stored driver names and the newest track', () => {
     expect(repo.newestTrackId()).toBe(27);
     put(session('4', { weekendId: 'W1', trackId: 26, startedAt: '2026-10-30T20:00:00.000Z' }));
     expect(repo.newestTrackId()).toBe(26);
+  });
+});
+
+// Race model F2 (C27a, C28, C62, C62c): a session's final basis (what learning and the next start read) is its newest
+// basis-chosen decision, else the basis it started on, else its own weekend's earlier sessions. `finalBasisInputs` gives
+// the first two as storage holds them: the row's start basis (from its recording's basis sidecar; `null` without one) and
+// the `basisChosen` decisions of the session's projection, in order, every other decision kind left out. Read from the
+// projection, never the log (C28): a decision a flashback voided never happened (C27a) and is not among them.
+describe('WeekendRepository.finalBasisInputs (F2, C28, C62)', () => {
+  const ref = (uid: string) => ({ sessionUid: uid as SessionUid, weekendId: 'W1' });
+  const START: SessionBasis = { practice: [ref('p1')], qualifying: null };
+  const chosen = (basis: SessionBasis, frame: number): DecisionRecord => ({ kind: 'basisChosen', basis, frame });
+  /** A recording path in a fresh temporary directory (C84) with `start` as its basis sidecar's start. */
+  const recordingWithBasis = (start: SessionBasis): string => {
+    const path = recording();
+    writeFileSync(basisSidecarPath(path), JSON.stringify({ start, preselected: { practice: [ref('p1'), ref('p2')], qualifying: ref('q1') } }));
+    return path;
+  };
+
+  it('the row\'s start basis and the projection\'s basisChosen decisions in order; every other kind and a voided one left out', () => {
+    const { db, put } = storage();
+    const first = chosen({ practice: [ref('p1'), ref('p2')], qualifying: null }, 3);
+    const undone = chosen({ practice: [], qualifying: ref('q1') }, 8);
+    const after = chosen({ practice: [ref('p2')], qualifying: ref('q1') }, 12);
+    const decisions: DecisionRecord[] = [
+      first,
+      { kind: 'planCleared', carId: car(1), frame: 4 },
+      undone,
+      { kind: 'snapshotChosen', snapshot: 'fingerprint-1', frame: 10 },
+      after,
+    ];
+    // a flashback to frame 6 voided position 2 (`undone`); the frames replayed after it appended the rest again
+    const row = session('1', { pwrecPath: recordingWithBasis(START) });
+    put(row, log({ decisions, voids: [voidFact({ decisions: [2, 3] }, 6)] }));
+    const inputs = new WeekendRepository(db).finalBasisInputs(keyOf(row));
+    expect(inputs.startBasis).toEqual(START);
+    expect(inputs.decisions).toEqual([first, after]);
+  });
+
+  it('a session whose recording has no basis sidecar and that holds no basisChosen decision: start basis null, no decisions', () => {
+    const { db, put } = storage();
+    put(session('1'), log({ decisions: [{ kind: 'planCleared', carId: car(1), frame: 4 }] }));
+    expect(new WeekendRepository(db).finalBasisInputs(key('1'))).toEqual({ startBasis: null, decisions: [] });
+  });
+
+  it('each feed\'s stored session is its own: the inputs are read under the key asked for (C1a)', () => {
+    const { db, put } = storage();
+    const mine = chosen({ practice: [ref('p1')], qualifying: ref('q1') }, 5);
+    put(session('1', { playerCar: car(1), pwrecPath: recordingWithBasis(START) }), log({ decisions: [mine] }));
+    put(session('1', { playerCar: car(0), cars: [slot(0, MERCEDES_44), slot(1, FERRARI_16)] }), log());
+    expect(new WeekendRepository(db).finalBasisInputs(key('1', 'W1', car(1)))).toEqual({ startBasis: START, decisions: [mine] });
+    expect(new WeekendRepository(db).finalBasisInputs(key('1', 'W1', car(0)))).toEqual({ startBasis: null, decisions: [] });
   });
 });

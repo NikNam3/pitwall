@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { known, unknown, type CarId, type CarKey, type Known, type SessionBasis, type SessionRef, type SessionUid, type TrackData, type WeekendPhase } from '@pitwall/domain';
+import { known, unknown, type CarId, type CarKey, type DecisionRecord, type Known, type SessionBasis, type SessionRef, type SessionUid, type TrackData, type WeekendPhase } from '@pitwall/domain';
 import { projectionOfLog } from '@pitwall/engine/log';
 import type { DeepReadonly, Projection, ProjectionState, BasisContext, StoredSession } from '@pitwall/engine/readers';
 import { createLogger, type Logger } from '../log.ts';
@@ -349,6 +349,15 @@ export class WeekendRepository {
     return { context: { basis: basisOf(sessions), player: { teamId: player.teamId, raceNumber: player.raceNumber }, sessions }, incomplete };
   }
 
+  /**
+   * What the session's final basis is computed from (C62, C62c): the basis it started on (`startBasis`, from its basis
+   * sidecar; `null` without one) and its projection's `basisChosen` decisions in order (C28: a decision a flashback
+   * voided is not among them, C27a).
+   */
+  finalBasisInputs(_key: SessionKey): { startBasis: SessionBasis | null; decisions: DecisionRecord[] } {
+    throw new Error('F2 test-phase stub: finalBasisInputs is not implemented');
+  }
+
   #canRebuild(row: StoredSessionRow): boolean {
     return this.#rebuild !== undefined && row.pwrecPath !== null && existsSync(row.pwrecPath);
   }
@@ -376,6 +385,8 @@ export class WeekendRepository {
       carId: c.car_id as CarId,
       carKey: { teamId: c.team_id, raceNumber: c.race_number },
       driver: c.name === null ? unknown('notReceived') : known(c.name, 0),
+      // F2 test-phase stub: the implement phase reads `cars.driver_id`.
+      driverId: null,
     }));
   }
 
@@ -394,6 +405,8 @@ export class WeekendRepository {
       rulesVersion: row.rules_version,
       complete: row.complete === 1,
       kind: row.kind as StoredSessionKind,
+      // F2 test-phase stub: the implement phase reads `sessions.start_basis`.
+      startBasis: null,
     };
   }
 }

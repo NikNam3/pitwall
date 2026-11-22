@@ -83,8 +83,11 @@ function schema6Database(path: string): void {
   raw.close();
 }
 
+// Race model F2: a schema-6 database now migrates on through schema 7 to schema 8 (`db.test.ts`): it also gains
+// `cars.driver_id` and `sessions.start_basis` (NULL), and every session is marked stale by its rules version, so each is
+// rebuilt from its recording when first used (C61). The kind backfill is schema 6 → 7's and stays as it was.
 describe('schema 6 → 7: a session\'s kind on its row, migrated in place (R9, C60, C61, C62)', () => {
-  it('a version-6 database with a practice session and one without a weekend-phase span opens as version 7 with kinds practice and none, every fact kept', () => {
+  it('a version-6 database with a practice session and one without a weekend-phase span opens as the current version with kinds practice and none, every fact kept', () => {
     const path = file();
     schema6Database(path);
     const raw = new Database(path, { readonly: true });
@@ -92,20 +95,25 @@ describe('schema 6 → 7: a session\'s kind on its row, migrated in place (R9, C
     raw.close();
 
     const db = openDatabase(path);
-    expect(SCHEMA_VERSION).toBe(7);
-    expect(db.pragma('user_version', { simple: true })).toBe(7);
+    expect(SCHEMA_VERSION).toBe(8);
+    expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
     // backfilled from each session's first weekend-phase span; none without one
     expect(kinds(db)).toEqual({ P: 'practice', T: 'none', X: 'none' });
-    // every stored session, car and fact kept as it was: same rows, same rowids, the old columns' values unchanged
+    // every stored session, car and fact kept as it was: same rows, same rowids, the old columns' values unchanged but
+    // the rules version (schema 7 → 8 marks each session stale)
     const after = rowsOf(db, ['weekends', 'sessions', 'cars', 'facts']);
     expect(after['weekends']).toEqual(before['weekends']);
-    expect(after['cars']).toEqual(before['cars']);
+    expect((after['cars'] as Array<Record<string, unknown>>).map(({ driver_id: _d, ...rest }) => rest)).toEqual(before['cars']);
     expect(after['facts']).toEqual(before['facts']);
-    expect((after['sessions'] as Array<Record<string, unknown>>).map(({ kind: _kind, ...rest }) => rest)).toEqual(before['sessions']);
+    const withoutVersion = ({ rules_version: _v, ...rest }: Record<string, unknown>) => rest;
+    expect((after['sessions'] as Array<Record<string, unknown>>).map(({ kind: _kind, start_basis: _b, ...rest }) => withoutVersion(rest)))
+      .toEqual((before['sessions'] as Array<Record<string, unknown>>).map(withoutVersion));
     // the stale session's kind is read from its row (its log is not read before its rebuild, C61)
     const repo = new WeekendRepository(db, { rulesVersion: 'current' });
-    expect(repo.sessionOf(key('P'))).toMatchObject({ kind: 'practice', rulesVersion: 'old-rules', complete: true });
+    expect(repo.sessionOf(key('P'))).toMatchObject({ kind: 'practice', complete: true, startBasis: null });
     expect(repo.sessionOf(key('X'))).toMatchObject({ kind: 'none', complete: false });
+    // every migrated session stale under any rules version, a current one's included
+    expect(repo.staleSessionsOf('W1').map((s) => s.sessionUid)).toEqual(['P', 'X', 'T']);
     db.close();
   });
 
@@ -130,17 +138,17 @@ describe('schema 6 → 7: a session\'s kind on its row, migrated in place (R9, C
     raw.close();
 
     const db = openDatabase(path);
-    expect(db.pragma('user_version', { simple: true })).toBe(7);
+    expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
     expect(kinds(db)).toEqual({ P: 'practice', R: 'qualifying', T: 'none', V: 'none', X: 'none' });
     db.close();
   });
 
-  it('a migrated database reopens as version 7 without a second migration, its kinds unchanged', () => {
+  it('a migrated database reopens as the current version without a second migration, its kinds unchanged', () => {
     const path = file();
     schema6Database(path);
     openDatabase(path).close();
     const db = openDatabase(path);
-    expect(db.pragma('user_version', { simple: true })).toBe(7);
+    expect(db.pragma('user_version', { simple: true })).toBe(SCHEMA_VERSION);
     expect(kinds(db)).toEqual({ P: 'practice', T: 'none', X: 'none' });
     expect(db.prepare("SELECT count(*) FROM pragma_table_info('sessions') WHERE name = 'kind'").pluck().get()).toBe(1);
     db.close();

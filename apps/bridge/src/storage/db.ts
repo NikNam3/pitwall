@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import type { CarId, CarKey, Known, SessionUid, WeekendPhaseKind } from '@pitwall/domain';
+import type { CarId, CarKey, Known, SessionBasis, SessionUid, WeekendPhaseKind } from '@pitwall/domain';
 import { projectionOfLog } from '@pitwall/engine/log';
 import { logOfRows, type StoredFact } from './log-rows.ts';
 import { SchemaVersionError } from './schema-version-error.ts';
@@ -72,7 +72,7 @@ export type SessionRow = {
    * Every slot's team and race number (C62) and its driver name as the Participants last named it (shown only, never
    * part of the key; `notReceived` when the game names none), ordered by car id when read.
    */
-  cars: ReadonlyArray<{ carId: CarId; carKey: CarKey; driver: Known<string> }>;
+  cars: ReadonlyArray<StoredCar>;
   /**
    * The session's weekend-phase kind (C14, C62): its weekend-phase span's kind once the weekend phase is decided, `none`
    * before (pending) or without one. Row metadata, so a stale session's kind is known without reading its log (C61).
@@ -80,8 +80,17 @@ export type SessionRow = {
   kind: StoredSessionKind;
 };
 
-/** A row as storage returns it: with the rules version of its log and whether that log is complete (C61). */
-export type StoredSessionRow = SessionRow & { rulesVersion: string; complete: boolean };
+/**
+ * One slot of a stored session (C62): its team and race number, its driver name (shown only; `notReceived` when the game
+ * names none) and the game's driver id (`null` where the game sends 255: no driver id, a human).
+ */
+export type StoredCar = { carId: CarId; carKey: CarKey; driver: Known<string>; driverId: number | null };
+
+/**
+ * A row as storage returns it: with the rules version of its log, whether that log is complete (C61) and the basis the
+ * session started on, as its recording's basis sidecar names it (`start`, C62); `null` without a basis sidecar.
+ */
+export type StoredSessionRow = SessionRow & { rulesVersion: string; complete: boolean; startBasis: SessionBasis | null };
 
 /**
  * Schema 6 → 7 in place (C24, C60: every stored session kept): the session row gains its kind, backfilled from the
