@@ -43,11 +43,12 @@ import { crpsSummary, rankedProbabilityScore } from './crps.ts';
 import { actualStops, naturalExperiments, type Case, type ForecastScoreConfig } from './experiments.ts';
 import { forecastCases, forecastPolicies, HORIZONS, type ForecastCase, type Horizon } from './forecasts.ts';
 import { raceLaps } from './laps.ts';
-import { scored, scoreTable, summary } from './tables.ts';
+import { breakdownRows, coverageRows, pitRow, scored, scoreTable, slicer, summary } from './tables.ts';
 
 /**
  * The job's input: the projection (its `appendedAt` included) and the open spans now, the run's fixed inputs, and the
- * session's values an as-of view needs (`fixed`, with `setsNow` and `weatherNow` null: a past frame has none, R17).
+ * session's values an as-of view needs (`fixed`, with `setsNow` and `weatherNow` null: a past frame has none, R17), and
+ * each slot's driver name by car slot (the breakdown's `driver` slice, race-model Plan 1 Task F4).
  */
 export type ScoreInput = {
   history: Projection;
@@ -58,6 +59,7 @@ export type ScoreInput = {
   track: EngineView['track'];
   basis: EngineView['basis'];
   fixed: AsOfView['fixed'];
+  names: string[];
 };
 
 /** The sub-machines whose spans the job reads (its declared `spans:<machine>` reads, C41). */
@@ -98,8 +100,16 @@ export function prepareScore(view: EngineView): ScoreInput {
     drivers: view.drivers,
     track: view.track,
     basis: view.basis,
+    names: namesOf(view),
     fixed: { totalLaps: fixed.totalLaps, playerCar: fixed.playerCar, teammateCar: fixed.teammateCar, aiDifficulty: fixed.aiDifficulty, safetyCar: fixed.safetyCar, carKeys: fixed.carKeys, setsNow: null, weatherNow: null },
   };
+}
+
+/** Each slot's driver name, by car slot (`identity`); a slot without a car has none (`''`). */
+function namesOf(view: EngineView): string[] {
+  const names: string[] = [];
+  for (const car of view.live.cars) names[car.id] = car.identity.name;
+  return Array.from(names, (n) => n ?? '');
 }
 
 /** The horizons of the config (`horizons`, comma-separated), those the report has a table for. */
@@ -165,6 +175,8 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
         toLap: isClosed(s) ? leaderLapAt(history.laps, s.endFrame - 1) : lapsTotal,
       })),
   });
+  // what was known of a car at a case's predict frame (design §13): its slices
+  const sliceAt = slicer(source, input.names);
   const traceAt = (trace: ForecastTrace | undefined, lap: number) => trace?.find((e) => e.lap === lap);
 
   // the natural experiments: each its own forecast, every car on its actual stops (P7)
@@ -184,7 +196,7 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
       const startGap = (sp.gapMs[o] ?? 0) - (sp.gapMs[car] ?? 0);
       predicted = Math.round((entry.gapMs[o] as number) - (entry.gapMs[car] as number) - startGap);
     }
-    return scored({ carId: car, driver: driverAt(c.predictFrame, car), lap: c.lap, predicted, actual: c.measure(history) });
+    return scored({ carId: car, driver: driverAt(c.predictFrame, car), lap: c.lap, predicted, actual: c.measure(history), slices: sliceAt(car, c.predictFrame) });
   };
   const experiments = naturalExperiments(history, { ...config, closeGapMs: RACE_INTERACTION_CONFIG.read(input).closeGapMs }, situation);
   const scoreAll = (cases: readonly Case[]) => cases.flatMap((c) => experiment(c) ?? []);
@@ -221,7 +233,7 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
       const entry = traceAt(result.trace, c.targetLap);
       const position = entry?.position[c.carId] ?? 0;
       if (entry === undefined || position === 0) continue;
-      const common = { carId: c.carId, driver: driverAt(c.predictFrame, c.carId), lap };
+      const common = { carId: c.carId, driver: driverAt(c.predictFrame, c.carId), lap, slices: sliceAt(c.carId, c.predictFrame) };
       forecasts.push({
         c,
         lapTime: scored({ ...common, predicted: entry.lapTimeMs[c.carId] as number, actual: c.actualLapTimeMs }),
@@ -283,26 +295,41 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
     };
   };
 
+  const experimentTables: ForecastScoreReport['experiments'] = {
+    rejoin: scoreTable('rejoin', 'places', scoreAll(experiments.rejoin), at),
+    undercut: scoreTable('undercut', 'ms', scoreAll(experiments.undercut), at),
+    scStop: scoreTable('scStop', 'ms', scoreAll(experiments.scStop), at),
+  };
+  const forecastTables: ForecastScoreReport['forecasts'] = horizons.flatMap((horizon) =>
+    (['wear', 'age'] as const).map((basis) => {
+      const of = forecasts.filter((f) => f.c.horizon === horizon && f.c.basis === basis);
+      const name = `h${horizon}.${basis}`;
+      return {
+        horizon,
+        basis,
+        lapTime: scoreTable(`${name}.lapTime`, 'ms', of.map((f) => f.lapTime), at),
+        position: scoreTable(`${name}.position`, 'places', of.map((f) => f.position), at),
+        baselinePosition: scoreTable(`${name}.baselinePosition`, 'places', of.map((f) => f.baseline), at),
+        crps: { ai: crpsOf(horizon, basis, 'ai'), human: crpsOf(horizon, basis, 'human') },
+        sameCases: sameCasesOf(of),
+      };
+    }),
+  );
+
+  // the breakdown (race-model Plan 1 Task F4): the experiments and every forecast's lap time and position, not the
+  // baseline; each row's coverage and PIT histogram where its forecast has samples
+  const sliced = [
+    ...(['rejoin', 'undercut', 'scStop'] as const).map((k) => ({ table: experimentTables[k], horizon: null })),
+    ...forecastTables.flatMap((f) => [
+      { table: f.lapTime, horizon: f.horizon },
+      { table: f.position, horizon: f.horizon },
+    ]),
+  ];
   return {
-    experiments: {
-      rejoin: scoreTable('rejoin', 'places', scoreAll(experiments.rejoin), at),
-      undercut: scoreTable('undercut', 'ms', scoreAll(experiments.undercut), at),
-      scStop: scoreTable('scStop', 'ms', scoreAll(experiments.scStop), at),
-    },
-    forecasts: horizons.flatMap((horizon) =>
-      (['wear', 'age'] as const).map((basis) => {
-        const of = forecasts.filter((f) => f.c.horizon === horizon && f.c.basis === basis);
-        const name = `h${horizon}.${basis}`;
-        return {
-          horizon,
-          basis,
-          lapTime: scoreTable(`${name}.lapTime`, 'ms', of.map((f) => f.lapTime), at),
-          position: scoreTable(`${name}.position`, 'places', of.map((f) => f.position), at),
-          baselinePosition: scoreTable(`${name}.baselinePosition`, 'places', of.map((f) => f.baseline), at),
-          crps: { ai: crpsOf(horizon, basis, 'ai'), human: crpsOf(horizon, basis, 'human') },
-          sameCases: sameCasesOf(of),
-        };
-      }),
-    ),
+    experiments: experimentTables,
+    forecasts: forecastTables,
+    breakdown: sliced.flatMap(({ table, horizon }) => breakdownRows(table.name, horizon, table.cases, at)),
+    coverage: sliced.flatMap(({ table, horizon }) => coverageRows(table.name, horizon, table.cases)),
+    pit: sliced.flatMap(({ table }) => pitRow(table.name, table.cases) ?? []),
   };
 }

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
-import { carId } from '@pitwall/domain';
+import { carId, type FeedId } from '@pitwall/domain';
 import type { FeedInfo, ProfileAction, ServerMessage } from '@pitwall/contracts';
 import { TopicHub } from '../../src/hub/topic-hub.ts';
 import { createLogger } from '../../src/log.ts';
@@ -48,7 +48,7 @@ const ACTIONS: ProfileAction[] = [
   { kind: 'profiles.include', profile: 'driver:person:dr', session },
   { kind: 'profiles.learn.preview', profiles: 'all', sessions: [session] },
   { kind: 'profiles.learn.save', preview: 'abc' },
-  { kind: 'profiles.association.set', role: { kind: 'humanDriver', car: carId(0) }, profile: 'driver:person:dr' },
+  { kind: 'profiles.association.set', feedId: 'f1' as FeedId, role: { kind: 'humanDriver', car: carId(0) }, profile: 'driver:person:dr' },
   { kind: 'profiles.association.correct', session, role: { kind: 'track' }, profile: 'track:10' },
 ];
 

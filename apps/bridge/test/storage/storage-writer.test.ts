@@ -1,7 +1,12 @@
 // The storage writer (Task 27): each session's log, as it is, in generic tables (C24, C60), per feed (C1a). A live
 // session appends what each list gained (C24: no row is ever changed or removed); a rebuild replaces a session's log as
 // a whole in one transaction (C61). Every read goes through the one read API, the projection (C28, C34).
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import type { SessionBasis, SessionUid } from '@pitwall/domain';
+import { basisSidecarPath } from '../../src/pipeline/basis-sidecar.ts';
 import { openDatabase, type Db } from '../../src/storage/db.ts';
 import { StorageWriter } from '../../src/storage/storage-writer.ts';
 import { WeekendRepository } from '../../src/storage/weekend-repository.ts';
@@ -42,9 +47,9 @@ describe('StorageWriter: the session row and its cars', () => {
     const row = session('1', { cars });
     writer.upsertSession(row);
     expect(repo.sessionsOf('W1')[0]?.cars).toEqual([
-      { carId: car(0), carKey: MERCEDES_44, driver: { known: true, value: 'Driver Zero', at: 0 } },
-      { carId: car(1), carKey: FERRARI_16, driver: { known: false, reason: 'notReceived' } },
-      { carId: car(2), carKey: ASTON_14, driver: { known: true, value: 'Driver Two', at: 0 } },
+      { carId: car(0), carKey: MERCEDES_44, driver: { known: true, value: 'Driver Zero', at: 0 }, driverId: null },
+      { carId: car(1), carKey: FERRARI_16, driver: { known: false, reason: 'notReceived' }, driverId: null },
+      { carId: car(2), carKey: ASTON_14, driver: { known: true, value: 'Driver Two', at: 0 }, driverId: null },
     ]);
     // NULL in the row, not an empty string.
     expect(db.prepare("SELECT car_id, name FROM cars WHERE session_uid = '1' ORDER BY car_id").all())
@@ -52,8 +57,8 @@ describe('StorageWriter: the session row and its cars', () => {
     // A rebuild writes the rebuilt names: the newest wins.
     writer.replaceLog(session('1', { cars: [slot(0, MERCEDES_44), slot(1, FERRARI_16, 'Driver One')] }), log(), 'unversioned');
     expect(repo.sessionsOf('W1')[0]?.cars).toEqual([
-      { carId: car(0), carKey: MERCEDES_44, driver: { known: false, reason: 'notReceived' } },
-      { carId: car(1), carKey: FERRARI_16, driver: { known: true, value: 'Driver One', at: 0 } },
+      { carId: car(0), carKey: MERCEDES_44, driver: { known: false, reason: 'notReceived' }, driverId: null },
+      { carId: car(1), carKey: FERRARI_16, driver: { known: true, value: 'Driver One', at: 0 }, driverId: null },
     ]);
     expect(await repo.projectionOf(keyOf(row))).toEqual(projected(log()));
   });
@@ -229,5 +234,127 @@ describe('StorageWriter: a rebuild replaces a session\'s log as a whole (C24, C6
     expect(onError).toHaveBeenCalledOnce();
     expect(repo.sessionsOf('W1')).toEqual([stored(session('1'), true)]);
     expect(await repo.projectionOf(K)).toEqual(projected(old));
+  });
+});
+
+// Race model F2 (C62c): the start association names each AI driver's profile by the game's driver id, so storage keeps
+// each slot's driver id beside its team, race number and name, as the session's Participants last sent it. The game sends
+// 255 for a slot with no driver id (a human): stored as none (NULL), read back `null`, never as 255 (C3).
+describe('StorageWriter: each slot\'s driver id (F2, C62c)', () => {
+  const driverIds = (db: Db) =>
+    db.prepare('SELECT car_id AS carId, driver_id AS driverId FROM cars WHERE session_uid = ? ORDER BY car_id').all('1') as Array<{ carId: number; driverId: number | null }>;
+
+  it('driver id stored per slot, 255 as NULL', () => {
+    const { db, writer, repo, onError } = setup();
+    writer.upsertSession(session('1', { cars: [slot(0, MERCEDES_44, 'Driver Zero', 17), slot(1, FERRARI_16, 'Driver One', 255), slot(2, ASTON_14, undefined, 0)] }));
+    expect(driverIds(db)).toEqual([{ carId: 0, driverId: 17 }, { carId: 1, driverId: null }, { carId: 2, driverId: 0 }]);
+    expect(repo.sessionOf(K)?.cars).toEqual([slot(0, MERCEDES_44, 'Driver Zero', 17), slot(1, FERRARI_16, 'Driver One', null), slot(2, ASTON_14, undefined, 0)]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('a slot written without a driver id (null) stores none', () => {
+    const { db, writer, repo } = setup();
+    writer.upsertSession(session('1', { cars: [slot(0, MERCEDES_44, 'Driver Zero', null)] }));
+    expect(driverIds(db)).toEqual([{ carId: 0, driverId: null }]);
+    expect(repo.sessionOf(K)?.cars).toEqual([slot(0, MERCEDES_44, 'Driver Zero', null)]);
+  });
+
+  it('the newest Participants win: a later row write replaces the slots\' driver ids', () => {
+    const { db, writer } = setup();
+    writer.upsertSession(session('1', { cars: [slot(0, MERCEDES_44, 'Driver Zero', 17), slot(1, FERRARI_16, 'Driver One', 255)] }));
+    writer.upsertSession(session('1', { cars: [slot(0, MERCEDES_44, 'Driver Zero', 18), slot(1, FERRARI_16, 'Driver One', 4)] }));
+    expect(driverIds(db)).toEqual([{ carId: 0, driverId: 18 }, { carId: 1, driverId: 4 }]);
+  });
+
+  it('a rebuild writes each slot\'s driver id with its row: replaceLog and swapStaged, 255 as NULL', () => {
+    const { db, writer, repo } = setup();
+    const cars = [slot(0, MERCEDES_44, 'Driver Zero', 9), slot(1, FERRARI_16, 'Driver One', 255)];
+    writer.replaceLog(session('1', { cars }), log(), 'rules-2');
+    expect(driverIds(db)).toEqual([{ carId: 0, driverId: 9 }, { carId: 1, driverId: null }]);
+    writer.swapStaged(session('1', { cars: [slot(0, MERCEDES_44, 'Driver Zero', 255), slot(1, FERRARI_16, 'Driver One', 3)] }), 'rules-3', { complete: true });
+    expect(repo.sessionOf(K)?.cars).toEqual([slot(0, MERCEDES_44, 'Driver Zero', null), slot(1, FERRARI_16, 'Driver One', 3)]);
+  });
+});
+
+// Race model F2 (C59, C62): what a session's final basis is computed from starts with the basis it started on, the
+// `start` of its recording's basis sidecar (`<recording>.basis.json`, `pipeline/basis-sidecar.ts`). The writer reads it
+// from beside the row's recording whenever it writes the row: live, the sidecar is written at the session's first
+// Participants, so a row written before it has none yet and gets it at its next write; a rebuild (a replayed recording)
+// writes it with the rebuilt row. Only `start` is stored, never the preselection (display only). Without a sidecar (no
+// recording, none beside it, or one that does not decode) `start_basis` is NULL, never an error.
+describe('StorageWriter: the start basis from the recording\'s basis sidecar (F2, C62)', () => {
+  const ref = (uid: string) => ({ sessionUid: uid as SessionUid, weekendId: 'W1' });
+  const START: SessionBasis = { practice: [ref('p1'), ref('p2')], qualifying: ref('q1') };
+  const PRESELECTED: SessionBasis = { practice: [ref('p1'), ref('p2'), ref('p3')], qualifying: ref('q2') };
+
+  /** A recording path in a fresh temporary directory (C84), with `sidecar` as its basis sidecar unless undefined. */
+  const recording = (sidecar?: unknown): string => {
+    const path = join(mkdtempSync(join(tmpdir(), 'writer-basis-')), 'session.pwrec.gz');
+    writeFileSync(path, '');
+    if (sidecar !== undefined) writeFileSync(basisSidecarPath(path), typeof sidecar === 'string' ? sidecar : JSON.stringify(sidecar));
+    return path;
+  };
+  const startBasisColumn = (db: Db): unknown => db.prepare('SELECT start_basis FROM sessions WHERE session_uid = ?').pluck().get('1');
+
+  it('start basis stored from the basis sidecar', () => {
+    const { db, writer, repo, onError } = setup();
+    const row = session('1', { pwrecPath: recording({ start: START, preselected: PRESELECTED }) });
+    writer.upsertSession(row);
+    expect(JSON.parse(startBasisColumn(db) as string)).toEqual(START);
+    expect(repo.sessionOf(K)?.startBasis).toEqual(START);
+    expect(repo.sessionsOf('W1')).toEqual([stored(row, false, 'unversioned', START)]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('a start basis of no sessions is stored as such, not as none', () => {
+    const { repo, writer } = setup();
+    writer.upsertSession(session('1', { pwrecPath: recording({ start: { practice: [], qualifying: null }, preselected: PRESELECTED }) }));
+    expect(repo.sessionOf(K)?.startBasis).toEqual({ practice: [], qualifying: null });
+  });
+
+  it('a row written before its sidecar exists gets the start basis at its next write (live: the sidecar comes at the first Participants)', () => {
+    const { db, writer, repo } = setup();
+    const path = recording();
+    const row = session('1', { pwrecPath: path });
+    writer.startSession(row, { continued: false });
+    expect(startBasisColumn(db)).toBeNull();
+    writeFileSync(basisSidecarPath(path), JSON.stringify({ start: START, preselected: PRESELECTED }));
+    writer.upsertSession(row);
+    expect(repo.sessionOf(K)?.startBasis).toEqual(START);
+    writer.complete(K);
+    expect(repo.sessionOf(K)).toMatchObject({ complete: true, startBasis: START });
+  });
+
+  it('a rebuild writes the start basis with its row: replaceLog and swapStaged', () => {
+    // `setup` stored the row without a sidecar (none); the rebuild's row write updates it
+    const { writer, repo } = setup();
+    const path = recording({ start: START, preselected: PRESELECTED });
+    writer.replaceLog(session('1', { pwrecPath: path }), log(), 'rules-2');
+    expect(repo.sessionOf(K)).toMatchObject({ rulesVersion: 'rules-2', complete: true, startBasis: START });
+    const other = recording({ start: { practice: [ref('p9')], qualifying: null }, preselected: PRESELECTED });
+    writer.swapStaged(session('1', { pwrecPath: other }), 'rules-3', { complete: true });
+    expect(repo.sessionOf(K)).toMatchObject({ rulesVersion: 'rules-3', startBasis: { practice: [ref('p9')], qualifying: null } });
+  });
+
+  const withoutBasis: Array<[string, () => string | null]> = [
+    ['no recording', () => null],
+    ['a recording without a basis sidecar', () => recording()],
+    ['a basis sidecar that does not decode', () => recording({ start: 'not a basis', preselected: PRESELECTED })],
+    ['a basis sidecar that is no JSON', () => recording('{ not json')],
+  ];
+  it.each(withoutBasis)('no basis sidecar: start_basis NULL (%s)', (_name, pwrecPath) => {
+    const { db, writer, repo, onError } = setup();
+    const row = session('1', { pwrecPath: pwrecPath() });
+    writer.upsertSession(row);
+    expect(startBasisColumn(db)).toBeNull();
+    expect(repo.sessionOf(K)?.startBasis).toBeNull();
+    expect(repo.sessionsOf('W1')).toEqual([stored(row, false, 'unversioned', null)]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it('every session row written by `session` (its recording `/rec/<uid>.pwrec.gz`, none on disk) has none', () => {
+    const { db, repo } = setup();
+    expect(startBasisColumn(db)).toBeNull();
+    expect(repo.sessionOf(K)?.startBasis).toBeNull();
   });
 });

@@ -175,6 +175,14 @@ module.exports = {
       },
       to: { path: '^packages/engine/src/signals/' },
     },
+    {
+      name: 'ratings-files-not-in-the-log-path',
+      comment:
+        'C62b: no module that can change the log (protocol decoding, frame assembly, the four steps, log, runner: packages/protocol and packages/engine) reads a ratings file or imports its loader.',
+      severity: 'error',
+      from: { path: '^packages/(protocol|engine)/src/' },
+      to: { path: '^apps/bridge/src/ratings-files/' },
+    },
     ...simulatorRules(),
     { name: 'no-circular', severity: 'error', from: {}, to: { circular: true } },
     {

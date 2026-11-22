@@ -3,7 +3,7 @@
 // the priors, the track, the driver profiles, the run snapshot (`profiles`), the feed health and the outputs of the units
 // it reads. Nothing else.
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import { unknown, type CarId, type Known, type PriorsSnapshot, type RunSnapshot } from '@pitwall/domain';
+import { unknown, type CarId, type Known, type PriorsSnapshot, type ProfilesView } from '@pitwall/domain';
 import {
   CalculatorRegistry,
   membershipOf,
@@ -65,7 +65,7 @@ describe('EngineView: the C39 parts', () => {
   });
 
   it('`profiles` is the run snapshot in force, read-only (C39, C62a)', () => {
-    expectTypeOf<EngineView['profiles']>().toEqualTypeOf<Known<DeepReadonly<RunSnapshot>>>();
+    expectTypeOf<EngineView['profiles']>().toEqualTypeOf<Known<DeepReadonly<ProfilesView>>>();
   });
 
   it('a unit gets the view with exactly these parts, each the scheduler input\'s, and the outputs of the units before it', () => {
@@ -79,7 +79,7 @@ describe('EngineView: the C39 parts', () => {
     for (const part of ['live', 'situation', 'history', 'basis', 'config', 'track', 'feed'] as const) expect(view![part], part).toBe(given[part]);
     // the scheduler picks `priors` from the run's priors (C62a); the input holds no snapshot
     expect(view!.priors).toEqual(unknown('notApplicable'));
-    // the scheduler's run snapshot in force: none until race-model Task M1 (C62a)
+    // the scheduler picks `profiles` from the run's snapshots (C62a); the input holds none
     expect(view!.profiles).toEqual(unknown('notApplicable'));
     expect([...view!.changed]).toEqual([...given.changed]);
     expect(view!.delta).toEqual(given.delta);

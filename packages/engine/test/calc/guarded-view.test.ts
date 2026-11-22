@@ -176,6 +176,23 @@ describe('guardedView throws on an undeclared read and passes a declared one (C4
     expect(result.errors.map((e) => [e.id, e.error instanceof UndeclaredReadError && e.error.path])).toEqual([['without', 'drivers']]);
   });
 
+  // Generic as the priors' row: a unit sees the profiles only with `decisions` in its reads (C39, C41, C62a), so it runs
+  // again on a snapshot or association decision and on its void.
+  it('reading view.profiles without \'decisions\' throws UndeclaredReadError (C39)', () => {
+    const view = { ...raceView(), profiles: known({ snapshot: 'A', association: { track: 'track:3', car: [], tyre: {}, aiDriver: [], humanDriver: [] }, values: {} }, 0) };
+    expect(guardedBy(['decisions'], view).profiles).toEqual(view.profiles);
+    expect(undeclared(() => guardedBy([], view).profiles)).toBe('profiles');
+    expect(undeclared(() => guardedBy([...ALL_CHANGE_TAGS.filter((t) => t !== 'decisions'), 'feed', 'drivers'], view).profiles)).toBe('profiles');
+    const s = sched([
+      quick('with', { reads: ['decisions'], compute: (v) => v.profiles.known }),
+      quick('without', { reads: ['timing'], compute: (v) => v.profiles.known }),
+    ]);
+    const result = s.run(input(0, ['timing', 'decisions']));
+    expect(result.ran).toEqual(['with']);
+    expect(result.outputs.get('with')).toBe(false);
+    expect(result.errors.map((e) => [e.id, e.error instanceof UndeclaredReadError && e.error.path])).toEqual([['without', 'profiles']]);
+  });
+
   it('the error names the unit, the path and C41', () => {
     expect(() => guardedView(raceView(), ['timing'], { unit: 'gaps' }).history.laps).toThrow(/gaps reads history\.laps, which it does not declare \(C41\)/);
   });

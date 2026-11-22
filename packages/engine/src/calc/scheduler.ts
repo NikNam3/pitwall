@@ -1,4 +1,4 @@
-import { unknown, type GameSettings, type Insight, type Known, type ProfileSnapshot, type RunPriors, type RunSnapshot, type RunSnapshots, type SessionTime } from '@pitwall/domain';
+import { unknown, type GameSettings, type Insight, type ProfileSnapshot, type RunPriors, type RunSnapshots, type SessionTime } from '@pitwall/domain';
 import type { HistoryDelta } from '../log/types.ts';
 import type { Snapshotable } from '../runner/snapshotable.ts';
 import type { ChangeTag } from '../step/types.ts';
@@ -6,6 +6,7 @@ import type { DeepReadonly } from '../util/deep-readonly.ts';
 import { deepFreeze } from '../util/deep-freeze.ts';
 import { InsightBook, type InsightBookState } from './insight-book.ts';
 import { priorsOf } from './priors.ts';
+import { profilesOf } from './run-snapshot.ts';
 import { driversOf } from './profiles.ts';
 import { RegistryError, type CalculatorRegistry } from './registry.ts';
 import type { Cadence, Calculator, CalculatorId, ChangeTrigger, EngineView, InsightChange } from './types.ts';
@@ -22,12 +23,6 @@ export type SchedulerInput = Omit<EngineView, 'outputs' | 'priors' | 'drivers' |
   drivers: DeepReadonly<ProfileSnapshot> | null;
   profiles: DeepReadonly<RunSnapshots> | null;
 };
-
-/**
- * The run snapshot in force (C62a). A stub until race-model Task M1: no unit reads it yet, so every view's is
- * `notApplicable`, whatever the run's snapshots.
- */
-const profilesOf = (_run: DeepReadonly<RunSnapshots> | null): Known<DeepReadonly<RunSnapshot>> => unknown('notApplicable');
 
 export type SchedulerResult = {
   /** The calculators that ran successfully, in registry order. */
@@ -339,8 +334,8 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
     const priors = priorsOf(input.history.decisions, input.priors);
     // Once per pass (C62c): per car slot its linked driver's profile from the run's snapshot.
     const drivers = driversOf(input.drivers, input.live.cars.length);
-    // Once per pass (C62a): the run snapshot in force.
-    const profiles = profilesOf(input.profiles);
+    // Once per pass (C39, C62a, C62c): the run snapshot in force and the association the decisions give; none without the run's snapshots.
+    const profiles = input.profiles === null ? unknown('notApplicable') : profilesOf(input.history.decisions, input.profiles);
 
     for (const { calc, slot } of this.#entries) {
       if (opts.only !== undefined && !opts.only.has(calc.id)) continue;

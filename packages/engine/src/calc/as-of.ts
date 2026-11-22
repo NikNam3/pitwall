@@ -183,7 +183,7 @@ export function asOfEnded(view: EngineView, race: AsOfRace): AsOfView {
 
 /**
  * A stored session's whole projection as an `AsOfView` (frame `'now'`), its situation the one at the session's end;
- * `profiles` is the run snapshot its reader gives it (C62a), `notApplicable` without one.
+ * `profiles` is the profiles view its reader gives it (C39, C62a), `notApplicable` without one.
  */
 export function asOfStored(session: StoredDriverSession, ctx: ProfileCtx, profiles: AsOfView['profiles'] = unknown('notApplicable')): AsOfView {
   return {

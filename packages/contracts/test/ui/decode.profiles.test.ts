@@ -17,17 +17,17 @@ describe('decodeUiAction profile actions', () => {
     { kind: 'profiles.learn.preview', profiles: 'all', sessions: [SESSION] },
     { kind: 'profiles.learn.preview', profiles: ['track:10', 'driver:defaults'], sessions: [] },
     { kind: 'profiles.learn.save', preview: 'abc123' },
-    { kind: 'profiles.association.set', role: { kind: 'track' }, profile: 'track:10' },
-    { kind: 'profiles.association.set', role: { kind: 'humanDriver', car: 3 }, profile: null },
-    { kind: 'profiles.association.set', role: { kind: 'tyre', compound: 7 }, profile: 'tyre:7' },
+    { kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'track' }, profile: 'track:10' },
+    { kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'humanDriver', car: 3 }, profile: null },
+    { kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'tyre', compound: 7 }, profile: 'tyre:7' },
     { kind: 'profiles.association.correct', session: SESSION, role: { kind: 'aiDriver', car: 0 }, profile: 'driver:ai:9' },
     { kind: 'profiles.association.correct', session: SESSION, role: { kind: 'car', car: 21 }, profile: null },
   ])('decodes $kind to itself', (action) => expect(decodeUiAction(action)).toEqual(action));
 
   it('keeps only the known fields', () => {
     expect(decodeUiAction({ kind: 'profiles.learn.save', preview: 'p', extra: 1 })).toEqual({ kind: 'profiles.learn.save', preview: 'p' });
-    expect(decodeUiAction({ kind: 'profiles.association.set', role: { kind: 'track', car: 2 }, profile: 'track:1' })).toEqual({
-      kind: 'profiles.association.set', role: { kind: 'track' }, profile: 'track:1',
+    expect(decodeUiAction({ kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'track', car: 2 }, profile: 'track:1' })).toEqual({
+      kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'track' }, profile: 'track:1',
     });
   });
 
@@ -41,10 +41,11 @@ describe('decodeUiAction profile actions', () => {
     ['a preview of profiles that is neither all nor a list', { kind: 'profiles.learn.preview', profiles: 'some', sessions: [] }],
     ['a preview without sessions', { kind: 'profiles.learn.preview', profiles: 'all' }],
     ['a save without a preview', { kind: 'profiles.learn.save' }],
-    ['a role of no known kind', { kind: 'profiles.association.set', role: { kind: 'weather' }, profile: null }],
-    ['a car role outside the car slots', { kind: 'profiles.association.set', role: { kind: 'car', car: 22 }, profile: 'car:1' }],
-    ['a tyre role without a compound', { kind: 'profiles.association.set', role: { kind: 'tyre' }, profile: 'tyre:7' }],
-    ['a missing profile (none is an explicit null)', { kind: 'profiles.association.set', role: { kind: 'track' } }],
+    ['a role of no known kind', { kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'weather' }, profile: null }],
+    ['a car role outside the car slots', { kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'car', car: 22 }, profile: 'car:1' }],
+    ['a tyre role without a compound', { kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'tyre' }, profile: 'tyre:7' }],
+    ['no feed', { kind: 'profiles.association.set', role: { kind: 'track' }, profile: 'track:1' }],
+    ['a missing profile (none is an explicit null)', { kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'track' } }],
     ['a correction without a session', { kind: 'profiles.association.correct', role: { kind: 'track' }, profile: null }],
   ];
   it.each(invalid)('rejects %s', (_what, raw) => expect(decodeUiAction(raw)).toBeUndefined());
