@@ -15,6 +15,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 ## Rulings and user decisions
 
+- Plan review 2026-11-22: each level's τ is its own population entry with its own key, never stored inside a value: `<key>.tauRound`, `<key>.tauSession` in the type's population; driver entries `<key>.tauRound|tauSession.ai` (AI driver population) and `.human` (driver defaults). `ProfileValue` loses its `levels` field; estimators read τ from the snapshot.
+
 - User, 2026-11-22: **contract change 4 approved and applied**: a value's parent belongs to its estimator (`Estimator.parents` per profile kind; C86: no data → declared parent); the profile tree says above/below (`profileAbove`). Plan 1: entries lose `parents`/`parent`, `parentOf` goes, the fairness guard and the no-data property move into `checkEstimator` (M1), F8's parent tables become the entry-keys document's specification for Plan 2's estimators. Supersedes the parent rulings above.
 
 - Plan review 2026-11-22: a parent is a full reference (profile or `self`, and a key), `rating`, or null; tyre kinds split into slick, inter, wet; population entries may have a parent. Rows: slick → `tyre:population` · same key (the family value); inter, wet → null; a track's per-compound wear correction → self · its overall correction (new entry `wear-factors.trackCorrection`); an AI driver's own difficulty slope (`driver-pace.difficultySlope`, renamed from `difficultyDeviation`) → `driver:ai-population` · `session-levels.difficultySlope`; rating slopes → self · `rating-slope.family`.
