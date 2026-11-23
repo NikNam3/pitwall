@@ -812,3 +812,84 @@ Revision 11 applies J1–J8, R60 (in place of R59) and the rule that AI and huma
 | R66, R67 | spec only (design §8; decisions table) |
 | "Race-distance setting" → "race-length setting" (user, 2026-11-23) | C12a and ADR 0015 (contract wording, approved); design, math, decisions, research 21–23; plan wording, `byRaceLength`; P0 renames `CONDITIONS`' `raceDistance` |
 | R68 (asked while writing revision 11) | P0 `byRaceLength`, `valueAt`, the flagged entries; P1 tests; M7a per-setting estimates; M8 reads the session's setting; S2; Model in brief |
+
+## Review of revision 11 (2026-11-23/24)
+
+Three independent reviews of revision 11 (`2436770b`), against the math spec and R15–R68, against the design, the contract (C12a renamed) and the contract changes, and against integ `f3de214a`.
+
+**What holds:**
+- J1–J8 are correctly implemented.
+- R60 is applied (E6 and `rating-slope` gone; no rating term in the lap formula). Removing the unit breaks nothing: it has no topic and no reader.
+- The AI/human rule holds, with no extra branch.
+- The C12a rename is consistent everywhere.
+- R68 needs no contract change: per-setting keys are not profile copies, the same pattern as `laneMs.<c>`.
+- R0 is clean: no task after S1 edits a walk file.
+- Shared files are edited in sequence.
+
+### The user's answers (asked in plain text, 2026-11-23/24)
+
+- **R69:** a practice or qualifying session takes a race-length setting only from a linked race.
+  - Unlinked, it teaches no value that might depend on the race length; nothing is inferred.
+  - The fixed set is R68's list (option A).
+  - A live practice or qualifying reads those values pooled.
+- **Contract change 10** (`267f8a11`): the race assumptions hold the race-length setting (glossary, C62d, ADR 0015).
+- **R70:** the bridge writes each AI driver's starting push pace `β_guess · (rating.pace − r_ref)` into its profile at creation (source: ratings file). `r_ref` is declared once.
+- **R71:** σ_stop stays a driver value (R62); E2's cutoff reads the stopping driver's σ_stop.
+
+### K. Findings for revision 12
+
+**K1. R68's `<key>#<rl>` values are never declared** (blocker, found by two reviews).
+- Problem:
+  - `validate.ts:24-26,109-113` rejects any key the catalogue does not declare, so a profile file holding one is marked broken;
+  - `resolve` iterates declared entries only;
+  - `decodeSnapshot` drops unknown keys, so live and replay would differ (C38);
+  - M7's `saveRun` would write files the store then rejects.
+- Fix:
+  - the generator declares `<key>#<rl>` for the six settings: same estimator, kind, unit and `teaches`, parent the pooled key, spread `<key>.raceLengthBetween`;
+  - say whether they share the pooled key's τs (recommended) or get their own;
+  - an absent per-setting value resolves to the pooled value, never to the declared default;
+  - `EntryKey`, `ValueRef` and the parity test accept the suffix;
+  - M2b names the function that learns `raceLengthBetween`, with a declared default and source per entry;
+  - P1 tests that generated per-setting entries validate, resolve and reach the snapshot;
+  - derive `byRaceLength` from `EntryDeclaration.conditions` so the two cannot drift.
+
+**K2. R68 inside the estimators** (M7a line 502).
+- The reads differ by setting, so statistics are combined per setting and `estimate` runs per setting group with that group's reads. Sensitivities are keyed to `ValueRef`s with `#rl`.
+- The pooled value must not count each setting's sessions twice: pool the settings' own estimates under `raceLengthBetween`.
+- The E4 block (`fuelEffect`, `evolution`) is shrunk jointly with its covariance, not with a scalar `tShrink`.
+- `SessionSlice.settings` gains `raceLength` (P0 step 5). The slice builder in `stored-slices.ts` fills it, and with R69 a practice or qualifying takes its linked race's setting.
+
+**K3. R69 and contract change 10 to implement.**
+- P1's `#storedSession` and `basisOf` fill a session's setting from its linked race (round, or the game's weekend link), else none; P1 tests it.
+- A session with no setting teaches no per-setting entry.
+- `RaceAssumptions.raceLength`; the planning view's live state takes it; the planning panel's input sends it (C73).
+
+**K4. R70 to implement.**
+- `ensureFor` writes each AI driver's `driver-pace.offset` declared default from the ratings file; `defaults.ts` (`declaredValue`) gains the computed form.
+- `r_ref` is declared once, read by E7, E11, C7 and the default.
+- If the ratings file changes, a profile's default changes with it (it is a default, not a learned value).
+
+**K5. Positive values get levels in logs** (`levelUnit: 'dimensionless'`): `noiseMs`, `repairMs`, `releaseGapMs`, `imperfection.scale`, `.shape`, `scLaps`, `vscLaps`. Otherwise the Monte Carlo can draw negative values.
+
+**K6. `tShrink` only for scalar per-profile estimates.** In the linear blocks (E4, E7, E8, E12) the Student-t penalty goes inside the solve, applied once; a scalar shrink after the solve shrinks twice and breaks `Σ C_c = 0`.
+
+**K7. S2's rule against R68.** E3 learns loss per % from `lapDeltaTime`, so per-setting values cannot pick up a setting difference in the real loss. If any setting's measured-to-stated ratio is not 1, take the "learn from lap times" branch (a spec change).
+
+**K8. E8's test on τ_W.** Two rounds of one track at the same difficulty feed τ_W, though not `δ_diff`. Only a track with a single round adds nothing.
+
+**K9. Driver τ names and holders.**
+- Line 258's `driver-pace.offset.tauBetween.ai` contradicts R61's no-suffix rule.
+- Driver population τ entries are declared on both `driver:ai-population` and `driver:defaults` (two declarations or a holder list); P1 tests it.
+
+**K10. Spec texts left behind by R60–R71** (the plan cites them):
+- design §6: the limited-translation cap (R65), global τ_W and τ_S (R61);
+- design §8's chain table: `C_c` "minus the rating-based pace", `δ_d` "against its rating-and-car prediction", a separate human-pace row, the global τ_W, σ_stop as a track value;
+- design §5: human laps across lobbies feeding `δ_diff` (R54);
+- math §3: "τ_W and τ_S (global, shared by all tracks)" (R61);
+- math §2.4 and entry keys: σ_stop as a track value (R71).
+
+The supervisor corrects them before revision 12, or the plan states that its estimator table overrides them.
+
+**K11. Smaller.**
+- P0 must port `apps/ui/src/widgets/feed-status/gallery.ts`, since implement workers cannot edit `gallery.ts` files.
+- `initial.ts` holds no settings, so its scope entry is harmless.
