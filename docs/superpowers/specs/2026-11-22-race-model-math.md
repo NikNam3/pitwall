@@ -104,7 +104,8 @@ Burn per lap: track base burn × driver burn factor (× SC/VSC burn factors, tra
 
 ```
 a stop's cost in the race = laneLoss_track(condition) + stationary_d + noise_stop        the pit entries
-                          + repair_d                 if the front wing is changed (R41)
+                          + repair_d                 only for a stop whose policy says repair (damage in the model, deferred
+                                                     strategy item 27); no forecast stop carries it until then (R41b)
                           + wait                     if the team's other car is still in the box (double stack, R41):
                             wait = max(0, first car's box exit + releaseGap_d − this car's box arrival)
                           + the tyre change through the lap model: fresh offset and loss per % of the new set
