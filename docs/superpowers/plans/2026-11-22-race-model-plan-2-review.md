@@ -1026,7 +1026,7 @@ Three independent reviews of revision 13 (`d388f7dc`).
 
 - **R74:** each per-setting value has its own round and session τ, learned like every spread (R61). This replaces revision 13's "shares the pooled key's τs".
 - **R75 (amended after discussion):** a sprint and its grand prix share one race-length setting by definition; a practice or qualifying shared by both takes it. Stored data where they differ is flagged as a data error, and such a session teaches no per-setting value.
-- **R76:** an unlearned per-setting value resolves to its declared default with a very large spread, never to the pooled value. This replaces "pooled, widened by `raceLengthBetween`" in `valueAt`, `decodeSnapshot` and the resolver.
+- **R76 (amended after discussion):** an unlearned per-setting value follows the existing rule for unlearned values (C86: its parent ± its spread), so the pooled value widened by `raceLengthBetween`. There is no special case. Revision 13's `valueAt` and `decodeSnapshot` reading stays.
 
 ### M. Findings for revision 14
 
@@ -1080,5 +1080,5 @@ Three independent reviews of revision 13 (`d388f7dc`).
 
 **M10. R74–R76 in the catalogue.**
 - The generator declares each `<key>#<rl>`'s own `tauRound` and `tauSession` (R74).
-- The resolver, `valueAt` and `decodeSnapshot` give an absent `<key>#<rl>` its declared default with a very large spread (R76).
+- An absent `<key>#<rl>` follows C86 (its parent, the pooled value, ± `raceLengthBetween`; R76); the resolver, `valueAt` and `decodeSnapshot` share that one rule.
 - P1 tests both.
