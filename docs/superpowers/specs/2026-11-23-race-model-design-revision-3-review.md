@@ -132,3 +132,13 @@ The changes of `4f8b23d0`, `d04c9a94`, `c6588ebc` and `034c6754`. DV1 is closed 
 - each driver role's pace (`driver-pace`).
 
 C43 has a refined value "computed only by estimator of unit declaring entry". Design §10 has "one owner per estimator", and C62a as applied has "each estimator's refined value … updated by `observe`". A joint update across them is none of those estimators: it is either a block across units (no block lists them, and design §8 says "no joint solve lets values trade against each other") or a computation the contract gives no owner.
+
+## Review of R38, R39 (2026-11-23)
+
+The changes of `a29ab202`. DW1 is closed by R39 (two layers; the level's prior is its own τ given the drawn values, so parameter uncertainty enters once) and DW2 by R38 (each level from its isolating measurement, no joint update). One finding; no fixes.
+
+**DX1. The read direction between the field's `E` and the driver role levels is not stated, and reading both ways is a cycle.**
+- R38: "The levels read each other's session values", and a driver role's level is observed "against the field (`E` is the field's mean)".
+- Design §8's chain has `T`'s block (`session-levels.levels`, whose session level is `E`) reading every value above it, including the driver deviation `δ_d` (`driver-pace.offset`), "with every offset fixed".
+- If the role level reads `E`'s session value and `E` reads the roles' session values, the estimators read each other, and so do their refined calculators: the registry rejects the cycle (`packages/engine/src/calc/registry.ts`, review A3).
+- It works only one way round: `E` reads the drivers' learned values, and the roles read `E`'s session value; or a role is observed against the field mean of the same laps without reading `E` at all. The spec says neither.
