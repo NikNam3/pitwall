@@ -770,3 +770,15 @@ Three independent reviews of revision 10 (`628ae67d`), against the math spec, ag
 - M5 makes a snapshot when another session's `ensureFor` creates a profile, which records a `snapshotChosen` that changes nothing this session reads. This is defensible under C62a ("every profile resolved"). If it is unwanted, the fingerprint covers only the profiles the roles name plus the populations.
 - `driver-pace.difficultySlope` still teaches races, which is harmless.
 - E14's `fuel.base` takes its τs through `perSessionPooled`.
+
+### R59 replaced by R60 (user, 2026-11-23, after discussion)
+
+The user's point: the push-to-race translation differs per driver, not per session kind, so it belongs to each driver's race mode. A starting value is never learned.
+
+**R60:**
+- Every driver, AI or person, has one learned push pace `p_d` and one learned race mode `m_d`.
+- An AI driver's `p_d` has a declared default `β_guess · (rating − r_ref)` from the ratings file: a research figure with a wide spread, never learned.
+- The `rating-slope` unit and E6 are dropped, and the lap formula has no rating term.
+- E7 subtracts each AI driver's declared default.
+
+The spec is amended: math §3.2 table, §4.2 table, §5.1, §5.2, §9.4; design §5, §8 table, the conditions table. Revision 11 implements R60 in place of R59 (P0 catalogue and entry keys, E6 removed, E7, E9, E11, C1, M8's `termMembers`).

@@ -225,7 +225,7 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 | `track-evolution.fuelEffect` (γ) | 2 | in the evolution term's level (one block, R36) |
 | `car-pace.offset` | 2 | in the driver role's pace level |
 | `driver-pace.raceMode`, `driver-pace.difficultySlope` | 2 | in the driver role's pace level |
-| `session-levels.difficultySlope`, `rating-slope.*` (population) | 2 | in the levels they feed |
+| `session-levels.difficultySlope` (population) | 2 | in the levels it feeds |
 | `wear-factors.tyre`, `wear-factors.trackCorrection` (overall) | 2 | in the field's wear level per compound |
 | `pit-stop.noiseMs` (σ_stop), `pit-loss.inLapShare`, `pit-stop.repairMs`, `pit-stop.releaseGapMs` (too few repairs and double stacks per session to show a swing) | 3 | – |
 | `race-hazard.scLaps`, `.vscLaps` (durations), `imperfection.shape` | 3 | – |
@@ -282,9 +282,8 @@ For drivers the tree is `driver defaults` → persons and `driver defaults` → 
 | slick entry of C0…C6 | the slick family value | declared default |
 | inter, wet entries | — | declared default (thin data) |
 | track's wear correction per compound | track's overall correction | 1× (AI field average) |
-| AI driver pace `p_d` | `β_kind · (rating.pace_d − r_ref)`, the session kind's rating slope | — (slopes learned) |
-| AI driver missing from the ratings file | the AI population's mean (as if rated `r_ref`), τ widened by the ratings' spread × the slope | — |
-| rating slopes per session kind | one family value, spread between kinds learned | weak prior |
+| AI driver pace `p_d` | its declared default `β_guess · (rating.pace_d − r_ref)` (R60) | — (`β_guess` declared, never learned) |
+| AI driver missing from the ratings file | the AI population's mean (as if rated `r_ref`), τ widened by the ratings' spread × `β_guess` | — |
 | human pace `p_h` | the default human's `p` | declared default |
 | driver wear factor (AI driver) | the AI driver population's | 1× |
 | driver wear factor (human) | the default human's | 1× |
@@ -318,23 +317,24 @@ For drivers the tree is `driver defaults` → persons and `driver defaults` → 
 
 - AI driver profiles carry `rating.pace` (and `rating.awareness`, `rating.racecraft`, `rating.experience`): **game-stated declared defaults**, never learned, overridable.
 - Source: a committed ratings file per game version (EA's published table; for the recordings so far the 2025-season table dated 2026-05-20). Updated by hand when a patch changes them; an unknown game version falls back to the newest file, shown amber (decision Q6 A). The UDP header carries the game version.
-- Humans have no game rating: their `rating.*` entries are `unknown` (C3). The panel may show a human's equivalent rating `r_ref + p_h / β` (computed, not stored).
+- Humans have no game rating: their `rating.*` entries are `unknown` (C3). The panel may show a human's equivalent rating `r_ref + p_h / β_guess` (computed, not stored).
 
 ### 5.2 Separating the driver from the car
 
 > **Keys** (Plan 1 F8, 2026-11-22): entry names in this document are descriptive; the binding keys (`<owner unit>.<name>[.<qualifier>]`) are listed in `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md` once F8 has written it, and in Plan 1's F8 table until then.
 
-One formula for every driver; only the parent of `p_d` differs:
+One formula for every driver; only the declared default of `p_d` differs (R60, replaces the rating slopes per session kind):
 
 ```
-AI driver d in car c:  t = S + C_c + p_d + …,   p_d = β_kind · (rating.pace_d − r_ref) + δ_d,   δ_d ~ 0 ± τ_u
-human h in car c:      t = S + C_c + p_h + …,   p_h = p_defaultHuman + δ_h,              δ_h ~ 0 ± τ_human
+driver d in car c:  t = S + C_c + p_d + m_d · [race] + …
+AI driver:          p_d declared default = β_guess · (rating.pace_d − r_ref) ± a wide spread (ratings file, C62b)
+person:             p_d declared default = the human default ± its spread (driver defaults)
 ```
 
-- **The rating slope per session kind** `β_kind`, kind ∈ {practice, qualifying, race} (decision R9; keys `pace.ratingSlope.<kind>`), each from AI teammates in sessions of its kind: same car and session, so `t_d1 − t_d2 = β_kind · (r_d1 − r_d2) + (δ_d1 − δ_d2)`. Nine or ten pairs per session. Each means the pace per rating point in its kind, net of what the model explains there (races: net of the modelled interaction; until it exists the race slope carries dirty air). One family parent with a learned spread between kinds. A lap uses its session's slope; race simulations use the race slope; `δ_d` is shared by all kinds and race mode `m_d` holds only what the race slope leaves. Measured: qualifying about 25 ms per point (≈ 0.026 %, r 0.62), race about 36 ms (≈ 0.036 %, r 0.77), practice not measured (research 25, 26 §6).
-- **δ_d**: what the rating does not explain (for example Lawson faster than Hadjar against their ratings), pulled toward 0 by τ_u.
-- **C_c**: the team's AI laps minus their rating-based pace, compared across teams in the same session; `Σ_c C_c = 0` over all teams (§6.1). Because each AI driver is held near its rating, the car takes what both teammates share (the soft form of "δ sums to zero within a team").
-- **Humans:** `p_h` = the human's laps minus `S + C_c`. Cleanest with an AI teammate, whose laps carry the lobby's difficulty and the human's do not: `p_h = t_h − t_AI + β · (r_AI − r_ref) + δ_AI + (δ_diff + δ_diff,AI) · (D − 90)` (outside review, 2026-11-22). A team change just works: `C_c` changes, `p_h` does not.
+- **The rating is only a declared default** (R60; user, 2026-11-23): `β_guess` is a research figure (about 25 ms per rating point in push sessions, research 25 and 26) with an honest wide spread and its source; it is **not learned**. Learning moves each driver's `p_d` from its default with that driver's own push laps, and its race mode `m_d` (§5.3) holds the driver's own push-to-race translation, AI and persons alike. No rating term is in the lap formula.
+- **What learning adds** to an AI driver's default: what the rating does not explain (for example Lawson faster than Hadjar against their ratings).
+- **C_c**: the team's AI laps minus their drivers' declared defaults (R60), compared across teams in the same session; `Σ_c C_c = 0` over all teams (§6.1). Because each AI driver is held near its rating, the car takes what both teammates share (the soft form of "δ sums to zero within a team").
+- **Humans:** `p_h` = the human's laps minus `S + C_c`. Cleanest with an AI teammate, whose laps carry the lobby's difficulty and the human's do not: `p_h = t_h − t_AI + p_AI + (δ_diff + δ_diff,AI) · (D − 90)` (outside review, 2026-11-22). A team change just works: `C_c` changes, `p_h` does not.
 - **Assumption that stays:** the rating effect is linear and the same in every car; if both of a team's AI drivers miss their ratings the same way, it is counted as car pace. Not separable without team changes; accepted.
 - `r_ref` (the reference rating): a builder's choice, for example the grid's mean pace rating; recorded with every value.
 
@@ -500,7 +500,7 @@ A learned value is flagged stale, never dropped or recomputed, when:
 3. **Humans,** after the whole AI stage (R44), each estimator again on human-driven frames with every AI-stage value fixed (so `δ_diff` and race mode too): a cut model (research 24), right because human data is the likelier to be wrong. The AI stage's uncertainty reaches human spreads along the chain (§8.1).
 
 - **Learning always fits everything** (R33): one run over the chosen sessions solves every stage for every profile and saves all together; the user picks the sessions (and, per profile, sessions it excludes) and sees a preview of every profile. No one-profile learning: every saved value rests on the same sessions, hyperparameters and upstream values, and the age reference is the newest session of that one run.
-- **Session kinds teach components** (research 23 §2.13): each entry declares which session kinds teach it; practice and qualifying teach push pace and the components of race pace (`δ_d` and the car offsets `C_c` only from them, so neither absorbs race mode, R58); race mode comes from weekends with both; each rating slope from its own kind.
+- **Session kinds teach components** (research 23 §2.13): each entry declares which session kinds teach it; practice and qualifying teach push pace and the components of race pace (`δ_d` and the car offsets `C_c` only from them, so neither absorbs race mode, R58); race mode comes from weekends with both (R60: no rating slope is learned).
 - **Guards:** a minimum of data per stage; sessions that disagree strongly are flagged; equal-car-performance sessions teach driver values only (excluded from car values, `T` and the levels: the equalised car need not be the average car; within a session the offset cancels); values hidden by realism are skipped, never read around.
 
 ### 9.5 Identifiability check before saving
