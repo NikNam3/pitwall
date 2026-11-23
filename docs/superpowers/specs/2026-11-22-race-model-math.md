@@ -196,12 +196,17 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 - **No other entry has levels.** Every other entry keeps at most a between-profile spread (its `tauBetween`). That covers the car offset, rating slopes, tyre pace and warm-up, fuel, stop time, lane loss, hazards, interaction, imperfection and wet values. The catalogue drops their generated `tauRound`/`tauSession`.
 - **What live refinement changes:**
   - A **levelled quantity** changes within a run only through its levels: the field's `T` + `W` (basis) + `E` (live), and a role's learned value + round level (basis) + session level (live).
-  - **The values inside it whose session data a level already holds are not refined:** `car-pace.offset` (a car's day is in its roles' levels) and `wear-factors.tyre` (a compound's day is in the field's wear level). They change only by learning, so a car's day is counted once. A teammate's slow day does not move the other car's forecast, as R17 gives up. Both are declared `refined: false`.
+  - **No value inside a levelled quantity is refined; only its levels move** (R24 as amended, DT1). Every value of the lap formula and the wear formula is constant within a session for a given role and state, so this session's data cannot tell it apart from the levels:
+    - the track base `T` and the difficulty term, against the field's `E`;
+    - the car `C_c`, the driver's `p_d`, race mode `m_d` and the per-driver difficulty deviation, against the role's session level;
+    - the tyre's wear factor and the track correction, against the field's wear level.
+
+    Refining any of them as well would count the session twice. They change only by learning, and are declared `refined: false`; the four level holders' refined values are their value + their levels. So a car's or a driver's day is counted once, in the level, and a teammate's slow day does not move the other car's forecast, as R17 gives up.
   - **Every entry without levels** (lane loss, stop time, base burn, hazard rates, pass difficulty, …) is refined by the basis and this session's data as more evidence of its value: its sessions are exchangeable, and no level holds their data.
   - **Population entries are never refined.**
 - **Few cars on a compound** (DR8): with two or three cars on a compound in a session, the field's wear level and those roles' levels are separated only by their τ priors. Their sum, which those cars' forecasts use, is measured. The split matters only for a car that later fits that compound, whose forecast is then honestly wide. Accepted, and no zero point is added.
 
-**The heavy tail, one convention everywhere** (R25; DR3): a session effect (each level) is Student-t with **ν degrees of freedom**, a hyperparameter of the learning pipeline (default 4), the same in learning, refinement and the Monte Carlo.
+**The heavy tail, one convention everywhere** (R25; DR3, DT4): a session effect (each level) is Student-t with **ν degrees of freedom**. ν is a hyperparameter of the learning pipeline like the half-lives (default 4), the same in learning, refinement and the Monte Carlo, and **recorded with every learned value** (its provenance, so in the run snapshot). Refinement and the draw use each τ's own recorded ν, never a current setting, so changing ν changes no stored spread's meaning. A value learned under other pipeline hyperparameters (ν, half-lives) is flagged stale.
 - The stored τ is the t's **scale**; the predictive standard deviation is `τ · √(ν / (ν − 2))`.
 - Learning fits it as a scale mixture of normals.
 - Refinement updates a level under the t prior by the scale-mixture fixed point (three iterations of the closed-form normal update, each session's weight `(ν + 1) / (ν + r²)` with `r` its standardised deviation). A genuinely bad day in this session's own laps is followed quickly, and an outlying basis session is down-weighted.
