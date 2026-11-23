@@ -903,3 +903,22 @@ The supervisor corrects them before revision 12, or the plan states that its est
 - human laps no longer feed `δ_diff`.
 
 The entry keys (on integ) change in P0.
+
+## Resolution of the review of revision 11 (Plan 2 revision 12, 2026-11-24)
+
+Revision 12 applies K1–K11 (K10 was done in the spec beforehand), R69–R71 and contract change 10. One reading is flagged to the user: a per-setting value `<key>#<rl>` shares its pooled key's round and session τs.
+
+| Finding or decision | Where revision 12 applies it |
+|---|---|
+| K1 per-setting keys never declared | P0 step 2 (`RaceLengthKey`, `isPerRaceLength` from `conditions`, `valueAt` resolving an absent value to the pooled one) and step 7 (generator declares `<key>#<rl>` and `raceLengthBetween`); P1 scope `validate.ts`, `resolve.ts` and tests; M2b `settingPool` learns `raceLengthBetween` |
+| K2 R68 inside the estimators | M7a: statistics per setting, `estimate` per setting group, `#rl` sensitivities, `settingPool`/`settingPoolBlock` (E4 jointly); `SessionSlice.settings.raceLength` (P0) |
+| K3 R69, contract change 10 | P1: linked race's setting, else `'unknown'`, and the `RaceAssumptions` decoder; M7a: an unlinked session teaches no per-setting entry; M8: live practice or qualifying reads pooled; `RaceAssumptions.raceLength` (P0), the planning view (M5), the plan board's input (new U1) |
+| K4 R70 | P0 step 7 (`ratings.paceRef`, the default's form); M5 `declaredValue` (delegated `defaults.ts`), with tests; rework table; Global constraints |
+| K5 positive values in logs | P0 step 2 `levelUnit: 'dimensionless'` for the seven values |
+| K6 `tShrink` scalar only | M2b: t penalty inside the linear solve, applied once; test |
+| K7 S2 against R68 | S2: a ratio ≠ 1 in any setting takes the lap-time branch (a spec change) |
+| K8 E8's τ_W test | E8 row test |
+| K9 τ names and holders | P0 step 7 (no `.ai` suffix), `holders` on population-only entries (P0 step 2), P1 test; rework table |
+| K10 | done in the spec (`2b6a2116`) |
+| K11 | P0 ports `feed-status/gallery.ts`; `initial.ts` dropped from P1's scope |
+| R71 | E2 row: the stopping driver's σ_stop sets the cutoff |
