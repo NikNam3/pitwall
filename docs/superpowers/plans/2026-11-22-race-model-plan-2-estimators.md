@@ -1,5 +1,7 @@
 # Race model on profiles, Plan 2 of 3: estimators, consumers, checks (revision 17)
 
+**Status: approved by the user 2026-11-24** (revision 17, `90d5b689`; the N6 reading, no save without a race-length setting, approved with it). Runs only after the user's explicit go.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development, adapted to this repo exactly as Plan 1 (`docs/superpowers/plans/2026-11-22-race-model-plan-1-foundation.md` "How this plan runs"): every worker task runs as two separate `claude -p` processes (C82), a test worker, then an implement worker, each in its own worktree with `PITWALL_PHASE` and `PITWALL_WORKER_SCOPE`. Briefs follow `docs/tasks/_template.md`. Steps use checkbox (`- [ ]`) syntax.
 
 **Goal:** every value of the race model has its one estimator. Each value is learned in one fit-everything run with a preview, and refined in a run only through its term's levels. The bridge builds the run snapshot, the association and learning, and the garage panel shows them. Every consumer has a new path on refined values, and the two-layer Monte Carlo draw exists. Three diagnostics measure the result: the held-out check, the closure check, and scoring with given profiles. Nothing switches today's model off; Plan 3 switches, migrates and accepts.
