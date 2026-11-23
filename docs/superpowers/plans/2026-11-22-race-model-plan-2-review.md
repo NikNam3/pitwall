@@ -563,3 +563,35 @@ Step 1's own test fails. Fix:
   - S2 also slices `lapDeltaTime` against real loss by race-distance setting; if short ≠ full, loss per % gets the race-distance setting as its condition (a spec change then).
   - The held-out check (M12/M7a) and the closure check (X1) report a slice per race-distance setting.
   - Every other entry stays pooled across distances until such a slice shows a difference.
+
+## Resolution of the review of revision 8 (Plan 2 revision 9, 2026-11-23)
+
+Revision 9 applies F1–F8, G1–G8 and H1–H8 as the review states them, with the user's answers (contract change 9, R48, R49, the corrections script, R50). Two points of F8 needed the user, asked while writing: **R51** (`T`, τ_W and `δ_diff` fit in two steps, `δ_diff` age-weighted first where `T` cancels, then `T` and τ_W unweighted) and **R52** (a stop whose damage realism hides counts as routine); both are recorded in the decisions table and R51 in math §3, §5.4.
+
+| Finding | Where revision 9 applies it |
+|---|---|
+| F1 | E9's race mode against the absolute push prediction, `levelReads` gains `session-levels.levels`, recovery test +2 % |
+| F2 | M8 `LevelScale` / `levelScale`; `sessionValue` updates on the level's scale; a test per unit |
+| F3 | P0 `isDeferred` by key and profile; E12's corrections for 16–22 only; M7a test |
+| F4 | P0 step 7 `teaches` push-only; rework table row |
+| F5 | E4 within-car contrasts, never `fieldReference` |
+| F6 | `linearTau` takes a fixed τ_S as a number |
+| F7 | `termMembers` over the whole read closure, linearised at a `LapState` |
+| F8 | E18 reads the pace chain; L1 `warmupWindow`; R51; R52 |
+| G1 | P0 leaf files `profile-refs.ts`, `policy.ts`; `basis.ts` and the contracts files re-pointed; walk tests |
+| G2 | the whole data dir copied except backups; no relocation; reprocess rebuilds schema 7 |
+| G3 | M5 snapshots only on edits, overrides and saves of named profiles; flags out of the fingerprint |
+| G4 | M7 `saveRun` by a roll-forward journal |
+| G5 | M10 `--leave-out-learn` over every session of the other rounds; `--profiles` at the start record; final association wins |
+| G6 | learn-all and closure runs after the chain is merged, and at H3 |
+| G7 | `reprocess` beside a bridge refuses |
+| G8 | old priors and profiles sidecars deferred to Plan 3 (M5, H3) |
+| H1 | P0 fills the `StoredSession` builders; M5's scope gains `session-storage.ts`, `basis-sidecar.ts`, `planning/replay.ts`, delegated `serve.ts`, `team-feeds.ts` |
+| H2 | `associationOf` in M12's `slices.ts`; M6 delegated `serve.ts`; CLI wiring in M7a (after M6); track-null in the routing |
+| H3 | the weather check is S1's query |
+| H4 | M7 delegated `onRebuilt` |
+| H5 | R49 |
+| H6 | X1 scope, after M7; C2's feature and export |
+| H7 | both locks kept |
+| H8 | `liveSlice` weekend id, `gameVersion` null, `checkEstimator`'s `hyper`, `index.ts` conflicts by the supervisor |
+
