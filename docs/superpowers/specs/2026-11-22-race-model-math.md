@@ -104,6 +104,9 @@ Burn per lap: track base burn × driver burn factor (× SC/VSC burn factors, tra
 
 ```
 a stop's cost in the race = laneLoss_track(condition) + stationary_d + noise_stop        the pit entries
+                          + repair_d                 if the front wing is changed (R41)
+                          + wait                     if the team's other car is still in the box (double stack, R41):
+                            wait = max(0, first car's box exit + releaseGap_d − this car's box arrival)
                           + the tyre change through the lap model: fresh offset and loss per % of the new set
                             against the old, warm-up on the out-lap                    tyre entries, never in laneLoss
 condition ∈ { green, vsc, sc } (by the in-lap and out-lap, §14); in-lap share_track splits laneLoss at the timing line
@@ -114,6 +117,13 @@ condition ∈ { green, vsc, sc } (by the in-lap and out-lap, §14); in-lap share
 - **Lane loss is measured over the stretch, against the field** (decision R10; outside review, 2026-11-22): the stopping car's time from the last mini-sector boundary before pit entry to the first after pit exit, minus the field's median time over the same boundaries in the same lap, minus its stationary time. The earlier measure (in-lap + out-lap − 2 × the laps before, finding 30) subtracted the fresh-tyre gain of each stop's own tyres, which depends on the old set's wear and the new compound: a tyre effect inside a track entry, varying stop by stop. Over the stretch the stopping car's tyres do not enter (old set only over the short approach, new set only after the exit), the field's tyres and fuel average out, and no lap-model value is read. The in-lap share is the stretch's loss before the timing line. New; the pilot validates it on the stored races first. The field's median is scaled by the stopping car's own ratio to the field over its last green laps, and cars that pit in the same lap are left out of the field. Warm-up (§7) is measured and applied only on the out-lap outside the stretch.
 - `stationary_d` is an entry of **every** driver, pooled (decision R3-Q3): the AI drivers show no effect (3.32 s, ± 9 ms between races, no driver beyond noise, research 26 §2), so pooling holds them at the population value.
 - The condition is judged by the stop's in-lap and out-lap: ≥ 2 s under SC or VSC on either is not green (R3-Q4).
+- **Clean data** (R41): the stationary timer counts whatever happens in the box, so stop time and lane loss learn only from routine stops. Left out:
+  - a stop where a time penalty was served (the penalties sub-machine's spans);
+  - a repair (front wing damage before the stop, none after);
+  - a double stack's second car (the team's other car in the box at its arrival).
+
+  Repair stops teach `pit-stop.repairMs`: the user measured 2.5 s → 7.7 s with a front-wing change. Double stacks teach `pit-stop.releaseGapMs`: F1 25 makes the second car wait.
+- **Drive-throughs and stop-go penalties are lane-loss data** (R41): a drive-through is the lane with zero stationary time; a stop-go's stationary time is the penalty itself, which is known. Both are clean lane-loss observations, which helps tracks with few stops.
 - The track file's lane-loss defaults are real-F1 values 9–26 % off the game: declared spread about 15 % (R3-Q4).
 
 ### 2.5 Wetness dynamics
@@ -215,7 +225,7 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 | `driver-pace.raceMode`, `driver-pace.difficultySlope` | 2 | in the driver role's pace level |
 | `session-levels.difficultySlope`, `rating-slope.*` (population) | 2 | in the levels they feed |
 | `wear-factors.tyre`, `wear-factors.trackCorrection` (overall) | 2 | in the field's wear level per compound |
-| `pit-stop.noiseMs` (σ_stop), `pit-loss.inLapShare` | 3 | – |
+| `pit-stop.noiseMs` (σ_stop), `pit-loss.inLapShare`, `pit-stop.repairMs`, `pit-stop.releaseGapMs` (too few repairs and double stacks per session to show a swing) | 3 | – |
 | `race-hazard.scLaps`, `.vscLaps` (durations), `imperfection.shape` | 3 | – |
 | `fuel.sc`, `fuel.vsc`, `wear-terms.neutralised.sc`, `.vsc` (too few neutralised laps per session to show a swing) | 3 | – |
 | `tyre-pace.freshOffset`, `tyre-pace.lossPerPct` (both the game's `lapDeltaTime`: new sets, and used sets against wear %), `ratings.*`, every τ | 3 | – |
