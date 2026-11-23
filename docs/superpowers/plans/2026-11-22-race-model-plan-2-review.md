@@ -1025,7 +1025,7 @@ Three independent reviews of revision 13 (`d388f7dc`).
 ### The user's answers (plain text, 2026-11-24)
 
 - **R74:** each per-setting value has its own round and session τ, learned like every spread (R61). This replaces revision 13's "shares the pooled key's τs".
-- **R75:** a practice or qualifying is linked to at most one race. A sprint is still a full session length. Two links are a data error, flagged; there is no "two races disagree → unknown" rule.
+- **R75 (amended after discussion):** a sprint and its grand prix share one race-length setting by definition; a practice or qualifying shared by both takes it. Stored data where they differ is flagged as a data error, and such a session teaches no per-setting value.
 - **R76:** an unlearned per-setting value resolves to its declared default with a very large spread, never to the pooled value. This replaces "pooled, widened by `raceLengthBetween`" in `valueAt`, `decodeSnapshot` and the resolver.
 
 ### M. Findings for revision 14
