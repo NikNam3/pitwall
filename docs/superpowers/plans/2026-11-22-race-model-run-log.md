@@ -102,6 +102,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 - User, 2026-11-23 (design revision 3, spec points first): (1) **drift dropped completely**: values are learned value + parameter spread + round and session level spreads; change over time by relearning (the user picks the sessions); a value learned under another game version is flagged stale; the drift-age question is moot. (2) **Start association by naming**: a seat's human role gets the person the newest earlier association decision or correction for that seat named (bridge data, no log; C62c change). (3) **C61 reverted** to 'nothing at bridge start' (rebuild at first read); contract change 6 withdrawn; the start snapshot needs no stored session, so it enters once slots are known (record index kept). The CLIs still refuse to rebuild beside a running bridge (Q6 b). Plan 2 revision 6's decisions move into design revision 3 as spec text.
 
+- User, 2026-11-23: **one feed per session** (reverts the handoff's Q4 B; R29): own feeds dropped (no `ownFeeds`, `carSource`, cross-feed joins); realism-hidden values skipped.
+
 ## Follow-ups (not built)
 
 - Plan 2 M7: basis is team-scoped (C76), so feeds of different teams may carry different bases for one session; rounds must merge every row's bases per session (M11 fix Q1, left as is in Plan 1).
