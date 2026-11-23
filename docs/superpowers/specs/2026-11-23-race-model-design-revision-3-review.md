@@ -53,3 +53,30 @@ Plan 2's writer would have to decide this, which is the design work revision 3 s
 - "The contract change" section (lines 344–345): drift in the glossary list and in the merged clause, and the human start association "reads the newest earlier session with human frames on the seat".
 
 The domain type `Profile.drift` (F1, on integ) exists in code, and revision 3 does not say it goes.
+
+## Review of the applied review (R22–R28, 2026-11-23)
+
+The changes of `8d1bc7b3`: R22–R28 (review-decisions §3.19), math §3.2, §7.5, §9.6, the design's glossary, §2, §3, §6, §8, §10, §12 and the contract-change list, and contract change 7 as extended. They close DR1–DR9 as far as their own text goes. New findings only; no fixes.
+
+**DT1. Race mode and the per-driver difficulty deviation are refined twice.**
+- R24 exempts from refinement only the values whose session data a level holds: `car-pace.offset` and `wear-factors.tyre`. Every other unlevelled entry is refined live "as more evidence of its value".
+- `driver-pace.raceMode` (`m_d`, the role's offset on race laps) and the per-AI-driver deviation of `driver-pace.difficultySlope` (`δ_diff·(D − 90)` at the session's one difficulty) are constants within a session. They are exactly confounded with the driver role's session level `u_d,s`.
+- This race's laps therefore refine both the role's level and `m_d`, and a role's day is counted twice, the same fault DR1 named for the car. The field's `E` and `δ_diff·(D − 90)` behave the same way for `T`.
+
+**DT2. R24 removes the session spread from every entry but two, which is more than R17 decided.** R17 dropped the car level and the zero points. R24 adds "no other entry has levels": stop time, lane loss, base burn, burn factor, hazards, pass difficulty, racecraft, imperfection, tyre pace and warm-up, and wet values lose their round and session τ, and their sessions count as exchangeable. That changes two things:
+- **Learned spreads:** these values' spreads count laps (or stops, events), not sessions. Math §4.3's third spread (`τ² + SE²`, predicting a new session) no longer exists for them, which is the reason revision 2 had added "a session level for every entry that predicts a new session" (second outside review).
+- **Live refinement:** it updates them from this session's data at lap-level precision.
+
+Where such a value does swing between sessions (pass difficulty with a safety-car-heavy race, a driver's mistake rate on the day), forecasts and the Monte Carlo come out too narrow, visible only in coverage.
+
+**DT3. Age weighting against the whole learn makes a profile's value depend on which other sessions are in the learn.** R26 measures age "to the newest session of the whole learn". A uniform factor on all of one profile's sessions cancels between them, but not against its parent prior. So the same person, with the same own sessions, gets two different values:
+- learned alone (one-profile learning, newest = their own last session): unweighted, tight;
+- learned in fit-everything with recent AI sessions: their last race 6 months back has weight 0.25 (90-day half-life), a year back 1/16, so the value shrinks toward the default human.
+
+The same holds for an AI driver against the AI population.
+
+**DT4. ν is not recorded with the values it shaped.** R25: ν is a pipeline hyperparameter (default 4), "the same in learning, refinement and the Monte Carlo". The stored τ is the t's scale, so its meaning depends on ν. The half-lives are recorded in provenance (R16), but ν is not stated to be, neither in the value nor in the run snapshot. A change of ν reinterprets every stored τ: with the same scale, ν 4 → 10 shrinks the predictive sd from 1.41·τ to 1.12·τ, and nothing is flagged stale.
+
+**DT5. "The naming made last" needs a time the records do not hold, and the seat changes the log's types.**
+- R27 orders namings by "bridge time of the commit or the correction". A recorded decision holds only its record index and the decision (`RecordedDecision = { recordIndex, decision }`, `apps/bridge/src/pipeline/decision-sidecars.ts:18`). Its time is the recording's receive time at that index, so ordering namings reads each candidate recording, or needs a new sidecar field. `AssociationCorrection` has no time either.
+- Adding the seat to the `association` decision (C76 as amended) changes `DecisionRecord` in `packages/domain/src/records.ts`, a file in the rules version's walk. Every stored session becomes stale and is rebuilt, and the decisions sidecar's format changes.
