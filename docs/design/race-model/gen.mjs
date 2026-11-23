@@ -405,6 +405,97 @@ const CAR_SES = [
 `);
 }
 
+// ================================================================ 2b. the learning run (R37, design revision 3: learning always fits everything)
+// One run over the chosen sessions learns every profile; the summary ranks the profiles by their largest move (in units of
+// the old total spread); a row opens the approved per-profile preview (section 2) as its drill-down; one save for the run.
+const RUN = { sel: 1, prof: 16, n: 3, key: 33, side: 16, z: 5, flag: 9 };
+const RUN_W = RUN.sel + 1 + RUN.prof + 1 + RUN.n + 1 + RUN.key + 1 + RUN.side + 3 + RUN.side + 1 + RUN.z + 2 + RUN.flag;
+const runHead = () => span('f', ' ' + L('', RUN.sel) + L('PROFILE', RUN.prof) + ' ' + Rt('N', RUN.n) + ' ' + L('LARGEST MOVE', RUN.key) + ' ' + L('  OLD', RUN.side) + '   ' + L('  NEW', RUN.side) + ' ' + Rt('Δσ', RUN.z));
+const runSide = (v, s, u, cls) => span(cls, padL(m(v), 6)) + span(cls, padR(` ±${s}`, 7)) + span('d', padR(u ? ' ' + u : '', 3));
+function runRow(r) {
+  const oldCls = r.declared ? 'w' : '';
+  const zc = Math.abs(Number(r.z)) >= 2 ? 't' : 'd';
+  const flags = [r.isNew ? span('d', 'new') : '', r.stale ? span('cr', TEXT.stale) : ''].filter(Boolean).join(' ');
+  const line = span('d', r.sel ? '▸' : ' ') + L(r.prof, RUN.prof) + ' ' + span('d', Rt(String(r.n), RUN.n)) + ' ' + L(r.key, RUN.key) + ' ' +
+    fit(runSide(r.old[0], r.old[1], r.u, oldCls), RUN.side) + span('d', ' → ') + fit(runSide(r.neu[0], r.neu[1], r.u, ''), RUN.side) + ' ' + span(zc, Rt(r.z, RUN.z)) + '  ' + flags;
+  return r.sel ? span('sel', padR(line, RUN_W + 2)) : line;
+}
+const byMove = (rows) => [...rows].sort((a, b) => Number(b.z) - Number(a.z));
+const runGroup = (t, count) => span('f', ' ' + t + (count !== undefined ? '  ' + count : ''));
+// after the Suzuka round (20 Nov) is stored complete: FP, Q and R are the run's new sessions
+const RUN_DRIVERS = [
+  { prof: 'DR', n: 6, key: 'driver-pace.offset', old: ['+0.24', '0.14'], neu: ['+0.37', '0.12'], u: '%', z: '0.9', sel: true, isNew: true },
+  { prof: 'Asymetrisch', n: 5, key: 'pit-stop.stopMs', old: ['2.62', '0.20'], neu: ['2.49', '0.12'], u: 's', z: '0.7', isNew: true },
+  { prof: 'Kuhnlein', n: 4, key: 'wear-factors.driver', old: ['1.12', '0.08'], neu: ['1.07', '0.06'], u: '×', z: '0.6', isNew: true },
+  { prof: 'Tsunoda', n: 3, key: 'driver-pace.offset', old: ['+0.31', '0.09'], neu: ['+0.43', '0.08'], u: '%', z: '1.3', isNew: true },
+  { prof: 'Colapinto', n: 2, key: 'incident-rates.bigMistake', old: ['0.008', '0.004'], neu: ['0.014', '0.004'], u: '', z: '1.5', isNew: true },
+  { prof: 'Hadjar', n: 2, key: 'driver-pace.raceMode', old: ['+0.40', '0.30'], neu: ['+0.62', '0.24'], u: '%', z: '0.7', isNew: true },
+];
+const RUN_CARS = [
+  { prof: 'Williams', n: 1, key: 'car-pace.offset', old: ['+0.14', '0.07'], neu: ['+0.05', '0.06'], u: '%', z: '1.3', isNew: true },
+  { prof: 'Alpine', n: 1, key: 'car-pace.offset', old: ['+0.31', '0.08'], neu: ['+0.26', '0.07'], u: '%', z: '0.6', isNew: true },
+];
+const RUN_TRACKS = [
+  { prof: 'Suzuka', n: 7, key: 'pit-loss.laneMs.green', declared: true, old: ['17.9', '4.0'], neu: ['19.6', '0.6'], u: 's', z: '0.4', isNew: true },
+];
+const RUN_TYRES = [
+  { prof: 'C2', n: 2, key: 'tyre-warmup.lap1', old: ['0.62', '0.15'], neu: ['0.81', '0.11'], u: 's', z: '1.3', isNew: true },
+  { prof: 'C1', n: 1, key: 'wear-factors.tyre', old: ['0.64', '0.04'], neu: ['0.66', '0.03'], u: '×', z: '0.5', isNew: true },
+];
+const RUN_POPS = [
+  { prof: 'AI drivers', n: 3, key: 'driver-pace.offset.tauSession.ai', old: ['0.38', '0.06'], neu: ['0.40', '0.05'], u: '%', z: '0.3' },
+  { prof: 'driver defaults', n: 2, key: 'pit-stop.stopMs.tauBetween.human', old: ['0.21', '0.10'], neu: ['0.15', '0.08'], u: 's', z: '0.6' },
+];
+const RUN_OLD = [
+  { prof: 'Leclerc', n: 1, key: 'driver-pace.offset', old: ['-0.08', '0.06'], neu: ['-0.07', '0.06'], u: '%', z: '0.2' },
+  { prof: 'Texas', n: 2, key: 'track-evolution.evolution', old: ['-0.020', '0.006'], neu: ['-0.019', '0.006'], u: '%', z: '0.2' },
+];
+{
+  const W = RUN_W + 4;
+  const learnTabs = (on) => ' ' + [...TEXT.tabs, 'learn', TEXT.stored].map((n) => span(n === on ? 'tab on' : 'tab', n) + (COUNTS[n] !== undefined ? ' ' + span('f', String(COUNTS[n])) : '')).join('   ');
+  const hyper = span('f', 'half-life') + ' AI ' + span('fld', ' 365 ') + ' d  human ' + span('fld', ' 90 ') + ' d   ' + span('f', 'ν') + ' ' + span('fld', ' 4 ');
+  const sessions = span('f', 'sessions') + ' 63/70 ' + span('btn', 'choose') + '   ' + span('f', 'new') + ' 3 ' + span('d', '(Suzuka FP Q R)');
+  const filters = (on) => span('f', 'show') + ' ' + ['new sessions', 'moved ≥ 0.5σ', 'all'].map((f) => span(f === on ? 'tab on' : 'tab', f)).join('  ');
+  const head = (on, counts) => [
+    learnTabs('learn'), '',
+    ' ' + sessions + sp(6) + hyper,
+    ' ' + span('f', 'run') + ' 20 Nov 21:44 · 1 min 52 s' + sp(10) + filters(on) + sp(6) + span('btn', 'save all') + '  ' + span('btn', 'cancel'),
+    ' ' + span('d', counts), '', runHead(),
+  ];
+  const summary = panel({
+    cols: W, state: 'no session',
+    lines: [
+      ...head('new sessions', '71 profiles · 46 ≥ 0.5σ · 31 new · 4 stale'),
+      runGroup('drivers', '18'), ...byMove(RUN_DRIVERS).map(runRow), span('f', '   ⋮ 12'),
+      runGroup('cars', '10'), ...byMove(RUN_CARS).map(runRow), span('f', '   ⋮ 8'),
+      runGroup('track', '1'), ...RUN_TRACKS.map(runRow),
+      runGroup('tyres', '3'), ...byMove(RUN_TYRES).map(runRow), span('f', '   ⋮ 1'),
+      runGroup('populations', '5'), ...byMove(RUN_POPS).map(runRow), span('f', '   ⋮ 3'),
+    ],
+  });
+  const all = panel({
+    cols: W, state: 'no session',
+    lines: [
+      ...head('all', '71 profiles · 46 ≥ 0.5σ · 31 new · 4 stale'),
+      runGroup('drivers', '26'), ...byMove(RUN_DRIVERS).slice(0, 3).map((r) => runRow({ ...r, sel: false })), span('f', '   ⋮ 22'), ...RUN_OLD.slice(0, 1).map(runRow),
+      runGroup('tracks', '27'), ...RUN_TRACKS.map(runRow), span('f', '   ⋮ 25'), ...RUN_OLD.slice(1).map(runRow),
+    ],
+  });
+  const running = panel({
+    cols: W, state: 'no session',
+    lines: [
+      learnTabs('learn'), '', ' ' + sessions + sp(6) + hyper,
+      ' ' + span('f', 'run') + ' ' + span('f', 'measure') + ' 2/3   ' + span('f', 'estimate') + ' 0/22' + sp(4) + span('btn', 'cancel'),
+    ],
+  });
+  page('learning-run.html', 'Race model · garage panel · learning run (fit everything)', `
+<div class="note">Design revision 3, R33 and R37: learning always fits everything. You choose the sessions (63 of 70 used, 3 new: the Suzuka round, now stored complete) and the learning pipeline's hyperparameters (two half-lives, AI and human, and the tail's ν), and the run learns every profile. The summary lists, per type, the profiles whose values move, biggest move first. Δσ is the move in units of the old total spread. <span class="w">Amber</span> old value: a declared default. <b>new</b>: the profile has data in the new sessions. <span class="cr">stale</span>: the saved value is stale. A row (▸) opens that profile's preview, the approved <b>learning-preview</b> page: its entries old → new, the session columns driven by one selected entry, flags, and per-profile session exclusion. One <b>save all</b> saves the whole run; excluding a session for one profile means a rerun. Every number is illustrative.</div>
+<h2>After one race: the new sessions' profiles (DR selected; opens the per-profile preview)</h2><div class="row">${fig(summary)}</div>
+<h2>Every profile (every older session is one race older, so values shift a little; the smallest moves sit at the bottom of each type)</h2><div class="row">${fig(all)}</div>
+<h2>A run in progress (only the new sessions are measured, the rest are cached statistics; the saved values stay in use until save all)</h2><div class="row">${fig(running)}</div>
+`);
+}
+
 // ================================================================ 3. the running session's association, the top bar
 // cars of the sample: slot, race number, team, AI driver (null where the slot never drove AI), person (null = unassigned)
 const CARS = [
