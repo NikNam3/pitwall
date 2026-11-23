@@ -80,3 +80,26 @@ The same holds for an AI driver against the AI population.
 **DT5. "The naming made last" needs a time the records do not hold, and the seat changes the log's types.**
 - R27 orders namings by "bridge time of the commit or the correction". A recorded decision holds only its record index and the decision (`RecordedDecision = { recordIndex, decision }`, `apps/bridge/src/pipeline/decision-sidecars.ts:18`). Its time is the recording's receive time at that index, so ordering namings reads each candidate recording, or needs a new sidecar field. `AssociationCorrection` has no time either.
 - Adding the seat to the `association` decision (C76 as amended) changes `DecisionRecord` in `packages/domain/src/records.ts`, a file in the rules version's walk. Every stored session becomes stale and is rebuilt, and the decisions sidecar's format changes.
+
+## Review of R24a, R25a, R27 (amended), R29–R32 (2026-11-23)
+
+The changes of `4d1175aa`, `0b5b132f`, `d16e46f3` and `cd77f1dd`: math §3.2 rewritten (levels for every predicting quantity, only levels move), R29 (one feed), R31 (wet learning cut), R32 (round levels kept), the decisions-sidecar entry for namings, and contract change 7 without its C62a amendment. DT1, DT2, DT4 and DT5 are closed as far as this text goes. New findings only; no fixes.
+
+**DU1. DT3 is not answered.** Age is still measured to "the newest session of the whole learn" (R26; math §9.6 line 466; design glossary and §9). The same profile, with the same own sessions, still gets a different value learned alone than in fit-everything. No decision of R22–R32 addresses it.
+
+**DU2. Math §3.2's level table does not cover every predicting entry.** It assigns levels to pace, wear, fuel burn, passing, stop time, lane loss, SC and VSC rates, big mistakes, retirements and imperfection. It names as level-less: the car, race mode, the difficulty terms, the tyre's wear factor, rating slopes, tyre pace and warm-up, and the populations. Several entries are in neither list:
+- track evolution and the fuel effect (`track-evolution.*`);
+- the in-lap share (`pit-loss.inLapShare`);
+- the stop noise σ_stop (`pit-stop.noiseMs`);
+- the loss per % wear (`tyre-pace.lossPerPct`);
+- the SC and VSC durations (`race-hazard.scLaps`, `.vscLaps`);
+- the neutralised burn and wear (`fuel.sc`, `.vsc`, `wear-terms.neutralised.*`).
+
+Track evolution matters most: a session's rubbering rate is a slope over laps, not a constant offset, so `E` cannot hold it. Under "only levels move" it then never follows this session, and the lap forecast drifts through the race whenever this session's evolution differs from the learned one.
+
+**DU3. Which spreads a level's prior carries is not stated.** "A refined value is its learned value plus its levels", and the values inside a levelled quantity are not refined. For lane loss the text says the session value's prior is the wide value itself (±4 s), so the first stop moves it almost all the way. For a driver role it says nothing:
+- Pace is `C_c + p_d + m_d + δ_diff·(D − 90) + u_d`. If the role level's prior is only `0 ± τ_d,S` (≈ 0.4 %), a car or person whose value is still a wide declared default cannot be corrected by this session's laps.
+- Examples: a new team such as My Team (41), or a person's first sessions, whose `p_h` has a wide spread. These forecasts stay biased all race.
+- If instead the prior carries every unrefined value's parameter spread, the text should say so for every levelled quantity, not only for lane loss.
+
+**DU4. "Flagged stale under other hyperparameters" has no reference.** R25a: a value learned under other pipeline hyperparameters (ν, the half-lives) is flagged stale. The half-lives are "changeable in the preview" per learn (R16), so there is no single current setting to compare with. Against the defaults, every value learned with a changed half-life is stale from the moment it is saved. Against the last learn's setting, one learn with another half-life flags every other value.
