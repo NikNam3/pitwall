@@ -1264,3 +1264,17 @@ Three independent reviews of revision 16 (`eb5c4e09`), as the approval round.
 **P6. Smaller.**
 - O2's test fixes T's spread at 0 and ν = 1000 to hit 479 (say so).
 - Say which τ `tausAt`'s population fallback uses.
+
+## Resolution of the review of revision 16 (Plan 2 revision 17, 2026-11-24)
+
+Revision 17 applies P1–P6 (wording) and R79. P2's choice: the final pass's delta runs from the last pass's list lengths with `finish`'s change tags (incremental accumulators stay equal to from-scratch); `force` does not re-run `init`.
+
+| Finding or decision | Where revision 17 applies it |
+|---|---|
+| P1 `force` takes a set | M8's delegated `Scheduler.run({ force: ids })` and test; M5 passes the read closure of `FORECAST_UNITS` plus every `round:*` and `refined:*` |
+| P2 the pass's input after `finish` | M5: `situationAtEnd(history)`, the delta from the last pass with `finish`'s tags; test "an incremental calculator after the final pass equals from scratch" |
+| P3 the race's level as a new session in the Monte Carlo | P0 `LevelDraw.target`; M8 `LiveOutput.nextLevels`; M5 hands them to C7; C7 test |
+| P4 `next`'s session kind | M8: always race kind |
+| P5 M5's R78 test | a toy kind-1 per-setting estimator registered in the test |
+| P6 smaller | O2's test states T's spread 0 and ν 1000; `tausAt`'s fallback is the population profile's same `<key>#<rl>` τ |
+| R79 | the user's answers (the O2 reading confirmed) |
