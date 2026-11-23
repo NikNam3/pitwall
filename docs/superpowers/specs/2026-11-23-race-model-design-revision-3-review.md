@@ -142,3 +142,16 @@ The changes of `a29ab202`. DW1 is closed by R39 (two layers; the level's prior i
 - Design §8's chain has `T`'s block (`session-levels.levels`, whose session level is `E`) reading every value above it, including the driver deviation `δ_d` (`driver-pace.offset`), "with every offset fixed".
 - If the role level reads `E`'s session value and `E` reads the roles' session values, the estimators read each other, and so do their refined calculators: the registry rejects the cycle (`packages/engine/src/calc/registry.ts`, review A3).
 - It works only one way round: `E` reads the drivers' learned values, and the roles read `E`'s session value; or a role is observed against the field mean of the same laps without reading `E` at all. The spec says neither.
+
+## Review of R40, R41 (2026-11-23)
+
+The changes of `e333ad2c` and `f0d8a54b`. DX1 is closed by R40: drivers are measured against the leave-one-out field of the same laps, `E` from learned values, warm-up after `E`, and no level reads a later one. Three findings; no fixes.
+
+**DY1. Drive-throughs leave no record, and are not the lane loss a stop has.**
+- The pit-stop recorder records no drive-through: "a pass through the pit lane, a penalty visit with no stop … are none" (`packages/engine/src/recorders/pit-stops.ts`, `leftPitLane`). R41 counts them as lane-loss data, so a recorder change is needed: a log-path change, so a new rules version and a rebuild of every stored session. The spec does not mention it.
+- A drive-through has no box approach and release. A stop's lane loss minus its stationary time includes braking into the box and pulling away. A drive-through at the limiter does neither, so it reads low as a stop's lane loss, and most on the tracks with few stops R41 means it for.
+- Stop-gos keep the approach and release, but are recorded like a time-penalty stop (`penaltyServed: true`). Telling the excluded time-penalty stops from the included stop-gos needs the served penalty's kind from the penalties list.
+
+**DY2. A forecast needs a rule for when the front wing is changed.** The stop cost adds `repair_d` "if the front wing is changed", and learning finds repairs from damage before and after. A forecast stop has no after. Whether the game will change the wing at a future stop (a damage threshold, a setting, the AI's or the player's choice) is not stated, so the simulator and the strategy cannot tell which stops carry `repairMs`.
+
+**DY3. "The same laps" is not defined outside a race.** R40 measures a driver role against the field mean of the same laps. In a race, lap N is roughly one time for the field. In practice and qualifying, cars run their laps at different times, with different fuel and programmes, so lap numbers do not align. The basis's round levels come from exactly those sessions (R32). R23 defined "that lap" by frames for the dry rule. For the field comparison, neither a time window nor a frame rule is stated.
