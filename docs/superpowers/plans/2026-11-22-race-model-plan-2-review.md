@@ -595,3 +595,91 @@ Revision 9 applies F1–F8, G1–G8 and H1–H8 as the review states them, with 
 | H7 | both locks kept |
 | H8 | `liveSlice` weekend id, `gameVersion` null, `checkEstimator`'s `hyper`, `index.ts` conflicts by the supervisor |
 
+
+## Review of revision 9 (2026-11-23)
+
+Three independent reviews of revision 9 (`2f3654ef`): against the math spec and R15–R52; against the design, contract changes 5, 7, 8 and 9 and the contract; against Plan 1's code on integ `f3de214a`, with the rules-version walk simulated read-only.
+
+**What is correctly applied:**
+- Revision 8's model findings: F1–F7, F8's E18 reads and `warmupWindow`.
+- Q1–Q4 and R48–R50.
+- From G2–G8 and H1–H8 (G1 is not fully applied, I1): G2, G4–G8, H1–H4, H6–H8.
+- R52 is consistent with C8. Realism hides bodywork, wear and fuel, not timing, so a routine stop reads no hidden value.
+- No later task's file is in the walk.
+
+### The user's answers (asked directly, 2026-11-23)
+
+- **R53:** R51's first step learns `δ_diff` and the global τ_W together where `T` cancels; the second step fits only `T` per track. τ_W is global; R51's "per track" was wrong.
+- **R54:** `δ_diff` learns from AI laps only. The cut holds; human laps across lobbies are not used in Plan 2.
+- **R55:** E9 ignores the race's shared `E_race`; a narrower race-mode spread is accepted.
+- **R56:** the race-distance slice is the game's race-length setting (Session `m_sessionLength`).
+  - Step 1 writes it to live state and the stored session settings. P0 does this before S1.
+  - S2 and the held-out and closure checks slice by it, pooled across tracks, with no per-track slice.
+- **R57:** deferred values never move, in learning or in a run, by key or by profile (`tyre:7`, `tyre:8`, `trackCorrection.7|8`).
+- **The seat-link migration moves into Plan 2** (replaces Q3's research script). A bridge command, `pitwall migrate seat-links`:
+  - it creates the person profiles from `drivers/*.json`;
+  - it writes one correction per stored session for each human-driven seat a link names, with `committedAt` = that session's start;
+  - it carries the old exclusions over as per-profile exclusions;
+  - it refuses if two people link to one seat.
+
+  Plan 2 runs it on the check copy only. Plan 3 runs the same command on the user's data dir.
+
+The spec is amended: math §3 l.172 and §5.4 (R53, R54), §2.4 "Clean data" (R52, unclassified stops), the §3.2 deferred row (R57), the §14 race-distance row (R56); design §8's levels-block bullet and table row (R51, R53, R54).
+
+### I. Findings for revision 10
+
+**I1. R0: `forecast.ts` stays in the walk** (verified by closure simulation).
+- `contracts/src/ui/decode.ts:3` imports the runtime value `NOISE_COMPOUNDS` from `forecast.ts:12`, so step 1's own test fails.
+- Fix: move `NOISE_COMPOUNDS` into `policy.ts`, re-exported by `forecast.ts`.
+- Keep `LEARN_HYPER_DEFAULTS` (a runtime constant) out of the walk leaf `profile-refs.ts`, so a changed half-life rebuilds nothing.
+- 77 walk files move from the domain index to subpaths.
+
+**I2. The contract change 9 loader.**
+- `basisOf` runs in the rebuild worker without a data dir, so it cannot read corrections or honour "as of when the round opens".
+- Fix:
+  - `planning/runner.ts` computes the associations at round open, `ReplayJob` (`storage/rebuild-service-types.ts:18`) carries them, and `basisOf` only applies them. Both files go to M5 as delegated.
+  - The planning replay uses the current resolved snapshot plus the qualifying's `finalAssociation` (C62d), never the qualifying's `.snapshot.json`.
+  - `rebuild-service-types.ts` is also M7's (`onRebuilt`): sequence M5 and M7, or the supervisor makes both edits.
+
+**I3. A stored session's start association has no source.** `finalAssociation(start, …)` is used by M5, M6, M7a and M12. Fix: M6's helper takes the start association from the recording's snapshot sidecar `start`, else the slots with human roles none; never recomputed by naming (C38).
+
+**I4. M5's mid-session snapshot rule is too narrow** (lines 84, 492). C62a: "profile edit or learning save while session runs → new snapshot"; design §14: new profiles and population values reach the session.
+- Fix: make a snapshot when the fingerprint of the resolved values changes, any profile, populations and new profiles included, with `stale` normalised out (`ProfileValue.stale` is required, `profiles.ts:110`).
+- M5 compares fingerprints on its own side (`onChange` gives only ids; `store.ts` is not in its scope).
+
+**I5. The race's field-level argument in E9** (line 567).
+- "with the round levels `E` and `u_d` from the push sessions' `bySession`": `bySession` is each push session's own value. The race needs the round level given the push sessions (`sessionValue` target `'new'`, `RoundOutput.round`).
+- Fix: use the round output, never a `bySession` entry. P0's `levelReads` comment (line 196) names `session-levels.levels` for race mode.
+
+**I6. `T`'s link to `δ_diff` could count twice** in `chainCovariance` if E8 fills both a sensitivity and the block covariance. Fix: one of the two, with a `chainCovariance` test.
+
+**I7. Unknown-damage stops other than realism-hidden have no class.** Add an `unclassified` list to `StopClasses` that teaches nothing; it never enters `repair`.
+
+**I8. M8 runs before L1** (lines 371, 669), yet it consumes L1's `lapFormulaMs`, `fullResidualMs`, `fieldReference` and lap-formula linearisation. Fix: M8 after M2b and L1.
+
+**I9. Association routing has no home.** Only `TeamFeeds` exists (team-scoped, plan only), and it is delegated to M5, which runs after M6. Fix: M6 builds a session-feeds router in `profiles/association/`, reused by M5 for `snapshotChosen`.
+
+**I10. The ready marker** (point 7) does not wait for the estimators, but point 6 runs learn-all and closure "once the chain is merged, and again at H3". Fix: the ready marker adds E1–E18 merged, or H3's reports are marked partial and H4 adds the final ones.
+
+**I11. The diagnostic CLIs write the statistics cache** (M7a's `StatsCache`), against C47 ("stores and publishes nothing"). Fix: an in-memory cache, or read-only use.
+
+**I12. Other pipeline builders.** `pipeline/stream-hash.ts:137` and `moments/capture.ts:124` build `FeedPipeline`s from sidecars. Fix: the pipeline reads `.snapshot.json` itself, or both files go into M5's scope (uncertain).
+
+**I13. P0 holds tested logic.**
+- What: the decoder cases, the `weather` storage rows, the association from slots, `chainOrder`'s check, `isDeferred`, the τ generator, the depcruise rule.
+- Why it matters: these files are in the walk, so a fault found after S1 costs another full rebuild of the check data.
+- Suggestion: delegate those parts by name, as one two-phase task before S1.
+
+**I14. Smaller.**
+- Drop P0's new live `weekendId` (`SessionState.link.weekend` exists).
+- `WeatherRecord.weather` is `Known<Weather>` (string union `'clear' … 'storm'`), with `dryLap` wet on `lightRain`, `heavyRain`, `storm`.
+- `FACT_LISTS` is in `engine/src/log/log.ts:8`.
+- `StoredSession` literals to port: `grid.test.ts:78`, `dry-reference.test.ts:92`, `weekend-pace/support.ts`, `race-start.test.ts`, `rebuild-fixtures.ts`, `rules-version-rebuild.test.ts`.
+- `liveSlice.startedAt` placeholder.
+- M7's staleness on `onRebuilt` measures in the worker (C58).
+- `serve.ts` is delegated to four tasks; the supervisor resolves it.
+- M5's "topic stream hash unchanged" needs its reference (with and without snapshot).
+- Ratings by game version: only one file exists, so say it changes nothing.
+- R52 wording: the hidden damage value is skipped, the stop used; `isDeferred` has three arguments.
+- Mark F4's push-only `car-pace.offset` as a ruling in the decisions table.
+- E7's 1/19 bias is a systematic +5 % car scale (R49 accepted); note it for H3.
