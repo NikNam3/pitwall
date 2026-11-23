@@ -1082,3 +1082,23 @@ Three independent reviews of revision 13 (`d388f7dc`).
 - The generator declares each `<key>#<rl>`'s own `tauRound` and `tauSession` (R74).
 - An absent `<key>#<rl>` follows C86 (its parent, the pooled value, ± `raceLengthBetween`; R76); the resolver, `valueAt` and `decodeSnapshot` share that one rule.
 - P1 tests both.
+
+## Resolution of the review of revision 13 (Plan 2 revision 14, 2026-11-24)
+
+Revision 14 applies M1–M10 and R74–R76. It makes no new reading of its own.
+
+| Finding or decision | Where revision 14 applies it |
+|---|---|
+| M1 per-setting order | P0 step 5 `estimateGroup` (data-only); M7a's order: each setting's τs, data-only groups, the parent once in `settingPool`; non-per-setting entries keep `estimate` with the parent; test |
+| M2 `raceLengthBetween` a population value | M2b `raceLengthBetween` (once per key over every profile), passed to `settingPool*` as a number; P0 step 2 wording; test |
+| M3 R73's gate | P0 step 3 (`plans.race.set` carries `RoundRace` with a null setting; `'unknown'` only in a live race's assumptions and old `computedOn`); P1 decoder test; M5 `planning.ts` maps unset to null, no job while null; tests |
+| M4 `linkedRaceLength` only in `readStoredSlices` | moved from P1 to M12 (`linked-race-length.ts`); `#storedSession` fills the row's own setting (P1 test); the dropped test |
+| M5 one rule for this run's setting | M8 "The session's setting"; P0 `SessionSlice` comment; Global constraints |
+| M6 sensitivities per setting | M7a; C7 `chainedInput` includes every ref any sensitivity names; test |
+| M7 `settingPoolRate` | M2b: per-session counts with each setting's τs; test |
+| M8 M5's scope | M5 Scope adds `planning.ts`, `test/planning/`, `as-of.ts`, `defaults.ts`; `raceOf`'s rule and test to P0 |
+| M9 P0's port list | `PENDING_RACE` at `runner.ts:138`, `runner.ts:493`, `replay.ts:64`, `rebuild-service-types.ts:17`, `AsOfFixed.raceLength`, the about 40 fixture and test files |
+| M10 R74–R76 in the catalogue | P0 step 2 (each `<key>#<rl>`'s own τs; one C86 rule for an absent value); P1 tests |
+| R74 | P0 step 2, M2b, M7a step 1 |
+| R75 | M12 `linkedRaceLength` (`dataError`), test; M7a |
+| R76 | P0 `valueAt`; P1 test |
