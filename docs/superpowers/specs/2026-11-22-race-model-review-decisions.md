@@ -199,6 +199,19 @@ Six reviews of Plan 2 (`docs/superpowers/plans/2026-11-22-race-model-plan-2-revi
 | R20 | the human role's start association (C62c: newest earlier session with human frames on the seat) | **by naming**: the person the newest earlier association decision or correction for that seat named (bridge data, no stored log needed). |
 | R21 | rebuilds at bridge start (contract change 5's C61 text; draft contract change 6) | **reverted**: with R15 and R20 the start snapshot reads no stored session, so C61 goes back to "nothing at bridge start"; contract change 6 withdrawn. The start snapshot enters once the slots are known, at a recorded record index (contract change 5 kept for `observe` and the position). |
 
+### 3.19 Round 16: the review of design revision 3 (2026-11-23, `2026-11-23-race-model-design-revision-3-review.md`, DR1–DR9)
+
+| Q | Question | Decision |
+|---|---|---|
+| R22 | a game-version break in age weighting (DR4) | **none** (user): only age weighting; a value learned under another game version is flagged stale as a hint; the user leaves old-version sessions out by hand. |
+| R23 | what a fully wet race teaches (DR6) | **relative values only** (user): a driver role against the field on the same tyre and frames learns from any wet lap (`w` cancels); absolute inter and wet values only where slicks and inters run together; fully wet absolute values stay at their defaults (a stated data gap). Fresh offsets are game-stated (`lapDeltaTime`) and need no lap. "That lap" = a car's lap by its frames; without AI cars the weather alone decides. |
+| R24 | which entries have levels, and what live refinement changes (DR1, DR2) | exactly two levelled quantities, pace and wear, each with the field's level and each driver role's level (math §3.2); no other entry has levels. A levelled quantity changes in a run only through its levels; `car-pace.offset` and `wear-factors.tyre` are not refined (their session data is in the levels, so a car's day counts once); every unlevelled entry is refined by the basis and live data as exchangeable evidence; population entries never. |
+| R25 | heavy tails against normal spreads (DR3) | one convention: each level is Student-t with ν degrees of freedom (a pipeline hyperparameter, default 4) in learning, refinement and the Monte Carlo; the stored τ is the t's scale, predictive sd `τ·√(ν/(ν−2))`; refinement by the scale-mixture fixed point. |
+| R26 | how age weights enter, and age to what (DR5) | every family: each session's own statistic is multiplied by its weight through `discount` before `combine` (statistics stay per session in the cache); age to the newest session of the whole learn. |
+| R27 | naming by seat (DR7) | an association decision and a correction name the role by its slot **and its seat** (team + race number) at the time, so no storage row is needed later; "newest" = the naming made last (bridge time of the commit or the correction). Contract change 7 amends C76. |
+| R28 | wear levels with few cars per compound (DR8) | accepted: their sum is measured, the split rests on the τ priors and only reaches a car that later fits that compound, honestly wide; no zero point. |
+| – | leftover text (DR9) | drift and imputation removed from the design's glossary, §2, §8 and the contract-change list; `Profile.drift` (domain, on integ) goes in Plan 2's first task. |
+
 ## 4. What the draft revision must change (by draft section)
 
 | Draft section | Change |

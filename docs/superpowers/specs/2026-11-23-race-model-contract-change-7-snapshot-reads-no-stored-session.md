@@ -1,6 +1,6 @@
 # Contract change 7: the start snapshot reads no stored session (draft, 2026-11-23)
 
-Status: **draft, for the user's approval** (C0). It comes from design revision 3, decisions R15, R20 and R21 (`docs/superpowers/specs/2026-11-22-race-model-review-decisions.md` §3.18). It **withdraws** draft contract change 6 (`2026-11-22-race-model-contract-change-6-rebuild-yields.md`, never applied), and takes back the parts of contract change 5 that only served waiting for stored sessions. `observe`, refinement through the levels, and the record index of the start snapshot stay.
+Status: **draft, for the user's approval** (C0). It comes from design revision 3, decisions R15, R20 and R21, and its review (R24, R27) (`docs/superpowers/specs/2026-11-22-race-model-review-decisions.md` §3.18). It **withdraws** draft contract change 6 (`2026-11-22-race-model-contract-change-6-rebuild-yields.md`, never applied), and takes back the parts of contract change 5 that only served waiting for stored sessions. `observe`, refinement through the levels, and the record index of the start snapshot stay.
 
 ## 1. Why
 
@@ -52,9 +52,29 @@ New:
 
 > session's final association (its correction, else its newest association decision, else its start association) = what learning reads.
 
+**C62a**, the run sentence (design revision 3 review, R24). Today:
+
+> τ as in run snapshot; population entries not refined;
+
+New:
+
+> τ as in run snapshot; population entries, and entries declared unrefined (their session data is another entry's level), not refined;
+
+**C62c**, the start association, adds after "…for that seat (team + race number) named, else none (…)":
+
+> ; newest = naming made last;
+
+**C76**, what a decision names. Today:
+
+> association → profile role + profile or none.
+
+New (R27):
+
+> association → profile role (with its seat: team + race number) + profile or none.
+
 **ADR 0015**, appended to the line of contract change 5:
 
-> Contract change 7 (2026-11-23): design revision 3 dropped drift (values change by relearning) and takes the human start association from the seat's newest naming. The start snapshot therefore reads no stored session and never waits. C61's rebuild from bridge start, added only to shorten that wait, goes back to rebuilding at first read; draft contract change 6 is withdrawn (user, 2026-11-23).
+> Contract change 7 (2026-11-23): design revision 3 dropped drift (values change by relearning) and takes the human start association from the seat's newest naming. An association decision names its seat, so a later session needs no storage row to read it. Entries whose session data another entry's level holds (the car, a compound's wear factor) are not refined, so a car's day counts once. The start snapshot therefore reads no stored session and never waits. C61's rebuild from bridge start, added only to shorten that wait, goes back to rebuilding at first read; draft contract change 6 is withdrawn (user, 2026-11-23).
 
 ## 3. What it costs
 
