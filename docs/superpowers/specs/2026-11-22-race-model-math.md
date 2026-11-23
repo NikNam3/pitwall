@@ -187,7 +187,7 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 ### 3.2 Which entries have levels, and what moves in a run (R30, R32, R34; supersedes R24)
 
 **The three-kind rule** (R34). Every entry is exactly one of:
-1. **a term with its own level**: the field's level (on a track, tyre or field entry) or a driver role's level (on a driver entry; the driver in its car), each with a round and a session spread (R32), Student-t (below), the spread learned by the entry's estimator (near 0 if the term does not swing). Terms that multiply different inputs (lap progress, fuel, wear %, a set's age) are separable from the offsets and from each other, so each has its own level: a race whose evolution differs from the learned one gets its own evolution level and does not drift all race;
+1. **a term with its own level**: the field's level (on a track, tyre or field entry) or a driver role's level (on a driver entry; the driver in its car), each with a round and a session spread (R32), Student-t (below), the spread learned by the entry's estimator (near 0 if the term does not swing). A term is what one formula adds for one input; inputs that move together in every session form one term (fuel and evolution, both with the lap number all race: one block, one level, R36). A race whose evolution differs from the learned one moves that term's level and does not drift all race;
 2. **a value inside a kind-1 term**: a constant of that term whose session data the term's level already holds. No level, not refined;
 3. **a shape, a spread or a game statement**: describes a distribution, a split or what the game states. No level, not refined.
 
@@ -197,9 +197,7 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 |---|---|---|
 | `session-levels.base` (T) | 1 | field (`W`, `E`) |
 | `driver-pace.offset` | 1 | driver role |
-| `track-evolution.evolution` | 1 | field |
-| `track-evolution.fuelEffect` (γ) | 1 | field |
-| `tyre-pace.lossPerPct` | 1 | field, per compound |
+| `track-evolution.evolution` (with γ: the block's lap slope) | 1 | field |
 | `tyre-warmup.lap1`, `.lap2` | 1 | field, per compound |
 | `wear-factors.trackCorrection.<compound>` | 1 | field (the field's wear level) |
 | `wear-factors.driver` | 1 | driver role |
@@ -212,6 +210,7 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 | `race-interaction.racecraft` | 1 | driver role |
 | `incident-rates.retirement`, `.bigMistake`, `.bigMistakeSize` | 1 | driver role |
 | `imperfection.scale` | 1 | driver role |
+| `track-evolution.fuelEffect` (γ) | 2 | in the evolution term's level (one block, R36) |
 | `car-pace.offset` | 2 | in the driver role's pace level |
 | `driver-pace.raceMode`, `driver-pace.difficultySlope` | 2 | in the driver role's pace level |
 | `session-levels.difficultySlope`, `rating-slope.*` (population) | 2 | in the levels they feed |
@@ -219,7 +218,7 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 | `pit-stop.noiseMs` (σ_stop), `pit-loss.inLapShare` | 3 | – |
 | `race-hazard.scLaps`, `.vscLaps` (durations), `imperfection.shape` | 3 | – |
 | `fuel.sc`, `fuel.vsc`, `wear-terms.neutralised.sc`, `.vsc` (too few neutralised laps per session to show a swing) | 3 | – |
-| `tyre-pace.freshOffset` (the game's `lapDeltaTime`), `ratings.*`, every τ | 3 | – |
+| `tyre-pace.freshOffset`, `tyre-pace.lossPerPct` (both the game's `lapDeltaTime`: new sets, and used sets against wear %), `ratings.*`, every τ | 3 | – |
 | `wet-pace.*`, `track-wetness.*`, `wear-terms.dryingPerS`, `.heatPerC` | deferred (R31) | – |
 
 - **A term's starting point in a run** (R35; DU3): its learned value with its **total** spread, which carries every kind-2 value inside the term through the chain covariance (§8.1: for a driver role's pace, the car offset, race mode, the difficulty and rating terms), widened by the term's round and session spread. So a wide value anywhere inside a term widens the start, and the race's own data moves the term's session value almost all the way to what it shows:
@@ -230,6 +229,8 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
   The stored values keep their numbers until the next learning run; only the term's session value follows the race ("only levels move"). The Monte Carlo draws from the same start (§12).
 - **Spreads count sessions everywhere,** so no value looks lap-precise.
 - **Few cars on a compound** (R28): the field's wear level and those roles' levels separate only by their priors; their sum is measured. Accepted.
+- **Kind-1 levels of one formula are updated jointly** (R36): one joint update over the session's observations of all its terms, their covariance kept. Where their inputs move together the split rests on the spreads, and the posterior covariance (strongly negative) reaches the Monte Carlo, so a forecast that depends on an unresolved split is honestly wide. An example is the field level and warm-up on a race's laps 1–2, every car on fresh cold tyres. Strategy candidates are compared through the Monte Carlo; the DP alone uses point values.
+- **Wear within a stint** (R36): the wear part of a lap time is not learned from the lap-time slope. Loss per % is the game's `lapDeltaTime` (E3), and wear % is telemetry, so the wear levels are measured from wear data and the only lap-time slope learned is the evolution term's. This rests on `lapDeltaTime` matching the real lap-time loss (deferred strategy item 23), which the closure check's stint windows test. If it fails, loss per % is learned from lap times. Its level then joins the evolution term as a block within a stint, separated across stints by stops, and the joint update above carries the first-stint split.
 - **A new entry** declares its kind with the entry (the catalogue's `levels` and `refined` follow from it).
 
 **The heavy tail, one convention everywhere** (R25; DR3, DT4): a session effect (each level) is Student-t with **ν degrees of freedom**. ν is a hyperparameter of the learning pipeline like the half-lives (default 4), the same in learning, refinement and the Monte Carlo, and **recorded with every learned value** (its provenance, so in the run snapshot). Refinement and the draw use each τ's own recorded ν, never a current setting, so changing ν changes no stored spread's meaning. A value learned under other pipeline hyperparameters (ν, half-lives) is flagged stale.
