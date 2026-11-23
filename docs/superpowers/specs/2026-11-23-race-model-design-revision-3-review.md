@@ -103,3 +103,18 @@ Track evolution matters most: a session's rubbering rate is a slope over laps, n
 - If instead the prior carries every unrefined value's parameter spread, the text should say so for every levelled quantity, not only for lane loss.
 
 **DU4. "Flagged stale under other hyperparameters" has no reference.** R25a: a value learned under other pipeline hyperparameters (ν, the half-lives) is flagged stale. The half-lives are "changeable in the preview" per learn (R16), so there is no single current setting to compare with. Against the defaults, every value learned with a changed half-life is stale from the moment it is saved. Against the last learn's setting, one learn with another half-life flags every other value.
+
+## Review of R33, R34 (2026-11-23)
+
+The changes of `67fab811`: R33 (learning always fits everything), R34 (the three-kind rule, every entry classified in math §3.2), and contract change 7's C62a learning wording. Checked against the catalogue on `race-model/integ`: every non-τ key there is classified, so DU2 is closed. R33 closes DU1, and with every value from one run sharing its hyperparameters, DU4 too. New findings only; no fixes.
+
+**DV1. DU3 is not answered.** Math §3.2 still states a level's prior only for lane loss ("a session value whose prior is that wide value"). For a driver role's pace level, where the kind-2 values inside it (`C_c`, `p_d`'s parent, race mode, the difficulty terms) are not refined, it does not say whether the level's prior carries their parameter spreads or only `τ_d,S`. Under the second reading, a new team (My Team, 41) or a person on a wide declared default cannot be corrected by the race's own laps.
+
+**DV2. R34's premise that the per-input terms separate does not hold within a stint.** R34: terms multiplying different inputs (lap progress, fuel, wear %, a set's age) "are separable from the offsets and from each other, so each has its own level".
+- Within one stint of a race, evolution, fuel (falling linearly) and wear % (rising linearly) all run with the lap number. Their session levels are then identified only as a sum until a stop resets wear.
+- γ against evolution never separates in a race. That is the stated reason for their block (design §8, math §8: "in a race fuel and evolution both run with the lap number"), which R34 now contradicts.
+- Live, the three session levels trade against each other through their priors during the first stint. The split decides the strategy: a high wear-loss level and a high evolution level predict opposite second stints, because wear resets at a stop and evolution does not.
+
+**DV3. Under R33, age weighting pulls every long-inactive profile toward its parent.** With one run and its newest session as the age reference, a profile whose own sessions are all old has all of them down-weighted against its parent prior. A person who last raced a year ago has a weight of about 1/16 per session at the 90-day half-life, and reverts nearly to the default human, though no newer session of that person exists. The same happens to an AI driver after a season out at the 365-day half-life. Math §9.6 describes the weights as old sessions against new ones; whether reverting an inactive profile to its parent is intended is not stated.
+
+**DV4. R33 changes the learning flow the approved mockups draw.** `docs/design/race-model/learning-preview.html`, approved 2026-11-22 as drawn, shows learning previews of one profile, a person and the car block, with the session columns following one selected entry. One run that previews and saves every profile (about 70) needs a flow that the mockups do not show, and M9 is to build the panel from them. Every learn is now the full run, the fit-everything budget, also after a single new race of one person.
