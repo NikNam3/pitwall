@@ -782,3 +782,8 @@ The user's point: the push-to-race translation differs per driver, not per sessi
 - E7 subtracts each AI driver's declared default.
 
 The spec is amended: math §3.2 table, §4.2 table, §5.1, §5.2, §9.4; design §5, §8 table, the conditions table. Revision 11 implements R60 in place of R59 (P0 catalogue and entry keys, E6 removed, E7, E9, E11, C1, M8's `termMembers`).
+- **AI and human drivers are treated alike** (user, 2026-11-23). The only differences are:
+  - the parents and starting values: the AI population for AI drivers, driver defaults for persons;
+  - the difficulty term, which acts on AI frames because the game applies it there.
+
+  Confirmed to stay: the cut (human laps never move shared values; a person's own values learn exactly as an AI driver's) and the two half-lives (AI 365 days, human 90). Revision 11 must add no other AI/human branch on the driver-profile side.
