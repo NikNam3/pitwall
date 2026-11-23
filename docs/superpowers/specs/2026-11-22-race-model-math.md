@@ -41,7 +41,7 @@ Read with:
 | each actual compound of the session | `tyre` | the compound's default profile |
 | each car slot's car | `car` | the slot's team's car profile |
 | each car slot's AI-driven frames | `driver` | the AI driver profile of the game's driver id in that slot |
-| each car slot's human-driven frames | `driver` | the person the previous stored session's final association names for the same seat (team, race number), else **null** |
+| each car slot's human-driven frames | `driver` | the person the newest earlier association decision or correction for the same seat (team, race number) named, else **null** (R20, contract change 7) |
 
 - **Null means unassigned.** A null human role reads the default human profile's values. The top bar's `unassigned n` counts null human roles.
 - Which of a slot's two driver roles applies at a frame is the car-driver sub-machine's (C17). One engine reader helper resolves it (`driverRoleAt(car, frame)` / `profileFor(role)`); no unit repeats that lookup. Live state is kept per role, not per slot, so a human-to-AI handover never mixes laps.

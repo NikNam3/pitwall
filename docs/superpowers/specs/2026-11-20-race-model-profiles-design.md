@@ -98,7 +98,7 @@ The user wants one model where every world fact has a home, is visible, can be l
 | **correction** | A change to a finished session's association, stored as bridge data, never in the session's log. |
 | **final association** | A finished session's association per role: its correction, else its newest association decision, else its start association. Learning and the next start association read it. |
 | **run snapshot** | Every profile a run uses, resolved, plus the start association, as the bridge hands them to the run; named by its fingerprint; kept in one sidecar per recording, to which later snapshots of the same session are added (§14). |
-| **learning** | A manual action: one profile (with the profiles its blocks' constraints tie to it, or everything), the sessions it learns from, a preview, then save. |
+| **learning** | A manual action: the user picks the sessions (and, per profile, sessions it excludes); one run fits every profile; a preview of every profile, then one save for the run (R33, R37). |
 | **zero point** | The reference against which constants that add into one measured number are split between owners (§6). |
 | **measuring knob** | A config value that tunes how pitwall measures or simulates; not a fact about the world. Stays C47 config. |
 
@@ -372,7 +372,7 @@ To be drafted word for word with the first plan and approved by the user (decisi
 - **The imperfection distribution's family** and the reference percentile, chosen on the stored races.
 - **Migration** of today's calibration sets, driver profiles, seat links and old sidecars.
 - **Panel layouts** (garage, top bar `unassigned n`), as mockups for the user's approval.
-- **Speed targets** for learning one profile, the AI-stage solve and live refinement per mini-sector, set in the first plan that builds each; also for every quick estimator (raw-value statistics, §8), which runs per mini-sector.
+- **Speed targets** for a learning run (fit everything, R33), the AI-stage solve and live refinement per mini-sector, set in the first plan that builds each; also for every quick estimator (raw-value statistics, §8), which runs per mini-sector.
 
 ## Open items and data gaps
 
