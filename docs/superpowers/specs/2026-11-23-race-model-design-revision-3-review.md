@@ -157,3 +157,7 @@ The changes of `e333ad2c` and `f0d8a54b`. DX1 is closed by R40: drivers are meas
 **DY3. "The same laps" is not defined outside a race.** R40 measures a driver role against the field mean of the same laps. In a race, lap N is roughly one time for the field. In practice and qualifying, cars run their laps at different times, with different fuel and programmes, so lap numbers do not align. The basis's round levels come from exactly those sessions (R32). R23 defined "that lap" by frames for the dry rule. For the field comparison, neither a time window nor a frame rule is stated.
 
 **DY2, user (2026-11-23):** whether a stop changes the wing is the driver's or the engineer's decision, so it belongs to the damage strategy: deferred strategy item 27, where a stop's policy may carry a repair. Not a gap of this design. What remains is one sentence in R41: `repairMs` is applied only to a stop whose policy says repair, and until item 27 exists no forecast stop does.
+
+## Review of R41a, R42 (2026-11-23)
+
+DY1 is closed by R41a (drive-throughs and stop-gos are not lane-loss data). DY3 is closed by R42: laps are residuals against each car's learned prediction, and the field reference is the other cars' clean laps in a race-clock window, in every session kind. No new findings. One open edit: the DY2 sentence is not yet in math §2.4 (line 107 still reads "`repair_d` if the front wing is changed"). It should say that `repairMs` applies only to a stop whose policy says repair (deferred strategy item 27), and until then to no forecast stop.
