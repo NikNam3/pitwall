@@ -556,3 +556,6 @@ Step 1's own test fails. Fix:
 ### The user's answers to Q1–Q4
 
 - **Q1** (2026-11-23): yes. Applied as contract change 9 (C62d: each practice session of a planning round carries its final association as of when the round opens; `5e7dc5fc`). Plan 2's planning loader implements it.
+- **Q2** (2026-11-23): **the field's mean completed laps.** Session progress is the field's mean completed laps at the lap's start (in a race, the lap number), and evolution is linear in it. Recorded as R48.
+- **Q3** (2026-11-23): **a script writes corrections.** A pitwall-research script reads the old seat links (`drivers/*.json`) and writes correction files into the check-data copy only. The user's data dir is untouched; Plan 3 still does the real migration.
+- **Q4** (2026-11-23): **leave out, and accept 1/19.** Laps of cars with no learned values in the view are left out of a basis session's field reference. In learning, E7 and E11 accept the leave-one-out bias of about 1/19, as R40 accepts it for levels; there is no joint solve. Recorded as R49.
