@@ -787,3 +787,27 @@ The spec is amended: math §3.2 table, §4.2 table, §5.1, §5.2, §9.4; design 
   - the difficulty term, which acts on AI frames because the game applies it there.
 
   Confirmed to stay: the cut (human laps never move shared values; a person's own values learn exactly as an AI driver's) and the two half-lives (AI 365 days, human 90). Revision 11 must add no other AI/human branch on the driver-profile side.
+
+## Resolution of the review of revision 10 (Plan 2 revision 11, 2026-11-23)
+
+Revision 11 applies J1–J8, R60 (in place of R59) and the rule that AI and human drivers are treated alike. While writing it the user decided R61 (every spread is a learned value of each profile, pulled toward its population's; a side review found the plan's AI/human τ split) and, after an audit of thin-data workarounds, R62–R67. R61 supersedes R53's single global τ_W (per track, pulled toward the global one).
+
+| Finding or decision | Where revision 11 applies it |
+|---|---|
+| J1 M13 could write the real data dir | M13: `--data-dir` required, dry run unless `--apply`, refuses the default data dir and any dir without S1's `check-data.marker` (S1 writes it); How this plan runs point 3 |
+| J2 throwing τ generator | P0 step 10: the generator gets a provisional body from `kind` and `between`; P1 tests and corrects it |
+| J3 R56's type and path | `GameSettings.raceLength: RaceLength \| 'unknown'` (plain); step 1 in `step/state-update/{session,initial}.ts`, delegated to P1; rework table; `StoredSession.settings.raceLength` plain |
+| J4 M13's command registration | M13 scope delegates `cli/pitwall.ts` (`COMMANDS`) and `cli/usage.ts` |
+| J5 M13's interfaces and order | M6 produces `readCorrection`, `writeCorrection`; M13 after M5; data checks after S1's human-roles step |
+| J6 the generator against E5's and E8's τs | `session-levels.base` off the gains list; the generator makes no τ the catalogue declares by name; P1 test |
+| J7 E8's two weightings | M7a: every estimator's `discount` is called, identity where unweighted; E8's statistic carries step 1's and step 2's sums; `linearTau` accepts a fixed `round`, with a test |
+| J8 noted | E14's `fuel.base` τs through `perSessionPooled`; the snapshot on another session's new profile is kept (C62a) |
+| R60 | `rating-slope` unit and E6 deleted (rework table, P0 step 7); `driver-pace.ratingGuess` declared, never learned; E7 subtracts the AI drivers' declared defaults; E11 one measurement for every driver; M8 `termMembers` without a rating term; C7; H4 |
+| AI and human alike | Global constraints; every estimator task; E11 tests |
+| R61 | P0 τ generation (per profile, parent the population's, no `.ai`/`.human`); M2b `profileTaus`; every estimator task; M7a; M8; E5, E8 per-track τs; Global constraints |
+| R62 | P0 step 7 kinds and τ list; E1, E2, E13, E14, E15, E18 rows |
+| R63 | P0 provenance `noData`; M7a identifiability and `ChainResult.noData`; E8 test |
+| R64 | M7a; E5 row |
+| R65 | M2b `tShrink` replaces `limitedTranslation`; every estimator task |
+| R66, R67 | spec only (design §8; decisions table) |
+| Open | race distance (R50): whether it becomes a learned per-setting value; asked of the user |

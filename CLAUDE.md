@@ -55,6 +55,10 @@ Other docs: `docs/research/README.md` (index of the domain research), `docs/acce
 - Relative imports end in `.ts`.
 - Goals, highest first: clean code, extendable code, clean UI, intuitive UX, realism, findability, performance.
 
+## Asking the user
+
+Never use the AskUserQuestion dialog (it blocks the whole chat): ask in plain chat text, with the context, lettered options and a recommendation, then end the turn.
+
 ## Workflow
 
 Each task has two phases, done by two separate agents (C82); task briefs follow `docs/tasks/_template.md` (C83).
