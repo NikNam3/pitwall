@@ -222,7 +222,12 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 | `tyre-pace.freshOffset` (the game's `lapDeltaTime`), `ratings.*`, every τ | 3 | – |
 | `wet-pace.*`, `track-wetness.*`, `wear-terms.dryingPerS`, `.heatPerC` | deferred (R31) | – |
 
-- **A wide value still follows the race:** lane loss with its wide declared default (±4 s) has a session value whose prior is that wide value, so the race's first stop moves today's value almost all the way to what it showed.
+- **A term's starting point in a run** (R35; DU3): its learned value with its **total** spread, which carries every kind-2 value inside the term through the chain covariance (§8.1: for a driver role's pace, the car offset, race mode, the difficulty and rating terms), widened by the term's round and session spread. So a wide value anywhere inside a term widens the start, and the race's own data moves the term's session value almost all the way to what it shows:
+  - lane loss on its ±4 s default: the first stop;
+  - a new team's car (My Team, 41) on its default: its drivers' first laps;
+  - a person in their first sessions, on driver defaults: their own first laps.
+
+  The stored values keep their numbers until the next learning run; only the term's session value follows the race ("only levels move"). The Monte Carlo draws from the same start (§12).
 - **Spreads count sessions everywhere,** so no value looks lap-precise.
 - **Few cars on a compound** (R28): the field's wear level and those roles' levels separate only by their priors; their sum is measured. Accepted.
 - **A new entry** declares its kind with the entry (the catalogue's `levels` and `refined` follow from it).
