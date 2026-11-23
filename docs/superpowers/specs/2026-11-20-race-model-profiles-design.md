@@ -321,6 +321,7 @@ human h in car c:      p_h = p_defaultHuman + δ_h,                 δ_h ~ 0 ± 
 
 ### 15. Between sessions
 
+- **The learning run** (R37): a `learn` view lists every profile per type, ranked by its largest move (Δσ), filtered by new sessions, moved ≥ 0.5σ or all; a row opens the per-profile preview; one save for the run (mockup `docs/design/race-model/learning-run.html`).
 - **Garage panel, fully usable with no session running:** browse every profile by type; create a person's profile; override value and spread; learn with preview, then save; see each value's parent, provenance and stale flag; correct a stored session's associations. During a session it also shows the running session's associations; a switch there is an association decision.
 - **Value display:** a declared default amber (theme role through `emphasis.ts`, C68); a learned value plain, with spread and provenance on demand; an override plain with a small marker; a stale value flagged. A human's equivalent rating `r_ref + p_h / β` may be shown (computed, not stored).
 - **Planning panel** as SP4.3f made it, with the profiles chosen for the race's roles (track, cars, compounds, each car's drivers).
