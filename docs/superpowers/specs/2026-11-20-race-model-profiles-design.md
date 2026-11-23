@@ -167,7 +167,7 @@ Conditions are a closed list, like the signal list (C12); a new one is a design 
 | wetness `w` | lap time, wear | tyre `wet.slope`, `wear.dryingPerS`; driver κ |
 | neutralisation (green, VSC, SC) | pit loss, lap time, wear, burn | track lane loss per condition, neutralised lap time; tyre neutralised wear; SC/VSC burn |
 | session kind (practice, qualifying, race) | lap time | driver race mode; which session kinds teach which entries |
-| race-distance setting | wear; loss per % only if the item 23 spike shows it (R50) | wear: none of its own, inside the game's `usableLife`; every other entry pooled across distances until a check's per-distance slice shows a difference (R50) |
+| race-distance setting (the game's race-length setting, R56) | wear, loss per %, fuel, evolution, SC and VSC rates, incident rates, race mode (R68) | a value per setting of each such entry beside its pooled value, its parent the pooled value, the spread between settings learned (R68, R61): with thin data it sits at the pooled value, it splits by itself once settings differ; wear also through the game's `usableLife` |
 | AI difficulty | lap time on AI frames | the global slope + per-AI-driver deviation (§5) |
 | equal car performance (lobby setting) | lap time | such sessions teach **driver values only**: excluded from car values, `T` and the levels, since the equalised car need not be the average car and its offset would land in `W` and `E`; within a session that offset cancels, so driver values stay clean (R8; none of the 252 stored sessions uses it) |
 

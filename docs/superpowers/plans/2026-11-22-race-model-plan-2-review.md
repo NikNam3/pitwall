@@ -810,4 +810,4 @@ Revision 11 applies J1–J8, R60 (in place of R59) and the rule that AI and huma
 | R64 | M7a; E5 row |
 | R65 | M2b `tShrink` replaces `limitedTranslation`; every estimator task |
 | R66, R67 | spec only (design §8; decisions table) |
-| Open | race distance (R50): whether it becomes a learned per-setting value; asked of the user |
+| R68 (asked while writing revision 11) | P0 `byRaceLength`, `valueAt`, the flagged entries; P1 tests; M7a per-setting estimates; M8 reads the session's setting; S2; Model in brief |
