@@ -184,26 +184,48 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 - **Weekend levels:** measured τ_d,W ≈ 0.17–0.26 % for AI drivers (research 26 §7, check 7); within a round they mix the driver's form, the driver-by-track fit and the per-driver difficulty deviation, which five or six rounds cannot separate (a data gap).
 - **Worked example (one AI driver, a 100 s lap):** τ_d,W 0.22 %, τ_d,S ≈ 0.33 %, qualifying shows +0.50 % ± 0.15 % → `u_d,w` ≈ +0.13 %; the race prior shifts by +0.13 % and narrows from ± 0.40 % to ± 0.38 %.
 
-### 3.2 Which entries have levels, and what moves in a run (R30, R32; supersedes R24)
+### 3.2 Which entries have levels, and what moves in a run (R30, R32, R34; supersedes R24)
 
-**Every quantity that predicts a new session has levels, in one pattern** (R30): at most the **field's level**, on its track or field entry, and **each driver role's level**, on its driver entry (the driver in its car), each with a round and a session spread (R32: round levels kept), learned by that entry's estimator, Student-t (below). A quantity that does not swing learns a spread near 0 and costs nothing.
+**The three-kind rule** (R34). Every entry is exactly one of:
+1. **a term with its own level**: the field's level (on a track, tyre or field entry) or a driver role's level (on a driver entry; the driver in its car), each with a round and a session spread (R32), Student-t (below), the spread learned by the entry's estimator (near 0 if the term does not swing). Terms that multiply different inputs (lap progress, fuel, wear %, a set's age) are separable from the offsets and from each other, so each has its own level: a race whose evolution differs from the learned one gets its own evolution level and does not drift all race;
+2. **a value inside a kind-1 term**: a constant of that term whose session data the term's level already holds. No level, not refined;
+3. **a shape, a spread or a game statement**: describes a distribution, a split or what the game states. No level, not refined.
 
-| Quantity | Field level (on) | Driver role level (on) |
+**In a run only kind-1 levels move** (the basis the round levels, this session the session levels); a refined value is its learned value plus its levels. Values change only by learning. A session's data is counted once, and a teammate's slow day does not move the other car's forecast (R17).
+
+| Entry (key) | Kind | Level |
 |---|---|---|
-| pace | `session-levels.base` (T): `W`, `E` | `driver-pace.offset` |
-| wear (per compound) | `wear-factors.trackCorrection` | `wear-factors.driver` |
-| fuel burn | `fuel.base` | `fuel.burnFactor` |
-| passing | `race-interaction.passDifficulty` | `race-interaction.racecraft` |
-| stop time | – | `pit-stop.stopMs` |
-| lane loss (per condition) | `pit-loss.laneMs.*` | – |
-| SC, VSC rates | `race-hazard.sc`, `.vsc` (overdispersion: a race's rate around the track's, gamma on the rate) | – |
-| big mistakes, retirements, imperfection | – | the `incident-rates.*` and `imperfection.*` entries |
+| `session-levels.base` (T) | 1 | field (`W`, `E`) |
+| `driver-pace.offset` | 1 | driver role |
+| `track-evolution.evolution` | 1 | field |
+| `track-evolution.fuelEffect` (γ) | 1 | field |
+| `tyre-pace.lossPerPct` | 1 | field, per compound |
+| `tyre-warmup.lap1`, `.lap2` | 1 | field, per compound |
+| `wear-factors.trackCorrection.<compound>` | 1 | field (the field's wear level) |
+| `wear-factors.driver` | 1 | driver role |
+| `fuel.base` | 1 | field |
+| `fuel.burnFactor` | 1 | driver role |
+| `pit-loss.laneMs.green`, `.vsc`, `.sc` | 1 | field |
+| `pit-stop.stopMs` | 1 | driver role |
+| `race-hazard.sc`, `.vsc` | 1 | field (overdispersion: a race's rate around the track's, gamma) |
+| `race-interaction.passDifficulty` | 1 | field |
+| `race-interaction.racecraft` | 1 | driver role |
+| `incident-rates.retirement`, `.bigMistake`, `.bigMistakeSize` | 1 | driver role |
+| `imperfection.scale` | 1 | driver role |
+| `car-pace.offset` | 2 | in the driver role's pace level |
+| `driver-pace.raceMode`, `driver-pace.difficultySlope` | 2 | in the driver role's pace level |
+| `session-levels.difficultySlope`, `rating-slope.*` (population) | 2 | in the levels they feed |
+| `wear-factors.tyre`, `wear-factors.trackCorrection` (overall) | 2 | in the field's wear level per compound |
+| `pit-stop.noiseMs` (σ_stop), `pit-loss.inLapShare` | 3 | – |
+| `race-hazard.scLaps`, `.vscLaps` (durations), `imperfection.shape` | 3 | – |
+| `fuel.sc`, `fuel.vsc`, `wear-terms.neutralised.sc`, `.vsc` (too few neutralised laps per session to show a swing) | 3 | – |
+| `tyre-pace.freshOffset` (the game's `lapDeltaTime`), `ratings.*`, every τ | 3 | – |
+| `wet-pace.*`, `track-wetness.*`, `wear-terms.dryingPerS`, `.heatPerC` | deferred (R31) | – |
 
-- **In a run only the levels move; values change only by learning** (the DT1 rule, for every quantity). The basis updates the round levels, this session's data the session levels; a refined value is its learned value plus its levels. Entries without a level (`car-pace.offset`, race mode, the difficulty terms, the tyre's wear factor, rating slopes, tyre pace and warm-up, every population entry) are not refined: their session data is in a level already. So a car's or a driver's day is counted once, and a teammate's slow day does not move the other car's forecast (R17).
 - **A wide value still follows the race:** lane loss with its wide declared default (±4 s) has a session value whose prior is that wide value, so the race's first stop moves today's value almost all the way to what it showed.
 - **Spreads count sessions everywhere,** so no value looks lap-precise.
 - **Few cars on a compound** (R28): the field's wear level and those roles' levels separate only by their priors; their sum is measured. Accepted.
-- **Wet values** (R31) are not learned for now; they keep their declared defaults and no levels are fitted for them.
+- **A new entry** declares its kind with the entry (the catalogue's `levels` and `refined` follow from it).
 
 **The heavy tail, one convention everywhere** (R25; DR3, DT4): a session effect (each level) is Student-t with **ν degrees of freedom**. ν is a hyperparameter of the learning pipeline like the half-lives (default 4), the same in learning, refinement and the Monte Carlo, and **recorded with every learned value** (its provenance, so in the run snapshot). Refinement and the draw use each τ's own recorded ν, never a current setting, so changing ν changes no stored spread's meaning. A value learned under other pipeline hyperparameters (ν, half-lives) is flagged stale.
 - The stored τ is the t's **scale**; the predictive standard deviation is `τ · √(ν / (ν − 2))`.
@@ -322,7 +344,7 @@ Only constants of different owners that add into one measured number need a zero
 
 ### 6.2 Constraints make blocks
 
-Values tied by one constraint are estimated together: all car profiles are the car block (`Σ = 0`), so a one-profile run never moves the zero point.
+Values tied by one constraint are estimated together: all car profiles are the car block (`Σ = 0`), so no run moves the zero point.
 
 ## 7. The tyre profile and wetness
 
@@ -424,7 +446,7 @@ Today's pit loss `(n·median + 2·prior)/(n + 2)` is the precision-weighted form
 
 ### 9.1 Manual, previewed, user data
 
-- The user picks one profile (or "fit everything") and the sessions; learning previews old against new per value and spread, each session's own value, its distance from the result and flags; the user excludes sessions and saves. Nothing learns on its own.
+- The user picks the sessions (learning always fits everything, R33); learning previews old against new per value and spread, each session's own value, its distance from the result and flags; the user excludes sessions and saves. Nothing learns on its own.
 - **Which frames count:** within the chosen sessions, the frames the final association gives that profile's roles.
 - **Learned values are user data**, kept in their own files; only per-session statistics are a cache.
 
@@ -446,7 +468,7 @@ A learned value is flagged stale, never dropped or recomputed, when:
 2. **The AI stage: the estimators in chain order on AI-driven frames, one pass** (design §8), each from its isolating measurement with the earlier values fixed; in logs for wear and rates; the joint solve over all of them is the offline check (§9.7); the penalties from the parent tree (§4); τ by the grid posterior. Not an iteration "until stable": that is Gauss–Seidel and stalls where values are near-collinear; one pass of isolating estimators does not iterate, and where no measurement isolates (fuel against evolution) the values form a block.
 3. **Humans,** each estimator again on human-driven frames with its AI-stage values fixed: a cut model (research 24), right because human data is the likelier to be wrong. The AI stage's uncertainty reaches human spreads along the chain (§8.1).
 
-- **One-profile learning** runs the profile's estimators with every other profile held at its saved values. The car profiles are learned together (their block). **Fit everything** solves all stages and saves together.
+- **Learning always fits everything** (R33): one run over the chosen sessions solves every stage for every profile and saves all together; the user picks the sessions (and, per profile, sessions it excludes) and sees a preview of every profile. No one-profile learning: every saved value rests on the same sessions, hyperparameters and upstream values, and the age reference is the newest session of that one run.
 - **Session kinds teach components** (research 23 §2.13): each entry declares which session kinds teach it; practice and qualifying teach push pace and the components of race pace (`δ_d` only from them, so it never absorbs race mode); race mode comes from weekends with both; each rating slope from its own kind.
 - **Guards:** a minimum of data per stage; sessions that disagree strongly are flagged; equal-car-performance sessions teach driver values only (excluded from car values, `T` and the levels: the equalised car need not be the average car; within a session the offset cancels); values hidden by realism are skipped, never read around.
 

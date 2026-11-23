@@ -1,6 +1,6 @@
 # Contract change 7: the start snapshot reads no stored session (draft, 2026-11-23)
 
-Status: **draft, for the user's approval** (C0). It comes from design revision 3, decisions R15, R20 and R21, and its review (R24, R27; DT1, DT5) (`docs/superpowers/specs/2026-11-22-race-model-review-decisions.md` §3.18). It **withdraws** draft contract change 6 (`2026-11-22-race-model-contract-change-6-rebuild-yields.md`, never applied), and takes back the parts of contract change 5 that only served waiting for stored sessions. `observe`, refinement through the levels, and the record index of the start snapshot stay.
+Status: **draft, for the user's approval** (C0). It comes from design revision 3, decisions R15, R20 and R21, and its review (R27, R33; DT5, DU1) (`docs/superpowers/specs/2026-11-22-race-model-review-decisions.md` §3.18). It **withdraws** draft contract change 6 (`2026-11-22-race-model-contract-change-6-rebuild-yields.md`, never applied), and takes back the parts of contract change 5 that only served waiting for stored sessions. `observe`, refinement through the levels, and the record index of the start snapshot stay.
 
 ## 1. Why
 
@@ -35,6 +35,14 @@ New:
 > **Run snapshot:** once session's slots known, bridge resolves every profile (`docs/specs/2026-11-22-basis-profiles-planning.md` §2), reading no stored session, hands it to run with start association (C62c), named by fingerprint, written to snapshot sidecar next to recording with the record index it entered at; fixed for run.
 
 (The next sentence, "Until then `view.profiles` = `unknown('notApplicable')`; replay hands it over at the same record index.", stays.)
+
+**C62a**, learning (R33). Today:
+
+> **Learning** manual: user picks a profile (or all) + sessions, sees preview, saves;
+
+New:
+
+> **Learning** manual: user picks sessions (and per profile, sessions it excludes), sees preview of every profile, saves all; one run fits every profile;
 
 **C62c.** Today:
 
