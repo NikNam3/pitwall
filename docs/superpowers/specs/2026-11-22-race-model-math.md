@@ -1,6 +1,6 @@
 # The race model: math and structure (working document, 2026-11-22)
 
-Status: working document, not approved design text. It records the race model's math and structure as the user and Claude settled it from 2026-11-20 to 2026-11-22, while reviewing the draft design `2026-11-20-race-model-profiles-design.md`. That draft is revised after the spike (see the companion `2026-11-22-race-model-review-decisions.md`, "Next steps"); this document is the revision's source for every formula. Where a choice is still open it says so. Updated 2026-11-22 with the spike (research 26) and decisions R3, for revision 2 of the draft. **Updated 2026-11-23 for design revision 3 (decisions R15–R21) and its review (R22–R28):** §3.1 two levels, no level zero points; §3.2 which entries have levels, what live refinement changes, the heavy tail; §7.5 dry and wet laps; §8.1 uncertainty along the chain; §9.6 age weighting replaces drift; §11 no widening; §12 the draw.
+Status: working document, not approved design text. It records the race model's math and structure as the user and Claude settled it from 2026-11-20 to 2026-11-22, while reviewing the draft design `2026-11-20-race-model-profiles-design.md`. That draft is revised after the spike (see the companion `2026-11-22-race-model-review-decisions.md`, "Next steps"); this document is the revision's source for every formula. Where a choice is still open it says so. Updated 2026-11-22 with the spike (research 26) and decisions R3, for revision 2 of the draft. **Updated 2026-11-23 for design revision 3 (decisions R15–R21) and its review (R22–R28):** §3.1 two levels, no level zero points; §3.2 levels for every predicting quantity, only levels move in a run, the heavy tail; §7.5 dry and wet laps; §8.1 uncertainty along the chain; §9.6 age weighting replaces drift; §11 no widening; §12 the draw.
 
 Read with:
 - `2026-11-22-race-model-review-decisions.md`: the review findings, every user decision with its reason, the contract scope, open items.
@@ -184,27 +184,26 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 - **Weekend levels:** measured τ_d,W ≈ 0.17–0.26 % for AI drivers (research 26 §7, check 7); within a round they mix the driver's form, the driver-by-track fit and the per-driver difficulty deviation, which five or six rounds cannot separate (a data gap).
 - **Worked example (one AI driver, a 100 s lap):** τ_d,W 0.22 %, τ_d,S ≈ 0.33 %, qualifying shows +0.50 % ± 0.15 % → `u_d,w` ≈ +0.13 %; the race prior shifts by +0.13 % and narrows from ± 0.40 % to ± 0.38 %.
 
-### 3.2 Which entries have levels, what live refinement changes, and the heavy tail (revision 3 review, R24–R28)
+### 3.2 Which entries have levels, and what moves in a run (R30, R32; supersedes R24)
 
-**Exactly two levelled quantities, each with a round and a session level** (R24; DR1, DR2):
+**Every quantity that predicts a new session has levels, in one pattern** (R30): at most the **field's level**, on its track or field entry, and **each driver role's level**, on its driver entry (the driver in its car), each with a round and a session spread (R32: round levels kept), learned by that entry's estimator, Student-t (below). A quantity that does not swing learns a spread near 0 and costs nothing.
 
-| Quantity | Field level (what every car shares) | Driver role level (relative to the field) |
+| Quantity | Field level (on) | Driver role level (on) |
 |---|---|---|
-| pace | `session-levels.base` (T): `W`, `E` | `driver-pace.offset`: the driver in its car, per kind (AI, human) |
-| wear | `wear-factors.trackCorrection` per compound: the field's wear level that session | `wear-factors.driver`: the role's wear relative to the field, per compound |
+| pace | `session-levels.base` (T): `W`, `E` | `driver-pace.offset` |
+| wear (per compound) | `wear-factors.trackCorrection` | `wear-factors.driver` |
+| fuel burn | `fuel.base` | `fuel.burnFactor` |
+| passing | `race-interaction.passDifficulty` | `race-interaction.racecraft` |
+| stop time | – | `pit-stop.stopMs` |
+| lane loss (per condition) | `pit-loss.laneMs.*` | – |
+| SC, VSC rates | `race-hazard.sc`, `.vsc` (overdispersion: a race's rate around the track's, gamma on the rate) | – |
+| big mistakes, retirements, imperfection | – | the `incident-rates.*` and `imperfection.*` entries |
 
-- **No other entry has levels.** Every other entry keeps at most a between-profile spread (its `tauBetween`). That covers the car offset, rating slopes, tyre pace and warm-up, fuel, stop time, lane loss, hazards, interaction, imperfection and wet values. The catalogue drops their generated `tauRound`/`tauSession`.
-- **What live refinement changes:**
-  - A **levelled quantity** changes within a run only through its levels: the field's `T` + `W` (basis) + `E` (live), and a role's learned value + round level (basis) + session level (live).
-  - **No value inside a levelled quantity is refined; only its levels move** (R24 as amended, DT1). Every value of the lap formula and the wear formula is constant within a session for a given role and state, so this session's data cannot tell it apart from the levels:
-    - the track base `T` and the difficulty term, against the field's `E`;
-    - the car `C_c`, the driver's `p_d`, race mode `m_d` and the per-driver difficulty deviation, against the role's session level;
-    - the tyre's wear factor and the track correction, against the field's wear level.
-
-    Refining any of them as well would count the session twice. They change only by learning, and are declared `refined: false`; the four level holders' refined values are their value + their levels. So a car's or a driver's day is counted once, in the level, and a teammate's slow day does not move the other car's forecast, as R17 gives up.
-  - **Every entry without levels** (lane loss, stop time, base burn, hazard rates, pass difficulty, …) is refined by the basis and this session's data as more evidence of its value: its sessions are exchangeable, and no level holds their data.
-  - **Population entries are never refined.**
-- **Few cars on a compound** (DR8): with two or three cars on a compound in a session, the field's wear level and those roles' levels are separated only by their τ priors. Their sum, which those cars' forecasts use, is measured. The split matters only for a car that later fits that compound, whose forecast is then honestly wide. Accepted, and no zero point is added.
+- **In a run only the levels move; values change only by learning** (the DT1 rule, for every quantity). The basis updates the round levels, this session's data the session levels; a refined value is its learned value plus its levels. Entries without a level (`car-pace.offset`, race mode, the difficulty terms, the tyre's wear factor, rating slopes, tyre pace and warm-up, every population entry) are not refined: their session data is in a level already. So a car's or a driver's day is counted once, and a teammate's slow day does not move the other car's forecast (R17).
+- **A wide value still follows the race:** lane loss with its wide declared default (±4 s) has a session value whose prior is that wide value, so the race's first stop moves today's value almost all the way to what it showed.
+- **Spreads count sessions everywhere,** so no value looks lap-precise.
+- **Few cars on a compound** (R28): the field's wear level and those roles' levels separate only by their priors; their sum is measured. Accepted.
+- **Wet values** (R31) are not learned for now; they keep their declared defaults and no levels are fitted for them.
 
 **The heavy tail, one convention everywhere** (R25; DR3, DT4): a session effect (each level) is Student-t with **ν degrees of freedom**. ν is a hyperparameter of the learning pipeline like the half-lives (default 4), the same in learning, refinement and the Monte Carlo, and **recorded with every learned value** (its provenance, so in the run snapshot). Refinement and the draw use each τ's own recorded ν, never a current setting, so changing ν changes no stored spread's meaning. A value learned under other pipeline hyperparameters (ν, half-lives) is flagged stale.
 - The stored τ is the t's **scale**; the predictive standard deviation is `τ · √(ν / (ν − 2))`.
