@@ -1,6 +1,6 @@
-# Contract change 8: each basis session's final association and settings reach the view (draft, 2026-11-23)
+# Contract change 8: each basis session's final association and settings reach the view (2026-11-23)
 
-Status: **draft, for the user's approval** (C0). It comes from decision R47 (review of Plan 2 revision 7, A4; `docs/superpowers/specs/2026-11-22-race-model-review-decisions.md` §3.20), the user's choice A of 2026-11-23, and the review's blocker B2 (`docs/superpowers/plans/2026-11-22-race-model-plan-2-review.md`, "Review of revision 7"). Nothing is applied until the user approves this text; then, in order: `docs/architecture.md` and ADR 0015 change (this text, word for word), existing code is adapted (Plan 2's P0), and only then further code.
+Status: **approved by the user 2026-11-23 and applied** (C0). It comes from decision R47 (review of Plan 2 revision 7, A4; `docs/superpowers/specs/2026-11-22-race-model-review-decisions.md` §3.20), the user's choice A of 2026-11-23, and the review's blocker B2 (`docs/superpowers/plans/2026-11-22-race-model-plan-2-review.md`, "Review of revision 7"). Applied word for word to `docs/architecture.md` and ADR 0015; existing code is adapted in Plan 2's P0, before any further code.
 
 ## 1. Why
 

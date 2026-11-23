@@ -25,7 +25,7 @@
 - Math `docs/superpowers/specs/2026-11-22-race-model-math.md`: §2.1, §2.4, §3.1, **§3.2 (the kind of every key)**, §4, §5, §6, §7.5, §8.1, §8.2, §9, §11, §12.
 - `docs/specs/2026-11-22-basis-profiles-planning.md` §2.
 - Decisions `docs/superpowers/specs/2026-11-22-race-model-review-decisions.md` §3.18–§3.20 (R15–R47).
-- Contract changes 5 (`…-contract-change-5-observe-and-start-snapshot.md`) and 7 (`2026-11-23-race-model-contract-change-7-snapshot-reads-no-stored-session.md`), both applied; **contract change 8** (`2026-11-23-race-model-contract-change-8-basis-associations.md`: each basis session's final association, start time and settings reach `view.basis`), a draft the user approves before P0.
+- Contract changes 5 (`…-contract-change-5-observe-and-start-snapshot.md`) and 7 (`2026-11-23-race-model-contract-change-7-snapshot-reads-no-stored-session.md`), both applied; **contract change 8** (`2026-11-23-race-model-contract-change-8-basis-associations.md`: each basis session's final association, start time and settings reach `view.basis`), approved and applied 2026-11-23; P0 adapts the code.
 - The review of revision 7: `docs/superpowers/plans/2026-11-22-race-model-plan-2-review.md` "Review of revision 7" (A1–A4 answered as R44–R47; B1–B6, C1–C11, D1–D5 applied here).
 - Keys `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md` (on integ; P0 changes it).
 - Interfaces as built: `docs/superpowers/plans/2026-11-22-race-model-handoff-plan-2.md` §2 (not repeated here), its §4 (owner units), §7 (expected values) and §8 (traps).
@@ -36,7 +36,7 @@
 
 Plan 1's "How this plan runs" points 1–6 and 9 apply unchanged. Changes:
 
-1. **Before the first task:** the user approves contract change 8's text and this plan, each explicitly, and gives an explicit go. Then contract change 8 is applied on main (P0 step 0; C0: contract and ADR first), and `git merge main` into `race-model/integ` (main's docs since Plan 1's H2, contract changes 7 and 8 included).
+1. **Before the first task:** the user approves this plan explicitly and gives an explicit go (contract change 8 is approved and applied on main); then `git merge main` into `race-model/integ` (main's docs since Plan 1's H2, contract changes 7 and 8 included).
 2. **Progress page:** `progress.json` carries this revision's task ids: P0, W1, S1, S2, M12, M2b, L1, M8, M7a, M5, M6, M9, E1–E18, C1–C7, M7, M10, X1, H3, H4.
 3. **The check data** (S1):
    - every `pitwall profiles check|closure|learn` and `score` run of this plan reads `PITWALL_DATA_DIR=<ledger>/check-data`, a self-contained copy: database, profiles **and recordings**, copied with `cp --reflink=always` (btrfs copy-on-write; `/home` and the ledger are one volume), with the recording paths pointing into the copy;
@@ -125,7 +125,6 @@ Nothing of revision 6's own feeds, drift keys, nested levels, level-components b
 ### Task P0: Plan 2's contracts (supervisor; may delegate to one in-process agent, C78)
 
 **Files:**
-- Contract change 8 (after the user approves its text): `docs/architecture.md` (C39, C62, C62c), `docs/decisions/0015-the-pitwall-contract.md`, on main.
 - Domain: `packages/domain/package.json` (subpath exports), `packages/domain/src/{profiles,records,forecast,basis,session}.ts`, leaf files for `Policy`, `ProfileId`, `ProfileRole`, `SessionRef` (review C3), `packages/domain/src/analyses/{stop-cost,imperfection}.ts` (new).
 - Engine core: the log-path modules' domain imports (R0); `packages/engine/src/log/types.ts` and the projection module (the `weather` list); the change-tag registry (C40); `packages/engine/src/calc/estimator-types.ts`; `packages/engine/src/state/basis-context.ts` (contract change 8); live state's `weekendId` (step 1 writes it from the Session packet, a value, C12; review B2).
 - Bridge pipeline, the walk's files (review C3): `apps/bridge/src/pipeline/decision-sidecars.ts` (`decodeGivenDecision`: `snapshotChosen`, `association`; `RecordedDecision.seat`, `.committedAt`), `apps/bridge/src/pipeline/basis-sidecar.ts` (decode the recorded associations).
@@ -137,7 +136,7 @@ Nothing of revision 6's own feeds, drift keys, nested levels, level-components b
 
 Every domain, engine-core, storage and walk-file change of Plan 2 is made here, in one commit, so the check data is rebuilt once. The catalogue (step 7) is the supervisor's as F8 was: entry declarations are contracts that every estimator test agent reads (C81).
 
-- [ ] **Step 0: contract change 8**, word for word, into `docs/architecture.md` and ADR 0015, on main; docs test; commit `docs: contract change 8 (each basis session's final association and settings reach the view)`; then `git merge main` into integ.
+- Contract change 8 is already applied on main (C39, C62, C62c, ADR 0015); P0 adapts the code to it (C0: existing code before further code).
 - [ ] **Step 1: R0, the rules version covers the log path only** (C90: "every module that can change log"). Today the log path imports `@pitwall/domain`'s index, so the walk reaches all of `domain`. `packages/domain/package.json` exports subpaths (`"./*": "./src/*.ts"`); every module in the walk's import closure imports the domain by subpath (`@pitwall/domain/records`, …); a depcruise rule `log-path-imports-domain-by-subpath` keeps it. `records.ts` imports `ProfileId`, `ProfileRole`, `SessionRef` and `Policy` from leaf files, so `profiles.ts` and `forecast.ts` leave the closure (review C3). Tests: "changing `packages/domain/src/analyses/forecast-score.ts`, `profiles.ts` or `forecast.ts` does not change the rules version; changing `packages/domain/src/records.ts` does".
 - [ ] **Step 2: domain, profiles** (`profiles.ts`):
   ```ts
@@ -628,7 +627,7 @@ Chain and merge order (each after its reads): E1 → E2; S2 → E3 → E4 → E5
 
 ## Order and parallelism
 
-1. The user approves contract change 8 and this plan, and gives the go → contract change 8 on main → `git merge main` into integ → P0.
+1. The user approves this plan and gives the go → `git merge main` into integ → P0.
 2. After P0: W1, M12, M2b, L1 in parallel; S1 after W1; S2 after S1; M8 after M2b; M7a after M12, M2b and M8.
 3. After P0: M6 after M12, then M5 (review D3); M9, every consumer's test phase. Every estimator's test phase after M8 and L1; implement phases after them too, E3–E10's after S2; merges in chain order; data checks batched after M7a and S1.
 4. M7 after M7a and M6. M10 after M5 (implement after M7). C2 implements after C1. X1 after C1, C2 and M7a. C7 after C1, C3, C6, M2b and M8 (so after S2).
