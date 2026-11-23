@@ -1,6 +1,6 @@
 # Basis, profiles and planning: product rules
 
-Status: moved from the contract (C62, C62a, C62d) on 2026-11-22, word for word; changes need the user's approval like any spec. §2 changed by design revision 3 (2026-11-23, R15, R16, R19, R31; awaiting approval). The contract keeps the architecture and points here.
+Status: moved from the contract (C62, C62a, C62d) on 2026-11-22, word for word; changes need the user's approval like any spec. §2 changed by design revision 3 (2026-11-23, R15, R16, R19, R31; approved 2026-11-23). The contract keeps the architecture and points here.
 
 ## 1. The basis preselection (C62)
 

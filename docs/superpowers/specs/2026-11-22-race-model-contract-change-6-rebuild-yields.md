@@ -1,6 +1,6 @@
 # Contract change 6: background rebuilds yield to a served session (draft, 2026-11-22)
 
-Status: **draft, for the user's approval** (C0). It comes from the third Plan 2 review (`docs/superpowers/plans/2026-11-22-race-model-plan-2-review.md`, finding V6). It amends C61 as contract change 5 left it.
+Status: **withdrawn 2026-11-23** (never applied; contract change 7 reverts C61 instead). It comes from the third Plan 2 review (`docs/superpowers/plans/2026-11-22-race-model-plan-2-review.md`, finding V6). It amends C61 as contract change 5 left it.
 
 ## 1. Why
 

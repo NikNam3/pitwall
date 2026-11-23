@@ -104,6 +104,8 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 - User, 2026-11-23: **one feed per session** (reverts the handoff's Q4 B; R29): own feeds dropped (no `ownFeeds`, `carSource`, cross-feed joins); realism-hidden values skipped.
 
+- User, 2026-11-23: **design revision 3 (R15–R42) and contract change 7 approved**; contract change 7 applied to `docs/architecture.md` (C61 back to nothing at bridge start; C62a run snapshot reads no stored session, learning fits every profile in one run; C62c start association by the seat's newest naming) and ADR 0015; contract change 6 withdrawn. No existing code needs adapting (C0): main's rebuild service already rebuilds only at first read, and nothing implements the snapshot, learning or the new association yet. Next: Plan 2 rewritten to implement and cite the spec.
+
 ## Follow-ups (not built)
 
 - Plan 2 M7: basis is team-scoped (C76), so feeds of different teams may carry different bases for one session; rounds must merge every row's bases per session (M11 fix Q1, left as is in Plan 1).

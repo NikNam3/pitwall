@@ -1,6 +1,6 @@
 # Contract change 7: the start snapshot reads no stored session (draft, 2026-11-23)
 
-Status: **draft, for the user's approval** (C0). It comes from design revision 3, decisions R15, R20 and R21, and its review (R27, R33; DT5, DU1) (`docs/superpowers/specs/2026-11-22-race-model-review-decisions.md` §3.18). It **withdraws** draft contract change 6 (`2026-11-22-race-model-contract-change-6-rebuild-yields.md`, never applied), and takes back the parts of contract change 5 that only served waiting for stored sessions. `observe`, refinement through the levels, and the record index of the start snapshot stay.
+Status: **approved by the user 2026-11-23 and applied** (C0). It comes from design revision 3, decisions R15, R20 and R21, and its review (R27, R33; DT5, DU1) (`docs/superpowers/specs/2026-11-22-race-model-review-decisions.md` §3.18). It **withdraws** draft contract change 6 (`2026-11-22-race-model-contract-change-6-rebuild-yields.md`, never applied), and takes back the parts of contract change 5 that only served waiting for stored sessions. `observe`, refinement through the levels, and the record index of the start snapshot stay.
 
 ## 1. Why
 
