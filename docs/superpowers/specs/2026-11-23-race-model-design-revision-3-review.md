@@ -118,3 +118,17 @@ The changes of `67fab811`: R33 (learning always fits everything), R34 (the three
 **DV3. Under R33, age weighting pulls every long-inactive profile toward its parent.** With one run and its newest session as the age reference, a profile whose own sessions are all old has all of them down-weighted against its parent prior. A person who last raced a year ago has a weight of about 1/16 per session at the 90-day half-life, and reverts nearly to the default human, though no newer session of that person exists. The same happens to an AI driver after a season out at the 365-day half-life. Math §9.6 describes the weights as old sessions against new ones; whether reverting an inactive profile to its parent is intended is not stated.
 
 **DV4. R33 changes the learning flow the approved mockups draw.** `docs/design/race-model/learning-preview.html`, approved 2026-11-22 as drawn, shows learning previews of one profile, a person and the car block, with the session columns following one selected entry. One run that previews and saves every profile (about 70) needs a flow that the mockups do not show, and M9 is to build the panel from them. Every learn is now the full run, the fit-everything budget, also after a single new race of one person.
+
+## Review of R35–R37 (2026-11-23)
+
+The changes of `4f8b23d0`, `d04c9a94`, `c6588ebc` and `034c6754`. DV1 is closed by R35, DV2 by R36 (fuel and evolution one term, loss per % game-stated, with a stated fallback), and DV4 by R37 (the learning-run flow, mockup approved). **DV3: not an issue (user, 2026-11-23).** Two new findings; no fixes.
+
+**DW1. Math §12 still draws the parameter uncertainty a second time.** R35 makes a term's starting point in a run its learned value's **total** spread (every kind-2 value inside it, through the chain covariance), widened by its level spreads, and says "the Monte Carlo draws from the same start (§12)". Math §12 is unchanged: it draws the learned values first (`v̂_i + Σ s_ij·(draw_j − v̂_j) + σ_own·z`, which is their total spread), then each level "from its τ, given what the session has already shown". If that level is drawn around a start that already carries the total spread, the parameter uncertainty enters twice, once in layer 1 and once in the level's start. If not, §12 does not draw from R35's start.
+
+**DW2. R36's joint level update has no owner under C43 and design §10.** R36: "Kind-1 levels of one formula are updated jointly: one joint update over the session's observations of all its terms, their covariance kept". The lap formula's kind-1 terms belong to different estimators of different units:
+- the field level `T` (`session-levels`);
+- the fuel-and-evolution term (`track-evolution`);
+- warm-up per compound (`tyre-warmup`);
+- each driver role's pace (`driver-pace`).
+
+C43 has a refined value "computed only by estimator of unit declaring entry". Design §10 has "one owner per estimator", and C62a as applied has "each estimator's refined value … updated by `observe`". A joint update across them is none of those estimators: it is either a block across units (no block lists them, and design §8 says "no joint solve lets values trade against each other") or a computation the contract gives no owner.
