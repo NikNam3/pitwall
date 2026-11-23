@@ -552,3 +552,7 @@ Step 1's own test fails. Fix:
   - in a basis session, cars whose drivers this session does not name have no learned values in the view (C39);
   - in learning, E7's and E11's own terms of the other cars are what they estimate (a leave-one-out bias of about 1/19).
   - Options: leave such laps out and accept the 1/19 bias (as R40 accepted it for levels), or solve them jointly.
+
+### The user's answers to Q1–Q4
+
+- **Q1** (2026-11-23): yes. Applied as contract change 9 (C62d: each practice session of a planning round carries its final association as of when the round opens; `5e7dc5fc`). Plan 2's planning loader implements it.
