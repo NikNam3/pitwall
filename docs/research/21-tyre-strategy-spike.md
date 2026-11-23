@@ -32,7 +32,7 @@ The set race length is the Session packet's `totalLaps` (`strategy/totallaps.ts`
 1. **Wear accumulates linearly in age on every tyre type, up to 56 %.** No acceleration past 40 % in wear itself. The lap-time convex term (research 19 §3) is a different question and is not re-identified here.
 2. **The live wear rate rule is the weak point, not the number of laps alone.** The median of whole-percent per-lap gains (`per-lap-rate`, window 5, minimum 2) stays 15–27 % off the stint's later rate however many laps it sees. The cumulative rate (wear gained over the laps, divided by the laps) reaches 6 % median error on slicks after 3 laps and 5 % once 5 % wear has accrued.
 3. **The "13-lap inter life from one lap" is the age basis on the default ν, not a wear rate.** 13.3 laps = `ageLossLimitMs` 2,000 / `defaultNuMsPerLap` 150. Inters at steady wetness lose about 11 ms per lap of age (Mexico), so on the age basis an inter's life is about 180 laps, and no wear-free life is meaningful.
-4. **The game scales wear with the race-distance setting** (the menu's race length, Session `m_sessionLength`; user correction 2026-11-14). Medium long wears about 2.1 × faster than full at Suzuka (same track, compound, temperature); across tracks 1.6–1.9 ×, confounded by the track. Practice follows the weekend race's setting. Calibration sets and driver profiles pool settings without knowing it (§13).
+4. **The game scales wear with the race-length setting** (the menu's race length, Session `m_sessionLength`; user correction 2026-11-14). Medium long wears about 2.1 × faster than full at Suzuka (same track, compound, temperature); across tracks 1.6–1.9 ×, confounded by the track. Practice follows the weekend race's setting. Calibration sets and driver profiles pool settings without knowing it (§13).
 5. **Inters wear faster as the track dries:** +0.076 ± 0.006 %/lap per second of w lost (AI, 3 races), about +6 % of the rate per second. At Silverstone the AI inters went 1.29 → 1.84 %/lap (laps 38–44 against 45–51) as w fell about 17 → 11 s. At steady wetness the inter rate is flat in age (Mexico, 67 laps).
 6. **Track temperature has no measurable effect; the track does.** The AI's C3 runs 1.5–2.6 %/lap across full-length races. Within a track (Suzuka 20–25 °C, Texas practice 40 °C against the race at 32 °C) the rate does not follow track temperature.
 7. **Humans wear 1.2–2.0 × the AI, and DR and Asym differ.** DR 1.21–1.34 × on normal stints (Silverstone's drying inters 1.86 ×), Asym 1.46–1.97 ×. Humans wear the fronts hardest on slicks (7 of 10 race stints, 2 rear, 1 tie; Asym clearly, DR narrowly), the AI the rears (97 %). The flat 2.0 %/lap default fits a full-length average only: human slick rates run 1.4–7.3 %/lap.
@@ -138,7 +138,7 @@ AI, median worst-corner rate of race stints with 3 or more gain laps (`strategy/
 
 - **Soft 1.12–1.47 × medium, hard 0.69–0.86 ×.**
 - **The track spreads the same compound:** C3 1.5 (Singapore) to 2.6 (Spa) in full races, 1.7 ×; 3 × with the short races. That is what `tyreLife.wearPerLapPct.<compound>.<corner>` per track is for.
-- **The race-distance setting doubles the rate at medium long, about a third of the distance (§13):**
+- **The race-length setting doubles the rate at medium long, about a third of the distance (§13):**
   - Suzuka 19 laps against 53 laps, same track and temperature: C2 4.00 against 2.00, C3 4.67 against 2.25 (×2.0, ×2.1; 15 and 19 AI stints).
   - Miami's inters (35 %) 2.0 against 0.97–1.12 in three full races.
   - Texas (36 %) C3 3.17 against 1.5–2.6 in full races.
@@ -177,7 +177,7 @@ Asym is the Mercedes car (mainly Asymetrisch). DR's Spa hard (C1, 1.80), Silvers
 
 The default is used where the car has no own rate on a compound: for a human, the next compound after a stop. There it misses by up to 3.6 ×.
 
-**Proposal:** a human without a profile rate takes the AI field's measured rate on that compound this session × a driver factor (default 1.5; DR 1.25, Asym 1.65 as profile values); the 2.0 only when no car has run the compound. Profiles and calibration sources keep the race-distance setting (`m_sessionLength`; practice: the weekend race's) and normalise the rate to full length, or are kept per setting (§10, §13).
+**Proposal:** a human without a profile rate takes the AI field's measured rate on that compound this session × a driver factor (default 1.5; DR 1.25, Asym 1.65 as profile values); the 2.0 only when no car has run the compound. Profiles and calibration sources keep the race-length setting (`m_sessionLength`; practice: the weekend race's) and normalise the rate to full length, or are kept per setting (§10, §13).
 
 ## 5. Degradation (question 4)
 
@@ -350,16 +350,16 @@ In the replay "no stop" is the best plan from lap 40; on laps 37–39 it is not 
 
 For the user to decide; no code here.
 
-**Read with research 22** (written after this file): the game's TyreSets `usableLife` predicts the AI's wear (0.86 × 70 / `usableLife`, r 0.977, race distance included) and `lapDeltaTime` gives fresh-set offsets, degradation per % and the AI's tyre-type switches. That replaces, as priors, the rows "Wear prior without a measured rate", "`driverNoise.humanWearRatePct` / `defaultWearRatePct`" (a driver factor on the game's rate instead of on the AI's), "Profile and calibration wear entries" (no race-distance table), "`degradation.defaultNuMsPerLap` for inters and wets" and "Track-file `compoundOffsetsMs`"; the live-rate rows, the drying-track rows and the DP rows stand.
+**Read with research 22** (written after this file): the game's TyreSets `usableLife` predicts the AI's wear (0.86 × 70 / `usableLife`, r 0.977, race-length setting included) and `lapDeltaTime` gives fresh-set offsets, degradation per % and the AI's tyre-type switches. That replaces, as priors, the rows "Wear prior without a measured rate", "`driverNoise.humanWearRatePct` / `defaultWearRatePct`" (a driver factor on the game's rate instead of on the AI's), "Profile and calibration wear entries" (no race-distance table), "`degradation.defaultNuMsPerLap` for inters and wets" and "Track-file `compoundOffsetsMs`"; the live-rate rows, the drying-track rows and the DP rows stand.
 
 | Model term | Now | Proposed | Evidence | Confidence |
 |---|---|---|---|---|
 | Live wear rate (`per-lap-rate` median of gains, `wearRatePerCorner`) | median of the newest ≤ 5 whole-percent gains, from 2 gains | cumulative gain over the newest ≤ 5 green laps / laps (or a least-squares slope of wear on age) | median stays 15–27 % off at every n; cumulative 6 % at n = 3 on slicks (§2) | high: 10 races, 177 slick and 65 inter stints |
 | Minimum before a rate is used (`tyre-life.minLaps`, `per-lap-rate.minSamples`) | 3 stint laps, 2 gains | 3 gain laps **and** 5 % accrued at the worst corner; before that a prior (next row) | 5 % / 12 % error on slicks, 7 % / 25 % on inters at that point (§2) | high (slicks), medium (inters) |
-| Wear prior without a measured rate | none (age basis) for `tyre-life`; 2.0 %/lap in `driver-noise` | the AI field's rate on the compound this session × the driver factor; then the calibration set's; then a per-compound default × the race-distance setting's factor (§13) | AI rates per compound and track (§4) | medium |
+| Wear prior without a measured rate | none (age basis) for `tyre-life`; 2.0 %/lap in `driver-noise` | the AI field's rate on the compound this session × the driver factor; then the calibration set's; then a per-compound default × the race-length setting's factor (§13) | AI rates per compound and track (§4) | medium |
 | Fresh-set and fitted-set life on the age basis (`ageLossLimitMs` / ν) | used whenever there is no wear rate; the default ν gives 13.3 laps | `insufficientData` (or flagged) while ν is the prior; never the age basis for inters and wets | the 13.3 = 2,000 / 150; inter ν 11 ms/lap at steady wetness (§2, §5) | high |
 | `driverNoise.humanWearRatePct` / `defaultWearRatePct` | 2.0 %/lap, any compound | a driver factor on the AI's measured rate: default 1.5; profile entries DR 1.25, Asym 1.65 | 13 human stints in 8 races; human rates 1.3–7.3 %/lap (§4) | medium (DR 4 normal stints, Asym 8) |
-| Profile and calibration wear entries | pooled over every race | keep the race-distance setting (`m_sessionLength`; practice: the weekend race's) with each source; normalise by a measured table per setting (full 1.0, medium long 2.1, others unknown and not pooled) | §13 | high that it exists; medium on its size away from Suzuka |
+| Profile and calibration wear entries | pooled over every race | keep the race-length setting (`m_sessionLength`; practice: the weekend race's) with each source; normalise by a measured table per setting (full 1.0, medium long 2.1, others unknown and not pooled) | §13 | high that it exists; medium on its size away from Suzuka |
 | Inter wear against wetness (forecast) | none | `rate × (1 + 0.06 × (w_now − w))` per s of w, inters only | +0.076 ± 0.006 %/lap per s, 3 races, 46 car-stints (§3) | medium (the relative form ranges 0.03–0.09) |
 | Slick wear on damp; wet wear against wetness | none | none (keep) | no slick lap at w > 1.5 s; wets +0.03 %/lap per s, Miami only | n/a |
 | Track temperature in wear | none | none (keep) | no relation across or within tracks (§4) | medium |
@@ -499,7 +499,7 @@ For the user to decide; no code here.
 
 ## 13. Wear against race length
 
-**Correction (user, 2026-11-14): the wear scale follows the race-distance setting chosen in the game's menu, not the race length as such.** The setting is the Session packet's `m_sessionLength` (Structs.txt:164: 0 none, 2 very short, 3 short, 4 medium, 5 medium long, 6 long, 7 full). In our race sessions: 7 full (12 sessions), 5 medium long (28 sessions, 19–20 laps), 6 long (1, a 10-lap sprint, Shanghai), 3 short (1, 5 laps); practice and qualifying carry 0, so their setting comes from the weekend's race session. Everything below measured the "fraction" of the set laps; read each fraction as its setting: 35 % = medium long (5), 100 % = full (7). The factor is per setting: **full 1.0, medium long ≈ 2.1** (Suzuka); very short, short, medium and long are not measured. A table keyed on `m_sessionLength` is the right form (proposal 2); the power-law fit in fraction is only a description of two settings.
+**Correction (user, 2026-11-14): the wear scale follows the race-length setting chosen in the game's menu, not the race length as such.** The setting is the Session packet's `m_sessionLength` (Structs.txt:164: 0 none, 2 very short, 3 short, 4 medium, 5 medium long, 6 long, 7 full). In our race sessions: 7 full (12 sessions), 5 medium long (28 sessions, 19–20 laps), 6 long (1, a 10-lap sprint, Shanghai), 3 short (1, 5 laps); practice and qualifying carry 0, so their setting comes from the weekend's race session. Everything below measured the "fraction" of the set laps; read each fraction as its setting: 35 % = medium long (5), 100 % = full (7). The factor is per setting: **full 1.0, medium long ≈ 2.1** (Suzuka); very short, short, medium and long are not measured. A table keyed on `m_sessionLength` is the right form (proposal 2); the power-law fit in fraction is only a description of two settings.
 
 The question: does F1 25 scale tyre wear with the set race length, by how much, and is it the race length or something else? This section re-checks §4's claim, which rested on one same-track pair (Suzuka).
 
@@ -622,7 +622,7 @@ That fits the AI factor (§4 already shows Asym 1.57 × the AI in the 19-lap rac
 
 ### Proposals (for the user to decide)
 
-1. **Store the race-distance setting with every calibration source and every profile session:**
+1. **Store the race-length setting with every calibration source and every profile session:**
    - `m_sessionLength` of the race session (the key of proposal 2);
    - for practice and qualifying, the setting of the weekend's race session (same `weekendLinkIdentifier`), else `unknown`;
    - set laps and the track's full race laps, as a description only.

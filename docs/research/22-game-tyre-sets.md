@@ -7,7 +7,7 @@
 ## 1. Findings
 
 1. **`lifeSpan` = `usableLife` × (1 − wear / 70)**: within one lap in 99.4 % of 2.4 M set samples (every car, set and recording here; the rest are mostly unavailable sets that read 0). Silverstone car 19: 56 × (1 − 31/70) = 31.2, shown 31. So `usableLife` is the game's laps from new to 70 %, and **70 / `usableLife` is the game's expected wear rate** for that car, compound, track and race distance.
-2. **That rate predicts the AI's measured wear:** AI rate = 0.86 × 70 / `usableLife` (IQR 0.80–0.95, 260 stints, 10 races); over 18 session × compound cells, log rate = 0.82 · log game rate, correlation **0.977**, rms 9 %. Track (C3 1.5–2.6 %/lap in full races), compound and the race-distance setting are all in it: Suzuka C2 `usableLife` 14–16 laps in the 19-lap weekend (race and practice) against 29–31 in the 53-lap one, 2.0 ×, where research 21 §13 measured 2.1 ×. Inters at steady wetness sit at 0.97–1.04, slicks 0.72–0.95; the drying Silverstone inters at 1.18 (wear rises as the track dries, research 21 §3).
+2. **That rate predicts the AI's measured wear:** AI rate = 0.86 × 70 / `usableLife` (IQR 0.80–0.95, 260 stints, 10 races); over 18 session × compound cells, log rate = 0.82 · log game rate, correlation **0.977**, rms 9 %. Track (C3 1.5–2.6 %/lap in full races), compound and the race-length setting are all in it: Suzuka C2 `usableLife` 14–16 laps in the 19-lap weekend (race and practice) against 29–31 in the 53-lap one, 2.0 ×, where research 21 §13 measured 2.1 ×. Inters at steady wetness sit at 0.97–1.04, slicks 0.72–0.95; the drying Silverstone inters at 1.18 (wear rises as the track dries, research 21 §3).
    - **As a prior at a stint's start** (leave one race out, `prior-error.py`; error of the rate against the stint's measured rate, p50 / p90): AI (260 stints) flat 2.0 %/lap 33 % / 80 %, a per-compound table over all races 42 % / 79 %, **k × 70 / `usableLife` 10.5 % / 24 %**; our drivers (12 stints) 38 / 66, 40 / 66, **17 / 44 %**. That is as good as 2–3 laps of the stint's own wear (research 21 §2: cumulative rate 8–17 % p50 at n = 2–3), before the first lap.
 3. **Humans on the same scale:** DR median 1.19 × the game rate (0.95–1.46 over 7 stints; Silverstone's drying inters 2.29), Asym 1.42 (1.10–1.66 over 8). Research 21's absolute human rates run 1.4–7.3 %/lap; against the game rate they spread ± 15 %.
 4. **`usableLife` is per car and fixed:** at Silverstone C3 27–29 laps by car, constant all session. Within a session it predicts a car's own rate only weakly (correlation 0.28 of car / field median).
@@ -19,7 +19,7 @@
 
 ## 2. What it means for pitwall
 
-- **Wear prior (research 21 §10, the "wear prior without a measured rate" and driver-factor rows; §13 race distance):** `rate = k × 70 / usableLife` for any car and compound, from the first TyreSets packet, before a lap is run, in practice too, at any race distance. k: AI 0.86, a human 1.2–1.4 until the profile has its own k (k is scale-free: it is a profile entry that needs no race-distance normalisation). This replaces the flat 2.0 %/lap, the per-track calibration wear entries and the race-distance table of research 21 §13 as priors; the measured cumulative rate (research 21 §2) still takes over after 3 laps and 5 %.
+- **Wear prior (research 21 §10, the "wear prior without a measured rate" and driver-factor rows; §13 race-length setting):** `rate = k × 70 / usableLife` for any car and compound, from the first TyreSets packet, before a lap is run, in practice too, at any race-length setting. k: AI 0.86, a human 1.2–1.4 until the profile has its own k (k is scale-free: it is a profile entry that needs no race-distance normalisation). This replaces the flat 2.0 %/lap, the per-track calibration wear entries and the race-distance table of research 21 §13 as priors; the measured cumulative rate (research 21 §2) still takes over after 3 laps and 5 %.
 - **ν prior:** the game's ms per % × the wear rate, per compound, instead of 150 ± 100 ms/lap for all; inters come out at about 10 ms/lap, as measured.
 - **Fresh-set compound offsets:** the game's fresh-set deltas against the medium, per session, instead of the track files' `compoundOffsetsMs` (which are real-F1 race medians, research 21 §8).
 - **Crossover and the AI's tyre-type switches:** the game's delta of the other type's fresh set against the fitted one is what the AI acts on. `rival-stops` can predict a field switch from it; `crossover` and the DP's rain trigger can show it beside the 110 % line; a track without a dry reference (a restart, a wet start; research 21 §9) still has it.
@@ -30,10 +30,10 @@
 
 ## 3. Not checked, and recordings wanted
 
-- Whether `usableLife` follows a setting other than race distance (AI difficulty, tyre-wear menu settings): every session here has the same damage and surface settings (research 21 §13).
+- Whether `usableLife` follows a setting other than the race-length setting (AI difficulty, tyre-wear menu settings): every session here has the same damage and surface settings (research 21 §13).
 - Whether a human's own `usableLife` reacts to their setup or driving (it was 29 for car 19 at Silverstone, within the AI's 27–29).
 - The delta on a car with a damaged or flat-spotted tyre; red-flag tyre changes.
-- `usableLife` at the other race-distance settings (very short, short, medium, long): one recording each would give the game's own factor table.
+- `usableLife` at the other race-length settings (very short, short, medium, long): one recording each would give the game's own factor table.
 - Silverstone's switch to inters (deferred item 11): run 1 ends at lap 31 with car 19's new-inter delta falling +2.8 → +1.5 s within the lap as the rain began; the switches (laps 33–34) fall in the unrecorded laps 32–36, so whether the AI switched on the delta's sign there is not known.
 - The C0 / C6 compounds: none seen.
 - Online: in both online recordings (Zandvoort `2026-10-29_23-00-37`, Suzuka practice `2026-11-10_23-22-46`) every car's sets came through non-zero, the other humans' included; whether those humans had restricted telemetry is not known, so the zeroing of research 20 §5 is untested.

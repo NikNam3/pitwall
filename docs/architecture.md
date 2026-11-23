@@ -171,7 +171,7 @@ Every clause uses these words in exactly these meanings.
   - events SSTA, SCAR, STLG, LGOT, RDFL, CHQF, RCWN, SEND, RTMT, DRSE, DRSD, PENA, DTSV, SGSV, TMPT, FLBK.
 
   BUTN ignored. Every other game field = value. New signal = contract change. `[review]`
-- **C12a. The condition list is closed:** wetness, neutralisation (green, VSC, SC; a stop's by its in-lap and out-lap), session kind (practice, qualifying, race), race-distance setting, AI difficulty, equal car performance. Condition = input changing how entries act; never a profile, never a profile copy. New condition = contract change. `[review]`
+- **C12a. The condition list is closed:** wetness, neutralisation (green, VSC, SC; a stop's by its in-lap and out-lap), session kind (practice, qualifying, race), race-length setting (the game's race length, Session `m_sessionLength`), AI difficulty, equal car performance. Condition = input changing how entries act; never a profile, never a profile copy. New condition = contract change. `[review]`
 - **C13. Only the machine reads signals** (and step 1, their writer, as C8 allows). Signals live in engine-internal module only `situations/` may import. No signal in live state, any fact, view or any topic; no `domain` type has signal field. `[type, depcruise]`
 
 ### The machine

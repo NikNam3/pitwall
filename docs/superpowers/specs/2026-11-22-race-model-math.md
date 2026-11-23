@@ -91,7 +91,7 @@ wear/lap = 70/usableLife_k × factor_k × track_k × driver_d × (1 + drying_k �
 log wear = log(70/usableLife_k) + log factor_k + log track_k + log driver_d + drying_k · Δw + log neutralised_k + u_wear,s + u_wear,d,s
 ```
 
-- `70/usableLife_k` is the game's own rate (TyreSets; it already includes track, compound and the race-distance setting; research 22).
+- `70/usableLife_k` is the game's own rate (TyreSets; it already includes track, compound and the race-length setting; research 22).
 - `factor_k` (tyre): the AI field's wear against the game's rate, in the model's one measure, the **mean of the four corners**: 0.56–0.69, median about 0.64 (research 26 §2; research 22's 0.86 is the worst corner, decision R3-Q4). `track_k`: the track's correction per compound, parent the track's overall correction, parent 1. `driver_d`: the driver's factor against the AI field (1×).
 - Inters also carry the heat term (`heatPerC` per °C of carcass above the reference; research 20).
 - The game's wear figure is the mean of the four corners; the model uses that one measure (research 23a, design §1). Between sessions the field factor moves about 6 % (τ 0.059 in logs against an SE of 0.013, research 26 §2): a session effect of wear, learned like `E`.
@@ -573,7 +573,7 @@ Conditions are a closed list, like the signal list (C12); a new one is a design 
 | wetness w | lap time, wear | tyre `wet.slope`, `wear.dryingPerS`; driver κ |
 | neutralisation (green, VSC, SC) | pit loss, lap time, wear, burn | track lane loss per condition, neutralised lap time; tyre neutralised wear; SC/VSC burn |
 | session kind (practice, qualifying, race) | lap time | driver race mode; which session kinds teach which entries |
-| race-distance setting (the game's race-length setting, R56) | wear, loss per %, fuel, evolution, SC and VSC rates, incident rates, race mode (R68) | a value per setting of each such entry beside its pooled value, its parent the pooled value, the spread between settings learned (R68, R61): with thin data it sits at the pooled value, it splits by itself once settings differ; wear also through the game's `usableLife` |
+| race-length setting (the game's `m_sessionLength`, R56) | wear, loss per %, fuel, evolution, SC and VSC rates, incident rates, race mode (R68) | a value per setting of each such entry beside its pooled value, its parent the pooled value, the spread between settings learned (R68, R61): with thin data it sits at the pooled value, it splits by itself once settings differ; wear also through the game's `usableLife` |
 | AI difficulty | lap time on AI frames | global slope + per-AI-driver deviation |
 | equal car performance | lap time | the session teaches driver values only: excluded from car values, `T` and the levels (the equalised car need not be the average car) |
 
@@ -593,7 +593,7 @@ Temperature is not a condition: research 21 found no measurable effect on wear w
 | AI driver wear factor vs the field | persistent effect ≈ 2.4 % | research 26 §2 |
 | stationary time | 3.32 s, ± 9 ms between races; no AI driver effect | research 26 §2 |
 | pit-lane loss, game against the track file | Austin −9 %, Singapore +14 %, Miami +26 % (2 stops); σ_stop 1.1–1.9 s | research 26 §1 |
-| race-distance setting | medium length wears about 2.1× full | research 21 |
+| race-length setting | medium length wears about 2.1× full | research 21 |
 | temperature on wear | no measurable effect | research 21 |
 | slick/inter crossover | w = 7 s (inter 3.5 s + 0.5 w) | research 19, 21 |
 | inter drying wear | +6 % per s of wetness lost | research 21 |

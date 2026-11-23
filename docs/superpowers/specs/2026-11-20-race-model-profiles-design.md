@@ -59,7 +59,7 @@ The user wants one model where every world fact has a home, is visible, can be l
 | Profile mechanism | calibration's mechanism (C62a: sources, snapshots by fingerprint, decisions, panel) generalised to every profile type; learned values move to their own user-data files | a new mechanism from scratch; keeping three stores; calibration's recompute-on-mismatch for learned values (they must never change behind the user's back) |
 | Which profile a session uses | profile roles with an association per session, defaulted, switched by decisions; **null = unassigned** | seat links; the default human as "unassigned" (two ways to say "no person") |
 | Copies | **none: one profile per thing** (R5); seasons and patches by relearning; a value learned under another game version is flagged stale (R15) | copies per profile (the car zero point `Σ C_c = 0` undefined with two profiles of one team; the start association blind to them); copies as whole sets (machinery without a present need) |
-| Conditions | a **closed list** (wetness, neutralisation, session kind, race-distance setting, AI difficulty, equal car performance; math §14; R2-Q2) | copies per condition (mid-race association decisions, hand-sorted learning); conditions "added when held-out scores improve" (overfits our few recordings) |
+| Conditions | a **closed list** (wetness, neutralisation, session kind, race-length setting, AI difficulty, equal car performance; math §14; R2-Q2) | copies per condition (mid-race association decisions, hand-sorted learning); conditions "added when held-out scores improve" (overfits our few recordings) |
 | Zero point | `Σ C_c = 0` over **all** teams, AI drivers at `r_ref`, difficulty 90, base state (math §6) | the session's AI field average (moves with the cars present; revision 1) |
 | Session effect | three **levels**: track `T`, weekend `W`, session `E`, with learned τ_W, τ_S (math §3; R2-Q4, R3-Q2) | one session effect (practice would be just another session of the track) |
 | Combining | **one estimator per value**, each from the measurement that isolates it, earlier values fixed (a cut); a block only where nothing isolates (the cars; γ with evolution) (math §8); spreads predictive | fixed blends (`k = 2` stops; 3 laps/5 %; 8 laps; the first green lap); blocks that solve many values jointly (review 2026-11-22): values trade against each other and the formulas collapse into one another (user) |
@@ -88,7 +88,7 @@ The user wants one model where every world fact has a home, is visible, can be l
 | **session effect** | What every car shares in a session beyond the track's base pace: `W + E` (math §3). |
 | **round** | The sessions one race weekend is made of, as the user names them: the race and its confirmed basis (practice, qualifying), the qualifying and its basis, whatever their game weekend ids (R12). A session nobody names is a round of one. Wherever this design says weekend, it means the round. |
 | **level** | One layer of variation between sessions, never stored itself, only its spread. Every quantity that predicts a new session has at most two (R17, R30): the **field's** (on its track or field entry; `W`, `E` of `T` for pace) and each **driver role's** relative to the field (on its driver entry), each with a round and a session spread (math §3.2). |
-| **condition** | One of the closed list of inputs that change how entries act: wetness, neutralisation, session kind, race-distance setting, AI difficulty, equal car performance (math §14). |
+| **condition** | One of the closed list of inputs that change how entries act: wetness, neutralisation, session kind, race-length setting, AI difficulty, equal car performance (math §14). |
 | **estimator** | A value's one way to turn data into value ± spread, from the measurement that isolates it, with earlier values fixed: `measure`, `combine`, `subtract`, `discount`, `estimate`, `fromValue` over a mergeable statistic (math §8.1). |
 | **refined value** | An entry's value for a role during a run: profile value ⊕ basis ⊕ this session, ± predictive spread; computed only by the unit that owns the entry's estimator (§10). |
 | **profile role** | A part of a session one profile describes, with the type it accepts: the session's track (`track`); each car slot's car (`car`); each actual compound of the session (`tyre`); each car slot's AI-driven frames (`driver`); each car slot's human-driven frames (`driver`). |
@@ -122,7 +122,7 @@ Offsets that scale with the lap (the levels `W` and `E`, evolution, car, driver,
 
 | Game input | Field | Use |
 |---|---|---|
-| expected wear | TyreSets `usableLife` (70 / usableLife is the game's rate; includes track, compound and race distance) | the wear prior; corrections are learned against it |
+| expected wear | TyreSets `usableLife` (70 / usableLife is the game's rate; includes track, compound and the race-length setting) | the wear prior; corrections are learned against it |
 | fresh-set pace offsets | TyreSets `lapDeltaTime` | compound offsets within a track (stage 1) |
 | fuel | CarStatus `fuelInTank`, `fuelRemainingLaps`; the setup's fuel load where sent | fuel use and start fuel |
 | pit lane and stationary time | LapData `pitLaneTimeInLaneInMS`, `pitStopTimerInMS` | lane loss per track and condition; stop time |
@@ -167,7 +167,7 @@ Conditions are a closed list, like the signal list (C12); a new one is a design 
 | wetness `w` | lap time, wear | tyre `wet.slope`, `wear.dryingPerS`; driver κ |
 | neutralisation (green, VSC, SC) | pit loss, lap time, wear, burn | track lane loss per condition, neutralised lap time; tyre neutralised wear; SC/VSC burn |
 | session kind (practice, qualifying, race) | lap time | driver race mode; which session kinds teach which entries |
-| race-distance setting (the game's race-length setting, R56) | wear, loss per %, fuel, evolution, SC and VSC rates, incident rates, race mode (R68) | a value per setting of each such entry beside its pooled value, its parent the pooled value, the spread between settings learned (R68, R61): with thin data it sits at the pooled value, it splits by itself once settings differ; wear also through the game's `usableLife` |
+| race-length setting (the game's `m_sessionLength`, R56) | wear, loss per %, fuel, evolution, SC and VSC rates, incident rates, race mode (R68) | a value per setting of each such entry beside its pooled value, its parent the pooled value, the spread between settings learned (R68, R61): with thin data it sits at the pooled value, it splits by itself once settings differ; wear also through the game's `usableLife` |
 | AI difficulty | lap time on AI frames | the global slope + per-AI-driver deviation (§5) |
 | equal car performance (lobby setting) | lap time | such sessions teach **driver values only**: excluded from car values, `T` and the levels, since the equalised car need not be the average car and its offset would land in `W` and `E`; within a session that offset cancels, so driver values stay clean (R8; none of the 252 stored sessions uses it) |
 
