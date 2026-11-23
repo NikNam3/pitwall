@@ -1163,3 +1163,49 @@ Revision 15 applies N1–N7, R77 and R78. One reading is flagged to the user: N6
 | N6 saving without a setting | M5 `runner.save` refuses while `raceLength` is null; test |
 | N7 paths | `analysis/src/shared/forecast-field/index.ts:160`; `apps/ui/test/shell/planning-commands.test.ts` |
 | R77 | M7a step 1b; test; P0 step 2 |
+
+## Review of revision 15 (2026-11-24)
+
+Three independent reviews of revision 15 (`02efb736`), as the approval round.
+
+**What holds:**
+- N1–N7 are applied: M8's one live-state rule, kind-1-only τs, `raceLengthBetween` respecting the cut, `valueAt` with `between`, P1 reworded to R76 with `decodeRaceAssumptions` removed, `runner.save` refusing without a setting, and the paths.
+- R77 is M7a step 1b, with its test.
+- R78 is sound against the code:
+  - the scheduler's state is alive inside the replay's synchronous `onEnded`, and `Scheduler.run` takes a `SchedulerInput` whose `live` can be a copy, so a pass needs no frame and appends no fact (C22, C24);
+  - the replay's storage is the in-memory scratch database, and no sidecar is written;
+  - the planning result stays outside the determinism hash (C38);
+  - `scheduler.ts`, `as-of.ts`, `session-processor.ts` and `feed-pipeline.ts` are outside the walk.
+- No contract gap and no risk to user data. No user decision is needed this round.
+
+### O. Findings for revision 16
+
+**O1. Where and how R78's pass runs** (M5, lines 571 and 595).
+- **Where:** in `replayForPlanning`'s `onEnded` (`replay.ts:90`), before `planningInputFrom(asOfEnded(…))`. Not "the planning job": it runs in the main thread's `JobRunner` on a cloned input and never sees the replay engine.
+- **How:**
+  - a `SessionProcessor` method (`session-processor.ts`, M5's scope) runs one pass with a **copy** of the ended live state (laps, `settings.raceLength`, race forecast, fresh sets replaced) as the `SchedulerInput`'s `live`;
+  - the runner's state is never mutated, and nothing under `state/` is written (C8, C78);
+  - it is reachable only through the replay's `onEnded` hook, never on a live feed's ended session (`feed-pipeline.ts:1414-1429` is shared).
+- **Forcing:**
+  - `Scheduler.run` gains a `force` option (every registered calculator needed and due), added to the delegated `scheduler.ts` edit with a test;
+  - the forced pass includes the `round:*` calculators: their `basis`/`profiles` triggers do not watch the setting.
+- **Outputs:** `planningInputFrom` hard-codes `outputs: new Map()` (`analysis/src/shared/strategy-input/planning.ts:35`), so the pass's outputs would never reach `runAsOf`. Delegate that file to M5 by name, so the pass's outputs are kept.
+- **Old path:** drop the leftover `as-of.ts` "raceLength override" from M5's scope line (R78 rejected the as-of path).
+- **Tests:**
+  - "the final pass appends nothing: projection lengths and the scratch storage are unchanged";
+  - "a live feed's ended session runs no final pass";
+  - M5's R78 test reads the pass's outputs exposed on `PlanningReplay` (in Plan 2 no forecast unit reads `refined:*` yet).
+
+**O2. The planning pass must forecast the race as a new session** (math §3, §3.1; follows the spec, so no user decision).
+- In the planning replay the qualifying is the live session, so `LiveOutput.live` is the qualifying's own session value: E, each `u_d,s`, warm-up and wear levels.
+- The race is a **new** session. Its prior is "T + W ± √(τ_S² + var(W))" (math §3), i.e. `sessionValue(…, 'new')` with the live session counted as one more round observation, built with the race's session kind (race mode in the term, R45).
+- Fix: M8's `LiveOutput` gains `next` (that value), and the planning pass reads `next`.
+- Test: "planning: a qualifying at +600 ± 50 moves the race's field level ≈ +110, spread ≈ 479 (math §3); race mode's spread is in the term".
+- This is the supervisor's reading of R78's "as in a live race": in a live race the qualifying is a basis session.
+
+**O3. τs of a per-setting level.**
+- `valueAt(values, '<key>.tauRound', rl)` builds a key that does not exist, and an absent per-setting τ's parent is its population's τ (R61), not pooled ± `raceLengthBetween`.
+- Fix:
+  - one helper `tausAt(values, key, rl)`: `<key>#<rl>.tauRound|tauSession` for a known setting (R74), the pooled key's (R77) for `'unknown'`;
+  - name it in "One way per quantity", M8 and C7.
+- Test: "a short race's level uses `#short`'s τs; an unknown setting the pooled key's".
