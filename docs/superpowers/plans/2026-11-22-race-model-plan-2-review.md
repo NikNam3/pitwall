@@ -1278,3 +1278,15 @@ Revision 17 applies P1–P6 (wording) and R79. P2's choice: the final pass's del
 | P5 M5's R78 test | a toy kind-1 per-setting estimator registered in the test |
 | P6 smaller | O2's test states T's spread 0 and ν 1000; `tausAt`'s fallback is the population profile's same `<key>#<rl>` τ |
 | R79 | the user's answers (the O2 reading confirmed) |
+
+## Check of revision 17 (2026-11-24, supervisor alone; wording-only changes)
+
+P1–P6 and R79 are applied in `90d5b689`:
+- **P1:** `force: ids`, ignoring the gates, with M5 passing the read closure of `FORECAST_UNITS` plus every `round:*` and `refined:*`.
+- **P2:** the final pass takes `situationAtEnd` and a delta with `finish`'s change tags; it has a test.
+- **P3:** `LevelDraw.target`, and the planning pass hands `nextLevels` to C7; C7 has a test.
+- **P4:** `next` is always race kind.
+- **P5:** M5's test uses a toy kind-1 estimator.
+- **P6:** the O2 test fixes T's spread at 0 and ν at 1000, and `tausAt`'s fallback is the population's `<key>#<rl>` τ.
+
+No leftover contradicting text. **Revision 17 is ready for the user's approval.**
