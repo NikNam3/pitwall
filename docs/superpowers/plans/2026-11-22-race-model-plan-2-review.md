@@ -1209,3 +1209,13 @@ Three independent reviews of revision 15 (`02efb736`), as the approval round.
   - one helper `tausAt(values, key, rl)`: `<key>#<rl>.tauRound|tauSession` for a known setting (R74), the pooled key's (R77) for `'unknown'`;
   - name it in "One way per quantity", M8 and C7.
 - Test: "a short race's level uses `#short`'s τs; an unknown setting the pooled key's".
+
+## Resolution of the review of revision 15 (Plan 2 revision 16, 2026-11-24)
+
+Revision 16 applies O1–O3. Readings flagged to the user: N6 (no save without a race-length setting) and O2 (the planning pass forecasts the race as a new session).
+
+| Finding | Where revision 16 applies it |
+|---|---|
+| O1 where and how R78's pass runs | M5: in `replayForPlanning`'s `onEnded`, a `SessionProcessor` method with a copy of the ended live state, reachable only from the replay; M8's delegated `scheduler.ts` gains `force` (round calculators included), with a test; `planningInputFrom` delegated to M5 so the pass's outputs are kept; the as-of override dropped from M5's scope (P0's `asOfEnded` override carries the setting for the forecast units); tests: the pass appends nothing, a live feed runs no final pass, the outputs on `PlanningReplay`; M5 after M8 |
+| O2 the race as a new session | M8 `LiveOutput.next` (`sessionValue(…, 'new')`, race kind); M5's pass reads `next`; M8 test (math §3's numbers) |
+| O3 per-setting τs | `tausAt` (P0, body P1, test); One way per quantity; M8; C7 |
