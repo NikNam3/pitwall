@@ -216,7 +216,7 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 | `fuel.burnFactor` | 1 | driver role |
 | `pit-loss.laneMs.green`, `.vsc`, `.sc` | 1 | field |
 | `pit-stop.stopMs` | 1 | driver role |
-| `race-hazard.sc`, `.vsc` | 1 | field (overdispersion: a race's rate around the track's, gamma) |
+| `race-hazard.sc`, `.vsc` | 1 | field (overdispersion: a race's rate around the track's; the level Student-t on the log-rate, R43) |
 | `race-interaction.passDifficulty` | 1 | field |
 | `race-interaction.racecraft` | 1 | driver role |
 | `incident-rates.retirement`, `.bigMistake`, `.bigMistakeSize` | 1 | driver role |
@@ -257,6 +257,7 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
 - Learning fits it as a scale mixture of normals.
 - Refinement updates a level under the t prior by the scale-mixture fixed point (three iterations of the closed-form normal update, each session's weight `(ν + 1) / (ν + r²)` with `r` its standardised deviation). A genuinely bad day in this session's own laps is followed quickly, and an outlying basis session is down-weighted.
 - The Monte Carlo draws each level from the t.
+- **Count entries** (rates: SC and VSC, retirements, big mistakes) follow the same convention (R43): the level is Student-t on the log-rate; its update against Poisson counts is a one-dimensional numeric integration, since a t prior is not conjugate.
 
 ## 4. Parents and pooling
 
