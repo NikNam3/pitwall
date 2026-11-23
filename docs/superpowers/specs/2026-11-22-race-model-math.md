@@ -229,8 +229,14 @@ v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       
   The stored values keep their numbers until the next learning run; only the term's session value follows the race ("only levels move"). The Monte Carlo draws from the same start (§12).
 - **Spreads count sessions everywhere,** so no value looks lap-precise.
 - **Few cars on a compound** (R28): the field's wear level and those roles' levels separate only by their priors; their sum is measured. Accepted.
-- **Kind-1 levels of one formula are updated jointly** (R36): one joint update over the session's observations of all its terms, their covariance kept. Where their inputs move together the split rests on the spreads, and the posterior covariance (strongly negative) reaches the Monte Carlo, so a forecast that depends on an unresolved split is honestly wide. An example is the field level and warm-up on a race's laps 1–2, every car on fresh cold tyres. Strategy candidates are compared through the Monte Carlo; the DP alone uses point values.
-- **Wear within a stint** (R36): the wear part of a lap time is not learned from the lap-time slope. Loss per % is the game's `lapDeltaTime` (E3), and wear % is telemetry, so the wear levels are measured from wear data and the only lap-time slope learned is the evolution term's. This rests on `lapDeltaTime` matching the real lap-time loss (deferred strategy item 23), which the closure check's stint windows test. If it fails, loss per % is learned from lap times. Its level then joins the evolution term as a block within a stint, separated across stints by stops, and the joint update above carries the first-stint split.
+- **Each level from its isolating measurement** (R38, replaces R36's joint update; DW2). Every kind-1 level has its own estimator, which observes it on the data that isolates it, in chain order. The levels read each other's session values, so the chain's sensitivities (§8.1) carry their correlation into the Monte Carlo. No joint update across estimators is needed, and none exists (C43, design §8). For pace:
+  - **the field's `E`** is observed on laps outside warm-up windows;
+  - **warm-up** on a set's laps 1–2 and on out-laps, against `E` from the other laps;
+  - **a driver role's level** against the field (`E` is the field's mean, so the two separate);
+  - **evolution with fuel** is one term already.
+
+  Early in a race a level whose window has no laps yet stays at its prior; on laps 1–2 warm-up is measured against `E`'s prior, which is wide. Strategy candidates are compared through the Monte Carlo; the DP alone uses point values.
+- **Wear within a stint** (R36): the wear part of a lap time is not learned from the lap-time slope. Loss per % is the game's `lapDeltaTime` (E3), and wear % is telemetry, so the wear levels are measured from wear data and the only lap-time slope learned is the evolution term's. This rests on `lapDeltaTime` matching the real lap-time loss (deferred strategy item 23), which the closure check's stint windows test. If it fails, loss per % is learned from lap times, and its level is observed across cars on different tyre ages in the same laps, which isolates it from evolution (R38).
 - **A new entry** declares its kind with the entry (the catalogue's `levels` and `refined` follow from it).
 
 **The heavy tail, one convention everywhere** (R25; DR3, DT4): a session effect (each level) is Student-t with **ν degrees of freedom**. ν is a hyperparameter of the learning pipeline like the half-lives (default 4), the same in learning, refinement and the Monte Carlo, and **recorded with every learned value** (its provenance, so in the run snapshot). Refinement and the draw use each τ's own recorded ν, never a current setting, so changing ν changes no stored spread's meaning. A value learned under other pipeline hyperparameters (ν, half-lives) is flagged stale.
@@ -517,14 +523,20 @@ A joint fit over all stages, judged by held-out predictive score stage by stage 
 
 ## 12. The Monte Carlo
 
-- Per simulated race, draw the parameter vector **once, in chain order**:
-  ```
-  draw_i = v̂_i + Σ_j s_ij · (draw_j − v̂_j) + σ_own,i · z_i        j over the values estimator i read; z_i standard (Student-t with its df)
-  ```
-  a block's values jointly from its covariance; each driver role's and the field's session level from its τ, given what the session has already shown (§10), never on top of a refined value that already holds it; the noise scale drawn too (Student-t predictive); then the laps. The chain keeps the correlations it creates (a high β moves the car values computed from it); independent marginals overstate sums such as `T + C_c + p_d`, and per-lap draws average the uncertainty away.
-- **Only `σ_own` enters the draw, never the total spread:** the inherited part arrives through `s_ij · (draw_j − v̂_j)`; adding it again through the total spread counts the earlier stage twice (a human's `p_h` against the AI stage's `S + C_c`).
+Per simulated race, two layers, in chain order (R39; DW1):
+
+1. **Learned values:**
+   ```
+   draw_i = v̂_i + Σ_j s_ij · (draw_j − v̂_j) + σ_own,i · z_i        j over the values estimator i read; z_i Student-t with its df
+   ```
+   A block's values are drawn jointly from its covariance. Together this layer has every value's total spread (§8.1).
+2. **Levels:** each kind-1 level is drawn from its posterior **given the drawn values**. Its prior is `0 ±` its own round and session spread (Student-t with its ν), never the total. Its observations (the basis and this session so far) are shifted by their sensitivities to the drawn values and to earlier levels' draws.
+
+Integrated over layer 1, a term's session value has exactly R35's starting point and its update, so the parameter uncertainty enters once. Refinement's point forecast uses R35's marginal form; the Monte Carlo uses these two layers; both describe the same distribution.
+
+- **Only `σ_own` enters layer 1:** the inherited part arrives through `s_ij · (draw_j − v̂_j)`. Adding it again through the total spread would count the earlier stage twice.
 - One seeded sub-stream per race index (C2). The strategy DP uses point values.
-- The forecasts are wide while values are amber or poorly learned and narrow as learning and live data improve them; the whole-race spread is scored to check that width.
+- The forecasts are wide while values are amber or poorly learned, and narrow as learning and live data improve them; the whole-race spread is scored to check that width.
 
 ## 13. Checking
 
