@@ -1219,3 +1219,48 @@ Revision 16 applies O1–O3. Readings flagged to the user: N6 (no save without a
 | O1 where and how R78's pass runs | M5: in `replayForPlanning`'s `onEnded`, a `SessionProcessor` method with a copy of the ended live state, reachable only from the replay; M8's delegated `scheduler.ts` gains `force` (round calculators included), with a test; `planningInputFrom` delegated to M5 so the pass's outputs are kept; the as-of override dropped from M5's scope (P0's `asOfEnded` override carries the setting for the forecast units); tests: the pass appends nothing, a live feed runs no final pass, the outputs on `PlanningReplay`; M5 after M8 |
 | O2 the race as a new session | M8 `LiveOutput.next` (`sessionValue(…, 'new')`, race kind); M5's pass reads `next`; M8 test (math §3's numbers) |
 | O3 per-setting τs | `tausAt` (P0, body P1, test); One way per quantity; M8; C7 |
+
+## Review of revision 16 (2026-11-24)
+
+Three independent reviews of revision 16 (`eb5c4e09`), as the approval round.
+
+**What holds:**
+- Nothing blocks approval.
+- O1–O3 are applied. O1 is contract-clean (C8, C22, C24, C38, C58, C62d, C78), and workable against the code:
+  - `onEnded` is set only by `replay.ts:90`, so the pass stays off live feeds;
+  - the session processor keeps its scheduler after the end;
+  - `runAsOf` keeps the pass's outputs and overwrites only the forecast units.
+- O2's numbers match math §3 (W ≈ 110 ms, prior spread ≈ 479 ms) and §3.1.
+- The rules-version walk is clean: none of the edited planning or scheduler files is in it.
+- One editor per file, and order kept (M5 after M8).
+
+### The user's answer (plain text, 2026-11-24)
+
+- **R79:** a planning round's qualifying counts as a round observation, with no special rule. Learning never reads a session of a round whose race is not stored complete, so a planned race's qualifying is not in any learned value. Planning on a past, complete round may count it twice; accepted.
+
+### P. Findings for revision 17 (wording, no model change)
+
+**P1. `force` takes a set and ignores the gates.**
+- `Scheduler.run({ force: ids })`: the given calculators run in dependency order, ignoring `#needed`, cadence and `isAffected`. A calculator downstream of a failed one is still skipped.
+- M5 passes the read closure of `FORECAST_UNITS` plus every `round:*` and `refined:*`, which keeps C49's "only what the job reads".
+- Line 459 ("needed and due") and line 507 ("every registered calculator") are both replaced by this.
+- M8 test: "force with a set runs exactly that set, `round:*` included, ignoring cadence and need".
+
+**P2. The pass's input after `finish`.** `runner.finish` closes every span, and the scheduler never ran on that closing delta.
+- The pass's situation is `situationAtEnd(history)`, as `asOfEnded` presents it.
+- Its delta runs from the last scheduler pass's list lengths to now, with `finish`'s change tags, so incremental accumulators stay equal to from-scratch (C31.3).
+- Alternatively, `force` re-runs `init` for incrementals. Say which.
+
+**P3. The Monte Carlo draws the race's level as a new session.**
+- `LevelDraw` gains `target: string | 'new'`.
+- M8's `LiveOutput` gains `nextLevels`, built with target `'new'`, and the planning pass hands `nextLevels` to C7.
+- C7 test: "with target 'new', a level's drawn mean and spread equal `next`'s (5 %)".
+- `LevelDraw` is a P0 domain type, so it is fixed now.
+
+**P4. `next`'s session kind.** `next` is always built with session kind race (a sprint is race kind too), so race mode's spread is in the term (R45). One line in M8.
+
+**P5. M5's R78 test uses a toy kind-1 estimator** registered in the test (as M8's toy estimators), since `wear-factors` (E12) does not exist when M5 runs.
+
+**P6. Smaller.**
+- O2's test fixes T's spread at 0 and ν = 1000 to hit 479 (say so).
+- Say which τ `tausAt`'s population fallback uses.
