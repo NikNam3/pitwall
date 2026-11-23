@@ -268,3 +268,131 @@ Root of Z1: a nesting's τs and drift are one variance model and were split acro
 | Z5 | decision 11 and R1: one bridge per data dir (generalising today's `drivers/.lock` refusal, with a wait for `pitwall dev`'s exiting child); diagnostic CLIs and scripts beside a bridge are clients of its one rebuild service (`rebuild.request`), so nothing in today's workflow refuses |
 | Z6 | R1: serving never cancels a background rebuild in flight; only a waited-for request pre-empts it, which puts it back at the front; no restart loop starves the head |
 | (Y4, revisited) | hyperparameter fits with ≥ 2 dimensions use the penalised marginal likelihood (design §6's Chung-type alternative to the grid), Hessian spreads; one dimension keeps the grid |
+
+## Review of revision 7 (2026-11-23)
+
+Three independent reviews of revision 7 (`e011e330`): against the math spec, against the design, decisions R15–R43, contract changes 5 and 7 and the contract, and against Plan 1's code on integ `f3de214a`. The supervisor checked the main claims (B1, B2, C3). Small items are left to the workers.
+
+**What holds:**
+- Every interface the plan consumes exists on integ, and the rework table is accurate. The table misses only `drift: 0` at `store.ts:39`.
+- Every entry's kind matches math §3.2.
+- These are faithful to the spec: the two-layer Monte Carlo (R39), the age weights (§9.6, R26), the dry-lap rule (§7.5), the stop classes and the double-stack wait (R41), start association by naming (contract change 7), priors equal to parents, and one feed per session (R29).
+- Schema 8 is already built on integ; P0 needs no bump.
+
+### A. Spec questions for the user
+
+**A1. An observation cannot subtract values learned later in the chain.**
+- E8 (`E`) and E11 (driver levels) cannot read `driver-pace.race-mode` (E9), because E9 reads both. Nor can they read warm-up (E10).
+- In a race, `E` therefore absorbs the field's mean race mode, and each `u_d,s` absorbs `m_d − mean(m)`. C1's `lapFormulaMs` then adds `raceMode` again: a bias of about 1–2 % of a lap on every race-lap forecast.
+- E11's human stage cannot read `δ_diff` (E8 reads E11), so a person's pace against an AI field at D 65 absorbs the lobby difficulty.
+- `statePartMs` includes `warmupMs`, but E7 and E11 do not read `tyre-warmup`.
+- The spec does not say how the population's race mode is kept apart from `E` and `T` when races enter E8's round levels.
+
+**A2. R35's start spread is one value's total, not the term's.**
+- `sessionValue(learned: ProfileValue, …)` takes `driver-pace.offset`'s own total.
+- Math §3.2 R35 says the start "carries every kind-2 value inside the term (… the car offset, race mode, the difficulty and rating terms)", with My Team's drivers on their first laps as its example.
+- A person learned on another car has no sensitivity to `C_41`, so the term starts narrow and the first laps barely move it.
+- The only R35 test uses lane loss, a term with a single value.
+
+**A3. What the field reference subtracts.**
+- `statePartMs` excludes the car, driver and difficulty terms by definition (L1).
+- R40's "with about 19 of them their own levels average out" implies the other cars' learned car, driver and difficulty terms are removed, so that only their levels remain.
+- Taken literally, every slow human in the lobby shifts every AI level by about `p_h/19`, AI references mixed with human laps carry `δ_diff·(D − 90)` per human share, and `C_c` is scaled by about 10/9.
+- Open: does the AI stage's reference use AI-driven laps only (§9.4)?
+
+**A4. Basis association by seat (M8, line 346) is a rule the plan made.**
+- A basis slot's roles get the profiles the *current* association gives the same `carKey`.
+- If another AI driver or another person drove that seat in practice, their day goes into this role's round level (R17: "a driver role's day is that role's").
+- Related: line 310 makes evolution linear in the field's mean completed laps; the spec says only "evolution by session progress".
+
+### B. Blockers
+
+**B1. M8's `basis` and `profiles` triggers never fire as written.**
+- `scheduler.ts:369` runs a calculator only when it is due and `isAffected` (`:203–209`): a read tag changed, or a dependency ran.
+- Adding the triggers to `hasChange` only, as `leaderLap` is, leaves the round calculator skipped when the snapshot enters at `startAt`.
+- Fix: the derived triggers count in `isAffected` too. Delegate `calc/types.ts` (the `ChangeTrigger` union) together with `scheduler.ts`.
+
+**B2. `view.basis` cannot produce a `SessionSlice`.**
+- `StoredSession` (`engine/src/state/basis-context.ts:5`) holds only the uid, weekend id, player car, car keys and the projection.
+- It has no kind, no `startedAt`, no settings (lobby difficulty, equal cars, total laps) and no AI driver ids.
+- So `basisSlices` cannot be built, and E8, E10 and E11 cannot be refined in a run. Live state has no `weekendId` either.
+- Fix: P0 extends this supervisor-owned type and the bridge's loader (C78).
+
+**B3. Kind-1 entries of the robust and logistic families have no τ mechanism.**
+- Affected: `pit-stop.stopMs`, `pit-loss.laneMs.*`, `incident-rates.bigMistakeSize`, `imperfection.scale` (robust); `race-interaction.passDifficulty` (logistic).
+- M2b gives levels only to pooled, linear and rate. No logistic family exists on integ, and line 483 does not list one.
+- Design §6: "each levelled value is estimated by the pooled-sessions family: per session its own estimate ± its within-session SE, then the value and its τ".
+- Fix: each of these is its family per session, then pooled (t, two τs). Add the logistic family to M2b, or name its owner.
+
+**B4. In-bridge learning skips stale sessions instead of waiting.**
+- M7 reads only through `readStoredSlices`, which skips `'stale'` sessions and rebuilds nothing while `bridgeHolds`, and inside the bridge the lock is always held.
+- After any change to the log path, a learn fits few or no sessions, and `ProfilesPreview.skipped` has no `'stale'` reason. C61: "every other reader waits at its first read".
+- The CLI `profiles learn` saving beside a running bridge writes the store behind the bridge, so the `snapshotChosen` of C62a never fires.
+- Fix: M7 requests rebuilds of the chosen stale sessions and waits, with progress shown. Give `readStoredSlices` a wait mode. The CLI learn refuses to save while `bridgeHolds`.
+
+**B5. No task owns the exports from `@pitwall/analysis`.**
+- `packages/analysis/src/index.ts` (supervisor's) exports neither `shared/estimation`, nor `isDriven`, `cleanLap` or `stopCondition`, nor anything of `refine`, `closure`, `field-reference` or `lap-formula`.
+- Every E task's `register.ts`, M7a and X1's CLI need them.
+- Fix: mark them delegated in M2b, L1, M8 and X1.
+
+**B6. `profiles.preview` is `| null`, but `TopicValue` is `NonNullable`** (`contracts/src/topics.ts:29`). P0 settles it. The `UiAction` change also needs a `CONTRACT_VERSION` bump.
+
+### C. Costly mistakes and contradictions
+
+**C1. M5 writes game-version stale flags at session start** (line 428), which contradicts M7 (line 541: the newest stored session's version).
+- By line 427, writing a flag is a store change, which appends a snapshot and commits `snapshotChosen` in every session.
+- In a replay or rebuild it would change the user's profiles (C38).
+- Fix: keep only M7's rule. M5 only resolves; replays and rebuilds never call `ensureFor` and never write the store.
+
+**C2. Old recordings take their start association from the correction file** (line 426).
+- A correction is not a sidecar, so correcting a session changes its replay output (C38).
+- Fix: ids with human roles null. The final association is used only in M10, M12/M7a and M7.
+
+**C3. The rules version.**
+- `decision-sidecars.ts`, `contracts/ui/{types,decode}.ts` and `bridge/src/log.ts` are entries of the walk (`rules-version.ts:17–18`).
+- M5 and M6 each edit them after S1, which costs another full reprocess of the check data, against line 42 and R27.
+- R0 leaves `profiles.ts` and `forecast.ts` in the closure (`records.ts` imports them; `forecast.ts` reaches `analyses/*`), so later type edits, C7 and Plan 3 rebuild everything.
+- Fix:
+  - move `decodeGivenDecision`'s `snapshotChosen` and `association` cases and `RecordedDecision.seat|committedAt` into P0;
+  - move `Policy`, `ProfileId`, `ProfileRole` and `SessionRef` into leaf files;
+  - add R0 tests for `profiles.ts` and `forecast.ts`.
+
+**C4. W1 (not verified on recordings).** If a race's first frame lies in formation and the weather never changes, C29 hides its only weather record. `dryLap` is then false all race, and the race teaches no slick value. Fix: W1 also appends a record at the first frame after the formation span closes. Check with `scan-situations`.
+
+**C5. L1: "unknown damage → not routine"** drops every rival stop in realism sessions, because `realism.ts:35` hides bodywork. E1 and E2 lose most of their data. Fix: realism-hidden damage counts as routine, or repairs are taken from damage-change events.
+
+**C6. `saveRun` with temp files and renames** is not all-or-none on a crash between renames (R33). Fix: stage the run in a directory or journal, commit it with one rename, and recover at bridge start. Test with a crash injected between renames.
+
+**C7. The statistics cache key misses the association** (M7a, line 385). After a correction, learning reuses statistics cut along the old association. Fix: add the final association's fingerprint to the key.
+
+**C8. C7 leaves population values out of the draw** (line 565: "the profiles the roles name").
+- β (`rating-slope.*`) and `δ_diff` are not drawn, and their sensitivities drop out, so layer 1 is too narrow. M8's `chainCovariance` total has the same issue.
+- Fix: include every population value any included value reads.
+
+**C9. E9 needs `levelReads: ['driver-pace.offset']`** for the round levels it trends, against line 167 ("only `tyre-warmup`'s estimators declare one"). Without it E9 has to compute driver levels a second time (design §8: one estimator).
+
+**C10. M5 has no rule for a late feed or a restart.**
+- C76: a feed joining later is handed the newest run snapshot.
+- C59: a continued recording reuses its sidecar's `start` and `startAt` and never writes a new one.
+
+**C11. The fingerprint staleness check (M7, line 541) has no trigger.** A worker may re-measure, and so rebuild, everything at bridge start. Fix: compute the flags only at a learn or preview, or when a session's rebuild completes, and only for current sessions.
+
+### D. Order and process
+
+**D1. S2 blocks the whole pace chain** (E3 → E10, then C1 and C7), but line 217 says "nothing else waits for S2". If S2 fails, E4's block changes, and with it the reads of E5–E10. Say so; E5–E10's test phases may run, their implement phases wait.
+
+**D2. Estimator test phases start "after P0"** (lines 49, 590), but they need M8's `checkEstimator` properties and L1's helpers, and the Wave 1 heading says "after P0, L1 and M8". Start them after M8 and L1.
+
+**D3. Parallel edits of the same files** (C81).
+- M5 and M6 both edit `pipeline/{feed-pipeline,decision-sidecars}.ts` and `test/helpers/not-yet-bound.ts`.
+- M6 and M12 both edit `profiles/check/`.
+- Fix: sequence M6 → M5, or split them by file.
+
+**D4. S1.** `reprocess` reads `<data dir>/recordings/*.pwrec` by listing the folder (`rebuild-database.ts:16,115`), not through `pwrec_path`. The copied recordings must sit flat there.
+
+**D5. Smaller questions:**
+- M12's lock makes a second bridge on the same data dir refuse to start. That goes beyond Q6 b and is close to revision 6's Z5.
+- P0 step 7 (the whole catalogue in every unit's `entries.ts`, done by the supervisor in one phase): is it C81 contract work, or a task that needs both phases (C82)?
+- C2 needs C1's `outLapRemainderMs`, so its implement phase runs after C1.
+- `refinedId` must declare `decisions` (C39).
+- C7's scope must name `race-forecast/`.
