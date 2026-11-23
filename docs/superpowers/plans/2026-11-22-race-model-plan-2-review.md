@@ -922,3 +922,73 @@ Revision 12 applies K1–K11 (K10 was done in the spec beforehand), R69–R71 an
 | K10 | done in the spec (`2b6a2116`) |
 | K11 | P0 ports `feed-status/gallery.ts`; `initial.ts` dropped from P1's scope |
 | R71 | E2 row: the stopping driver's σ_stop sets the cutoff |
+
+## Review of revision 12 (2026-11-24)
+
+Three independent reviews of revision 12 (`bc94d76a`).
+
+**What holds:**
+- K1–K11 are applied (K10 in the spec). K1 and K2's pooling mechanics have the gaps in L3–L5.
+- The estimator rows hold.
+- The R0 walk is clean (`engine/calc` is outside it).
+- `plans.race.set` is already a declared action (C74).
+- No parallel edits of the same file, and no task before its producers.
+
+### The user's answers (plain text, 2026-11-24)
+
+- **R72:** in a race run or a planning round, this weekend's basis practice and qualifying take the setting of the race being run (the live state's, or the race assumptions'). R69's stored link applies only to learning and checks over stored sessions.
+- **R73:** a planning round opens with the race-length setting empty, and no planning job runs until the user enters it (as laps). A saved plan from before Plan 2 loads with the setting "not set".
+
+### L. Findings for revision 13
+
+**L1. R72 in code.**
+- M8's `basisSlices` gives a basis session of this round the running race's setting: the live `GameSettings.raceLength`, or in planning the race assumptions'. M5's `basisOf` does the same in planning.
+- Test: "live and reprocess give a basis practice the same setting".
+- Say which race wins when a practice is in more than one race's round.
+
+**L2. R69 for stored slices.** `check/stored-slices.ts:231-235` (M12's `slices.ts`) fills `settings` from the session's own row. One shared pure helper (written and tested in P1) gives a practice or qualifying its linked race's setting, else `'unknown'`, for `#storedSession`, `basisOf` (learning) and `readStoredSlices`. M12 test: "a practice takes its round's race's setting; unlinked → 'unknown'".
+
+**L3. `RoundRace` carries the setting** (blocker).
+- Where the setting travels and is lost today:
+  - the round's race state is `RoundRace` (`basis.ts:55`), published on `plans.prepared` and taken by `plans.round.open`;
+  - `planning.ts:131` casts the action's assumptions to it;
+  - the runner keeps it (`runner.ts:59-231`);
+  - `ReplayJob` carries only laps, sets and conditions (`rebuild-service-types.ts:17`; `replay.ts:64`).
+- Fix, by task:
+  - **P0:** `RoundRace.raceLength: RaceLength | null` (empty until entered, R73);
+  - **P1:** `decodeRoundRace` (a walk file, before S1);
+  - **M5:** `ReplayJob.raceLength` and the runner's carry-over; the planning job does not run while it is null;
+  - **P0 ports:** `planning.ts` (`#defaults`, `PENDING_RACE`), `PlanBoard.svelte`'s four commits, `fixtures.ts`, `gallery.ts`, `cli/commands/plans.ts` with a `--race-length` flag, `planning-commands.test.ts`, `forecast-field/index.ts:160` (a live race's `RaceAssumptions` with an `'unknown'` setting).
+
+**L4. Saved plans must still load.** `raceOf` (`saved-plans.ts:77-82`) rejects a malformed race, and `savedPlanOf` then skips the whole file. Fix: a file without the field reads "not set" (R73); test "a saved plan from before Plan 2 still loads".
+
+**L5. `settingPool`'s inputs.**
+- The prior must not be counted once per setting group: `settingPool` takes each group's data-only likelihood (a flat-prior estimate, or the statistic itself) and applies the parent once.
+- Count entries (`race-hazard.sc|vsc`, `incident-rates.*`) need a rate form, integrated on the log-rate (R43). A setting with zero events gives a finite value.
+- Tests:
+  - "one setting with data: pooled = that group's estimate, prior counted once";
+  - "zero SC periods in a setting: finite value".
+
+**L6. The shared τs of a per-setting entry have no learner.** One `profileTaus` call per pooled key, over every setting's sessions, each session's deviation against its own setting's value. The groups take those τs as given (M7a, M2b).
+
+**L7. The start spread and the Monte Carlo take the setting.**
+- `termMembers`' `session` gains `raceLength`, with members through `valueAt`.
+- `chainedInput` takes the race's setting, so values and `LevelDraw`s are `#rl` refs.
+- C7 test: "in a short race the draw's mean wear factor is the `#short` value".
+- An absent `<key>#<rl>` is widened by the declared `raceLengthBetween` (or the jump before and after the first learn is stated as accepted).
+
+**L8. U1.**
+- Name a mockup row: the supervisor adds the race-length select to `docs/design/2026-11-16-sp4.3d/plan-board.html` (`gen.mjs`, screenshot) and names it.
+- Tests:
+  - the current value from `round.race.raceLength`;
+  - empty shows "not set" and blocks the job (R73);
+  - every other `plans.race.set` sender keeps the setting.
+
+**L9. Scope gaps.**
+- `profiles/defaults.ts` `holds()` (`:78-81`) checks one `holder`; K9's `holders` needs it in P1's delegated scope, or P0 ports it.
+- M5 needs `packages/engine/src/calc/as-of.ts` (`AsOfRace`, the settings getters, `:93-181`) delegated.
+- `ratings.paceRef` ("the grid's mean") needs a declared form beyond `fileValue`'s per-driver fields (P0).
+
+**L10. Smaller.**
+- M5's `decodeSnapshot`: a missing `<key>#<rl>` takes the snapshot's pooled `<key>`, never the declared default (as K1).
+- R70 says the default is written at profile creation; the plan computes it in `declaredValue`, so it follows the ratings file. The values are the same, and K4 asked for this. The decision text is aligned.
