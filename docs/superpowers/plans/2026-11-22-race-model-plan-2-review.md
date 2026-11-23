@@ -893,3 +893,13 @@ The supervisor corrects them before revision 12, or the plan states that its est
 **K11. Smaller.**
 - P0 must port `apps/ui/src/widgets/feed-status/gallery.ts`, since implement workers cannot edit `gallery.ts` files.
 - `initial.ts` holds no settings, so its scope entry is harmless.
+
+**K10 done** (supervisor, 2026-11-24). Design §5, §6 and the §8 chain table, and math §2.4, §3, §4.2, §9.4 are corrected for R54, R60, R61, R65 and R71:
+- the push pace `p_d` row covers AI drivers and persons alike;
+- `C_c` subtracts the declared defaults;
+- τ_W and τ_S are per track with the global value as parent;
+- heavy tails replace the cap;
+- σ_stop is a driver value;
+- human laps no longer feed `δ_diff`.
+
+The entry keys (on integ) change in P0.

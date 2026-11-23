@@ -114,7 +114,7 @@ condition ∈ { green, vsc, sc } (by the in-lap and out-lap, §14); in-lap share
 ```
 
 - Lane and stationary times are game-stated (LapData `pitLaneTimeInLaneInMS`, `pitStopTimerInMS`), stage 1 of learning (§9.4).
-- Stop noise σ_stop is its own entry (per track or global; measured 1.1–1.9 s per stop, research 26 §1), so a session's few stops are weighted against the prior by spread (§8.3), never by a fixed k.
+- Stop noise σ_stop is its own entry (a driver value, R62, R71; measured 1.1–1.9 s per stop, research 26 §1; the lane-loss cutoff reads the stopping driver's), so a session's few stops are weighted against the prior by spread (§8.3), never by a fixed k.
 - **Lane loss is measured over the stretch, against the field** (decision R10; outside review, 2026-11-22): the stopping car's time from the last mini-sector boundary before pit entry to the first after pit exit, minus the field's median time over the same boundaries in the same lap, minus its stationary time. The earlier measure (in-lap + out-lap − 2 × the laps before, finding 30) subtracted the fresh-tyre gain of each stop's own tyres, which depends on the old set's wear and the new compound: a tyre effect inside a track entry, varying stop by stop. Over the stretch the stopping car's tyres do not enter (old set only over the short approach, new set only after the exit), the field's tyres and fuel average out, and no lap-model value is read. The in-lap share is the stretch's loss before the timing line. New; the pilot validates it on the stored races first. The field's median is scaled by the stopping car's own ratio to the field over its last green laps, and cars that pit in the same lap are left out of the field. Warm-up (§7) is measured and applied only on the out-lap outside the stretch.
 - `stationary_d` is an entry of **every** driver, pooled (decision R3-Q3): the AI drivers show no effect (3.32 s, ± 9 ms between races, no driver beyond noise, research 26 §2), so pooling holds them at the population value.
 - The condition is judged by the stop's in-lap and out-lap: ≥ 2 s under SC or VSC on either is not green (R3-Q4).
@@ -162,7 +162,7 @@ W ~ 0 ± τ_W       what a weekend's sessions share: lobby, settings, temperatur
 E ~ 0 ± τ_S       what one session adds: rubber, the day's temperature, wind
 ```
 
-- **Stored:** `T_track` (track profile), τ_W and τ_S (global, shared by all tracks: few weekends have two or more sessions; decision Q4 A).
+- **Stored:** `T_track` (track profile), τ_W and τ_S per track, each shrunk toward the global value (R61; with few rounds a track sits at the global value).
 - **The three layers of live refinement are these levels:** run snapshot's profile → `T`; the weekend's earlier sessions (`view.basis`) → `W`; this session's laps → `E`.
 - **Shrinkage across levels.** Practice measured `x` above `T` with measurement spread `m`:
   ```
@@ -283,7 +283,7 @@ For drivers the tree is `driver defaults` → persons and `driver defaults` → 
 | track's wear correction per compound | track's overall correction | 1× (AI field average) |
 | AI driver pace `p_d` | its declared default `β_guess · (rating.pace_d − r_ref)` (R60) | — (`β_guess` declared, never learned) |
 | AI driver missing from the ratings file | the AI population's mean (as if rated `r_ref`), τ widened by the ratings' spread × `β_guess` | — |
-| human pace `p_h` | the default human's `p` | declared default |
+| a person's push pace `p_d` | the human default (driver defaults) | declared default |
 | driver wear factor (AI driver) | the AI driver population's | 1× |
 | driver wear factor (human) | the default human's | 1× |
 | driver wet value κ (human) | the default human's κ | 0 |
@@ -500,7 +500,7 @@ A learned value is flagged stale, never dropped or recomputed, when:
 3. **Humans,** after the whole AI stage (R44), each estimator again on human-driven frames with every AI-stage value fixed (so `δ_diff` and race mode too): a cut model (research 24), right because human data is the likelier to be wrong. The AI stage's uncertainty reaches human spreads along the chain (§8.1).
 
 - **Learning always fits everything** (R33): one run over the chosen sessions solves every stage for every profile and saves all together; the user picks the sessions (and, per profile, sessions it excludes) and sees a preview of every profile. No one-profile learning: every saved value rests on the same sessions, hyperparameters and upstream values, and the age reference is the newest session of that one run.
-- **Session kinds teach components** (research 23 §2.13): each entry declares which session kinds teach it; practice and qualifying teach push pace and the components of race pace (`δ_d` and the car offsets `C_c` only from them, so neither absorbs race mode, R58); race mode comes from weekends with both (R60: no rating slope is learned).
+- **Session kinds teach components** (research 23 §2.13): each entry declares which session kinds teach it; practice and qualifying teach push pace and the components of race pace (each driver's push pace `p_d` and the car offsets `C_c` only from them, so neither absorbs race mode, R58); race mode comes from weekends with both (R60: no rating slope is learned).
 - **Guards:** no minimum of data (R64: a little data moves a value a little, through its parent and spreads); sessions that disagree strongly are flagged; equal-car-performance sessions teach driver values only (excluded from car values, `T` and the levels: the equalised car need not be the average car; within a session the offset cancels); values hidden by realism are skipped, never read around.
 
 ### 9.5 Identifiability check before saving
