@@ -709,3 +709,64 @@ Revision 10 applies I1–I14, the user's answers R53–R57 and the seat-link mig
 | R56 | P0 step 3 (`RaceLength`, `SessionSettings.raceLength`), P1 (step 1), M12 `byDistance`, S2, X1, How this plan runs point 6 |
 | R57 | Global constraints, Review focus 5, P0 `isDeferred`, M8 "What moves" and test, every estimator task |
 | Seat-link migration | New Task M13 (`pitwall migrate seat-links`); S1's human-roles step and How this plan runs point 3 run it on the check copy; H3: Plan 3 runs it on the user's data dir |
+
+## Review of revision 10 (2026-11-23)
+
+Three independent reviews of revision 10 (`628ae67d`), against the math spec, against the design and the contract, and against integ `f3de214a`.
+
+**What holds:**
+- Every reviewer calls the plan close to approval.
+- No contract violation was found.
+- R0 is verified: the simulated walk holds no `profiles.ts`, `forecast.ts` or domain `index.ts`.
+- One rebuild of the check data holds: P0 and P1 merge, then W1, then S1, and no later task edits a walk file.
+- Correctly implemented: I1–I14 and R53–R58. R56's setting reaches the stored row with no schema change.
+- M13 is workable on the real `drivers/*.json`: no shared seats, the 224 exclusions map to `SessionRef`s, and the migration is idempotent through its map file.
+
+### The user's answer (asked directly)
+
+- **R59:** an AI driver's `driver-pace.offset` stores `δ_d` only (parent 0 ± τ).
+  - The lap formula adds `β_kind·(rating.pace − r_ref)` on AI frames from `rating-slope.<kind>` and the ratings file.
+  - C1 and E9 read `rating-slope` and the ratings; E9 uses β_race.
+  - Entry keys §1 and §3 change to match (P0).
+
+### J. Findings for revision 11
+
+**J1. M13 can write into the user's real data dir.**
+- Problem:
+  - with `PITWALL_DATA_DIR` unset, `storage/data-dir.ts:8` falls back to `~/.local/share/pitwall`;
+  - `bridgeHolds` does not protect it, because the user's main-branch bridge never takes `bridge.lock`;
+  - Plan 3's run would then keep those corrections as "the user's own".
+- Fix:
+  - `--dry-run` is the default, and `--apply` requires `--data-dir <path>`;
+  - in Plan 2 the command refuses any data dir without S1's `check-data.marker`; Plan 3 adds the flag for the real run;
+  - test: "refuses the default data dir".
+
+**J2. P0 can't verify with a throwing τ generator.** `tauEntriesOf` and `withTau` (`shared/entries/tau.ts:62,68`) run when 18 `entries.ts` modules load, and in `pnpm gen`. Fix: P0 writes a provisional generator body from `kind` and `between`; P1 tests and corrects it. The generator is exempt from the stub rule.
+
+**J3. R56's type and path.**
+- The type: there is no `SessionSettings`. The type is `GameSettings` (`domain/src/session.ts:23`), which has plain values, as does the stored row's settings (`storage/db.ts:73`). Fix: `GameSettings.raceLength: RaceLength | 'unknown'`, never `Known`.
+- The path: step 1 is `packages/engine/src/step/state-update/{session,initial}.ts` (`settingsFrom`, `:34`), not `state/`. Fix: P1's scope delegates those files and their tests, otherwise the guard blocks P1 before S1.
+
+**J4. M13's command can't be registered.** `cli/pitwall.ts:50-65` (`COMMANDS`) and `cli/usage.ts` are outside its scope. Fix: delegate both.
+
+**J5. M13's interfaces and order.**
+- M13 consumes "M6's correction writer", and M5's `storedAssociation` reads correction files, but M6's Produces declares neither.
+- Fix: M6 produces `writeCorrection(dataDir, c)` and `readCorrection(dataDir, ref)`.
+- M13's last test needs M5's `storedAssociation` as `readStoredSlices`' default, but M13 runs in parallel with M5. Fix: M13 after M5, or the test passes the association explicitly.
+- The data checks start only after S1's human-roles step (after M13), so no rows are reported with every person unassigned.
+
+**J6. The τ generator against E5's and E8's τ entries.**
+- `session-levels.base` is on P0 step 7's "gains" list, while its τs are the renamed `.base.tauSession` (E5's `tau-session`) and `.base.tauRound` (E8's `levels`).
+- Fix: take it off the list; the generator skips kind-1 entries whose τs named estimators declare; add a P1 test for that exception.
+
+**J7. E8's two weightings and a fixed τ_W.**
+- "Track values unweighted" must not make the runner skip `discount` for E8.
+- Fix:
+  - the runner always calls each estimator's `discount`, and "unweighted" means that estimator's `discount` is the identity;
+  - E8's statistic carries the step-1 sums (age-weighted) beside the step-2 sums (unweighted);
+  - M2b's `linearTau` accepts a fixed number for `round` too (step 2 fixes τ_W), with a test.
+
+**J8. Not material, noted.**
+- M5 makes a snapshot when another session's `ensureFor` creates a profile, which records a `snapshotChosen` that changes nothing this session reads. This is defensible under C62a ("every profile resolved"). If it is unwanted, the fingerprint covers only the profiles the roles name plus the populations.
+- `driver-pace.difficultySlope` still teaches races, which is harmless.
+- E14's `fuel.base` takes its τs through `perSessionPooled`.
