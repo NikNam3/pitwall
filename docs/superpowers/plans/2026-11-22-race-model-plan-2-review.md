@@ -683,3 +683,29 @@ The spec is amended: math §3 l.172 and §5.4 (R53, R54), §2.4 "Clean data" (R5
 - R52 wording: the hidden damage value is skipped, the stop used; `isDeferred` has three arguments.
 - Mark F4's push-only `car-pace.offset` as a ruling in the decisions table.
 - E7's 1/19 bias is a systematic +5 % car scale (R49 accepted); note it for H3.
+
+## Resolution of the review of revision 9 (Plan 2 revision 10, 2026-11-23)
+
+Revision 10 applies I1–I14, the user's answers R53–R57 and the seat-link migration, and R58 (asked while writing it: the car offset learns from push sessions only; decisions table, design §8's `C_c` row, math §9.4).
+
+| Finding | Where revision 10 fixes it |
+|---|---|
+| I1 `forecast.ts` stays in the walk | P0 files and step 1: `NOISE_COMPOUNDS` moves into `policy.ts` (re-exported by `forecast.ts`); `LEARN_HYPER_DEFAULTS` stays in `profiles.ts`, outside the walk; tests that changing it or `forecast.ts` changes no rules version |
+| I2 the contract change 9 loader | Rework table (`ReplayJob`); M5 "The planning round": `planning/runner.ts` reads the associations and resolves the snapshot at round open, `ReplayJob` carries both, `basisOf` only applies them; the replay uses the current snapshot with the qualifying's final association; M5 edits `rebuild-service-types.ts` before M7 |
+| I3 a stored session's start association | M6 `storedStartAssociation` (the snapshot sidecar's start, else the slots with humans none, never by naming); M5 `readSnapshotSidecar` and `storedAssociation`, `readStoredSlices`' default; M7a after M5 |
+| I4 the mid-session snapshot rule | Rework table; M5 "Mid-session": a snapshot when the fingerprint of every resolved profile changes, `stale` normalised out, compared on M5's side |
+| I5 race mode's field level | E9 row, M8 "What each observation reads", M7a: the round level given the push sessions (`RoundOutput.round`), never a `bySession` entry; P0 step 5's `levelReads` comment |
+| I6 `T`'s link to `δ_diff` | E8 row: `T` carries secant sensitivities, the block holds no `T`–`δ_diff` covariance; test "T's total counts δ_diff's spread once" |
+| I7 other unknown damage | L1 `StopClasses.unclassified` (teaches nothing, never `repair`); every estimator task |
+| I8 M8 before L1 | M8 after M2b and L1; Order point 2 |
+| I9 association routing | M6 `SessionFeeds` (session-scoped decisions), reused by M5 for `snapshotChosen`; Global constraints |
+| I10 the ready marker | How this plan runs points 6 and 7: every estimator merged → learn-all and closure → H3; M7 and X1 supervisor steps |
+| I11 diagnostic CLIs write the cache | M7a `memoryStatsCache` for every CLI command, `diskStatsCache` for the bridge's learning only |
+| I12 other pipeline builders | Rework table; M5 scope `stream-hash.ts`, `moments/capture.ts`, `recordingSnapshot` |
+| I13 P0 holds tested logic | New Task P1 (two phases, delegated by name, on P0's branch; P0 and P1 merge together before S1) |
+| I14 smaller | No new `weekendId`; `WeatherRecord.weather: Known<Weather>` and `dryLap` on `lightRain`/`heavyRain`/`storm`; `FACT_LISTS` in `log/log.ts:8`; the `StoredSession` literals in P0 step 9; `liveSlice.startedAt` ''; M7's staleness in the worker; `serve.ts` edits by the supervisor in merge order (Order point 5); the stream-hash reference at P1's merge; ratings note in M5; R52 wording in L1; `isDeferred` with three arguments; R58 for the push-only car offset; E7's +5 % car scale noted for H3 |
+| R53, R54 | E8 row, M7a weights and tests, Model in brief |
+| R55 | E9 row |
+| R56 | P0 step 3 (`RaceLength`, `SessionSettings.raceLength`), P1 (step 1), M12 `byDistance`, S2, X1, How this plan runs point 6 |
+| R57 | Global constraints, Review focus 5, P0 `isDeferred`, M8 "What moves" and test, every estimator task |
+| Seat-link migration | New Task M13 (`pitwall migrate seat-links`); S1's human-roles step and How this plan runs point 3 run it on the check copy; H3: Plan 3 runs it on the user's data dir |

@@ -249,6 +249,7 @@ Six reviews of Plan 2 (`docs/superpowers/plans/2026-11-22-race-model-plan-2-revi
 | R55 | the race's own field level in race mode's observations (review of Plan 2 revision 9: every car's race observation shares the unmeasured `E_race`) | **ignored** (user, 2026-11-23): E9 treats each driver's race observation as independent; a race-mode spread narrower than the shared `E_race` would give is accepted. |
 | R56 | the race-distance slice key (review of Plan 2 revision 9, R50) | **the game's race-length setting** (user, 2026-11-23): step 1 writes the Session packet's race-length setting into live state and the stored session settings; S2 and the held-out and closure checks slice by it, pooled across tracks (no per-track slice). |
 | R57 | deferred values in a run (review of Plan 2 revision 9: R31 covered learning only) | **fixed in a run too** (user, 2026-11-23): a deferred value (R31, by key or by profile: `tyre:7`, `tyre:8`, `trackCorrection.7|8`) never moves, in learning or in a run; its declared default and spread are used as they are. |
+| R58 | which session kinds teach the car offset `C_c` (review of Plan 2 revision 9, I14: revision 9 made `car-pace.offset` push-only, but R44 names only `E` and the driver levels) | **push sessions only** (user, 2026-11-23): `car-pace.offset` learns from practice and qualifying, like `δ_d`; races teach race mode only, so a team whose drivers both have a strong race mode never moves its car value. |
 
 ## 4. What the draft revision must change (by draft section)
 
