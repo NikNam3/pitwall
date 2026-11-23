@@ -1148,3 +1148,18 @@ Three independent reviews of revision 14 (`2aafbef5`), as the approval round.
 **N7. Paths.**
 - `packages/analysis/src/shared/forecast-field/index.ts:160`.
 - `apps/ui/test/shell/planning-commands.test.ts` (not under `apps/bridge/test`).
+
+## Resolution of the review of revision 14 (Plan 2 revision 15, 2026-11-24)
+
+Revision 15 applies N1–N7, R77 and R78. One reading is flagged to the user: N6, a planning round with laps but no race-length setting cannot be saved.
+
+| Finding or decision | Where revision 15 applies it |
+|---|---|
+| N1, R78 | M5: the race assumptions written into the replay engine's live state, one forced scheduler pass, the forecast units read the refined outputs from it; test "a planning round with the setting short …"; M8's one rule (the live state's setting); the as-of claims removed |
+| N2 per-setting τs kind 1 only | P0 step 2 doc; `estimateGroup`'s `taus`; M7a step 1; P1 test |
+| N3 the cut for `raceLengthBetween` | P0 step 2 (held by both driver populations, each learned in its stage); M7a step 3; M2b test |
+| N4 `valueAt` needs the spread | `valueAt(…, between)`, the role's own population's value |
+| N5 P1's tests | R76 wording in P1's scope and tests; `decodeRaceAssumptions` removed (no caller once `plans.race.set` carries `RoundRace`); M5's duplicate test dropped |
+| N6 saving without a setting | M5 `runner.save` refuses while `raceLength` is null; test |
+| N7 paths | `analysis/src/shared/forecast-field/index.ts:160`; `apps/ui/test/shell/planning-commands.test.ts` |
+| R77 | M7a step 1b; test; P0 step 2 |
