@@ -419,3 +419,136 @@ Three independent reviews of revision 7 (`e011e330`): against the math spec, aga
   - A basis session's frames count for a role only where that basis session's own final association names the profile this role has now, frame by frame through `roleFramesOf`; every other frame is left out.
   - Car and field terms still match by seat.
   - This needs each basis session's final association in `view.basis` (with B2's extension of `StoredSession`).
+
+## Review of revision 8 (2026-11-23)
+
+Three independent reviews of revision 8 (`304cd571`): against the math spec and R44–R47; against the design, the decisions, contract changes 5, 7 and 8 and the contract; against Plan 1's code on integ `f3de214a`, with the rules-version walk run read-only (208 files). The supervisor checked F1, F3, F4 and F7.
+
+**Revision 7's findings:** most are fixed. Not, or not fully:
+- C3: R0's leaf list is short (G1).
+- B2: the loader is in no task's scope (H1).
+- B5: X1's and C2's exports (H6).
+- C6: `saveRun` (G4).
+- C11: the trigger now fires snapshots mid-session (G3).
+- The D5 lock (H7).
+- A4's side note on evolution (Q2).
+
+Contract change 8 is consistent with C38, C59, C61 and C62c, but not with C62d (Q1).
+
+### F. Model (against the math spec)
+
+**F1. Race mode's absolute level is never identified** (E9, line 536).
+- Problem:
+  - with `T`, `W`, `E` and every `u_d` push-only (R44), race mode must be learned against the round's absolute push prediction;
+  - "race against push pace", following the generic rule of line 510 (`fieldReference`), learns only `m_d − mean(m)`;
+  - in a run, E8 and E11 then subtract a race mode of mean about 0, and `E_race` (prior ± 0.44 %) has to absorb about +3.6 %. That is A1's bias again.
+- Fix:
+  - E9 observes race laps outside warm-up windows against the absolute push prediction, with the round levels from the push sessions' `bySession` (`levelReads` gains `session-levels.levels`);
+  - never against `fieldReference`;
+  - recovery test: a planted population race mode of +2 %.
+
+**F2. Level units.** P0's `levelUnit` (`pctLap` for `session-levels.base`, whose value is in ms; logs for wear, fuel and rates) never reaches M8's `sessionValue` or `termVariance`. Implemented literally, ms values are widened by τ = 0.0044 (so `E` never moves). Fix: M8 updates on the level's scale; one test per unit.
+
+**F3. Inter and wet values are learned against R31.**
+- What learns: E12's `track-correction-<id>` covers 7 and 8; `wear-factors.tyre` and `tyre-warmup.*` exist on `tyre:7|8`; M7a filters only slick values by `dryLap`.
+- R31: "inter and wet tyre values … stay at their declared defaults".
+- Fix: defer by profile (`tyre:7`, `tyre:8`, `trackCorrection.7|8`) as well as by key; test "a wet lap changes no inter or wet value".
+
+**F4. `teaches` contradicts R44.**
+- On integ, `session-levels.base`, `.tauW` and `.difficultySlope` (and `car-pace.offset`) teach `['practice', 'qualifying', 'race']`. P0 step 7 leaves `teaches` as is, and M7a's guard reads it.
+- Fix: P0 sets push-only on the E8 block. `car-pace.offset`: math §9.4 ("practice and qualifying teach push pace and the components of race pace") points to push-only too; P0 sets it so.
+
+**F5. E4's "differenced against the field" (line 530)** read as `fieldReference` cancels evolution exactly (same race-clock window), so the block learns nothing. Design §8 means car and driver offsets removed. Fix: within-car contrasts (each car's laps against its own session mean, tyre terms subtracted); never `fieldReference`.
+
+**F6. τ_S has two estimators.** `linearTau` is documented as "penalisedMarginal over (τ_S, τ_W)", while E8 has "τ_S fixed" (E5 owns it). Fix: `linearTau` takes a fixed τ (`session: number | TauPrior`).
+
+**F7. `termMembers` for the evolution term** lacks γ's coefficient (the burn per lap, from `fuel.base` × burn factor). "Every population value they read" must mean the whole read closure, transitively.
+
+**F8. Smaller.**
+- E18 reads nothing, but design §8 lists "pace".
+- The warm-up window has no single helper; add it to L1's "one way" list (a set's laps 1–2 and out-laps).
+- Age weights inside the mixed `T` (track) + `δ_diff` (population) block are undefined.
+- Counting realism-hidden damage as routine is a plan rule; mark it as a ruling.
+
+### G. Bridge and contract
+
+**G1. R0 is incomplete, and P0's own types undo it.** The walk reaches `profiles.ts` through:
+- `basis.ts` (`BasisSidecar.associations: Association[]`; `Policy` from `forecast.ts`);
+- `basis-context.ts` (`StoredSession.association`);
+- `contracts/ui/types.ts` (`EntryKey`, `ProfileId`, `ProfileRole`, and now `LearnHyper`); `contracts/ui/{types,decode}.ts` import the domain index.
+
+Step 1's own test fails. Fix:
+- `Association`, `EntryKey`, `ProfileId`, `ProfileRole`, `LearnHyper` and `Policy` go to leaf files;
+- `basis.ts` and the contracts files are re-pointed;
+- step 1 names them.
+
+**G2. S1's check data.**
+- The user's data dir has no `profiles/`; today's model reads `drivers/`, `calibration/`, `priors.sqlite`, `profiles.sqlite` and `basis/`, so `score` without flags (Plan 3's guard) differs from the real output.
+- The database is schema 7, so `reprocessAll` deletes and rebuilds it from `<data dir>/recordings` (`rebuild-database.ts:76-104`). Copying `pitwall.db` and `relocate.ts` is wasted work.
+- Fix: copy the whole data dir except backups, the recordings with every sidecar.
+- Humans: see Q3.
+
+**G3. A store notification mid-session commits `snapshotChosen`.**
+- What notifies: `markStale` (rebuild completed, correction), and `ensureFor` at another session's start, both call `#notify`. `stale` is part of `ProfileValue`, so of the fingerprint.
+- C62a makes a snapshot only on "profile edit or learning save".
+- Fix: M5 makes a snapshot only on edits, overrides and saves that change a value of a profile the session's association names; flags are kept out of the snapshot.
+
+**G4. `saveRun` "by one directory rename"** fails with ENOTEMPTY, and swapping `profiles/` would drop `associations/`, persons and overrides written meanwhile.
+- Fix, a roll-forward journal:
+  1. stage the files;
+  2. write `profiles/.commit-<fp>.json` (fsync);
+  3. rename file by file;
+  4. delete the journal.
+- At bridge start, a present journal is finished and staging without one is discarded. Only the run's profile files are touched.
+
+**G5. M10 `--leave-out-learn` learns from races only** (line 591). Under R44 `E` and the driver levels then stay at their parents. Fix: every session of every other complete round. `--profiles` enters at this recording's start record, not the file's `startAt`; say which association wins (the session's final one, design §16).
+
+**G6. The supervisor's learn-all (M7) and closure (X1) runs come at their own merge,** before the estimators exist. Run them after the estimator chain, and at H3.
+
+**G7. M12 reprocess beside a bridge** "reads current sessions only", which means nothing for a storage writer. It refuses outright.
+
+**G8. Old recordings' priors and profiles sidecars** (design §14: "decode where keys match"; 153 and 54 exist) get declared defaults in M5. State the deferral to Plan 3.
+
+### H. Code and scope
+
+**H1. M5's scope misses the loader and the wiring.**
+- What is outside its scope:
+  - `StoredSession` is built in `storage/weekend-repository.ts:316` through `pipeline/session-storage.ts:149,170`;
+  - the race-model store reaches no pipeline (`serve.ts:263-275`; feed-pipeline's `profiles` is the old drivers store);
+  - P0's required fields break the loader's typecheck.
+- Fix:
+  - P0 fills `startedAt` and `settings` from the row (`session-storage.ts:40`) and `association` from the slots (humans null);
+  - M5 overrides `association` from the basis sidecar;
+  - M5's scope gains `session-storage.ts`, `basis-sidecar.ts`, and delegated `serve.ts` and `team-feeds.ts`.
+
+**H2. M6's scope.**
+- It routes through `serve.ts` (delegated).
+- `associationOf` moves to M12's `slices.ts`, so M6 edits that.
+- The CLI wiring of the final association goes to M7a.
+- "Track null rejected" goes in the bridge's routing, never in `decode.ts` (in the walk).
+
+**H3. W1's check** ("one visible weather record per race") can't be done with `scan-situations`, which prints transitions only. Delegate a `--weather` mode, or the supervisor checks the projections after S1.
+
+**H4. M7's "when a session's rebuild completes"** has no hook: `RebuildService` has no completion event. Delegate `onRebuilt`, or flag only at a learn or preview.
+
+**H5. A basis session's full-prediction reference** needs the values of cars whose drivers this session's association does not name. `profilesOf` (`run-snapshot.ts:76-91`) holds only the roles' profiles plus the populations (C39). See Q4.
+
+**H6. X1** has no scope line or delegated export, and both X1 and M7 edit `cli/commands/profiles.ts` in parallel: sequence X1 after M7. C2's `stop-cost` needs its root export; say whether it gets a feature and a registered calculator.
+
+**H7. M12's lock:** "replaces `drivers/.lock`" needs `drivers/store.ts:118`, `persons.ts:52` and `commands/drivers.ts`, all outside its scope. Replacing it in the bridge alone lets `pitwall drivers` write beside a bridge. Fix: keep both locks.
+
+**H8. Smaller.**
+- `liveSlice` takes the weekend id from `session.link.weekend` as `String(...)`, as the bridge does.
+- `gameVersion` is null in the live and basis slices.
+- `checkEstimator`'s default `ctx` needs `hyper` (P0 port).
+- M2b, L1 and M8 all edit `analysis/src/index.ts`: trivial conflicts.
+
+### Q. Questions for the user
+
+- **Q1. Contract gap, C62d with contract change 8.** The planning job uses "practice basis as its `basis` in place of recording's basis sidecar", and changed C62 gives a basis session without a recorded association its slots only (human frames none). So the user's own practice laps never move their role in a planning round. Amend C62d: the planning round reads each practice session's final association when the round opens?
+- **Q2. Evolution's progress** (open since A4): the plan makes evolution linear in the field's mean completed laps (in a race, the lap number); the spec says only "by session progress".
+- **Q3. Human data in the check data:** no stored recording has an association decision or a correction, and seat links migrate only in Plan 3, so every human role is unassigned. Options: a pitwall-research script writes correction files from `drivers/*.json` into the copy, or the human rows wait for Plan 3.
+- **Q4. The field reference without the other cars' values:**
+  - in a basis session, cars whose drivers this session does not name have no learned values in the view (C39);
+  - in learning, E7's and E11's own terms of the other cars are what they estimate (a leave-one-out bias of about 1/19).
+  - Options: leave such laps out and accept the 1/19 bias (as R40 accepted it for levels), or solve them jointly.
