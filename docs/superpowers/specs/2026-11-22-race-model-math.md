@@ -123,7 +123,7 @@ condition ∈ { green, vsc, sc } (by the in-lap and out-lap, §14); in-lap share
   - a double stack's second car (the team's other car in the box at its arrival).
 
   Repair stops teach `pit-stop.repairMs`: the user measured 2.5 s → 7.7 s with a front-wing change. Double stacks teach `pit-stop.releaseGapMs`: F1 25 makes the second car wait.
-- **Drive-throughs and stop-go penalties are lane-loss data** (R41): a drive-through is the lane with zero stationary time; a stop-go's stationary time is the penalty itself, which is known. Both are clean lane-loss observations, which helps tracks with few stops.
+- **Penalties in the lane teach nothing** (R41a): drive-throughs are rare and leave no stop record; stop-gos are penalty-served stops. Both are left out, so lane loss learns only from routine stops.
 - The track file's lane-loss defaults are real-F1 values 9–26 % off the game: declared spread about 15 % (R3-Q4).
 
 ### 2.5 Wetness dynamics
