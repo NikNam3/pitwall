@@ -1009,3 +1009,76 @@ Revision 13 applies L1–L10, R72 and R73. Two readings are flagged to the user:
 | L8 U1 | mockup row first (the supervisor, shown to the user); U1 tests |
 | L9 scope gaps | P1 `defaults.ts` `holds()`; M5 delegated `engine/src/calc/as-of.ts`; P0 `ratingsMean` declared form for `ratings.paceRef` |
 | L10 | M5 `decodeSnapshot` (missing `#rl` → the snapshot's pooled key); R70 text already aligned |
+
+## Review of revision 13 (2026-11-24)
+
+Three independent reviews of revision 13 (`d388f7dc`).
+
+**What holds:**
+- L3, L8, L9 and L10 are applied.
+- L1, L2, L6 and L7 are mostly applied.
+- L5 is right in M2b but contradicted in M7a (M1).
+- R0 is clean.
+- Both of the user's saved plans (`plans/0/`) still decode under "missing → not set".
+- No contract gap.
+
+### The user's answers (plain text, 2026-11-24)
+
+- **R74:** each per-setting value has its own round and session τ, learned like every spread (R61). This replaces revision 13's "shares the pooled key's τs".
+- **R75:** a practice or qualifying is linked to at most one race. A sprint is still a full session length. Two links are a data error, flagged; there is no "two races disagree → unknown" rule.
+- **R76:** an unlearned per-setting value resolves to its declared default with a very large spread, never to the pooled value. This replaces "pooled, widened by `raceLengthBetween`" in `valueAt`, `decodeSnapshot` and the resolver.
+
+### M. Findings for revision 14
+
+**M1. The order of per-setting learning** (blocker).
+- M7a line 533 runs the full `estimate` per setting group (parent, `tShrink`, `profileTaus` each time), against M2b's `settingPool`, which takes data-only estimates and applies the parent once.
+- Fix:
+  - P0 step 5 adds a data-only group estimate (flat prior, no `tShrink`, τs passed in);
+  - M7a states the order:
+    1. each setting's τs (R74), through `profileTaus` per `<key>#<rl>`, from that setting's sessions;
+    2. the data-only group estimates;
+    3. `settingPool` applies the parent once;
+  - line 535 is limited to entries that are not per setting.
+
+**M2. `raceLengthBetween` is a population value**, learned once over every profile of the key (as `profileTaus`) and passed to each `settingPool` call. It is never learned per profile.
+
+**M3. R73's gate.**
+- `plans.race.set` may carry the setting unset (`null`). The board's laps, sets and conditions commits work before a setting is chosen.
+- The planning job never runs while `RoundRace.raceLength` is null. `planning.ts` maps an unset setting to `null` (supervisor's reading of R73; it settles the reviewers' disagreement).
+- The decoder rejects every value other than a `RaceLength` or null (C73).
+- `'unknown'` appears only in a live race's assumptions (`forecast-field`) and in old saved plans' `computedOn` (display only).
+- Tests:
+  - "`plans.race.set` with 'unknown' is rejected";
+  - "laps set with the setting empty runs no job".
+
+**M4. `linkedRaceLength` only in `readStoredSlices`.**
+- `#storedSession` fills the row's own setting (a practice or qualifying row gets `'unknown'`), so `view.basis` never depends on what is stored later (C38). It would also cost every basis load a projection of every stored session (`weekend-repository.ts:300-367`).
+- `basisOf` fills the planning round's setting (R72).
+- Drop the test "#storedSession and basisOf use it".
+- With R75, `linkedRaceLength` has no disagreement case; two links are flagged as a data error.
+
+**M5. One rule in M8 for "this run's setting."** The planning view's live state carries the race assumptions' setting (contract change 10; `AsOfFixed.raceLength`, P0's getter, M5's override).
+- M8 reads the live state's setting for this session and for this round's basis sessions.
+- `'unknown'` (a live practice or qualifying) reads the pooled value.
+- Each other basis session reads its `settings.raceLength` as the bridge filled it.
+- The refined calculators re-run on the planning view (C62d), so they see the assumption.
+
+**M6. Sensitivities to per-setting values.** M7a takes them against each `<key>#<rl>` the sessions read (pooled for `'unknown'`). C7's `chainedInput` includes every ref any sensitivity names.
+
+**M7. `settingPoolRate`** uses a per-session likelihood with that setting's τs (`rateLevel`'s), not total counts, so the settings don't look falsely different.
+
+**M8. M5's scope.**
+- Add `apps/bridge/src/planning/planning.ts` and `apps/bridge/test/planning/` to the Scope line.
+- Move the delegated `as-of.ts` and `defaults.ts` into the Scope line.
+- `saved-plans.ts`' "missing → not set" rule and test go to P0, which ports the file.
+
+**M9. P0's port list.**
+- `PENDING_RACE` is at `runner.ts:138`.
+- `runner.ts:493`, `replay.ts:64` and `rebuild-service-types.ts:17` build the types: minimal ports in P0.
+- `forecast-field/index.ts:160` is in `buildStartingPoint(view: AsOfView)` and needs P0's `AsOfFixed.raceLength` getter in `as-of.ts`.
+- About 40 test, gallery and fixture files build these types (e.g. `apps/ui/src/gallery/planning-cases.ts`, `plan-save-cases.ts`, `strategy-table/fixtures.ts`, `apps/bridge/test/planning/*`, `contracts/test/ui/decode.planning.test.ts`, `apps/ui/test/shell/planning-commands.test.ts`).
+
+**M10. R74–R76 in the catalogue.**
+- The generator declares each `<key>#<rl>`'s own `tauRound` and `tauSession` (R74).
+- The resolver, `valueAt` and `decodeSnapshot` give an absent `<key>#<rl>` its declared default with a very large spread (R76).
+- P1 tests both.
