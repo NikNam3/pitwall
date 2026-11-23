@@ -396,3 +396,26 @@ Three independent reviews of revision 7 (`e011e330`): against the math spec, aga
 - C2 needs C1's `outLapRemainderMs`, so its implement phase runs after C1.
 - `refinedId` must declare `decisions` (C39).
 - C7's scope must name `race-forecast/`.
+
+### The user's answers to A1–A4 (2026-11-23)
+
+- **A1: subtract every learned value.**
+  - An observation may subtract any learned value, including those of estimators later in the chain. In a run they come from the snapshot (no calculator cycle: learned values are not calculator outputs); in learning, from the earlier stage.
+  - In learning, `E` and the driver levels learn from push sessions only, so race mode does not enter them.
+  - The whole human stage runs after the whole AI chain, so it reads the difficulty slope.
+  - Driver levels and the field reference skip warm-up windows, as `E` does.
+  - Only `levelReads` (session values) stay strictly one-way.
+- **A2: the start spread is the whole term's.**
+  - A term's start variance is the variance of the sum of its kind-1 value and every kind-2 value in it for this car and session: the car driven now, race mode only in a race, the difficulty and rating terms. It comes from `chainCovariance` over those refs and is then widened by the round and session spread.
+  - P0: kind-2 entries gain `in: <kind-1 key>` (from math §3.2).
+  - M8: `termVariance(term, car, session)`, with coefficients from L1's lap formula.
+  - Tests: a person changes team (My Team, car 41), and the race-mode start.
+  - C7's layer 1 draws the same members.
+- **A3: the full prediction, AI-only in the AI stage.**
+  - Each other car's lap in the field reference is its residual against its full learned prediction (state part, car, driver, difficulty, race mode), so only their levels remain.
+  - In learning's AI stage the reference uses AI-driven laps only; in the human stage and in a run, every car's laps.
+  - L1 adds a full-prediction residual beside `statePartMs`.
+- **A4: same seat and same profile.**
+  - A basis session's frames count for a role only where that basis session's own final association names the profile this role has now, frame by frame through `roleFramesOf`; every other frame is left out.
+  - Car and field terms still match by seat.
+  - This needs each basis session's final association in `view.basis` (with B2's extension of `StoredSession`).
