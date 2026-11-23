@@ -559,3 +559,7 @@ Step 1's own test fails. Fix:
 - **Q2** (2026-11-23): **the field's mean completed laps.** Session progress is the field's mean completed laps at the lap's start (in a race, the lap number), and evolution is linear in it. Recorded as R48.
 - **Q3** (2026-11-23): **a script writes corrections.** A pitwall-research script reads the old seat links (`drivers/*.json`) and writes correction files into the check-data copy only. The user's data dir is untouched; Plan 3 still does the real migration.
 - **Q4** (2026-11-23): **leave out, and accept 1/19.** Laps of cars with no learned values in the view are left out of a basis session's field reference. In learning, E7 and E11 accept the leave-one-out bias of about 1/19, as R40 accepts it for levels; there is no joint solve. Recorded as R49.
+- **Race distance** (asked directly, 2026-11-23; recorded as R50):
+  - S2 also slices `lapDeltaTime` against real loss by race-distance setting; if short ≠ full, loss per % gets the race-distance setting as its condition (a spec change then).
+  - The held-out check (M12/M7a) and the closure check (X1) report a slice per race-distance setting.
+  - Every other entry stays pooled across distances until such a slice shows a difference.
