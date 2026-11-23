@@ -1102,3 +1102,49 @@ Revision 14 applies M1–M10 and R74–R76. It makes no new reading of its own.
 | R74 | P0 step 2, M2b, M7a step 1 |
 | R75 | M12 `linkedRaceLength` (`dataError`), test; M7a |
 | R76 | P0 `valueAt`; P1 test |
+
+## Review of revision 14 (2026-11-24)
+
+Three independent reviews of revision 14 (`2aafbef5`), as the approval round.
+
+**What holds:**
+- Applied: M1 (data-only `estimateGroup`, the order τs → groups → parent once), M3, M4, M5 in the bridge, M6, M7, M8 (scope), M9 (port list), M10/R76 (one rule in the resolver, `valueAt` and `decodeSnapshot`), and R75's `dataError` flag.
+- The R0 walk is clean, and every walk-file change lands in P0 or P1.
+- Shared files are edited in a set order, and no task runs before its producers.
+- The user's saved plans still load.
+- No contract gap and no risk to user data.
+
+### The user's answers (plain text, 2026-11-24)
+
+- **R77:** a per-setting kind-1 entry's pooled-key τs are learned over every linked session, each against the pooled value. It is M7a step 1b, with a test.
+- **R78:** refined values reach the planning round through one more scheduler pass on the replay engine. The race assumptions, the race-length setting among them, are written into its live state at the replay's end (C62d's wording), and the forecast units take their outputs from that pass. No as-of form of the refined calculators.
+
+### N. Findings for revision 15
+
+**N1. R78 in M5 and M8.**
+- **M5 (planning replay):**
+  - at the end, write the race assumptions into the replay engine's live state (laps, `raceLength`, race forecast, fresh sets) and run one scheduler pass, forced, so every refined calculator recomputes;
+  - `runAsOf(FORECAST_UNITS, …)` reads the refined outputs from that pass through `outputs`;
+  - remove line 481's and line 591's claim that the as-of view carries the setting to the refined calculators.
+- **M8:** "the setting from the live state" is the single rule (live race, planning's final pass; `'unknown'` reads pooled).
+- **Test:** "a planning round with the setting `short`: the planning job's refined wear factor is `#short`'s".
+
+**N2. R74's τs only for kind 1.** Line 213, M7a step 1 (line 535) and the P1 test declare and learn per-setting τs for every `isPerRaceLength` entry. Kind-2 and kind-3 entries on R68's list (`lossPerPct`, `fuelEffect`, `raceMode`, `wear-factors.tyre`, `.trackCorrection`) get none (math §3.2), and `estimateGroup` takes no τs for them.
+
+**N3. `raceLengthBetween` for driver entries respects the cut.**
+- It is held through `holders` by `driver:ai-population` and `driver:defaults` (as K9): the AI one is learned in the AI stage over AI drivers, the defaults one in the human stage over persons.
+- R76's widening uses the role's own population's value.
+- Test: "a person's per-setting data moves no AI `raceLengthBetween`".
+
+**N4. `valueAt` needs the spread.** `valueAt(values, key, rl, between: number)`, or it takes `ProfilesView['values']` with the profile id. One profile's map does not hold the population's `raceLengthBetween`, so P1's R76 test cannot pass as typed.
+
+**N5. P1's tests against R76.**
+- Line 293 and two tests in line 295 still say "an absent one resolves to the pooled value". Reword both to R76's rule (pooled ± `raceLengthBetween`).
+- `decodeRaceAssumptions` has no caller once `plans.race.set` carries `RoundRace`: drop it and its test, or name its caller. If it stays, it accepts `'unknown'`.
+- M5's test "plans.race.set with 'unknown' is rejected" belongs to P1, where it already exists.
+
+**N6. Saving a round without a setting.** `runner.save` (`runner.ts:473-490`) refuses only when laps are null. It also refuses while `raceLength` is null (R73: no job has run, so there is no plan to save). Test: "a round with laps but no race-length setting cannot be saved". This is the supervisor's reading of R73.
+
+**N7. Paths.**
+- `packages/analysis/src/shared/forecast-field/index.ts:160`.
+- `apps/ui/test/shell/planning-commands.test.ts` (not under `apps/bridge/test`).
