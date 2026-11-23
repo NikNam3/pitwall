@@ -992,3 +992,20 @@ Three independent reviews of revision 12 (`bc94d76a`).
 **L10. Smaller.**
 - M5's `decodeSnapshot`: a missing `<key>#<rl>` takes the snapshot's pooled `<key>`, never the declared default (as K1).
 - R70 says the default is written at profile creation; the plan computes it in `declaredValue`, so it follows the ratings file. The values are the same, and K4 asked for this. The decision text is aligned.
+
+## Resolution of the review of revision 12 (Plan 2 revision 13, 2026-11-24)
+
+Revision 13 applies L1–L10, R72 and R73. Two readings are flagged to the user: a stored practice or qualifying linked to two races takes their setting only when they agree, else `'unknown'`; a missing `<key>#<rl>` reads the pooled value widened by its declared `raceLengthBetween`.
+
+| Finding or decision | Where revision 13 applies it |
+|---|---|
+| L1 R72 in code | M8 `basisSlices` (the race being run's setting); M5 `basisOf` in planning; tests "live and reprocess give a basis practice the race's setting", "a planning round's practice basis takes the round's setting"; Model in brief |
+| L2 R69 for stored slices | P1 `linkedRaceLength` (shared, tested), used by `#storedSession`, `basisOf` (learning) and `readStoredSlices`; M12 test |
+| L3 `RoundRace` carries the setting | P0 types (`RoundRace.raceLength: RaceLength \| null`, `RaceAssumptions.raceLength: RaceLength \| 'unknown'`) and ports; P1 `decodeRoundRace`; M5 `ReplayJob.raceLength`, the runner's carry-over, no job while null; rework table |
+| L4 saved plans still load | M5 `raceOf` reads a missing field as "not set"; test |
+| L5 `settingPool`'s inputs | M2b: data-only group likelihoods, the parent once; `settingPoolRate` on the log-rate; tests |
+| L6 shared τs' learner | M2b: one `profileTaus` call per pooled key over every setting's sessions |
+| L7 start spread and Monte Carlo | M8 `termMembers` `session.raceLength`; C7 `chainedInput` by setting, test; `valueAt` widens a missing per-setting value |
+| L8 U1 | mockup row first (the supervisor, shown to the user); U1 tests |
+| L9 scope gaps | P1 `defaults.ts` `holds()`; M5 delegated `engine/src/calc/as-of.ts`; P0 `ratingsMean` declared form for `ratings.paceRef` |
+| L10 | M5 `decodeSnapshot` (missing `#rl` → the snapshot's pooled key); R70 text already aligned |
