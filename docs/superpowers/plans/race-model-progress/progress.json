@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-24T23:04+01:00",
+ "updated": "2026-11-24T23:33+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -247,8 +247,8 @@
     {
      "id": "E3",
      "name": "tyre-pace",
-     "state": "test",
-     "updated": "2026-11-24T23:04+01:00"
+     "state": "implement",
+     "updated": "2026-11-24T23:33+01:00"
     },
     {
      "id": "E4",
@@ -295,8 +295,8 @@
     {
      "id": "E12",
      "name": "wear-factors",
-     "state": "test",
-     "updated": "2026-11-24T22:33+01:00"
+     "state": "implement",
+     "updated": "2026-11-24T23:33+01:00"
     },
     {
      "id": "E13",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "batch 6 (01:05): E2, M9b, C1R80 ready; E14 implement round 2 (speed); E17, E18 implementing; E3, E12 test round 2; E13 tests done, implements after E12. Batch 6 merge ~03:00 Nov 25; Plan 2 end ~evening Nov 25 if no usage-limit stops"
+ "eta": "batch 6 (01:35): CPU held for the user until ~02:15 (2 workers at low priority). E2, M9b, C1R80 ready; E17, E18 implementing; E3, E12 implement next; E14 round 2 waits Q11; E13 after E12. Batch 6 merge ~04:00 Nov 25; Plan 2 end ~evening Nov 25"
 }
