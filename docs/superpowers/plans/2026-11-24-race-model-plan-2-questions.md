@@ -74,3 +74,13 @@ Each per-setting entry has a shared (pooled) value and six copies `<key>#<rl>` (
 R80 states the curve at knots 0–30 % only; M9b's `profiles.override.clear` on a per-setting entry's shared key.
 
 **Answer:** A (user, 2026-11-24): above 30 % the curve extends its last segment's slope (20 → 30 %); clear on the shared key clears the shared value and all six copies (the inverse of set) — fine.
+
+## Q8. Do equal-car sessions teach the wear entries? (E12)
+
+The plan says equal-car sessions contribute nothing to car, `T` or level entries (design §4); design line 172 states the rule for lap time only. `wear-factors` holds no car entry: the tyre factor (per compound), the track corrections, a driver's factor.
+
+- (a) The wear levels and the tyre factor learn nothing from equal-car sessions; driver factors still learn (the pace rule carried over).
+- (b) Equal-car sessions count for every wear entry (the setting equalises performance, not wear).
+- (c) Equal-car sessions count for nothing in wear.
+
+**Answer:** _open_
