@@ -11,7 +11,7 @@ import { INCIDENT_RATES_ESTIMATORS, INCIDENT_RATES_LIVE } from '../../src/incide
 import { mistakesCalculator } from '../../src/mistakes/calculator.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
 import { learned } from '../shared/refine/support.ts';
-import { BIG_MISTAKE, BIG_MISTAKE_KEY, BIG_MISTAKE_SIZE, estimatorOf, RETIREMENT, RETIREMENT_KEY, SIZE_KEY } from './support.ts';
+import { BIG_MISTAKE, BIG_MISTAKE_KEY, BIG_MISTAKE_SIZE, estimatorOf, RETIREMENT, RETIREMENT_KEY, SIGMA_KEY, SIZE_KEY, SIZE_SPREAD } from './support.ts';
 
 const PASSES = 5;
 const REFINED_MS = 2;
@@ -58,6 +58,9 @@ const driverEntries = (): Record<string, ProfileValue> => ({
   [SIZE_KEY]: learned(12_000, 2_000),
   [`${SIZE_KEY}.tauRound`]: learned(1_500, 0),
   [`${SIZE_KEY}.tauSession`]: learned(2_500, 0),
+  [SIGMA_KEY]: learned(0.3, 0.05),
+  [`${SIGMA_KEY}.tauRound`]: learned(0.15, 0),
+  [`${SIGMA_KEY}.tauSession`]: learned(0.2, 0),
 });
 const VALUES: ProfileValues = { ...Object.fromEntries(assoc.aiDriver.map((d) => [d, driverEntries()])), 'driver:ai-population': driverEntries(), 'driver:defaults': driverEntries() };
 
@@ -80,7 +83,7 @@ const best = (run: () => void): number => {
 };
 
 describe('incident-rates budgets', () => {
-  for (const id of [RETIREMENT, BIG_MISTAKE, BIG_MISTAKE_SIZE]) {
+  for (const id of [RETIREMENT, BIG_MISTAKE, BIG_MISTAKE_SIZE, SIZE_SPREAD]) {
     it(`budget: round:${id}, three full basis sessions, at most ${ROUND_MS} ms per run`, () => {
       const e: Estimator<unknown> = estimatorOf(INCIDENT_RATES_ESTIMATORS, id);
       const view = viewAt(race.framesOfLap(70)[0] as number);

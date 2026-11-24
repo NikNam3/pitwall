@@ -30,10 +30,13 @@ import { chain, PACE_MS, raceOf, scDetail, SEGMENT_MS, type CarRun, type Delay }
 export const RETIREMENT = 'incident-rates.retirement';
 export const BIG_MISTAKE = 'incident-rates.big-mistake';
 export const BIG_MISTAKE_SIZE = 'incident-rates.big-mistake-size';
+/** Q2 A (user, 2026-11-24): a driver's log spread of big-mistake sizes, learned by its own estimator, read by the size's. */
+export const SIZE_SPREAD = 'incident-rates.big-mistake-size-spread';
 
 export const RETIREMENT_KEY = 'incident-rates.retirement';
 export const BIG_MISTAKE_KEY = 'incident-rates.bigMistake';
 export const SIZE_KEY = 'incident-rates.bigMistakeSize';
+export const SIGMA_KEY = 'incident-rates.bigMistakeSize.sigmaLog';
 
 /** The estimator `id` among `es`; a missing one fails the test that needs it, not the file. */
 export const estimatorOf = (es: readonly Estimator<unknown>[], id: string): Estimator<unknown> => {
@@ -174,7 +177,9 @@ const RATE_TAUS = { round: 0.25, session: 0.3 };
 /** The size entry: populations, between spreads, τs (ms) and one loss's noise around its session value. */
 const SIZE_POP = { ai: { value: 12_000, total: 800, tauBetween: 2_500 }, human: { value: 14_000, total: 1_500, tauBetween: 4_000 } };
 const SIZE_TAUS = { round: 1_000, session: 1_500 };
-export const SIZE_NOISE_MS = 2_000;
+/** The log spread of sizes within a session (Q2 A): populations, between spreads, τs (its levels on the log, `levelScale`'s dimensionless scale). */
+const SIGMA_POP = { ai: { value: 0.3, total: 0.03, tauBetween: 0.06 }, human: { value: 0.35, total: 0.05, tauBetween: 0.08 } };
+const SIGMA_TAUS = { round: 0.15, session: 0.2 };
 
 /** The populations' values of `key` with its generated spreads (R61): what a run snapshot or the stage before resolves. */
 export function populationValues(key: EntryKey, pop: { ai: { value: number; total: number; tauBetween: number }; human: { value: number; total: number; tauBetween: number } }, taus: { round: number; session: number }, rate: boolean): ProfileValues {
@@ -193,6 +198,20 @@ export function populationValues(key: EntryKey, pop: { ai: { value: number; tota
 export const RETIREMENT_VALUES = populationValues(RETIREMENT_KEY, RATE_POP, RATE_TAUS, true);
 export const BIG_MISTAKE_VALUES = populationValues(BIG_MISTAKE_KEY, RATE_POP, RATE_TAUS, true);
 export const SIZE_VALUES = populationValues(SIZE_KEY, SIZE_POP, SIZE_TAUS, false);
+export const SIGMA_VALUES = populationValues(SIGMA_KEY, SIGMA_POP, SIGMA_TAUS, false);
+
+/** `a` and `b` merged by profile (`b`'s entries win). */
+export const mergeValues = (a: ProfileValues, b: ProfileValues): ProfileValues => {
+  const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = Object.fromEntries(Object.entries(a).map(([p, v]) => [p, { ...v }]));
+  for (const [p, v] of Object.entries(b)) out[p] = { ...(out[p] ?? {}), ...v };
+  return out;
+};
+
+/** A read giving every profile the log spread `sigmaLog` (the size estimator's noise scale, Q2 A) and nothing else. */
+export const sigmaRead =
+  (sigmaLog: number) =>
+  (_profile: ProfileId, key: EntryKey): ProfileValue | undefined =>
+    key === SIGMA_KEY ? pv(sigmaLog, 0.01 * sigmaLog) : undefined;
 
 const isPerson = (p: ProfileId): boolean => p.startsWith('driver:person:');
 
@@ -207,6 +226,7 @@ const positive = (rng: Rng, centre: number, spread: number, floor: number): numb
 /** Each race's level of a log-rate (its round and its session level; every race a round of its own). */
 const rateLevelDraw = (rng: Rng): number => Math.sqrt(RATE_TAUS.round ** 2 + RATE_TAUS.session ** 2) * normal(rng);
 const sizeLevelDraw = (rng: Rng): number => Math.sqrt(SIZE_TAUS.round ** 2 + SIZE_TAUS.session ** 2) * normal(rng);
+const sigmaLevelDraw = (rng: Rng): number => Math.sqrt(SIGMA_TAUS.round ** 2 + SIGMA_TAUS.session ** 2) * normal(rng);
 
 export const SIM_LAPS = 24;
 const SIM_RACES = 3;
@@ -214,7 +234,9 @@ const SIM_RACES = 3;
 /**
  * One draw of retirements: per driver a true rate (its population's value ± its between spread), per race its session
  * value θ_s (the rate × e^level); each lap the car retires with chance θ_s, its retired span opening during the next
- * lap. Truth: the rates; session truth: each race's θ_s.
+ * lap. Truth: the rates; session truth: each race's θ_s where the car finished. A car retires at most once, so a retired
+ * car's count is no Poisson count and no Poisson interval judges it (round 1 Q1 (a)); a finished car's zero events over
+ * its full laps is one, its interval holding every plausible θ_s.
  */
 export function simulateRetirements(rng: Rng, uid = 'r'): Simulated {
   const truth: Record<ProfileId, Record<EntryKey, number>> = {};
@@ -228,7 +250,6 @@ export function simulateRetirements(rng: Rng, uid = 'r'): Simulated {
     const planted: Record<ValueRef, number> = {};
     const cars: SimCar[] = SIM_DRIVERS.map((p, slot) => {
       const theta = (truth[p]?.[RETIREMENT_KEY] as number) * Math.exp(rateLevelDraw(rng));
-      planted[ref(p, RETIREMENT_KEY)] = theta;
       let laps = SIM_LAPS;
       let retired: number | undefined;
       for (let lap = 1; lap <= SIM_LAPS; lap++) {
@@ -238,6 +259,7 @@ export function simulateRetirements(rng: Rng, uid = 'r'): Simulated {
           break;
         }
       }
+      if (retired === undefined) planted[ref(p, RETIREMENT_KEY)] = theta;
       return { car: slot, laps: Math.max(0, laps), roles: SIM_ROLES[slot] as RoleStep[], ...(retired !== undefined && { retireAfterLap: retired }) };
     });
     sessions.push(raceSlice({ cars, association: SIM_ASSOCIATION, uid: `${uid}-${r}`, noCrossings: true, finishAt: 1_000 + SIM_LAPS * PACE_MS + PACE_MS }));
@@ -246,46 +268,66 @@ export function simulateRetirements(rng: Rng, uid = 'r'): Simulated {
   return { truth, sessions, sessionTruth };
 }
 
+/** The spread draws' chance of a big mistake per lap and their sizes' centre: enough big mistakes per race to see a spread. */
+export const SPREAD_CHANCE = 0.25;
+export const SPREAD_SIZE_MS = 15_000;
+
 /**
- * One draw of big mistakes: per driver a true chance per lap and a true size, per race their session values; from lap 3
- * on (F6 has a reference from the clean lap 2) each lap holds a big own loss with chance θ_s, in a random mini-sector, of
- * a size drawn around the race's size θ_s (noise `SIZE_NOISE_MS`, at least 6 s). `of` picks which entry the draw's
- * truths are of. Size session truths only where the driver made a big mistake in that race (else nothing to observe).
+ * One draw of big mistakes: per driver a true chance per lap, a true size and a true log spread of sizes (Q2 A), per race
+ * their session values; from lap 3 on (F6 has a reference from the clean lap 2) each lap holds a big own loss with
+ * chance θ_s, in a random mini-sector, its size log-normal around the race's size θ_s (its median) with the race's log
+ * spread, drawn again below 6 s. `of` picks which entry the draw's truths are of:
+ * - `rate`: the chances (session truth: each race's chance);
+ * - `size`: the sizes, each race's log spread the driver's own (no level of it), the draw's values holding each
+ *   driver's true log spread where the size estimator reads it (session truth: each race's size where the driver made a
+ *   big mistake);
+ * - `spread`: the log spreads, a big mistake on each lap with chance `SPREAD_CHANCE` around `SPREAD_SIZE_MS` (session
+ *   truth: each race's log spread where the driver made at least two big mistakes; one gives no observation of it).
  */
-export function simulateBigMistakes(rng: Rng, of: 'rate' | 'size', uid = 'm', o: { races?: number; laps?: number } = {}): Simulated {
+export function simulateBigMistakes(rng: Rng, of: 'rate' | 'size' | 'spread', uid = 'm', o: { races?: number; laps?: number } = {}): Simulated {
   const races = o.races ?? SIM_RACES;
   const lapsPerRace = o.laps ?? SIM_LAPS;
   const rate: Record<ProfileId, number> = {};
   const size: Record<ProfileId, number> = {};
+  const sigma: Record<ProfileId, number> = {};
   for (const p of SIM_DRIVERS) {
     const rp = isPerson(p) ? RATE_POP.human : RATE_POP.ai;
     const sp = isPerson(p) ? SIZE_POP.human : SIZE_POP.ai;
+    const gp = isPerson(p) ? SIGMA_POP.human : SIGMA_POP.ai;
     rate[p] = positive(rng, rp.value, rp.tauBetween, 0.004);
     size[p] = positive(rng, sp.value, sp.tauBetween, 8_000);
+    sigma[p] = positive(rng, gp.value, gp.tauBetween, 0.1);
   }
   const sessions: DeepReadonly<SessionSlice>[] = [];
   const sessionTruth: Record<ValueRef, number>[] = [];
   for (let r = 0; r < races; r++) {
     const planted: Record<ValueRef, number> = {};
     const cars: SimCar[] = SIM_DRIVERS.map((p, slot) => {
-      const thetaRate = (rate[p] as number) * Math.exp(rateLevelDraw(rng));
-      const thetaSize = (size[p] as number) + sizeLevelDraw(rng);
+      const thetaRate = of === 'spread' ? SPREAD_CHANCE : (rate[p] as number) * Math.exp(rateLevelDraw(rng));
+      const thetaSize = of === 'spread' ? SPREAD_SIZE_MS : (size[p] as number) + sizeLevelDraw(rng);
+      const thetaSigma = of === 'spread' ? (sigma[p] as number) * Math.exp(sigmaLevelDraw(rng)) : (sigma[p] as number);
       const delays: Delay[] = [];
       for (let lap = 3; lap <= lapsPerRace; lap++) {
         if (rng.next() >= thetaRate) continue;
         let ms = 0;
-        while (ms < 6_000) ms = thetaSize + SIZE_NOISE_MS * normal(rng);
+        while (ms < 6_000) ms = thetaSize * Math.exp(thetaSigma * normal(rng));
         delays.push({ lap, segment: Math.floor(rng.next() * 50), ms: Math.round(ms) });
       }
       if (of === 'rate') planted[ref(p, BIG_MISTAKE_KEY)] = thetaRate;
-      else if (delays.length > 0) planted[ref(p, SIZE_KEY)] = thetaSize;
+      else if (of === 'size' && delays.length > 0) planted[ref(p, SIZE_KEY)] = thetaSize;
+      else if (of === 'spread' && delays.length > 1) planted[ref(p, SIGMA_KEY)] = thetaSigma;
       return { car: slot, laps: lapsPerRace, roles: SIM_ROLES[slot] as RoleStep[], delays };
     });
     sessions.push(raceSlice({ cars, association: SIM_ASSOCIATION, uid: `${uid}-${r}` }));
     sessionTruth.push(planted);
   }
-  const truth = Object.fromEntries(SIM_DRIVERS.map((p) => [p, of === 'rate' ? { [BIG_MISTAKE_KEY]: rate[p] as number } : { [SIZE_KEY]: size[p] as number }]));
-  return { truth, sessions, sessionTruth };
+  const truthOf = (p: ProfileId): Record<EntryKey, number> =>
+    of === 'rate' ? { [BIG_MISTAKE_KEY]: rate[p] as number } : of === 'size' ? { [SIZE_KEY]: size[p] as number } : { [SIGMA_KEY]: sigma[p] as number };
+  const truth = Object.fromEntries(SIM_DRIVERS.map((p) => [p, truthOf(p)]));
+  if (of !== 'size') return { truth, sessions, sessionTruth };
+  // the size estimator reads each driver's log spread (Q2 A): the draw's true one, as the stage before or a run snapshot holds it
+  const read = Object.fromEntries(SIM_DRIVERS.map((p) => [p, { [SIGMA_KEY]: pv(sigma[p] as number, 0.02) }]));
+  return { truth, sessions, sessionTruth, values: mergeValues(mergeValues(SIZE_VALUES, SIGMA_VALUES), read) };
 }
 
 let generated = 0;

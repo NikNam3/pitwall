@@ -7,10 +7,12 @@ import { describe, expect, it } from 'vitest';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
 import { INCIDENT_RATES_ESTIMATORS, INCIDENT_RATES_LIVE } from '../../src/incident-rates/estimators.ts';
 import { incidentRatesRefinedCalculator } from '../../src/incident-rates/refined.ts';
-import { rateSessionValue, refinedCalculator, refinedId, roundCalculator, roundId, type LiveOutput, type RoundOutput } from '../../src/shared/refine/index.ts';
+import { rateSessionValue, refinedCalculator, sessionValue, refinedId, roundCalculator, roundId, type LiveOutput, type RoundOutput } from '../../src/shared/refine/index.ts';
 import { chain, raceOf, runAt, viewAt, type Race } from '../mistakes/race.ts';
 import { association, learned, NU_NORMAL, num } from '../shared/refine/support.ts';
-import { BIG_MISTAKE, BIG_MISTAKE_KEY, BIG_MISTAKE_SIZE, estimatorOf, RETIREMENT, RETIREMENT_KEY, SIZE_KEY } from './support.ts';
+import { BIG_MISTAKE, BIG_MISTAKE_KEY, BIG_MISTAKE_SIZE, estimatorOf, RETIREMENT, RETIREMENT_KEY, SIGMA_KEY, SIZE_KEY, SIZE_SPREAD } from './support.ts';
+
+const ALL = [RETIREMENT, BIG_MISTAKE, BIG_MISTAKE_SIZE, SIZE_SPREAD] as const;
 
 const est = (id: string): Estimator<unknown> => estimatorOf(INCIDENT_RATES_ESTIMATORS, id);
 const specOf = (id: string): Parameters<typeof refinedCalculator>[1] => {
@@ -34,6 +36,7 @@ const LEARNED = {
   [RETIREMENT_KEY]: { v: learned(0.003, 0.001), round: 0.3, session: 0.4 },
   [BIG_MISTAKE_KEY]: { v: learned(0.004, 0.0015), round: 0.3, session: 0.4 },
   [SIZE_KEY]: { v: learned(12_000, 2_000), round: 1_500, session: 2_500 },
+  [SIGMA_KEY]: { v: learned(0.3, 0.05), round: 0.15, session: 0.2 },
 } as const;
 const driverEntries = (): Record<string, ProfileValue> =>
   Object.fromEntries(
@@ -100,11 +103,21 @@ describe('with no basis and no live data the refined value is the learned value 
     expect(got.total / Math.sqrt(l.v.total ** 2 + l.round ** 2 + l.session ** 2)).toBeCloseTo(1, 2);
   });
 
+  it(`${SIZE_SPREAD}: the learned log spread through sessionValue on the log scale (levelScale: dimensionless), no observation (Q2 A)`, () => {
+    const l = LEARNED[SIGMA_KEY];
+    const expected = sessionValue(l.v, l.v.total ** 2, { tauRound: l.round, tauSession: l.session, nu: NU_NORMAL, scale: { unit: 'log' } }, [], 'new');
+    const got = at(runBoth(est(SIZE_SPREAD), view).live.live, 'driver:ai:5', SIGMA_KEY);
+    expect(num(got)).toBeCloseTo(num(expected), 9);
+    expect(got.total).toBeCloseTo(expected.total, 9);
+    expect(got.total).toBeGreaterThan(l.v.total);
+  });
+
   it('every population value passes through unchanged (R24a, R30)', () => {
     for (const [id, key] of [
       [RETIREMENT, RETIREMENT_KEY],
       [BIG_MISTAKE, BIG_MISTAKE_KEY],
       [BIG_MISTAKE_SIZE, SIZE_KEY],
+      [SIZE_SPREAD, SIGMA_KEY],
     ] as const) {
       expect(at(runBoth(est(id), view).live.live, 'driver:ai-population', key)).toEqual(LEARNED[key].v);
     }
@@ -122,7 +135,7 @@ describe('this session moves the driver levels (R35; C43: F6 through liveFrom)',
     expect(size).toBeLessThan(15_000);
   });
 
-  for (const id of [RETIREMENT, BIG_MISTAKE, BIG_MISTAKE_SIZE]) {
+  for (const id of ALL) {
     it(`${id}: its refined calculator reads only what it declares (C41: the guarded view does not throw)`, () => {
       const e = est(id);
       const view = viewOf(raceWith({ lossMs: 9_000 }));
@@ -135,7 +148,7 @@ describe('this session moves the driver levels (R35; C43: F6 through liveFrom)',
 });
 
 describe('rewinds and the unit calculator (C31, C33)', () => {
-  for (const id of [RETIREMENT, BIG_MISTAKE, BIG_MISTAKE_SIZE]) {
+  for (const id of ALL) {
     it(`${id}: refined = from scratch after a rewind`, () => {
       const race = raceWith({ lossMs: 9_000 });
       const t = race.laps.filter((l) => l.lapNumber === 6).at(-1)?.completedAt ?? 0;
@@ -145,8 +158,8 @@ describe('rewinds and the unit calculator (C31, C33)', () => {
     });
   }
 
-  it("incident-rates-refined is M8's unit calculator over the three estimators' refined outputs", () => {
+  it("incident-rates-refined is M8's unit calculator over the four estimators' refined outputs", () => {
     const reads = incidentRatesRefinedCalculator.reads.flatMap((d) => (typeof d === 'object' ? [d.calculator] : []));
-    expect(reads.sort()).toEqual([RETIREMENT, BIG_MISTAKE, BIG_MISTAKE_SIZE].map(refinedId).sort());
+    expect(reads.sort()).toEqual(ALL.map(refinedId).sort());
   });
 });
