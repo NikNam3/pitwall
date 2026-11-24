@@ -1,27 +1,23 @@
-// The held-out check harness (race model Plan 1 Task M11; design §13; C62a, C84, C86): synthetic slices and the toy
-// normal-mean estimator of M1 (`toyDriver`), no stored session and no data dir. Leaving one session (or round) out
-// equals refitting without it; the 80 % coverage of well-specified data is about 0.8; two feeds of one session count
-// once; `--from-neutral` starts every declared value at its neutral start and the report sets each learned value
-// beside its entry's expected value; a session of an open round is never learned from but may be predicted.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { carId, known, LEARN_HYPER_DEFAULTS, unknown, type BasisSidecar, type EntryKey, type Known, type ProfileId, type ProfileValue, type SessionBasis, type SessionKind, type SessionRef } from '@pitwall/domain';
+// The held-out check harness (race model Plan 1 Task M11, Plan 2 Task M12; design §13; C62a, C84, C86): synthetic
+// slices and the toy normal-mean estimator of M1 (`toyDriver`) with an `observe` (contract change 5), no stored session
+// and no data dir. Leaving one session (or round) out equals refitting without it; the held-out session's measured value
+// is its `observe(measure(session))`; the 80 % coverage of well-specified data is about 0.8; two feeds of one session
+// count once; the rows split by role (handoff §7a) and by race-length setting (R50, R56); `--from-neutral` starts every
+// declared value at its neutral start and the report sets each learned value beside its entry's expected value; a
+// session of an open round is never learned from but may be predicted.
+import { carId, known, LEARN_HYPER_DEFAULTS, RACE_LENGTHS, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength, type SessionBasis, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { Neutral } from '@pitwall/analysis';
-import { createRng, type DeepReadonly, type EstimatorCtx, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createRng, type DeepReadonly, type Estimator, type EstimatorCtx, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import { describe, expect, it } from 'vitest';
 import { normal, toyDriver, toySlice, type NormalStat, type ToyCar } from '../../../../packages/engine/test/support/toy-estimators.ts';
 import { pv } from '../../../../packages/engine/test/support/profile-values.ts';
 import { findEstimator, parseCheckArgs } from '../../src/cli/commands/profiles.ts';
-import { heldName, heldOut, startValues, Z80, type HeldOutResult, type HeldOutSession } from '../../src/profiles/check/held-out.ts';
+import { heldName, heldOut, startValues, Z80, type HeldOutResult, type HeldOutRole, type HeldOutSession } from '../../src/profiles/check/held-out.ts';
 import { checkReport, reportText } from '../../src/profiles/check/report.ts';
-import { associationOf, checkSessions, readCheckSessions, type CheckRepository, type StoredCheckRow } from '../../src/profiles/check/stored-slices.ts';
+import { checkSessions, type StoredCheckRow } from '../../src/profiles/check/stored-slices.ts';
+import { associationOf } from '../../src/profiles/slices.ts';
 import type { ResolvedValue } from '../../src/profiles/resolve.ts';
 import { UsageError } from '../../src/cli/usage.ts';
-import { basisSidecarPath } from '../../src/pipeline/basis-sidecar.ts';
-import { decisionsSidecarPath, type RecordedDecision } from '../../src/pipeline/decision-sidecars.ts';
-import type { SessionKey, StoredSessionRow } from '../../src/storage/db.ts';
-import { car, history, session as sessionRow, stored } from '../storage/records.ts';
 
 // --- the toy estimator and its values -------------------------------------------------------------------------------
 
@@ -33,7 +29,21 @@ const AI: readonly ProfileId[] = ['driver:ai:1', 'driver:ai:2', 'driver:ai:3'];
 
 /** The AI drivers' pace shrinks toward the AI driver population's value, persons' toward driver defaults' (M1's toy). */
 const PARENTS = { aiDriver: { profile: AI_POP, key: KEY }, person: { profile: 'driver:defaults', key: KEY } } as const;
-const estimator = (sigma = 0.3) => toyDriver(KEY, PARENTS, { sigma });
+
+/** One session's own value of one entry (P0's `Observation`, not exported by the engine's readers). */
+type Observation = ReturnType<Estimator<unknown>['observe']>['values'][ValueRef];
+
+/**
+ * The toy's observation (contract change 5): each profile's own session value is its samples' mean plus `shift`, with
+ * the variance of that mean under the toy's noise σ (σ²/n).
+ */
+const observeMean = (sigma: number, shift = 0) => (s: NormalStat): { values: Record<ValueRef, Observation>; blocks: [] } => ({
+  values: Object.fromEntries(
+    Object.entries(s).map(([p, { n, sum }]): [ValueRef, Observation] => [`${p}|${KEY}`, { kind: 'normal', value: sum / n + shift, variance: sigma ** 2 / n, df: n - 1, sensitivities: {} }]),
+  ),
+  blocks: [],
+});
+const estimator = (sigma = 0.3, shift = 0): Estimator<NormalStat> => ({ ...toyDriver(KEY, PARENTS, { sigma }), observe: observeMean(sigma, shift) });
 
 /** The values the toy reads: the AI population's pace 3.0 ± 0.2 and a wide between spread τ (the shrinkage is then small). */
 const valuesWith = (tau: number, parent = 3.0): ProfileValues => ({
@@ -54,10 +64,21 @@ const num = (v: Known<number>): number => {
 const ref = (i: number, weekend = 'w1'): SessionRef => ({ sessionUid: String(1000 + i), weekendId: weekend });
 
 /** A toy session `i` of `round`: each AI driver's samples as its laps (M1's `toySlice`), named by session uid + weekend id. */
-function session(i: number, cars: readonly ToyCar[], o: { round?: string; open?: boolean; feedCar?: number } = {}): HeldOutSession {
+function session(i: number, cars: readonly ToyCar[], o: { round?: string; open?: boolean; feedCar?: number; raceLength?: RaceLength | 'unknown'; track?: number } = {}): HeldOutSession {
   const r = ref(i, o.round ?? 'w1');
   const slice = toySlice(cars, i);
-  return { ref: r, slice: { ...slice, ref: r, feedCar: carId(o.feedCar ?? 0) } as DeepReadonly<SessionSlice>, round: o.round ?? 'w1', open: o.open ?? false };
+  return {
+    ref: r,
+    slice: {
+      ...slice,
+      ref: r,
+      feedCar: carId(o.feedCar ?? 0),
+      settings: { ...slice.settings, raceLength: o.raceLength ?? 'unknown' },
+      association: { ...slice.association, track: `track:${o.track ?? 3}` },
+    } as DeepReadonly<SessionSlice>,
+    round: o.round ?? 'w1',
+    open: o.open ?? false,
+  };
 }
 
 /** Fixed samples: each AI driver `d` (index) at 2.5 + 0.4·d, with a session-dependent wobble. */
@@ -71,10 +92,41 @@ function refit(slices: readonly HeldOutSession[], read: ReadValue = READ): Profi
   return e.estimate(s, read, read, CTX);
 }
 
-/** The session's own estimate from its own statistic alone. */
-const own = (x: HeldOutSession, read: ReadValue = READ): ProfileValues => estimator().estimate(estimator().measure(x.slice, CTX), read, read, CTX);
+/** The session's own value of each profile's entry: `observe(measure(session))` (contract change 5), normal observations only. */
+function observed(x: HeldOutSession, e: Estimator<NormalStat> = estimator(), read: ReadValue = READ): Record<ProfileId, { value: number; variance: number }> {
+  const out: Record<ProfileId, { value: number; variance: number }> = {};
+  for (const [valueRef, o] of Object.entries(e.observe(e.measure(x.slice, CTX), read, CTX).values)) {
+    if (o.kind !== 'normal') throw new Error('the toy observes normal values only');
+    out[valueRef.slice(0, valueRef.lastIndexOf('|'))] = { value: o.value, variance: o.variance };
+  }
+  return out;
+}
 
 const rowsOf = (result: HeldOutResult, held: string) => result.perHeldOut.filter((r) => r.held === held);
+
+/** The held-out numbers of `rows` as `heldOut` sums them up: n, mean |measured − predicted| and the share with |z| ≤ Z80; unknown with none. */
+function summary(rows: HeldOutResult['perHeldOut']): { n: number; meanAbs: Known<number>; coverage80: Known<number> } {
+  const scored = rows.filter((r) => r.z.known && r.measured.known && r.predicted.value.known);
+  if (scored.length === 0) return { n: 0, meanAbs: unknown('insufficientData'), coverage80: unknown('insufficientData') };
+  const abs = scored.map((r) => Math.abs(num(r.measured) - num(r.predicted.value)));
+  return {
+    n: scored.length,
+    meanAbs: known(abs.reduce((a, b) => a + b, 0) / scored.length, 0),
+    coverage80: known(scored.filter((r) => Math.abs(num(r.z)) <= Z80).length / scored.length, 0),
+  };
+}
+
+/** Two summaries equal up to rounding. */
+function expectSummary(got: { n: number; meanAbs: Known<number>; coverage80: Known<number> }, want: ReturnType<typeof summary>): void {
+  expect(got.n).toBe(want.n);
+  if (!want.meanAbs.known || !want.coverage80.known) {
+    expect(got.meanAbs).toEqual(unknown('insufficientData'));
+    expect(got.coverage80).toEqual(unknown('insufficientData'));
+    return;
+  }
+  expect(num(got.meanAbs)).toBeCloseTo(want.meanAbs.value, 12);
+  expect(num(got.coverage80)).toBeCloseTo(want.coverage80.value, 12);
+}
 
 describe('heldOut: leaving one out equals refitting without it', () => {
   const sessions = [0, 1, 2, 3].map((i) => session(i, fixedCars(i)));
@@ -85,15 +137,15 @@ describe('heldOut: leaving one out equals refitting without it', () => {
       const rows = rowsOf(result, heldName(h.ref));
       expect(rows.map((r) => r.profile).sort()).toEqual([...AI].sort());
       const predicted = refit(sessions.filter((x) => x !== h));
-      const measured = own(h);
+      const measured = observed(h);
       for (const row of rows) {
         expect(row.key).toBe(KEY);
         const want = predicted[row.profile]![KEY]!;
         expect(num(row.predicted.value)).toBeCloseTo(num(want.value), 9);
         expect(row.predicted.total).toBeCloseTo(want.total, 9);
-        const m = measured[row.profile]![KEY]!;
-        expect(num(row.measured)).toBeCloseTo(num(m.value), 9);
-        expect(num(row.z)).toBeCloseTo((num(m.value) - num(want.value)) / Math.sqrt(want.total ** 2 + m.total ** 2), 9);
+        const m = measured[row.profile]!;
+        expect(num(row.measured)).toBeCloseTo(m.value, 9);
+        expect(num(row.z)).toBeCloseTo((m.value - num(want.value)) / Math.sqrt(want.total ** 2 + m.variance), 9);
       }
     }
     expect(result.n).toBe(sessions.length * AI.length);
@@ -119,6 +171,94 @@ describe('heldOut: leaving one out equals refitting without it', () => {
       const predicted = refit(byRound.filter((x) => x.round !== round));
       for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(predicted[row.profile]![KEY]!.value), 9);
     }
+  });
+});
+
+describe('heldOut: the measured value is the held-out session\'s observation (contract change 5)', () => {
+  it('measured is observe\'s value, and z sets it against the prediction over both spreads', () => {
+    // the observation shifted far from the session's own estimate: measured can only be observe's value
+    const shifted = estimator(0.3, 100);
+    const sessions = [0, 1, 2].map((i) => session(i, fixedCars(i)));
+    const result = heldOut(shifted, sessions, 'session', READ, CTX);
+    expect(result.n).toBe(sessions.length * AI.length);
+    for (const h of sessions) {
+      const measured = observed(h, shifted);
+      const own = shifted.estimate(shifted.measure(h.slice, CTX), READ, READ, CTX);
+      for (const row of rowsOf(result, heldName(h.ref))) {
+        const m = measured[row.profile]!;
+        expect(num(row.measured)).toBeCloseTo(m.value, 9);
+        expect(Math.abs(num(row.measured) - num(own[row.profile]![KEY]!.value))).toBeGreaterThan(50);
+        expect(num(row.z)).toBeCloseTo((m.value - num(row.predicted.value)) / Math.sqrt(row.predicted.total ** 2 + m.variance), 9);
+      }
+    }
+  });
+
+  it('an estimator observing nothing gives no held-out row', () => {
+    const silent: Estimator<NormalStat> = { ...estimator(), observe: () => ({ values: {}, blocks: [] }) };
+    const result = heldOut(silent, [0, 1, 2].map((i) => session(i, fixedCars(i))), 'session', READ, CTX);
+    expect(result.perHeldOut).toEqual([]);
+    expect(result.n).toBe(0);
+  });
+});
+
+describe('heldOut: by role and by race-length setting', () => {
+  const PERSON: ProfileId = 'driver:person:p1';
+  const CAR: ProfileId = 'car:5';
+  /** Two AI drivers, a person and a car-only slot (its samples land on the car's profile: role none). */
+  const mixedCars = (i: number): ToyCar[] => [
+    { ai: AI[0]!, samples: [2.5 + 0.03 * i, 2.6, 2.55] },
+    { ai: AI[1]!, samples: [2.9, 2.95 - 0.02 * i, 3.0] },
+    { human: PERSON, samples: [2.2 + 0.05 * Math.sin(i), 2.3, 2.25] },
+    { car: CAR, samples: [1.1, 1.2 + 0.01 * i, 1.15] },
+  ];
+  const roleOf = (p: ProfileId): HeldOutRole => (p.startsWith('driver:ai:') ? 'ai' : p.startsWith('driver:person:') ? 'human' : 'none');
+
+  it('byRole splits AI and human rows: an AI driver\'s rows are ai, a person\'s human, every other profile\'s none (handoff §7a)', () => {
+    const result = heldOut(estimator(), [0, 1, 2, 3].map((i) => session(i, mixedCars(i))), 'session', READ, CTX);
+    const roles = new Set(result.perHeldOut.map((r) => r.role));
+    expect(roles).toEqual(new Set(['ai', 'human', 'none']));
+    for (const row of result.perHeldOut) expect(row.role, row.profile).toBe(roleOf(row.profile));
+    for (const role of ['ai', 'human', 'none'] as const) expectSummary(result.byRole[role], summary(result.perHeldOut.filter((r) => r.role === role)));
+    expect(result.byRole.ai.n + result.byRole.human.n + result.byRole.none.n).toBe(result.n);
+  });
+
+  it('a role without rows has n 0 and unknown numbers (C3)', () => {
+    const result = heldOut(estimator(), [0, 1, 2].map((i) => session(i, fixedCars(i))), 'session', READ, CTX);
+    expect(result.byRole.human).toEqual({ n: 0, meanAbs: unknown('insufficientData'), coverage80: unknown('insufficientData') });
+    expect(result.byRole.ai.n).toBe(result.n);
+  });
+
+  it('byRaceLength slices the rows by their session\'s race-length setting, pooled across tracks (R50, R56)', () => {
+    const sessions = [
+      session(0, fixedCars(0), { raceLength: 'short', track: 3 }),
+      session(1, fixedCars(1), { raceLength: 'short', track: 10 }),
+      session(2, fixedCars(2), { raceLength: 'full', track: 3 }),
+      session(3, fixedCars(3), { raceLength: 'full', track: 26 }),
+      session(4, fixedCars(4), { raceLength: 'unknown', track: 10 }),
+    ];
+    const result = heldOut(estimator(), sessions, 'session', READ, CTX);
+    expect(Object.keys(result.byRaceLength).sort()).toEqual([...RACE_LENGTHS, 'unknown'].sort());
+    const settingOf = new Map(sessions.map((s) => [heldName(s.ref), s.slice.settings.raceLength]));
+    for (const setting of [...RACE_LENGTHS, 'unknown'] as const) {
+      expectSummary(result.byRaceLength[setting], summary(result.perHeldOut.filter((r) => settingOf.get(r.held) === setting)));
+    }
+    // two tracks each, one slice per setting
+    expect(result.byRaceLength.short.n).toBe(2 * AI.length);
+    expect(result.byRaceLength.full.n).toBe(2 * AI.length);
+    expect(result.byRaceLength.unknown.n).toBe(AI.length);
+    expect(result.byRaceLength.medium).toEqual({ n: 0, meanAbs: unknown('insufficientData'), coverage80: unknown('insufficientData') });
+  });
+
+  it('leaving a round out, each row still counts under its own session\'s setting', () => {
+    const sessions = [
+      session(0, fixedCars(0), { round: 'r1', raceLength: 'medium' }),
+      session(1, fixedCars(1), { round: 'r1', raceLength: 'medium' }),
+      session(2, fixedCars(2), { round: 'r2', raceLength: 'long' }),
+      session(3, fixedCars(3), { round: 'r2', raceLength: 'long' }),
+    ];
+    const result = heldOut(estimator(), sessions, 'round', READ, CTX);
+    expect(result.byRaceLength.medium.n).toBe(2 * AI.length);
+    expect(result.byRaceLength.long.n).toBe(2 * AI.length);
   });
 });
 
@@ -235,125 +375,6 @@ describe('heldOut: open rounds', () => {
   });
 });
 
-describe('readCheckSessions: rounds from every stored row and its sidecars (C62, C62a)', () => {
-  // The rows of a fake weekend repository, each with its recording in a temp dir the test made (C84); a sidecar is
-  // written only where a test names one. An incomplete row's log is never read and a row not served is never read past
-  // its `projectionOf` (C28, C61): the fake throws on either, so only the rows and the sidecars give their bases.
-  let dir: string;
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'pitwall-check-'));
-  });
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-  const keyText = (k: SessionKey): string => `${k.sessionUid}/${k.weekendId}/${k.playerCar}`;
-  const refOf = (row: StoredSessionRow): SessionRef => ({ sessionUid: row.sessionUid, weekendId: row.weekendId });
-  const NO_BASIS: SessionBasis = { practice: [], qualifying: null };
-
-  /** A stored row of feed car 1: session `uid` of `weekendId`, its recording in the temp dir. */
-  const row = (uid: string, weekendId: string, kind: SessionKind, complete: boolean, startBasis: SessionBasis | null = null): StoredSessionRow =>
-    stored(sessionRow(uid, { weekendId, kind, playerCar: car(1), pwrecPath: join(dir, `${uid}.pwrec`) }), complete, 'unversioned', startBasis);
-
-  /** A weekend repository over `rows`; the rows `unserved` names are complete but not served (stale, their recording missing). */
-  function fakeRepo(rows: readonly StoredSessionRow[], unserved: readonly StoredSessionRow[] = []): CheckRepository {
-    const byKey = new Map(rows.map((r) => [keyText(r), r]));
-    const notServed = new Set(unserved.map(keyText));
-    const readable = (k: SessionKey): StoredSessionRow => {
-      const r = byKey.get(keyText(k));
-      if (r === undefined) throw new Error(`no stored row ${keyText(k)}`);
-      if (!r.complete) throw new Error(`the log of an incomplete row was read: ${keyText(k)}`);
-      return r;
-    };
-    return {
-      sessionsOf: (weekendId) => rows.filter((r) => r.weekendId === weekendId),
-      sessionOf: (k) => byKey.get(keyText(k)),
-      projectionOf: async (k) => {
-        readable(k);
-        return notServed.has(keyText(k)) ? undefined : (history() as Awaited<ReturnType<CheckRepository['projectionOf']>>);
-      },
-      finalBasisInputs: (k) => {
-        const r = readable(k);
-        if (notServed.has(keyText(k))) throw new Error(`the stale log of a row not served was read: ${keyText(k)}`);
-        return { startBasis: r.startBasis, decisions: [] };
-      },
-      seatSessionsBefore: () => [],
-    };
-  }
-
-  const writeBasisSidecar = (r: StoredSessionRow, start: SessionBasis): void =>
-    writeFileSync(basisSidecarPath(r.pwrecPath as string), JSON.stringify({ start, preselected: start } satisfies BasisSidecar));
-  const writeDecisionsSidecar = (r: StoredSessionRow, bases: readonly SessionBasis[]): void =>
-    writeFileSync(
-      decisionsSidecarPath(r.pwrecPath as string),
-      JSON.stringify(bases.map((basis, i): RecordedDecision => ({ recordIndex: 100 * (i + 1), decision: { kind: 'basisChosen', basis } }))),
-    );
-
-  async function read(rows: readonly StoredSessionRow[], unserved: readonly StoredSessionRow[] = []) {
-    const warnings: string[] = [];
-    const sessions = await readCheckSessions({
-      repo: fakeRepo(rows, unserved),
-      weekendIds: [...new Set(rows.map((r) => r.weekendId))].sort(),
-      track: () => unknown('notApplicable'),
-      warn: (text) => warnings.push(text),
-    });
-    const of = (r: StoredSessionRow): HeldOutSession | undefined => sessions.find((s) => heldName(s.ref) === heldName(refOf(r)));
-    return { sessions, of, warnings };
-  }
-
-  it('an incomplete race whose basis sidecar names a practice keeps that practice\'s round open (never in the training set)', async () => {
-    // a practice of another weekend, named only by the running race's basis sidecar (its row's start basis NULL: migrated)
-    const practice = row('11', 'w1', 'practice', true);
-    const race = row('21', 'w2', 'race', false);
-    writeBasisSidecar(race, { practice: [refOf(practice)], qualifying: null });
-    const alone = row('31', 'w3', 'practice', true);
-
-    const { sessions, of } = await read([practice, race, alone]);
-    expect(of(race)).toBeUndefined();
-    expect(of(practice)?.open).toBe(true);
-    expect(of(alone)?.open).toBe(false);
-    expect(sessions).toHaveLength(2);
-  });
-
-  it('an incomplete race\'s basisChosen decision in its decisions sidecar counts for its round', async () => {
-    // the race started on its own weekend's practice; two basis-chosen decisions later named a qualifying, then another
-    // weekend's practice and qualifying (whose own basis names a third practice): every session any of them names is in
-    // its open round (a decision a flashback voided too: it errs toward open)
-    const ownPractice = row('11', 'w2', 'practice', true);
-    const ownQualifying = row('12', 'w2', 'qualifying', true);
-    const otherPractice = row('41', 'w4', 'practice', true);
-    const otherPractice2 = row('42', 'w4', 'practice', true);
-    const otherQualifying = row('43', 'w4', 'qualifying', true, { practice: [refOf(otherPractice2)], qualifying: null });
-    const race = row('21', 'w2', 'race', false, { practice: [refOf(ownPractice)], qualifying: null });
-    writeDecisionsSidecar(race, [
-      { practice: [], qualifying: refOf(ownQualifying) },
-      { practice: [refOf(otherPractice)], qualifying: refOf(otherQualifying) },
-    ]);
-    const alone = row('31', 'w3', 'practice', true);
-
-    const { of } = await read([ownPractice, ownQualifying, race, alone, otherPractice, otherPractice2, otherQualifying]);
-    const members = [ownPractice, ownQualifying, otherPractice, otherPractice2, otherQualifying];
-    for (const m of members) expect(of(m)?.open, `${m.sessionUid} open`).toBe(true);
-    expect(new Set(members.map((m) => of(m)?.round)).size).toBe(1);
-    expect(of(race)).toBeUndefined();
-    expect(of(alone)?.open).toBe(false);
-    expect(of(alone)?.round).not.toBe(of(ownPractice)?.round);
-  });
-
-  it('a complete but unserved row still joins its round, out of the slices', async () => {
-    // the running race names a qualifying that is stale with its recording missing; that qualifying's row names its practice
-    const practice = row('11', 'w2', 'practice', true);
-    const qualifying = row('12', 'w2', 'qualifying', true, { practice: [refOf(practice)], qualifying: null });
-    const race = row('21', 'w2', 'race', false, { ...NO_BASIS, qualifying: refOf(qualifying) });
-    const alone = row('31', 'w3', 'practice', true);
-
-    const { sessions, of, warnings } = await read([practice, qualifying, race, alone], [qualifying]);
-    expect(of(qualifying)).toBeUndefined();
-    expect(warnings.some((w) => w.includes(qualifying.sessionUid))).toBe(true);
-    expect(of(practice)?.open).toBe(true);
-    expect(of(alone)?.open).toBe(false);
-    expect(sessions).toHaveLength(2);
-  });
-});
-
 describe('--from-neutral and the report', () => {
   const resolvedValue = (value: number, total: number, resolvedFrom: ResolvedValue['resolvedFrom']): ResolvedValue => ({ ...pv(value, total), resolvedFrom });
   /** The store's resolved values: the AI population's pace declared at 50 ± 1, its τ declared at 0.5; a rating as the ratings file states it. */
@@ -423,6 +444,31 @@ describe('--from-neutral and the report', () => {
       expect(v.expected).toBeNull();
       expect(v.diff.known).toBe(false);
     }
+  });
+
+  it('the report carries the check\'s numbers by role and by race-length setting', () => {
+    const sessions = [0, 1, 2].map((i) => session(i, fixedCars(i), { raceLength: i === 0 ? 'short' : 'full' }));
+    const result = heldOut(estimator(), sessions, 'session', READ, CTX);
+    const report = checkReport(result, { estimator: 'toy.toy.pace', leave: 'session', fromNeutral: false, expectedOf });
+    expect(report.byRole).toEqual(result.byRole);
+    expect(report.byRaceLength).toEqual(result.byRaceLength);
+    expect(report.dataErrors).toEqual([]);
+  });
+
+  it('a session whose sprint and grand prix differ in race-length setting is listed in the report as a data error (R75)', () => {
+    const bad: SessionRef = { sessionUid: '7777', weekendId: 'w5' };
+    const sessions = [0, 1].map((i) => session(i, fixedCars(i)));
+    const report = checkReport(heldOut(estimator(), sessions, 'session', READ, CTX), {
+      estimator: 'toy.toy.pace',
+      leave: 'session',
+      fromNeutral: false,
+      expectedOf,
+      dataErrors: [{ ref: bad, error: 'sprintAndRaceDiffer' }],
+    });
+    expect(report.dataErrors).toEqual([{ ref: bad, error: 'sprintAndRaceDiffer' }]);
+    const text = reportText(report);
+    expect(text).toContain(heldName(bad));
+    expect(text).toContain('sprintAndRaceDiffer');
   });
 
   it('--against puts today\'s numbers beside the check\'s', () => {

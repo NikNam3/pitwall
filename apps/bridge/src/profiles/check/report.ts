@@ -3,6 +3,7 @@
 // today's numbers beside the check's. Pure.
 import { known, unknown, type EntryDeclaration, type EntryKey, type Known, type ProfileId } from '@pitwall/domain';
 import type { EstimatorId } from '@pitwall/engine/readers';
+import type { SliceDataError } from '../slices.ts';
 import type { HeldOutResult, HeldOutRow } from './held-out.ts';
 
 /** An entry's expected value (`EntryDeclaration.expected`). */
@@ -32,6 +33,11 @@ export type CheckReport = {
   /** `null` without `--against`; else each of today's numbers the file gives beside the check's. */
   against: { meanAbs?: Against; coverage80?: Against } | null;
   perHeldOut: HeldOutRow[];
+  /** The held-out numbers by role (handoff §7a) and by race-length setting (R50, R56), as `heldOut` gives them. */
+  byRole: HeldOutResult['byRole'];
+  byRaceLength: HeldOutResult['byRaceLength'];
+  /** The sessions read with a data error (R75: a sprint and its grand prix with different settings), each listed. */
+  dataErrors: SliceDataError[];
 };
 
 export type ReportOptions = {
@@ -40,6 +46,8 @@ export type ReportOptions = {
   fromNeutral: boolean;
   expectedOf: (key: EntryKey) => Expected | undefined;
   against?: TodaysNumbers;
+  /** `readStoredSlices`' data errors; none when not given. */
+  dataErrors?: readonly SliceDataError[];
 };
 
 /** `learned − expected`; unknown without an expected value or with an unknown learned one. */
@@ -75,6 +83,10 @@ export function checkReport(result: HeldOutResult, o: ReportOptions): CheckRepor
     values,
     against,
     perHeldOut: result.perHeldOut,
+    // M12 implement phase
+    byRole: undefined as never,
+    byRaceLength: undefined as never,
+    dataErrors: undefined as never,
   };
 }
 

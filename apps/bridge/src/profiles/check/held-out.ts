@@ -4,7 +4,7 @@
 // with that session's own `estimate(measure(session))`; `coverage80` = the share of held-out values inside the 80 %
 // predictive interval (τ checked by leaving one out). A session of an open round is never learned from (C62a) but may
 // be predicted; one session listed by two feeds counts once (by session uid + weekend id). Pure: no I/O (C2).
-import { known, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type SessionRef } from '@pitwall/domain';
+import { known, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength, type SessionRef } from '@pitwall/domain';
 import type { Neutral } from '@pitwall/analysis';
 import type { DeepReadonly, Estimator, EstimatorCtx, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import type { ResolvedValue } from '../resolve.ts';
@@ -20,7 +20,13 @@ export type HeldOutSession = { ref: SessionRef; slice: DeepReadonly<SessionSlice
  * `predicted` = the estimate from every other training session; `measured` = the held-out session's own estimate;
  * `z` = (measured − predicted) / √(predicted.total² + the measured value's total²).
  */
-export type HeldOutRow = { held: string; profile: ProfileId; key: EntryKey; predicted: ProfileValue; measured: Known<number>; z: Known<number> };
+export type HeldOutRow = { held: string; profile: ProfileId; key: EntryKey; role: HeldOutRole; predicted: ProfileValue; measured: Known<number>; z: Known<number> };
+
+/** A held-out row's driver role (handoff §7a): an AI driver's profile, a person's, or none (every other profile). */
+export type HeldOutRole = 'ai' | 'human' | 'none';
+
+/** The held-out numbers of a part of the rows. */
+export type HeldOutSummary = { meanAbs: Known<number>; coverage80: Known<number>; n: number };
 
 /**
  * The check's result: every held-out value; `n` the values with a known z; `meanAbs` their mean |measured − predicted|
@@ -29,7 +35,18 @@ export type HeldOutRow = { held: string; profile: ProfileId; key: EntryKey; pred
  * prediction from the rest, so no row and not counted in `n`). Without a known z (`n` = 0), `meanAbs` and `coverage80`
  * are `unknown('insufficientData')` (C3).
  */
-export type HeldOutResult = { perHeldOut: HeldOutRow[]; meanAbs: Known<number>; coverage80: Known<number>; n: number; fitted: ProfileValues; skipped: number };
+export type HeldOutResult = {
+  perHeldOut: HeldOutRow[];
+  meanAbs: Known<number>;
+  coverage80: Known<number>;
+  n: number;
+  fitted: ProfileValues;
+  skipped: number;
+  /** The rows split by role (handoff §7a). */
+  byRole: Record<HeldOutRole, HeldOutSummary>;
+  /** The rows split by their held-out session's race-length setting, pooled across tracks (R50, R56). */
+  byRaceLength: Record<RaceLength | 'unknown', HeldOutSummary>;
+};
 
 /** A held-out session's name in `HeldOutRow.held`: `<sessionUid>/<weekendId>`. */
 export const heldName = (ref: SessionRef): string => `${ref.sessionUid}/${ref.weekendId}`;
@@ -88,7 +105,8 @@ export function heldOut(
             skipped += 1;
             continue;
           }
-          perHeldOut.push({ held, profile, key, predicted, measured: value.value, z: zOf(value, predicted) });
+          // M12 implement phase: the role, and measured = observe(measure(session)) (contract change 5)
+          perHeldOut.push({ held, profile, key, role: undefined as never, predicted, measured: value.value, z: zOf(value, predicted) });
         }
       }
     }
@@ -105,6 +123,9 @@ export function heldOut(
     n,
     fitted,
     skipped,
+    // M12 implement phase
+    byRole: undefined as never,
+    byRaceLength: undefined as never,
   };
 }
 

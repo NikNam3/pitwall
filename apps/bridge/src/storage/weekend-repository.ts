@@ -160,6 +160,11 @@ export class WeekendRepository {
     };
   }
 
+  /** Every stored weekend id, each once, in id order. */
+  weekendIds(): string[] {
+    throw new Error('M12 implement phase');
+  }
+
   /** The weekend's rows in start order, each with its cars by car id, its rules version and whether it is complete. */
   sessionsOf(weekendId: string): StoredSessionRow[] {
     return (this.#statements.weekendSessions.all(weekendId) as SessionDbRow[]).map((row) => this.#toSession(row));

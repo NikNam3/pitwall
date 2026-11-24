@@ -6,9 +6,10 @@
 // kept). A diagnostic command (C47): it stores and publishes nothing; `--json` writes the report to the file it names.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LEARN_HYPER_DEFAULTS, type Association, type ProfileId } from '@pitwall/domain';
+import { LEARN_HYPER_DEFAULTS, type Association, type ProfileId, type SessionRef } from '@pitwall/domain';
 import type { Estimator } from '@pitwall/engine/readers';
 import type { TodaysNumbers } from '../../profiles/check/report.ts';
+import type { ReadStoredSlicesOptions, StoredSliceSet } from '../../profiles/slices.ts';
 import { cliLogger, type CliIo } from '../io.ts';
 import { UsageError } from '../usage.ts';
 
@@ -62,6 +63,17 @@ function readAgainst(path: string): TodaysNumbers {
     out[name] = v;
   }
   return out;
+}
+
+/**
+ * The stored slices a diagnostic CLI (`profiles check|learn`, `score`) reads (handoff Q6 b; C61 "one rebuild service"):
+ * beside a bridge (`bridgeHolds(dataDir)`) it rebuilds nothing, reads the current sessions and lists each stale one it
+ * skipped on `err`; without one each stale session is made current through `rebuild` (the CLI's own rebuild) first.
+ */
+export async function cliStoredSlices(
+  _o: Omit<ReadStoredSlicesOptions, 'stale'> & { dataDir: string; rebuild: (refs: SessionRef[]) => Promise<void>; err: (line: string) => void },
+): Promise<StoredSliceSet> {
+  throw new Error('M12 implement phase');
 }
 
 /** Every profile an association names for a role. */
