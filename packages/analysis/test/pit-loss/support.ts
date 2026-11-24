@@ -49,8 +49,11 @@ export const CONDITIONS: readonly Condition[] = ['green', 'vsc', 'sc'];
 /** The estimator ids of E2. */
 export const LANE_LOSS = (c: Condition): string => `pit-loss.lane-loss-${c}`;
 export const IN_LAP_SHARE = 'pit-loss.in-lap-share';
+/** One stop's scatter of its in-lap share around its session's share (E2 round 2, ruling Q1 A). */
+export const IN_LAP_SHARE_NOISE = 'pit-loss.in-lap-share-noise';
 export const laneKey = (c: Condition): EntryKey => `pit-loss.laneMs.${c}`;
 export const SHARE_KEY = 'pit-loss.inLapShare';
+export const SHARE_NOISE_KEY = 'pit-loss.inLapShare.noise';
 
 /** E2's estimator `id` from `PIT_LOSS_ESTIMATORS`; throws when the unit does not declare it. */
 export const estimatorOf = (id: string): Estimator<unknown> => {
@@ -237,8 +240,8 @@ const declaredPv = (key: EntryKey, file?: { value: number; spread: number }): Pr
   return pv(file.value, file.spread);
 };
 
-/** The track population's values of estimator `id`'s keys (catalogue defaults; the file-declared main key as `main`). */
-export const populationValues = (id: string, main: { value: number; spread: number }): Record<EntryKey, ProfileValue> =>
+/** The track population's values of estimator `id`'s keys (catalogue defaults; the file-declared main key as `main`, needed only where the catalogue declares none). */
+export const populationValues = (id: string, main?: { value: number; spread: number }):Record<EntryKey, ProfileValue> =>
   Object.fromEntries(keysOf(id).map((k) => [k, declaredPv(k, main)]));
 
 /** The stopping drivers' values (R71): every AI driver's and the person's stop time and σ_stop, and their populations'. */

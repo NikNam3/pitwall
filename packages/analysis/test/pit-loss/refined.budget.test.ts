@@ -10,7 +10,7 @@ import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
 import { basisOf, learned, stored } from '../shared/refine/support.ts';
-import { CONDITIONS, estimatorOf, IN_LAP_SHARE, LANE_LOSS, laneKey, populationValues, SHARE_KEY } from './support.ts';
+import { CONDITIONS, estimatorOf, IN_LAP_SHARE, IN_LAP_SHARE_NOISE, LANE_LOSS, laneKey, populationValues, SHARE_KEY, SHARE_NOISE_KEY } from './support.ts';
 
 const PASSES = 5;
 /** At most 2 ms per pass of a refined calculator (Global constraints). */
@@ -36,10 +36,13 @@ const VALUES: Record<ProfileId, Record<EntryKey, ProfileValue>> = {
     ...Object.assign({}, ...CONDITIONS.map((c) => ({ [laneKey(c)]: learned(17_000, 1000), ...tau(laneKey(c), 300, 200) }))),
     [SHARE_KEY]: learned(0.4, 0.05),
     ...tau(SHARE_KEY, 0.03, 0.02),
+    [SHARE_NOISE_KEY]: learned(0.03, 0.005),
+    ...tau(SHARE_NOISE_KEY, 0.2, 0.1),
   },
   'track:population': {
     ...Object.assign({}, ...CONDITIONS.map((c) => populationValues(LANE_LOSS(c), { value: 17_000, spread: 3000 }))),
     ...populationValues(IN_LAP_SHARE, { value: 0.4, spread: 0.2 }),
+    ...populationValues(IN_LAP_SHARE_NOISE),
   },
   ...Object.fromEntries(assoc.aiDriver.map((d) => [d, { 'pit-stop.stopMs': pv(3320, 30), 'pit-stop.noiseMs': pv(300, 60) }])),
   'driver:ai-population': { 'pit-stop.stopMs': pv(3320, 30), 'pit-stop.noiseMs': pv(300, 100) },
@@ -63,7 +66,7 @@ const best = (run: () => void): number => {
 };
 
 describe('pit-loss refinement budgets', () => {
-  for (const id of [...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE]) {
+  for (const id of [...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE_NOISE, IN_LAP_SHARE]) {
     it(`budget: round:${id}, three full basis races, at most ${ROUND_MS} ms per run`, () => {
       const e = estimatorOf(id);
       const view = viewAt(race.framesOfLap(70)[0]!);

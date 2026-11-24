@@ -7,8 +7,13 @@ import { spansOverlapping, type DeepReadonly, type MembershipSource } from '@pit
 /** Two cars of one team in the box at once: `second` = the later arrival; box times from the `boxStop` spans (race clock, C35). */
 export type DoubleStack = { first: DeepReadonly<PitStopRecord>; second: DeepReadonly<PitStopRecord>; firstBoxExit: Ms; secondBoxArrival: Ms; secondBoxExit: Ms };
 
+/** A stop's box: its closed boxStop span's frames `[startFrame, endFrame)` and times on the race clock (C35). */
+export type StopBox = { startFrame: number; endFrame: number; start: Ms; end: Ms };
+
 /** A session's stops by class. */
 export type StopClasses = {
+  /** Each stop's box (every class), by the stop record in the lists; a stop without a boxStop span of its own has none (E2 round 2: stub, implement phase). */
+  boxes: ReadonlyMap<DeepReadonly<PitStopRecord>, StopBox>;
   routine: PitStopRecord[];
   penalty: PitStopRecord[];
   repair: PitStopRecord[];
@@ -93,7 +98,7 @@ export function stopClasses(source: MembershipSource, teamOf: (car: CarId) => nu
     }
   }
 
-  const classes: StopClasses = { routine: [], penalty: [], repair: [], doubleStacks: [], unclassified: [] };
+  const classes: StopClasses = { boxes: new Map(), routine: [], penalty: [], repair: [], doubleStacks: [], unclassified: [] };
   for (const stop of stops) {
     if (stop.penaltyServed) {
       classes.penalty.push(stop);

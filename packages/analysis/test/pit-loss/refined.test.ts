@@ -15,6 +15,7 @@ import {
   driverValues,
   estimatorOf,
   IN_LAP_SHARE,
+  IN_LAP_SHARE_NOISE,
   LANE_LOSS,
   laneKey,
   merged,
@@ -22,12 +23,13 @@ import {
   raceView,
   routineStops,
   SHARE_KEY,
+  SHARE_NOISE_KEY,
   type PlantedStop,
 } from './support.ts';
 
 /** E2's live tags (the estimator table): its statistics read the stops and the crossings. */
 const LIVE = ['pitStops', 'miniSectors'] as const;
-const IDS = [...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE];
+const IDS = [...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE_NOISE, IN_LAP_SHARE];
 
 const value = <T>(k: Known<DeepReadonly<T>>): DeepReadonly<T> => {
   if (!k.known) throw new Error(`unknown output: ${k.reason}`);
@@ -48,7 +50,7 @@ const at = (values: DeepReadonly<ProfileValues>, profile: ProfileId, key: EntryK
   return v;
 };
 
-/** Track 3's learned values of every E2 key: lane losses 16.5 / 19 / 16.3 s ± 1 s, share 0.4 ± 0.05; τs (R61) on track 3 and its population, ν 1000. */
+/** Track 3's learned values of every E2 key: lane losses 16.5 / 19 / 16.3 s ± 1 s, share 0.4 ± 0.05, share noise 0.03 ± 0.005; τs (R61) on track 3 and its population, ν 1000. */
 const LEARNED = {
   lane: { green: 16_500, vsc: 19_000, sc: 16_300 },
   laneTotal: 1000,
@@ -58,6 +60,10 @@ const LEARNED = {
   shareTotal: 0.05,
   shareTauRound: 0.03,
   shareTauSession: 0.02,
+  shareNoise: 0.03,
+  shareNoiseTotal: 0.005,
+  shareNoiseTauRound: 0.2,
+  shareNoiseTauSession: 0.1,
 };
 const taus = (key: EntryKey, round: number, session: number): Record<EntryKey, ProfileValue> => ({
   [`${key}.tauRound`]: learned(round, 0),
@@ -68,10 +74,13 @@ const trackValues = (lane: (c: (typeof CONDITIONS)[number]) => ProfileValue = (c
   ...Object.assign({}, ...CONDITIONS.map((c) => taus(laneKey(c), LEARNED.tauRound, LEARNED.tauSession))),
   [SHARE_KEY]: learned(LEARNED.share, LEARNED.shareTotal),
   ...taus(SHARE_KEY, LEARNED.shareTauRound, LEARNED.shareTauSession),
+  [SHARE_NOISE_KEY]: learned(LEARNED.shareNoise, LEARNED.shareNoiseTotal),
+  ...taus(SHARE_NOISE_KEY, LEARNED.shareNoiseTauRound, LEARNED.shareNoiseTauSession),
 });
 const population = (): Record<EntryKey, ProfileValue> => ({
   ...Object.assign({}, ...CONDITIONS.map((c) => populationValues(LANE_LOSS(c), { value: 17_000, spread: 3000 }))),
   ...populationValues(IN_LAP_SHARE, { value: 0.4, spread: 0.2 }),
+  ...populationValues(IN_LAP_SHARE_NOISE),
 });
 const VALUES: ProfileValues = merged({ 'track:3': trackValues(), 'track:population': population() }, driverValues());
 
@@ -83,6 +92,15 @@ describe("the refined values with no basis and no live data (R24a, R30, R35; des
     const v = at(live.live, 'track:3', laneKey(c));
     expect(num(v)).toBe(LEARNED.lane[c]);
     expect(Math.abs(v.total / Math.hypot(LEARNED.laneTotal, LEARNED.tauRound, LEARNED.tauSession) - 1)).toBeLessThan(0.003);
+  });
+
+  it('in-lap-share-noise: the learned value widened by its round and session level, which act on its log (kind 1, R62; levelUnit dimensionless, levelScale)', () => {
+    const { live } = runBoth(estimatorOf(IN_LAP_SHARE_NOISE), view);
+    const v = at(live.live, 'track:3', SHARE_NOISE_KEY);
+    expect(num(v)).toBeCloseTo(LEARNED.shareNoise, 9);
+    const x = LEARNED.shareNoise;
+    const widened = Math.hypot(LEARNED.shareNoiseTotal, x * LEARNED.shareNoiseTauRound, x * LEARNED.shareNoiseTauSession);
+    expect(Math.abs(v.total / widened - 1)).toBeLessThan(0.02);
   });
 
   it('in-lap-share: the learned value widened by its round and session level (kind 1, R62)', () => {
@@ -127,7 +145,7 @@ describe('this session (R35)', () => {
 });
 
 describe("the unit's refined output and rewinds (C31, C41, C43)", () => {
-  it("pit-loss-refined is the union of its four estimators' live values and reads each refined:<id>", () => {
+  it("pit-loss-refined is the union of its five estimators' live values and reads each refined:<id>", () => {
     expect(pitLossRefinedCalculator.id).toBe(PIT_LOSS_REFINED);
     expect(pitLossRefinedCalculator.reads).toEqual(expect.arrayContaining([...IDS.map((id) => ({ calculator: refinedId(id) })), 'decisions']));
     let view = raceView({ values: VALUES, stops: routineStops(17_800) });
@@ -142,6 +160,7 @@ describe("the unit's refined output and rewinds (C31, C41, C43)", () => {
     );
     for (const c of CONDITIONS) expect(out.byProfile['track:3']?.[laneKey(c)]).toEqual(at(lives[LANE_LOSS(c)]!.live, 'track:3', laneKey(c)));
     expect(out.byProfile['track:3']?.[SHARE_KEY]).toEqual(at(lives[IN_LAP_SHARE]!.live, 'track:3', SHARE_KEY));
+    expect(out.byProfile['track:3']?.[SHARE_NOISE_KEY]).toEqual(at(lives[IN_LAP_SHARE_NOISE]!.live, 'track:3', SHARE_NOISE_KEY));
   });
 
   it.each(IDS)('%s: refined = from scratch after a rewind', (id) => {
