@@ -1,50 +1,41 @@
-// The pooled-sessions family (race-model math §3.1, §8.2): per session the value's own estimate with its within-session
-// variance; the value and its between-session τ (grid posterior, §4.3); the spread counts sessions, not laps.
+// The pooled-sessions family (race-model math §3.1, §8.2, §9.6): per session the value's own estimate with its
+// within-session variance and its age weight; the value and its round and session τ (Student-t levels, ν); the spread
+// counts sessions, not laps.
 import { dropTail } from './matrix.ts';
-import { shrink } from './shrink.ts';
-import { tauPosterior, type TauGroup, type TauPosterior } from './tau.ts';
+import type { TauGroup, TauPosterior } from './tau.ts';
 import type { Mergeable, Prior, TauPrior } from './types.ts';
 
-/** One group per session (`y` its own estimate, `v` > 0 its within-session variance), in the order combined. */
-export type PooledStat = readonly TauGroup[];
+/** One session: its own estimate `y`, its within-session variance `v` > 0, its age weight `a` in (0, 1], its round. */
+export type PooledGroup = TauGroup & { a: number; round: string };
+/** One group per session, in the order combined. */
+export type PooledStat = readonly PooledGroup[];
 
 /**
- * τ = the median of `tauPosterior(groups, tauPrior)` (`tau` holds the whole posterior); the groups' mean weighted by
- * `1 / (v_i + τ²)` with SE² = `1 / Σ 1 / (v_i + τ²)`, shrunk toward the prior: `value ± spread` =
- * `shrink(mean, SE, prior.mean, prior.sd)` (the prior itself without a group); `predictive` = √(τ² + spread²), the
- * spread of the value in a new session; `df` = groups − 1 (0 without a group).
+ * The value from the groups with weights `w_i = a_i / (v_i + τ²)` (math §9.6; τ the session and round levels, t with
+ * ν), shrunk toward the prior (the prior itself without a group); `tau` the session τ's posterior; `predictive` the
+ * spread of the value in a new session; `df` = effective sessions − 1, effective sessions `(Σa_i)² / Σa_i²` (0 without a
+ * group).
  */
 export type PooledEstimate = { value: number; spread: number; tau: TauPosterior; predictive: number; df: number };
 
 export type PooledFamily = Mergeable<PooledStat> & {
   /**
-   * `combine` concatenates; `subtract(a, b)` removes b's groups from the end of a (throws unless they are a's last ones,
-   * equal); `discount(s, f)`: every group's weight × f, so `v / f`.
+   * `of(y, v, round)`: one session, age weight 1. `combine` concatenates; `subtract(a, b)` removes b's groups from the
+   * end of a (throws unless they are a's last ones, equal); `discount(s, a)`: every group's age weight × a (math §9.6).
    */
-  of(y: number, v: number): PooledStat;
-  estimate(s: PooledStat, prior: Prior, tauPrior: TauPrior): PooledEstimate;
+  of(y: number, v: number, round: string): PooledStat;
+  estimate(s: PooledStat, prior: Prior, tau: { session: TauPrior; round: TauPrior }, nu: number): PooledEstimate & { tauRound: TauPosterior };
+};
+
+const stub = (): never => {
+  throw new Error('M2b');
 };
 
 export const pooled: PooledFamily = {
   empty: [],
-  of: (y, v) => [{ y, v }],
+  of: stub,
   combine: (a, b) => (b.length === 0 ? a : a.length === 0 ? b : [...a, ...b]),
   subtract: (a, b) => dropTail(a, b),
-  discount: (s, factor) => (factor === 1 ? s : s.map((g) => ({ y: g.y, v: g.v / factor }))),
-  estimate: (s, prior, tauPrior) => {
-    const tau = tauPosterior(s, tauPrior);
-    const t2 = tau.median * tau.median;
-    let own = { value: prior.mean, spread: prior.sd };
-    if (s.length > 0) {
-      let sw = 0;
-      let swy = 0;
-      for (const g of s) {
-        const w = 1 / (g.v + t2);
-        sw += w;
-        swy += w * g.y;
-      }
-      own = shrink(swy / sw, Math.sqrt(1 / sw), prior.mean, prior.sd);
-    }
-    return { ...own, tau, predictive: Math.hypot(tau.median, own.spread), df: Math.max(0, s.length - 1) };
-  },
+  discount: stub,
+  estimate: stub,
 };

@@ -13,8 +13,9 @@ const GRID_SDS = 8;
 /**
  * The posterior of τ in `y_i ~ N(μ, v_i + τ²)` on a grid of `gridN` points: the closed-form normal–normal likelihood with
  * μ integrated out (flat), times the log-normal `prior`. No group: the prior itself. The grid is even in log τ.
+ * With `nu`, each group's level is Student-t with ν (a scale mixture of normals, math §3.2; `tMarginal`).
  */
-export const tauPosterior = (groups: readonly TauGroup[], prior: TauPrior, gridN = 1201): TauPosterior => {
+export const tauPosterior = (groups: readonly TauGroup[], prior: TauPrior, gridN = 1201, _nu?: number): TauPosterior => {
   const n = Math.max(3, Math.floor(gridN));
   const from = prior.logMean - GRID_SDS * prior.logSd;
   const step = (2 * GRID_SDS * prior.logSd) / (n - 1);

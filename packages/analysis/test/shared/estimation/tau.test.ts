@@ -50,6 +50,28 @@ describe('tauPosterior', () => {
     expect(Math.abs(p.hi / Math.exp(prior.logMean + 1.96 * prior.logSd) - 1)).toBeLessThan(0.02);
   });
 
+  it('with ν 1000 the t likelihood gives the normal posterior (math §3.2)', () => {
+    const rng = seeded(9);
+    const prior = { logMean: Math.log(0.3), logSd: 1 };
+    const groups: TauGroup[] = Array.from({ length: 10 }, () => ({ y: 0.4 * rng.gauss() + 0.1 * rng.gauss(), v: 0.01 }));
+    const n = tauPosterior(groups, prior);
+    const t = tauPosterior(groups, prior, 1201, 1000);
+    expect(t.median / n.median).toBeCloseTo(1, 2);
+    expect(t.lo / n.lo).toBeCloseTo(1, 1);
+    expect(t.hi / n.hi).toBeCloseTo(1, 1);
+  });
+
+  it('with ν 4 one group 8 τ out widens τ less than the normal likelihood does (R17)', () => {
+    const rng = seeded(10);
+    const prior = { logMean: Math.log(0.3), logSd: 1 };
+    const groups: TauGroup[] = Array.from({ length: 12 }, () => ({ y: 0.3 * rng.gauss(), v: 0.0025 }));
+    groups.push({ y: 8 * 0.3, v: 0.0025 });
+    const n = tauPosterior(groups, prior);
+    const t = tauPosterior(groups, prior, 1201, 4);
+    expect(t.median).toBeLessThan(n.median);
+    expect(t.median).toBeGreaterThan(0);
+  });
+
   it('many groups narrow τ toward the truth', () => {
     const rng = seeded(5);
     const groups: TauGroup[] = Array.from({ length: 60 }, () => ({ y: 0.4 * rng.gauss() + 0.05 * rng.gauss(), v: 0.0025 }));

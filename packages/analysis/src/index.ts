@@ -136,3 +136,6 @@ export * from './wear-factors/index.ts';
 export * from './wear-terms/index.ts';
 export * from './wet-pace/index.ts';
 export { feedOf, finalBasis, rounds, sliceOf, type EarlierSession, type Round, type RoundSession, type SliceInput } from './shared/slices/index.ts';
+// The statistic families, levels, age weights and the chain covariance every estimator builds on (race model Plan 2 M2b,
+// review B5).
+export * from './shared/estimation/index.ts';

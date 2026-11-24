@@ -31,11 +31,13 @@ export type LinearStat = { p: number; groups: readonly LinearGroup[] };
  * `u_round ~ N(0, tauW²)`, both levels integrated out (Sherman–Morrison per session, then per round); `tauS = tauW = 0`:
  * no levels.
  */
-export type LinearOptions = { sigma: number; tauS: number; tauW: number };
+export type LinearOptions = { sigma: number; tauS: number; tauW: number; nu?: number };
 
 /**
  * The penalised solve: one penalty `((β_j − prior_j.mean) / prior_j.sd)²` per coefficient; `beta` its solution,
- * `cov` = the inverse of the penalised precision, `spread[j]` = √cov[j][j]. No data: every prior itself.
+ * `cov` = the inverse of the penalised precision, `spread[j]` = √cov[j][j]. No data: every prior itself. With `nu`, each
+ * coefficient's deviation from its parent is Student-t with ν, inside the solve (scale mixture, iteratively reweighted),
+ * applied once (review K6); without, normal.
  */
 export type LinearEstimate = { beta: number[]; cov: number[][]; spread: number[] };
 

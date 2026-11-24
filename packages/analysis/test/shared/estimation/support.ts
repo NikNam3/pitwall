@@ -56,6 +56,50 @@ export const checkMergeableLaws = <S>(family: Mergeable<S>, stat: fc.Arbitrary<S
   );
 };
 
+/** One round's sessions: each session's own estimate `y` with its within-session variance `v`. */
+export type NestedRound = { y: readonly number[]; v: number };
+
+/**
+ * The test's own normal marginal log-likelihood of nested levels (math §3): `y_rs = μ + u_r + u_rs + e_rs`,
+ * `u_r ~ N(0, tauRound²)`, `u_rs ~ N(0, tauSession²)`, `e ~ N(0, v)`, μ integrated out under a flat prior (Sherman–Morrison
+ * per round). A reference the estimation families are checked against, never a copy of theirs.
+ */
+export const nestedLogLik = (rounds: readonly NestedRound[], tauRound: number, tauSession: number): number => {
+  if (rounds.length === 0) return 0;
+  const w2 = tauRound * tauRound;
+  let a = 0;
+  let b = 0;
+  let c = 0;
+  let logDet = 0;
+  for (const r of rounds) {
+    const d = 1 / (r.v + tauSession * tauSession);
+    const n = r.y.length;
+    const s = n * d;
+    const sy = d * r.y.reduce((acc, y) => acc + y, 0);
+    const syy = d * r.y.reduce((acc, y) => acc + y * y, 0);
+    const k = w2 / (1 + w2 * s);
+    a += s - k * s * s;
+    b += sy - k * s * sy;
+    c += syy - k * sy * sy;
+    logDet += n * Math.log(1 / d) + Math.log(1 + w2 * s);
+  }
+  return -0.5 * (logDet + Math.log(a) + c - (b * b) / a);
+};
+
+/** Simulated rounds of nested levels: `sizes[r]` sessions in round r, each with within-session sd `se`. */
+export const simulateNested = (
+  rng: { gauss(): number },
+  sizes: readonly number[],
+  mu: number,
+  tauRound: number,
+  tauSession: number,
+  se: number,
+): NestedRound[] =>
+  sizes.map((n) => {
+    const uW = tauRound * rng.gauss();
+    return { y: Array.from({ length: n }, () => mu + uW + tauSession * rng.gauss() + se * rng.gauss()), v: se * se };
+  });
+
 /** Exact comparison for families whose merge only concatenates or adds integers. */
 export const exactly = <S>(a: S, b: S): void => {
   expect(a).toEqual(b);

@@ -123,3 +123,39 @@ describe('linear', () => {
     checkMergeableLaws(linear, stat, exactly);
   });
 });
+
+describe('linear with Student-t penalties (review K6)', () => {
+  // six cars' offsets C_c around a field level T, the zero point Σ C_c = 0 as a tie row (§6.1); one car 5 τ out
+  const CARS = [-0.9, -0.3, -0.2, -0.1, 0, 1.5];
+  const TAU_CAR = 0.3;
+  const p = 1 + CARS.length;
+  const carRows = (rng: ReturnType<typeof seeded>): LinearRow[] => {
+    const rows: LinearRow[] = [];
+    CARS.forEach((c, k) => {
+      for (let lap = 0; lap < 3; lap++) {
+        const x = Array.from({ length: p }, (_, j) => (j === 0 || j === k + 1 ? 1 : 0));
+        rows.push({ x, y: 100 + c + 0.3 * rng.gauss() });
+      }
+    });
+    rows.push({ x: Array.from({ length: p }, (_, j) => (j === 0 ? 0 : 1)), y: 0, w: 1e6 });
+    return rows;
+  };
+  const priors = [{ mean: 100, sd: 100 }, ...CARS.map(() => ({ mean: 0, sd: TAU_CAR }))];
+  const sumOfCars = (beta: readonly number[]): number => beta.slice(1).reduce((s, b) => s + b, 0);
+
+  it('the linear solve with t penalties keeps Σ C_c = 0 and equals the normal solve with ν 1000 (review K6)', () => {
+    const s = linear.of(carRows(seeded(61)), 'r1');
+    const t = linear.estimate(s, priors, { ...NO_LEVELS, sigma: 0.3, nu: 4 });
+    const normal = linear.estimate(s, priors, { ...NO_LEVELS, sigma: 0.3 });
+    expect(Math.abs(sumOfCars(t.beta))).toBeLessThan(1e-4);
+    expect(Math.abs(sumOfCars(normal.beta))).toBeLessThan(1e-4);
+    // the car 5 τ out escapes its parent's pull under the t penalty, not under the normal one
+    expect(t.beta[6] as number).toBeGreaterThan((normal.beta[6] as number) + 0.1);
+
+    const nearNormal = linear.estimate(s, priors, { ...NO_LEVELS, sigma: 0.3, nu: 1000 });
+    for (let j = 0; j < p; j++) {
+      expect(nearNormal.beta[j] as number).toBeCloseTo(normal.beta[j] as number, 3);
+      expect(nearNormal.spread[j] as number).toBeCloseTo(normal.spread[j] as number, 3);
+    }
+  });
+});
