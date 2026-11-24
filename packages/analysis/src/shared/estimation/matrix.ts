@@ -7,6 +7,20 @@ export const zeroMatrix = (n: number): number[][] => Array.from({ length: n }, (
 
 /** The inverse of a square, non-singular matrix; a singular one is a bug: throws. The result is symmetrised. */
 export const invertSymmetric = (m: readonly (readonly number[])[]): number[][] => {
+  const inv = invert(m);
+  const n = inv.length;
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const s = (((inv[i] as number[])[j] as number) + ((inv[j] as number[])[i] as number)) / 2;
+      (inv[i] as number[])[j] = s;
+      (inv[j] as number[])[i] = s;
+    }
+  }
+  return inv;
+};
+
+/** The inverse of a square, non-singular matrix (Gauss–Jordan with partial pivoting); a singular one is a bug: throws. */
+export const invert = (m: readonly (readonly number[])[]): number[][] => {
   const n = m.length;
   const a = m.map((row) => [...row]);
   const inv = zeroMatrix(n);
@@ -38,13 +52,6 @@ export const invertSymmetric = (m: readonly (readonly number[])[]): number[][] =
         ar[j] = (ar[j] as number) - f * (arow[j] as number);
         ir[j] = (ir[j] as number) - f * (irow[j] as number);
       }
-    }
-  }
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      const s = (((inv[i] as number[])[j] as number) + ((inv[j] as number[])[i] as number)) / 2;
-      (inv[i] as number[])[j] = s;
-      (inv[j] as number[])[i] = s;
     }
   }
   return inv;

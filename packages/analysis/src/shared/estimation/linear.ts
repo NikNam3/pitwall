@@ -89,49 +89,132 @@ const scaled = (g: LinearGroup, f: number): LinearGroup => ({
   sw: g.sw * f,
 });
 
-/** One round's marginal sums (session levels integrated out), before its own level: Σ_s over its sessions. */
-type RoundSums = { a: number[][]; b: number[]; g: number[]; h: number; q: number };
+/**
+ * Every round's marginal sums (session levels integrated out), before its own level: Σ_s over its sessions; round r's
+ * `g` at `g[r·p … r·p + p)`, its `h`, `q` at `h[r]`, `q[r]`.
+ */
+export type RoundSums = { g: Float64Array; h: Float64Array; q: Float64Array };
+
+/** The rounds of a statistic: each group's round index, in first-seen order. */
+export const roundIndex = (s: LinearStat): { roundOf: number[]; count: number } => {
+  const index = new Map<string, number>();
+  const roundOf = s.groups.map((g) => {
+    let r = index.get(g.round);
+    if (r === undefined) {
+      r = index.size;
+      index.set(g.round, r);
+    }
+    return r;
+  });
+  return { roundOf, count: index.size };
+};
 
 /**
- * The marginal precision `XᵀV⁻¹X` and `XᵀV⁻¹y` of the data, V = σ²W⁻¹ + τ_S² (per session 11ᵀ) + τ_W² (per round 11ᵀ),
- * by Sherman–Morrison per session, then per round.
+ * The data's marginal under V = σ²W⁻¹ + per session `sessionVar[g]` 11ᵀ + per round `roundVar[r]` 11ᵀ, by Sherman–Morrison
+ * per session, then per round: `a` = XᵀV⁻¹X, `b` = XᵀV⁻¹y, `c` = yᵀV⁻¹y, `logDet` = log det V less the noise's own
+ * (constant) part; per round its `g` = XᵀV_r⁻¹1 and `h` = yᵀV_r⁻¹1 and `q` = 1ᵀV_r⁻¹1 with its session levels integrated
+ * out, before its own level (for the levels' posterior modes).
  */
-const marginal = (s: LinearStat, p: number, { sigma, tauS, tauW }: LinearOptions): { a: number[][]; b: number[] } => {
+export const linearMarginal = (
+  s: LinearStat,
+  p: number,
+  sigma: number,
+  sessionVar: ArrayLike<number>,
+  roundVar: ArrayLike<number>,
+  roundOf: readonly number[],
+  roundCount: number,
+): { a: number[][]; b: number[]; c: number; logDet: number; rounds: RoundSums } => {
   const inv2 = 1 / (sigma * sigma);
-  const ratio = (tauS * tauS) / (sigma * sigma);
-  const rounds = new Map<string, RoundSums>();
-  for (const grp of s.groups) {
-    let r = rounds.get(grp.round);
-    if (r === undefined) {
-      r = { a: zeroMatrix(p), b: zeros(p), g: zeros(p), h: 0, q: 0 };
-      rounds.set(grp.round, r);
-    }
-    const shrinkS = 1 / (1 + ratio * grp.sw);
-    const cS = ratio * shrinkS;
-    for (let j = 0; j < p; j++) {
-      const xj = grp.xtw1[j] as number;
-      const row = r.a[j] as number[];
-      const grow = grp.xtwx[j] as readonly number[];
-      for (let k = 0; k < p; k++) row[k] = (row[k] as number) + inv2 * ((grow[k] as number) - cS * xj * (grp.xtw1[k] as number));
-      r.b[j] = (r.b[j] as number) + inv2 * ((grp.xtwy[j] as number) - cS * xj * grp.ytw1);
-      r.g[j] = (r.g[j] as number) + inv2 * xj * shrinkS;
-    }
-    r.h += inv2 * grp.ytw1 * shrinkS;
-    r.q += inv2 * grp.sw * shrinkS;
-  }
+  // the sessions' part summed over every group; the rounds' own sums kept per round for their level
   const a = zeroMatrix(p);
   const b = zeros(p);
-  const w2 = tauW * tauW;
-  for (const r of rounds.values()) {
-    const cW = w2 / (1 + w2 * r.q);
+  let c = 0;
+  let logDet = 0;
+  const g = new Float64Array(roundCount * p);
+  const h = new Float64Array(roundCount);
+  const q = new Float64Array(roundCount);
+  const groups = s.groups;
+  for (let gi = 0; gi < groups.length; gi++) {
+    const grp = groups[gi] as LinearGroup;
+    const ri = roundOf[gi] as number;
+    const ratio = (sessionVar[gi] as number) * inv2;
+    const shrinkS = 1 / (1 + ratio * grp.sw);
+    const cS = ratio * shrinkS;
+    const off = ri * p;
+    for (let j = 0; j < p; j++) {
+      const xj = grp.xtw1[j] as number;
+      const row = a[j] as number[];
+      const grow = grp.xtwx[j] as readonly number[];
+      for (let k = 0; k < p; k++) row[k] = (row[k] as number) + inv2 * ((grow[k] as number) - cS * xj * (grp.xtw1[k] as number));
+      b[j] = (b[j] as number) + inv2 * ((grp.xtwy[j] as number) - cS * xj * grp.ytw1);
+      g[off + j] = (g[off + j] as number) + inv2 * xj * shrinkS;
+    }
+    c += inv2 * (grp.ytwy - cS * grp.ytw1 * grp.ytw1);
+    h[ri] = (h[ri] as number) + inv2 * grp.ytw1 * shrinkS;
+    q[ri] = (q[ri] as number) + inv2 * grp.sw * shrinkS;
+    logDet += Math.log(1 + ratio * grp.sw);
+  }
+  for (let ri = 0; ri < roundCount; ri++) {
+    const w2 = roundVar[ri] as number;
+    const qr = q[ri] as number;
+    const hr = h[ri] as number;
+    const cW = w2 / (1 + w2 * qr);
+    const off = ri * p;
     for (let j = 0; j < p; j++) {
       const row = a[j] as number[];
-      const rrow = r.a[j] as number[];
-      for (let k = 0; k < p; k++) row[k] = (row[k] as number) + (rrow[k] as number) - cW * (r.g[j] as number) * (r.g[k] as number);
-      b[j] = (b[j] as number) + (r.b[j] as number) - cW * (r.g[j] as number) * r.h;
+      const gj = g[off + j] as number;
+      for (let k = 0; k < p; k++) row[k] = (row[k] as number) - cW * gj * (g[off + k] as number);
+      b[j] = (b[j] as number) - cW * gj * hr;
     }
+    c -= cW * hr * hr;
+    logDet += Math.log(1 + w2 * qr);
   }
-  return { a, b };
+  return { a, b, c, logDet, rounds: { g, h, q } };
+};
+
+const marginal = (s: LinearStat, p: number, { sigma, tauS, tauW }: LinearOptions): { a: number[][]; b: number[] } => {
+  const { roundOf, count } = roundIndex(s);
+  const sessionVar = new Float64Array(s.groups.length).fill(tauS * tauS);
+  const roundVar = new Float64Array(count).fill(tauW * tauW);
+  const m = linearMarginal(s, p, sigma, sessionVar, roundVar, roundOf, count);
+  return { a: m.a, b: m.b };
+};
+
+const PENALTY_ITERATIONS = 200;
+const PENALTY_TOLERANCE = 1e-12;
+
+/**
+ * The penalised solve of `a β = b` with one penalty per coefficient toward its prior: normal (`nu` undefined or ∞), or
+ * Student-t with ν (scale prior_j.sd), the scale mixture iteratively reweighted to its fixed point, each coefficient's
+ * weight `(ν + 1) / (ν + r²)`, `r` its deviation from the prior in prior sds; applied once inside the solve, so ties the
+ * data hold (`Σ C_c = 0`) hold (review K6). `cov` the inverse of the final penalised precision.
+ */
+export const penalisedSolve = (a: readonly (readonly number[])[], b: readonly number[], priors: readonly Prior[], nu?: number): LinearEstimate => {
+  const p = priors.length;
+  const lambda = new Float64Array(p).fill(1);
+  const tDev = nu !== undefined && Number.isFinite(nu);
+  let cov: number[][] = [];
+  let beta: number[] = [];
+  for (let it = 0; it < PENALTY_ITERATIONS; it++) {
+    const m = a.map((row) => [...row]);
+    const v = [...b];
+    priors.forEach((pr, j) => {
+      const precision = (lambda[j] as number) / (pr.sd * pr.sd);
+      (m[j] as number[])[j] = ((m[j] as number[])[j] as number) + precision;
+      v[j] = (v[j] as number) + pr.mean * precision;
+    });
+    cov = invertSymmetric(m);
+    beta = multiply(cov, v);
+    if (!tDev) break;
+    let change = 0;
+    priors.forEach((pr, j) => {
+      const next = ((nu as number) + 1) / ((nu as number) + (((beta[j] as number) - pr.mean) / pr.sd) ** 2);
+      change = Math.max(change, Math.abs(next - (lambda[j] as number)));
+      lambda[j] = next;
+    });
+    if (change < PENALTY_TOLERANCE) break;
+  }
+  return { beta, cov, spread: cov.map((row, j) => Math.sqrt(row[j] as number)) };
 };
 
 export const linear: LinearFamily = {
@@ -160,12 +243,6 @@ export const linear: LinearFamily = {
     const p = priors.length;
     if (s.groups.length > 0 && s.p !== p) throw new Error('linear: one prior per coefficient');
     const { a, b } = s.groups.length > 0 ? marginal(s, p, options) : { a: zeroMatrix(p), b: zeros(p) };
-    priors.forEach((pr, j) => {
-      const precision = 1 / (pr.sd * pr.sd);
-      (a[j] as number[])[j] = ((a[j] as number[])[j] as number) + precision;
-      b[j] = (b[j] as number) + pr.mean * precision;
-    });
-    const cov = invertSymmetric(a);
-    return { beta: multiply(cov, b), cov, spread: cov.map((row, j) => Math.sqrt(row[j] as number)) };
+    return penalisedSolve(a, b, priors, options.nu);
   },
 };
