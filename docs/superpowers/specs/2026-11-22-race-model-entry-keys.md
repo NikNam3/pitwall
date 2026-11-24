@@ -246,9 +246,9 @@ Compound qualifiers are the game's actual compound ids, as in `tyre:<id>`: 16 C5
 | `track-evolution.evolution.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `track-evolution.evolution` | `track-evolution` | track | population | `track:population` | – | 3 | `track-evolution.fuel-evolution` |
 | `track-evolution.evolution.raceLengthBetween` | how a race-length setting's value differs around the pooled `track-evolution.evolution` (R68) | `track-evolution` | track | population | `track:population` | – | 3 | `track-evolution.fuel-evolution` |
 | `track-wetness.wetting` | wetting per rain lap (math §2.5) | `track-wetness` | track | each | – | – | deferred | `track-wetness.wetting` |
-| `track-wetness.wetting.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `track-wetness.wetting` | `track-wetness` | track | population | `track:population` | – | 3 | `track-wetness.wetting` |
+| `track-wetness.wetting.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `track-wetness.wetting` | `track-wetness` | track | population | `track:population` | – | deferred | `track-wetness.wetting` |
 | `track-wetness.drying` | drying per dry lap (math §2.5) | `track-wetness` | track | each | – | – | deferred | `track-wetness.drying` |
-| `track-wetness.drying.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `track-wetness.drying` | `track-wetness` | track | population | `track:population` | – | 3 | `track-wetness.drying` |
+| `track-wetness.drying.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `track-wetness.drying` | `track-wetness` | track | population | `track:population` | – | deferred | `track-wetness.drying` |
 | `tyre-pace.freshOffset` | `pace.freshOffset`, offset_k (math §7.1) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.fresh-offset` |
 | `tyre-pace.freshOffset.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.freshOffset` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.fresh-offset` |
 | `tyre-pace.lossPerPct` | `loss.perPct`, loss_k (math §7.1) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.loss-per-pct` |
@@ -343,9 +343,9 @@ Compound qualifiers are the game's actual compound ids, as in `tyre:<id>`: 16 C5
 | `wear-factors.driver.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.driver` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.driver` |
 | `wear-factors.driver.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-factors.driver` (R68) | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.driver` |
 | `wear-terms.dryingPerS` | `wear.dryingPerS` (math §7.1) | `wear-terms` | tyre | each | – | – | deferred | `wear-terms.drying` |
-| `wear-terms.dryingPerS.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-terms.dryingPerS` | `wear-terms` | tyre | population | `tyre:population` | – | 3 | `wear-terms.drying` |
+| `wear-terms.dryingPerS.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-terms.dryingPerS` | `wear-terms` | tyre | population | `tyre:population` | – | deferred | `wear-terms.drying` |
 | `wear-terms.heatPerC` | `wear.heatPerC` (math §7.1) | `wear-terms` | tyre | each | – | – | deferred | `wear-terms.heat` |
-| `wear-terms.heatPerC.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-terms.heatPerC` | `wear-terms` | tyre | population | `tyre:population` | – | 3 | `wear-terms.heat` |
+| `wear-terms.heatPerC.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-terms.heatPerC` | `wear-terms` | tyre | population | `tyre:population` | – | deferred | `wear-terms.heat` |
 | `wear-terms.neutralised.sc` | `neutralised.wearFactor`, qualifier sc (math §7.1) | `wear-terms` | tyre | each | – | – | 1 | `wear-terms.neutralised-sc` |
 | `wear-terms.neutralised.sc.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-terms.neutralised.sc` | `wear-terms` | tyre | each | – | – | 3 | `wear-terms.neutralised-sc` |
 | `wear-terms.neutralised.sc.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-terms.neutralised.sc` | `wear-terms` | tyre | population | `tyre:population` | – | 3 | `wear-terms.neutralised-sc` |
@@ -362,7 +362,7 @@ Compound qualifiers are the game's actual compound ids, as in `tyre:<id>`: 16 C5
 | `wear-terms.neutralised.vsc.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-terms.neutralised.vsc` (R68) | `wear-terms` | tyre | population | `tyre:population` | – | 3 | `wear-terms.neutralised-vsc` |
 | `wet-pace.slope` | `wet.slope`, slope_k (design §4, math §7.1) | `wet-pace` | tyre | each | – | – | deferred | `wet-pace.slope` |
 | `wet-pace.kappa` | κ_d (math §2.1, §7.3) | `wet-pace` | driver | each | – | both | deferred | `wet-pace.kappa` |
-| `wet-pace.kappa.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wet-pace.kappa` | `wet-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wet-pace.kappa` |
+| `wet-pace.kappa.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wet-pace.kappa` | `wet-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | deferred | `wet-pace.kappa` |
 
 ## 2. Defaults and expected values
 

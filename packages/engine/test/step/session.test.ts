@@ -115,3 +115,26 @@ describe("the next session's forecast (SP4.3d2 Task 4)", () => {
     expect(s.nextForecast.every((f) => !('sessionType' in f))).toBe(true);
   });
 });
+
+// Race model Plan 2 P1 (R56; review J3, K11): step 1 writes the race-length setting from the Session packet's
+// `m_sessionLength` (F1 25 UDP spec: 0 none, 2 very short, 3 short, 4 medium, 5 medium long, 6 long, 7 full) into the
+// game settings; 0, 1 and any code the spec does not list read as 'unknown', never as a setting.
+describe('the race-length setting (R56)', () => {
+  const raceLengthOf = (sessionLength: number) =>
+    initialState({ feedId, sessionUid: 9n, session: buildPacket('session', { sessionLength }) }).session.settings.raceLength;
+  it.each([
+    [2, 'veryShort'],
+    [3, 'short'],
+    [4, 'medium'],
+    [5, 'mediumLong'],
+    [6, 'long'],
+    [7, 'full'],
+  ])('m_sessionLength %i → %s', (code, setting) => expect(raceLengthOf(code)).toBe(setting));
+  it.each([0, 1, 8, 255])("m_sessionLength %i → 'unknown'", (code) => expect(raceLengthOf(code)).toBe('unknown'));
+  it('a later Session packet with another code changes the setting', () => {
+    const fs = new ScenarioBuilder({ cars: 2 }).session({ sessionLength: 3 }).frames(2, () => {}).session({ sessionLength: 7 }).frames(1, () => {}).build();
+    const st = initialState({ feedId, sessionUid: fs[0]!.sessionUid, session: fs[0]!.session! });
+    const seen = fs.map((f) => (step(st, f), st.session.settings.raceLength));
+    expect(seen).toEqual(['short', 'short', 'full']);
+  });
+});

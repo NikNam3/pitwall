@@ -1,0 +1,169 @@
+// The one lap formula, its state part and the full residual (race model Plan 2 Task L1; design §1, §8; math §2.1 stored
+// form; R42, R46), session progress (R48) and the one warm-up window (design §8, math §3.2; review F8).
+//
+// lapFormulaMs = T · (1 + fieldLevel + evolution · progressLaps + car + driver + difficulty · (D − 90)[AI frames]
+//                     + raceMode[race] + freshOffset) + lossPerPct · wear% + warmup(set age) + γ · fuel kg
+import { carId, type LapRecord, type StintRecord } from '@pitwall/domain';
+import { describe, expect, it } from 'vitest';
+import { field, lap } from '../../../../test-support/builders/index.ts';
+import { fullResidualMs, lapFormulaMs, progressLapsAt, statePartMs, warmupWindow, type LapState, type LapValues } from '../../src/shared/lap-formula/index.ts';
+
+/** Within 1 ms. */
+const within1Ms = (actual: number, expected: number): void => {
+  expect(Math.abs(actual - expected), `${actual} against ${expected}`).toBeLessThanOrEqual(1);
+};
+
+/**
+ * An Austin lap (track 15, `data/tracks/15.json`). The track file holds no base lap time and entry keys §2 has no
+ * expected `session-levels.base` per track ("none known yet"), so T = 96 000 ms is this test's input (a 1:36 lap).
+ * Values: entry keys §2's expected values where one is known, else a value inside the entry's range:
+ * - fieldLevel 0.002 (inside `session-levels.base.tauRound` 0.0021 of research 26 §5);
+ * - evolution −0.00005 per lap (range [−0.001, 0.001]; none known yet);
+ * - car 0.005 (the AI field spans 0.4–0.7 % of a lap, research 25);
+ * - driver 0.0037 (an AI driver's own swing, research 26 §2, §3);
+ * - difficulty −0.0008 per point (`session-levels.difficultySlope` expected, research 26 §4);
+ * - raceMode 0.036 (the field's race pace +3.6 % gross, research 26 §5);
+ * - freshOffset 118 / 96 000: the track file's soft offset against the medium, 118 ms (`compoundOffsetsMs.soft`);
+ * - lossPerPct 45 ms per % (`tyre-pace.lossPerPct` expected, research 22 §6);
+ * - warm-up lap 1 −1200 ms (Austin −0.6 to −1.9 s, research 26 §7c), lap 2 −51 ms (dry C3, research 21 §6);
+ * - γ 20 ms/kg (`track-evolution.fuelEffect` expected, Texas, research 12 §3).
+ */
+const T = 96_000;
+const AUSTIN: LapValues = {
+  baseMs: T,
+  fieldLevel: 0.002,
+  evolution: -0.00005,
+  car: 0.005,
+  driver: 0.0037,
+  difficulty: -0.0008,
+  raceMode: 0.036,
+  freshOffset: 118 / T,
+  lossPerPctMs: 45,
+  warmupMs: [-1200, -51],
+  fuelEffectMsPerKg: 20,
+};
+
+/** An AI race lap: progress 20 laps, 60 kg, set age 5 (no warm-up), wear 12 %, difficulty 95. */
+const AI_RACE: LapState = { progressLaps: 20, fuelKg: 60, setAgeLaps: 5, wearPct: 12, difficulty: 95, race: true };
+/** A human practice lap on the set's second lap: progress 3.5 laps, 10 kg, wear 1.5 %. */
+const HUMAN_PRACTICE: LapState = { progressLaps: 3.5, fuelKg: 10, setAgeLaps: 1, wearPct: 1.5, difficulty: null, race: false };
+
+describe('lapFormulaMs (math §2.1 stored form)', () => {
+  it('lapFormulaMs on a hand-computed Austin lap to 1 ms', () => {
+    // AI race lap:
+    //   %-sum = 0.002 + (−0.00005 × 20 = −0.001) + 0.005 + 0.0037 + (−0.0008 × (95 − 90) = −0.004) + 0.036 = 0.0417
+    //   T × (1 + 0.0417) = 96 000 + 4 003.2 = 100 003.2; + freshOffset × T = 118 → 100 121.2
+    //   + wear 45 × 12 = 540; + warm-up 0 (set age 5); + fuel 20 × 60 = 1 200 → 101 861.2
+    within1Ms(lapFormulaMs(AUSTIN, AI_RACE), 101_861.2);
+    // Human practice lap (no difficulty term, no race mode), the set's second lap:
+    //   %-sum = 0.002 + (−0.00005 × 3.5 = −0.000175) + 0.005 + 0.0037 = 0.010525 → 96 000 × 0.010525 = 1 010.4
+    //   96 000 + 1 010.4 + 118 = 97 128.4; + wear 45 × 1.5 = 67.5; + warm-up lap 2 −51; + fuel 20 × 10 = 200 → 97 344.9
+    within1Ms(lapFormulaMs(AUSTIN, HUMAN_PRACTICE), 97_344.9);
+    // The set's first lap: warm-up lap 1 −1200 instead of −51 → 97 344.9 + 51 − 1 200 = 96 195.9
+    within1Ms(lapFormulaMs(AUSTIN, { ...HUMAN_PRACTICE, setAgeLaps: 0 }), 96_195.9);
+    // From the set's third lap on no warm-up: 97 344.9 + 51 = 97 395.9
+    within1Ms(lapFormulaMs(AUSTIN, { ...HUMAN_PRACTICE, setAgeLaps: 2 }), 97_395.9);
+  });
+
+  it('the difficulty term acts only with difficulty set', () => {
+    // AI frames at D = 95: −0.0008 × 5 × 96 000 = −384 ms against the same lap without a difficulty.
+    within1Ms(lapFormulaMs(AUSTIN, AI_RACE) - lapFormulaMs(AUSTIN, { ...AI_RACE, difficulty: null }), -384);
+    // At D = 90 the term is 0.
+    within1Ms(lapFormulaMs(AUSTIN, { ...AI_RACE, difficulty: 90 }), lapFormulaMs(AUSTIN, { ...AI_RACE, difficulty: null }));
+    // With difficulty null the slope does not matter.
+    within1Ms(lapFormulaMs({ ...AUSTIN, difficulty: -0.01 }, HUMAN_PRACTICE), lapFormulaMs(AUSTIN, HUMAN_PRACTICE));
+  });
+
+  it('race mode acts only in a race', () => {
+    // 0.036 × 96 000 = 3 456 ms
+    within1Ms(lapFormulaMs(AUSTIN, AI_RACE) - lapFormulaMs(AUSTIN, { ...AI_RACE, race: false }), 3_456);
+    within1Ms(lapFormulaMs({ ...AUSTIN, raceMode: 0.5 }, HUMAN_PRACTICE), lapFormulaMs(AUSTIN, HUMAN_PRACTICE));
+  });
+});
+
+describe('statePartMs (R42)', () => {
+  it('statePartMs has no car, driver or level term', () => {
+    // AI race lap's state part: 96 000 × (1 − 0.001) + 118 + 540 + 0 + 1 200 = 97 762
+    within1Ms(statePartMs(AUSTIN, AI_RACE), 97_762);
+    const other: LapValues = { ...AUSTIN, fieldLevel: 0.05, car: -0.02, driver: 0.03, difficulty: -0.003, raceMode: 0.06 };
+    within1Ms(statePartMs(other, AI_RACE), 97_762);
+    within1Ms(statePartMs(other, HUMAN_PRACTICE), statePartMs(AUSTIN, HUMAN_PRACTICE));
+  });
+
+  it('equals the lap formula with the car, driver, level, difficulty and race-mode terms at 0', () => {
+    const bare: LapValues = { ...AUSTIN, fieldLevel: 0, car: 0, driver: 0, difficulty: 0, raceMode: 0 };
+    for (const s of [AI_RACE, HUMAN_PRACTICE, { ...HUMAN_PRACTICE, setAgeLaps: 0 }]) within1Ms(statePartMs(AUSTIN, s), lapFormulaMs(bare, s));
+  });
+});
+
+describe('fullResidualMs (R46)', () => {
+  it('is the lap against its car’s full learned prediction, the levels at 0', () => {
+    // Prediction without the field level: 101 861.2 − 0.002 × 96 000 (192) = 101 669.2; a 102 000 ms lap → +330.8
+    within1Ms(fullResidualMs(102_000, AUSTIN, AI_RACE), 330.8);
+    // The field level does not enter: the same residual with another level.
+    within1Ms(fullResidualMs(102_000, { ...AUSTIN, fieldLevel: 0.04 }, AI_RACE), 330.8);
+  });
+
+  it('a lap exactly at its prediction with the field at its level leaves the level as residual', () => {
+    const atLevel = lapFormulaMs(AUSTIN, HUMAN_PRACTICE);
+    within1Ms(fullResidualMs(atLevel, AUSTIN, HUMAN_PRACTICE), 0.002 * T);
+  });
+});
+
+describe('progressLapsAt (R48)', () => {
+  it('progressLapsAt is the field’s mean completed laps at the lap’s start', () => {
+    // Car 0 completes laps at 100 s, 200 s, 300 s, 400 s; car 1 at 150 s and 450 s.
+    const laps: LapRecord[] = [
+      ...[1, 2, 3, 4].map((n) => lap({ carId: carId(0), lapNumber: n, lapTimeMs: 100_000, completedAt: n * 100_000, frame: n * 1000 })),
+      lap({ carId: carId(1), lapNumber: 1, lapTimeMs: 150_000, completedAt: 150_000, frame: 1500 }),
+      lap({ carId: carId(1), lapNumber: 2, lapTimeMs: 300_000, completedAt: 450_000, frame: 4500 }),
+    ];
+    // At 160 s: car 0 has 1, car 1 has 1 → 1.
+    expect(progressLapsAt(laps, 160_000)).toBeCloseTo(1, 9);
+    // At 300 s (car 0's lap 4 starts as its lap 3 completes): car 0 has 3, car 1 has 1 → 2.
+    expect(progressLapsAt(laps, 300_000)).toBeCloseTo(2, 9);
+    // At 420 s: car 0 has 4, car 1 has 1 → 2.5.
+    expect(progressLapsAt(laps, 420_000)).toBeCloseTo(2.5, 9);
+  });
+
+  it('a pause adds none: progress holds while no lap completes', () => {
+    const laps = field({ cars: 3, laps: 5, paceMs: 100_000 }).laps;
+    expect(progressLapsAt(laps, 210_000)).toBeCloseTo(progressLapsAt(laps, 299_000), 9);
+  });
+
+  it('in a race the field runs together: at the start of lap n every car has completed n − 1 laps', () => {
+    const laps = field({ cars: 4, laps: 12, paceMs: [100_000, 100_100, 100_200, 100_300] }).laps;
+    // Lap 10 of the field starts between 900 s (car 0) and 902.7 s (car 3); at 903 s every car has completed 9 laps.
+    expect(progressLapsAt(laps, 903_000)).toBeCloseTo(9, 9);
+  });
+});
+
+describe('warmupWindow (design §8, math §3.2; review F8)', () => {
+  const stint = (car: number, firstLap: number, lastLap: number): StintRecord => ({
+    carId: carId(car),
+    firstLap,
+    lastLap,
+    actualCompound: 'C3',
+    visualCompound: 'soft',
+    tyreAgeAtFitting: 0,
+    frame: lastLap * 1000,
+  });
+  const stints = [stint(0, 1, 15), stint(0, 16, 30), stint(1, 7, 30)];
+  const lapOf = (n: number, over: Partial<LapRecord> = {}): LapRecord => lap({ carId: carId(0), lapNumber: n, frame: n * 1000, ...over });
+
+  it('warmupWindow marks a set’s laps 1–2 and out-laps, nothing else', () => {
+    expect(warmupWindow(lapOf(1), stints)).toBe(true);
+    expect(warmupWindow(lapOf(2), stints)).toBe(true);
+    expect(warmupWindow(lapOf(3), stints)).toBe(false);
+    expect(warmupWindow(lapOf(7), stints)).toBe(false); // another car's set starts on lap 7
+    expect(warmupWindow(lapOf(15, { inLap: true }), stints)).toBe(false);
+    expect(warmupWindow(lapOf(16, { outLap: true }), stints)).toBe(true);
+    expect(warmupWindow(lapOf(17), stints)).toBe(true);
+    expect(warmupWindow(lapOf(18), stints)).toBe(false);
+  });
+
+  it('an out-lap inside a set (back out of the garage) is in the window', () => {
+    expect(warmupWindow(lapOf(8, { outLap: true }), stints)).toBe(true);
+    expect(warmupWindow(lapOf(9), stints)).toBe(false);
+  });
+});

@@ -1,5 +1,5 @@
-// The generated entries (race model Plan 2 P0; math §3.2, §4.2–4.3; R61, R68, R74, R77). PROVISIONAL: P1 tests and
-// corrects this generator. From each declared entry's `kind`, `between` and conditions it declares:
+// The generated entries (race model Plan 2 P0, P1; math §3.2, §4.2–4.3; R61, R68, R74, R77). From each declared
+// entry's `kind`, `between` and conditions it declares:
 // - kind 1 (a term with its own level): `<key>.tauRound` and `<key>.tauSession` on every profile of the entry's type
 //   (scope `each`, populations included), each parented by its population's same key, so each with a `.tauBetween` on
 //   the population (the spread of log τ between profiles; R61);
@@ -11,8 +11,8 @@
 // entry acts on both kinds of frames, by the AI driver population alone when the game makes it AI-only. No `.ai` or
 // `.human` suffix: the holding population says which. The generator makes no entry the unit already declares by name
 // (`session-levels.base.tauRound`, `.tauSession`; review J6). Every generated value is declared neutral (ruling F8 Q6),
-// a wide prior, learned.
-import { known, RACE_LENGTHS, type EntryDeclaration, type EntryKey, type ProfileId } from '@pitwall/domain';
+// a wide prior, learned; a generated spread is kind 3, a deferred entry's 'deferred' (R31, R57).
+import { isPerRaceLength, known, RACE_LENGTHS, type EntryDeclaration, type EntryKey, type ProfileId } from '@pitwall/domain';
 import type { Neutral, NeutralValues } from './neutral.ts';
 
 /** A level's τ suffix, and the between-profiles spread's. */
@@ -70,7 +70,8 @@ function spreadEntry(entry: EntryDeclaration, key: EntryKey, o: SpreadOptions): 
       spread: o.prior.value,
       from: { kind: 'neutral', note: `a wide prior of its own (math §4.3): ${o.what} of ${entry.key}; learned by ${entry.estimator}` },
     },
-    kind: 3,
+    // a deferred value's spreads keep their declared defaults too (R31, R57; ruling on P1's Q2)
+    kind: entry.kind === 'deferred' ? 'deferred' : 3,
     between: o.between,
     teaches: entry.teaches,
     conditions: [],
@@ -100,12 +101,9 @@ function levelTaus(entry: EntryDeclaration, declared: ReadonlySet<EntryKey>): En
   });
 }
 
-/** P1: `isPerRaceLength` (its stub throws until then; the generator runs when the entry modules load). */
-const perRaceLength = (entry: EntryDeclaration): boolean => entry.conditions.includes('raceLength');
-
 /** The per-setting values of `entry` (R68, R74) and its race-length spread. */
 function perSetting(entry: EntryDeclaration, declared: ReadonlySet<EntryKey>): EntryDeclaration[] {
-  if (!perRaceLength(entry)) return [];
+  if (!isPerRaceLength(entry)) return [];
   const { expected: _expected, ...pooled } = entry;
   const copies = RACE_LENGTHS.flatMap((rl): EntryDeclaration[] => {
     const copy: EntryDeclaration = { ...pooled, key: `${entry.key}#${rl}`, between: false, conditions: entry.conditions.filter((c) => c !== 'raceLength') };

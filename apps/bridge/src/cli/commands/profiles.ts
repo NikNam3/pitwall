@@ -6,9 +6,10 @@
 // kept). A diagnostic command (C47): it stores and publishes nothing; `--json` writes the report to the file it names.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LEARN_HYPER_DEFAULTS, type Association, type ProfileId } from '@pitwall/domain';
+import { LEARN_HYPER_DEFAULTS, type Association, type ProfileId, type SessionRef } from '@pitwall/domain';
 import type { Estimator } from '@pitwall/engine/readers';
 import type { TodaysNumbers } from '../../profiles/check/report.ts';
+import type { ReadStoredSlicesOptions, StoredSliceSet } from '../../profiles/slices.ts';
 import { cliLogger, type CliIo } from '../io.ts';
 import { UsageError } from '../usage.ts';
 
@@ -64,11 +65,44 @@ function readAgainst(path: string): TodaysNumbers {
   return out;
 }
 
+/**
+ * The stored slices a diagnostic CLI (`profiles check|learn`, `score`) reads (handoff Q6 b; C61 "one rebuild service"):
+ * beside a bridge (`bridgeHolds(dataDir)`) it rebuilds nothing, reads the current sessions and lists each stale one it
+ * skipped on `err`; without one each stale session is made current through `rebuild` (the CLI's own rebuild) first.
+ */
+export async function cliStoredSlices(
+  o: Omit<ReadStoredSlicesOptions, 'stale'> & { dataDir: string; rebuild: (refs: SessionRef[]) => Promise<void>; err: (line: string) => void },
+): Promise<StoredSliceSet> {
+  const { dataDir, rebuild, err, ...read } = o;
+  const [{ bridgeHolds, bridgeLockPath }, { readStoredSlices }] = await Promise.all([import('../../profiles/data-lock.ts'), import('../../profiles/slices.ts')]);
+  const holder = bridgeHolds(dataDir);
+  const set = await readStoredSlices({ ...read, stale: holder === null ? { wait: rebuild } : 'skip' });
+  if (holder !== null) {
+    const stale = set.skipped.filter((s) => s.why === 'stale');
+    if (stale.length > 0) err(`pitwall: a bridge holds the data dir (${bridgeLockPath(dataDir)}, pid ${holder.pid}): nothing rebuilt beside it; ${stale.length} stale stored sessions skipped:`);
+    for (const s of stale) err(`  ${s.ref.sessionUid}/${s.ref.weekendId}`);
+  }
+  return set;
+}
+
+/** `profiles learn` (Q4 a): beside a bridge it never saves (the store is the bridge's, review B4); without one, not yet (M7). */
+async function learn(io: CliIo): Promise<number> {
+  const [{ bridgeHolds, bridgeLockPath }, { dataRoot }] = await Promise.all([import('../../profiles/data-lock.ts'), import('./score.ts')]);
+  const root = dataRoot(io.env);
+  const holder = bridgeHolds(root);
+  if (holder !== null) {
+    io.err(`pitwall: a bridge holds the data dir ${root} (${bridgeLockPath(root)}, pid ${holder.pid}): profiles learn never saves beside it; learn through the running bridge`);
+    return 1;
+  }
+  throw new UsageError('profiles learn is not available yet: only check');
+}
+
 /** Every profile an association names for a role. */
 const profilesOf = (a: Association): ProfileId[] =>
   [a.track, ...a.car, ...Object.values(a.tyre), ...a.aiDriver, ...a.humanDriver].filter((p): p is ProfileId => p !== null);
 
 export async function run(positionals: string[], values: ProfilesValues, io: CliIo): Promise<number> {
+  if (positionals[0] === 'learn') return learn(io);
   const o = parseCheckArgs(positionals, values);
   const against = o.against === undefined ? undefined : readAgainst(o.against);
   const [
@@ -85,7 +119,6 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
     { dataRoot },
     { heldOut, startValues },
     { checkReport, reportText },
-    { readCheckSessions },
     { readProfiles, resolvedOf },
   ] = await Promise.all([
     import('@pitwall/analysis'),
@@ -101,7 +134,6 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
     import('./score.ts'),
     import('../../profiles/check/held-out.ts'),
     import('../../profiles/check/report.ts'),
-    import('../../profiles/check/stored-slices.ts'),
     import('../../profiles/check/resolved.ts'),
   ]);
   const estimator = findEstimator(o.estimator, FEATURES.flatMap((f) => f.estimators ?? []));
@@ -116,16 +148,28 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
   try {
     const version = await rulesVersion(SOURCE_ROOT);
     const config = loadFeatureConfig(root, FEATURES);
-    const stale = new StaleSessions(db, config, io, version);
+    // The CLI's own rebuild service, made only when a stale session is to be rebuilt (never beside a bridge, C61).
+    let stale: InstanceType<typeof StaleSessions> | undefined;
     try {
-      const repo = new WeekendRepository(db, { rulesVersion: version, rebuild: stale.rebuild, log: cliLogger(io, 'warn') });
-      const weekendIds = db.prepare('SELECT DISTINCT weekend_id FROM sessions ORDER BY weekend_id').pluck().all() as string[];
-      const sessions = await readCheckSessions({
+      const repo = new WeekendRepository(db, { rulesVersion: version, log: cliLogger(io, 'warn') });
+      const rebuild = async (refs: SessionRef[]): Promise<void> => {
+        stale ??= new StaleSessions(db, config, io, version);
+        for (const ref of refs) {
+          for (const row of repo.sessionsOf(ref.weekendId)) {
+            if (row.sessionUid === ref.sessionUid && row.complete && row.rulesVersion !== version) await stale.rebuild(row);
+          }
+        }
+      };
+      const { sessions, dataErrors } = await cliStoredSlices({
         repo,
-        weekendIds,
+        weekendIds: repo.weekendIds(),
         track: (row) => (row.pwrecPath === null ? tracks.loadTrackFile(row.trackId, tracks.TRACKS_DIR) : tracks.recordingTrack(row.pwrecPath, row.trackId, tracks.TRACKS_DIR)),
         ...(o.track !== undefined && { trackId: o.track }),
         warn,
+        rulesVersion: version,
+        dataDir: root,
+        rebuild,
+        err: (line) => io.err(line),
       });
 
       // The values it reads and fixes, as resolved; with --from-neutral its own entries (its τ entries included) at their neutral start.
@@ -146,13 +190,14 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
         fromNeutral: o.fromNeutral,
         expectedOf: (key) => entryOf(key)?.expected,
         ...(against !== undefined && { against }),
+        dataErrors,
       });
       io.out(`${sessions.length} stored sessions read${o.track === undefined ? '' : ` on track ${o.track}`}, ${sessions.filter((s) => s.open).length} of open rounds (predicted, never learned from)`);
       io.out(reportText(report));
       if (o.json !== undefined) writeFileSync(o.json, `${JSON.stringify(report, null, 2)}\n`);
       return 0;
     } finally {
-      await stale.close();
+      await stale?.close();
     }
   } finally {
     db.close();

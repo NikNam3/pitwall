@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { bridgeHolds, bridgeLockPath } from '../../profiles/data-lock.ts';
 import { StartupError } from '../../startup-error.ts';
 import { dataDir, type DataDir } from '../../storage/data-dir.ts';
 import { openDatabase, type Db } from '../../storage/db.ts';
@@ -7,6 +8,7 @@ import { WeekendRepository } from '../../storage/weekend-repository.ts';
 import type { Logger } from '../../log.ts';
 import { cliLogger, EXIT_INTERRUPTED, type CliIo } from '../io.ts';
 import { processRecordings, recordingJobs, reprocessAll, type RecordingJob } from '../rebuild-database.ts';
+import { dataRoot } from './score.ts';
 
 /**
  * The recordings the stored sessions of one weekend came from, with their configs. Nothing is deleted: each run replaces
@@ -25,6 +27,13 @@ function weekendJobs(db: Db, weekendId: string, dirs: DataDir, log: Logger): Rec
 
 /** `pitwall reprocess [--weekend id]`: reprocesses the recordings, all of them or one weekend's, into the database. */
 export async function run(_positionals: string[], values: { weekend?: string | undefined }, io: CliIo): Promise<number> {
+  // A storage writer: beside a running bridge (its one rebuild service, C61) it refuses outright (handoff Q6 b; review G7).
+  const root = dataRoot(io.env);
+  const holder = bridgeHolds(root);
+  if (holder !== null) {
+    io.err(`pitwall: a bridge holds the data dir ${root} (${bridgeLockPath(root)}, pid ${holder.pid}): stop it before reprocessing`);
+    return 1;
+  }
   const dirs = dataDir(io.env);
   const version = await rulesVersion(SOURCE_ROOT);
   if (values.weekend === undefined) {

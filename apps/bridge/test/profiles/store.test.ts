@@ -94,7 +94,8 @@ describe('where a value is saved', () => {
     expect(store.resolved('track:population')[LANE_TAU.key]).toBeDefined();
     for (const id of ['track:26', 'track:10', 'track:99']) expect(store.resolved(id)[LANE_TAU.key], id).toBeUndefined();
     expect(store.resolved('driver:ai-population')[STOP_TAU.key]).toBeDefined();
-    // driver:defaults holds it too once P1's holds() reads `holders` (R61, review K9)
+    // driver:defaults holds it too: holds() reads `holders` (R61, review K9; race model Plan 2 P1); no driver below does
+    expect(store.resolved('driver:defaults')[STOP_TAU.key]).toBeDefined();
     for (const id of ['driver:ai:0', 'driver:ai:3']) expect(store.resolved(id)[STOP_TAU.key], id).toBeUndefined();
 
     const tau = learned(1200, 300);

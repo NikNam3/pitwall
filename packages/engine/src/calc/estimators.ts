@@ -13,13 +13,17 @@ export function defineEstimator<S>(unit: string, e: Omit<Estimator<S>, 'unit'>):
 
 /**
  * The estimators in chain order (by `reads`, earlier first; estimators that do not depend on each other keep their
- * given order). Throws on a read of an estimator not among `es` and on a cycle, naming both ids.
+ * given order). Throws on a read of an estimator not among `es`, on a cycle, naming both ids, and on `levelReads` not
+ * among an estimator's `reads`, naming it.
  */
 export function chainOrder(es: readonly Estimator<unknown>[]): Estimator<unknown>[] {
   const byId = new Map<EstimatorId, Estimator<unknown>>();
   for (const e of es) {
     if (byId.has(e.id)) throw new Error(`estimator ${e.id} is declared twice`);
     byId.set(e.id, e);
+    // contract change 5, R40: the estimators whose session values its observation uses are among its reads
+    const outside = (e.levelReads ?? []).filter((id) => !e.reads.includes(id));
+    if (outside.length > 0) throw new Error(`estimator ${e.id} has levelReads not in its reads: ${outside.join(', ')}`);
   }
   const done = new Set<EstimatorId>();
   const visiting: EstimatorId[] = [];

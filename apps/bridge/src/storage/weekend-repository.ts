@@ -5,6 +5,7 @@ import type { DeepReadonly, Projection, ProjectionState, BasisContext, StoredSes
 import { createLogger, type Logger } from '../log.ts';
 import type { Db, SessionKey, StoredSessionKind, SessionRow, StoredSessionRow } from './db.ts';
 import { logOfRows, type StoredFact } from './log-rows.ts';
+import { slotAssociation, storedSettings } from './stored-session-fields.ts';
 
 type SessionDbRow = {
   session_uid: string;
@@ -117,6 +118,7 @@ export class WeekendRepository {
         `SELECT ${sessionColumns} ${sessionsFrom} WHERE s.complete = 1 AND s.kind IN ('practice', 'qualifying') ORDER BY s.started_at, s.session_uid, s.player_car`,
       ),
       incompleteSessions: db.prepare(`SELECT ${sessionColumns} ${sessionsFrom} WHERE s.complete = 0 ORDER BY s.started_at, s.session_uid, s.player_car`),
+      weekendIds: db.prepare(`SELECT DISTINCT weekend_id FROM sessions ORDER BY weekend_id`).pluck(),
       newestWeekend: db.prepare(`SELECT weekend_id FROM sessions ORDER BY started_at DESC, session_uid DESC, player_car DESC LIMIT 1`).pluck(),
       session: db.prepare(
         `SELECT ${sessionColumns} ${sessionsFrom} WHERE s.session_uid = @sessionUid AND s.weekend_id = @weekendId AND s.player_car = @playerCar`,
@@ -158,6 +160,11 @@ export class WeekendRepository {
       cars: db.prepare(`SELECT car_id, team_id, race_number, name, driver_id FROM cars WHERE ${OF_SESSION} ORDER BY car_id`),
       facts: db.prepare(`SELECT list, record FROM facts WHERE ${OF_SESSION} ORDER BY list, seq`),
     };
+  }
+
+  /** Every stored weekend id, each once, in id order. */
+  weekendIds(): string[] {
+    return this.#statements.weekendIds.all() as string[];
   }
 
   /** The weekend's rows in start order, each with its cars by car id, its rules version and whether it is complete. */
@@ -318,23 +325,20 @@ export class WeekendRepository {
    */
   #storedSession(key: SessionKey): StoredSession {
     // The driver name is the calibration panel's, never the view's.
-    const cars = this.#carsOf(key).map(({ carId, carKey }) => ({ carId, carKey }));
-    return { sessionUid: key.sessionUid as SessionUid, weekendId: key.weekendId, playerCar: key.playerCar, cars, projection: this.#projectionOfStored(key), ...this.#basisFields(key) };
-  }
-
-  /**
-   * P1 (contract change 8, review H1): `startedAt` and `settings` from the stored row (a row stored before P1 has no
-   * `raceLength`: 'unknown'), the association from the slots (track's, each slot's team's, each compound's, each AI
-   * driver's profile; human frames none, C62); M5 then puts in the recorded one. Until P1: the row's start time, every
-   * setting unknown and the track's profile alone.
-   */
-  #basisFields(key: SessionKey): Pick<StoredSession, 'association' | 'startedAt' | 'settings'> {
     const row = this.#row(key);
-    const none = unknown('notApplicable');
+    if (row === undefined) throw new Error(`no stored session ${key.sessionUid}/${key.weekendId}/${key.playerCar}`);
+    const cars = row.cars.map(({ carId, carKey }) => ({ carId, carKey }));
+    const projection = this.#projectionOfStored(key);
     return {
-      association: { track: `track:${row?.trackId ?? 0}`, car: [], tyre: {}, aiDriver: [], humanDriver: [] },
-      startedAt: row?.startedAt ?? '',
-      settings: { aiDifficulty: none, equalCars: none, totalLaps: none, raceLength: 'unknown' },
+      sessionUid: key.sessionUid as SessionUid,
+      weekendId: key.weekendId,
+      playerCar: key.playerCar,
+      cars,
+      projection,
+      startedAt: row.startedAt,
+      settings: storedSettings(row),
+      // the slots' association; M5 puts in the recorded one (review H1)
+      association: slotAssociation(row, projection),
     };
   }
 

@@ -74,10 +74,13 @@ export function defaultName(id: ProfileId, sources: DefaultSources): string {
   }
 }
 
-/** Whether profile `id` holds `entry`: an each-entry every profile of its type (the populations included), a population entry only its holder (C62a). */
+/**
+ * Whether profile `id` holds `entry`: an each-entry every profile of its type (the populations included), a population
+ * entry only its holders (C62a; a driver entry's τ between and race-length spreads both driver populations, R61, review K9).
+ */
 export function holds(entry: EntryDeclaration, id: ProfileId): boolean {
   if (typeOfId(id) !== entry.type) return false;
-  return entry.scope === 'each' || entry.holder === id;
+  return entry.scope === 'each' || (entry.holders ?? [entry.holder]).includes(id);
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

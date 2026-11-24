@@ -3,6 +3,7 @@
 // today's numbers beside the check's. Pure.
 import { known, unknown, type EntryDeclaration, type EntryKey, type Known, type ProfileId } from '@pitwall/domain';
 import type { EstimatorId } from '@pitwall/engine/readers';
+import type { SliceDataError } from '../slices.ts';
 import type { HeldOutResult, HeldOutRow } from './held-out.ts';
 
 /** An entry's expected value (`EntryDeclaration.expected`). */
@@ -32,6 +33,11 @@ export type CheckReport = {
   /** `null` without `--against`; else each of today's numbers the file gives beside the check's. */
   against: { meanAbs?: Against; coverage80?: Against } | null;
   perHeldOut: HeldOutRow[];
+  /** The held-out numbers by role (handoff §7a) and by race-length setting (R50, R56), as `heldOut` gives them. */
+  byRole: HeldOutResult['byRole'];
+  byRaceLength: HeldOutResult['byRaceLength'];
+  /** The sessions read with a data error (R75: a sprint and its grand prix with different settings), each listed. */
+  dataErrors: SliceDataError[];
 };
 
 export type ReportOptions = {
@@ -40,6 +46,8 @@ export type ReportOptions = {
   fromNeutral: boolean;
   expectedOf: (key: EntryKey) => Expected | undefined;
   against?: TodaysNumbers;
+  /** `readStoredSlices`' data errors; none when not given. */
+  dataErrors?: readonly SliceDataError[];
 };
 
 /** `learned − expected`; unknown without an expected value or with an unknown learned one. */
@@ -75,6 +83,9 @@ export function checkReport(result: HeldOutResult, o: ReportOptions): CheckRepor
     values,
     against,
     perHeldOut: result.perHeldOut,
+    byRole: result.byRole,
+    byRaceLength: result.byRaceLength,
+    dataErrors: [...(o.dataErrors ?? [])],
   };
 }
 
@@ -90,6 +101,13 @@ export function reportText(report: CheckReport): string {
   if (report.against !== null) {
     if (report.against.meanAbs !== undefined) lines.push(`  meanAbs     today ${num(report.against.meanAbs.today)}  now ${knownText(report.against.meanAbs.now)}`);
     if (report.against.coverage80 !== undefined) lines.push(`  coverage80  today ${num(report.against.coverage80.today, 3)}  now ${knownText(report.against.coverage80.now, 3)}`);
+  }
+  const part = (name: string, s: CheckReport['byRole']['ai']): string => `  ${name}  n ${s.n}  meanAbs ${knownText(s.meanAbs)}  coverage80 ${knownText(s.coverage80, 3)}`;
+  lines.push('by role:', ...(['ai', 'human', 'none'] as const).map((role) => part(role, report.byRole[role])));
+  const settings = Object.entries(report.byRaceLength).filter(([, s]) => s.n > 0);
+  lines.push(`by race-length setting:${settings.length === 0 ? ' none' : ''}`, ...settings.map(([setting, s]) => part(setting, s)));
+  if (report.dataErrors.length > 0) {
+    lines.push(`data errors (${report.dataErrors.length}; their setting unknown):`, ...report.dataErrors.map((e) => `  ${e.ref.sessionUid}/${e.ref.weekendId}  ${e.error}`));
   }
   lines.push('', report.values.length === 0 ? 'no learned values' : 'learned values (profile  key  learned ± total  expected  learned − expected):');
   for (const v of report.values) {

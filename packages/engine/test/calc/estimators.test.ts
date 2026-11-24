@@ -77,4 +77,26 @@ describe('chainOrder (C62a, math §8.1, §9.4)', () => {
     expect(cycle).toThrow(/alpha-est/);
     expect(cycle).toThrow(/beta-est/);
   });
+
+  // Race model Plan 2 P1 (contract change 5, R40): an estimator's `levelReads` (the estimators whose session values its
+  // observation uses) are among its `reads`; chainOrder throws naming the estimator otherwise.
+  const withLevels = (id: EstimatorId, reads: readonly EstimatorId[], levelReads: readonly EstimatorId[]) =>
+    defineEstimator('toy', { ...stub(id, reads), levelReads }) as Estimator<unknown>;
+
+  it('chainOrder throws naming an estimator whose levelReads are not in its reads', () => {
+    const order = () => chainOrder([define('levels-est'), withLevels('warmup-est', [], ['levels-est'])]);
+    expect(order).toThrow(/warmup-est/);
+    expect(order).toThrow(/levelReads/);
+  });
+
+  it('chainOrder throws when only some levelReads are in reads, naming the missing one', () => {
+    const order = () => chainOrder([define('levels-est'), define('offset-est'), withLevels('race-mode-est', ['levels-est'], ['levels-est', 'offset-est'])]);
+    expect(order).toThrow(/race-mode-est/);
+    expect(order).toThrow(/offset-est/);
+  });
+
+  it('levelReads within reads order as reads do', () => {
+    const order = ids(chainOrder([withLevels('warmup-est', ['levels-est'], ['levels-est']), define('levels-est')]));
+    expect(order).toEqual(['levels-est', 'warmup-est']);
+  });
 });

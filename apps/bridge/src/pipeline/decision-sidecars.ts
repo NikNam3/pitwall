@@ -95,13 +95,26 @@ function decodeRunPriors(json: unknown): RunPriors | undefined {
 function decodeDecision(json: unknown): RecordedDecision | undefined {
   if (!isObject(json) || !Number.isInteger(json['recordIndex']) || (json['recordIndex'] as number) < 0) return undefined;
   const decision = decodeGivenDecision(json['decision']);
-  return decision === undefined ? undefined : { recordIndex: json['recordIndex'] as number, decision };
+  if (decision === undefined) return undefined;
+  const recorded: RecordedDecision = { recordIndex: json['recordIndex'] as number, decision };
+  // an association's seat and commit time (C62c, R27); absent in past sidecars, which decode as before (C38)
+  if (json['seat'] !== undefined) {
+    const seat = json['seat'];
+    if (!isObject(seat) || !Number.isInteger(seat['teamId']) || !Number.isInteger(seat['raceNumber'])) return undefined;
+    recorded.seat = { teamId: seat['teamId'] as number, raceNumber: seat['raceNumber'] as number };
+  }
+  if (json['committedAt'] !== undefined) {
+    if (!isString(json['committedAt'])) return undefined;
+    recorded.committedAt = json['committedAt'];
+  }
+  return recorded;
 }
 
 /**
  * A decision of the sidecar: `calibrationChosen`, a plan decision (`planCommitted` with its optional slot,
  * `planCleared`, `planSaved`, `planRemoved`), whose car, slot and policy follow the shape rules of the plan uiActions
- * (the contracts package's decoder, C73), or `basisChosen`, whose basis follows the shape rule of `basis.choose`.
+ * (the contracts package's decoder, C73), `basisChosen`, whose basis follows the shape rule of `basis.choose`,
+ * `snapshotChosen` (a fingerprint) or `association`, whose role and profile follow `profiles.association.set`'s.
  */
 function decodeGivenDecision(decision: unknown): GivenDecision | undefined {
   if (!isObject(decision)) return undefined;
@@ -136,10 +149,13 @@ function decodeGivenDecision(decision: unknown): GivenDecision | undefined {
       return action?.kind === 'basis.choose' ? { kind: 'basisChosen', basis: action.basis } : undefined;
     }
     case 'snapshotChosen':
-    case 'association':
-      // the run snapshot's fingerprint (C62a) and the role's profile (C62c), with the seat and time of a human role's
-      // naming: decoded by P1 (race model Plan 2)
-      throw new Error('P1');
+      // the run snapshot's fingerprint (C62a, C76): a name, never the snapshot's data
+      return isString(decision['snapshot']) ? { kind: 'snapshotChosen', snapshot: decision['snapshot'] } : undefined;
+    case 'association': {
+      // the role and the profile it names, or none (C62c), by the shape rule of `profiles.association.set`
+      const action = decodeUiAction({ kind: 'profiles.association.set', feedId: '', role: decision['role'], profile: decision['profile'] });
+      return action?.kind === 'profiles.association.set' ? { kind: 'association', role: action.role, profile: action.profile } : undefined;
+    }
     default:
       return undefined;
   }
