@@ -11,7 +11,7 @@ import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
 import { WEAR_FACTORS_ESTIMATORS, WEAR_FACTORS_LIVE } from '../../src/wear-factors/index.ts';
 import { basisOf, driverSpan, learned, stored } from '../shared/refine/support.ts';
-import { DRIVER_TAU, FIELD_TAU, K, merged, populationValues, SLICKS, tausOf, USABLE_LIFE, weatherOf } from './support.ts';
+import { DRIVER_TAU, FIELD_TAU, K, merged, NOISE_TAU, populationValues, SLICKS, tausOf, USABLE_LIFE, weatherOf } from './support.ts';
 
 const PASSES = 5;
 /** At most 2 ms per pass of a refined calculator (Global constraints). */
@@ -66,7 +66,9 @@ const VALUES = merged(
       ...SLICKS.reduce<Record<EntryKey, ProfileValue>>((acc, c) => ({ ...acc, ...tausOf(K.compound(c), FIELD_TAU.round, FIELD_TAU.session) }), {}),
     },
   },
-  Object.fromEntries(assoc.aiDriver.map((d) => [d, { [K.driver]: learned(1, 0.02), ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session) }])),
+  Object.fromEntries(
+    assoc.aiDriver.map((d) => [d, { [K.driver]: learned(1, 0.02), ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session), [K.lapNoise]: learned(0.03, 0.001), ...tausOf(K.lapNoise, NOISE_TAU.round, NOISE_TAU.session) }]),
+  ),
 );
 
 /** The long race's view at `frame` with the profiles, the three basis sessions and its laps as wear laps. */
@@ -88,7 +90,7 @@ const best = (run: () => void): number => {
 
 describe('wear-factors refinement budgets', () => {
   it('the unit defines its estimators', () => {
-    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(10);
+    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(11);
   });
 
   for (const e of WEAR_FACTORS_ESTIMATORS) {

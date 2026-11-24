@@ -2,7 +2,8 @@
 // R31, R36, R42, R46, R49, R57, R61, R68): sessions of wear laps as the projection holds them (the four corners' wear at
 // the lap's start and end, the fitted set's usable life, car-driver spans, a stint per car, the weather), and planted
 // draws of the factors: wear per lap = 70 / usableLife × tyre factor × the track's correction of the compound × the
-// driver's factor × the field's and the driver role's round and session levels (in logs) × lap noise.
+// driver's factor × the field's and the driver role's round and session levels (in logs) × lap noise, the lap noise a
+// driver's own log scatter (`wear-factors.lapNoise`, E12 Q1 (a)) with its round and session levels.
 import {
   actualCompoundFromCode,
   carDriverSpans,
@@ -59,6 +60,7 @@ export const K = {
   overall: 'wear-factors.trackCorrection',
   compound: (c: number): EntryKey => `wear-factors.trackCorrection.${c}`,
   driver: 'wear-factors.driver',
+  lapNoise: 'wear-factors.lapNoise',
 } as const;
 
 /** The estimator ids of the unit (entry-keys §1; the per-compound split of F8: one measurement isolates each). */
@@ -67,6 +69,7 @@ export const IDS = {
   overall: 'wear-factors.track-correction',
   compound: (c: number): string => `wear-factors.track-correction-${c}`,
   driver: 'wear-factors.driver',
+  lapNoise: 'wear-factors.lap-noise',
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -205,6 +208,8 @@ export const wearSession = (o: {
   shape?: CornerShape;
   rain?: boolean;
   association?: Association;
+  /** The session ran with equal car performance (E12 Q2 (c): it teaches no wear entry). */
+  equalCars?: boolean;
 }): DeepReadonly<SessionSlice> =>
   sliceOf({
     ref: { sessionUid: o.uid as SessionUid, weekendId: o.weekend },
@@ -212,7 +217,7 @@ export const wearSession = (o: {
     kind: o.kind ?? 'race',
     startedAt: '2026-11-20T10:00:00Z',
     projection: history(projectionOf(o.cars, { ...(o.shape !== undefined && { shape: o.shape }), ...(o.rain !== undefined && { rain: o.rain }) })),
-    settings: { aiDifficulty: known(90, 0), equalCars: known(false, 0), totalLaps: known(Math.max(1, ...o.cars.map((c) => c.ratios.length)), 0), raceLength: o.raceLength ?? 'full' },
+    settings: { aiDifficulty: known(90, 0), equalCars: known(o.equalCars === true, 0), totalLaps: known(Math.max(1, ...o.cars.map((c) => c.ratios.length)), 0), raceLength: o.raceLength ?? 'full' },
     track: unknown('notApplicable'),
     association: o.association ?? associationOf(o.track, o.cars),
     gameVersion: null,
@@ -231,6 +236,10 @@ export const dropCar = (slice: DeepReadonly<SessionSlice>, slot: number): DeepRe
   };
   return sliceOf(input as unknown as SliceInput);
 };
+
+/** `slice` as if it ran with equal car performance (E12 Q2 (c): it teaches no wear entry), under its own id `uid`. */
+export const equalOf = (slice: DeepReadonly<SessionSlice>, uid: string): DeepReadonly<SessionSlice> =>
+  sliceOf({ ...slice, ref: { ...slice.ref, sessionUid: uid as SessionUid }, settings: { ...slice.settings, equalCars: known(true, 0) } } as unknown as SliceInput);
 
 /**
  * A session whose association names `profile` (of any kind) for a role that drove no frames: a statistic that concerns
@@ -263,8 +272,12 @@ export type Plant = {
   kinds?: readonly ('race' | 'practice')[];
   cars: readonly PlantCar[];
   laps: number;
-  /** The lap noise in logs. */
+  /** The lap noise in logs (every driver's, unless `noise` gives a driver's own). */
   lapSd: number;
+  /** A driver's own lap noise in logs (its `wear-factors.lapNoise`), in place of `lapSd`. */
+  noise?: (profile: ProfileId) => number;
+  /** The lap noise's level per driver role (kind 1), in its unit: it moves the driver's scatter by round and session. */
+  noiseTau?: { round: number; session: number };
   factor: (compound: number) => number;
   correction: (track: number, compound: number) => number;
   driver: (profile: ProfileId) => number;
@@ -275,34 +288,42 @@ export type Plant = {
   shape?: CornerShape;
 };
 
-/** The planted sessions with each session's planted session values θ_s of the field's level and of each driver role (math §8.1). */
-export type Planted = { sessions: DeepReadonly<SessionSlice>[]; field: Record<ValueRef, number>[]; drivers: Record<ValueRef, number>[] };
+/** The planted sessions with each session's planted session values θ_s of the field's level, of each driver role and of each driver's lap noise (math §8.1). */
+export type Planted = { sessions: DeepReadonly<SessionSlice>[]; field: Record<ValueRef, number>[]; drivers: Record<ValueRef, number>[]; noise: Record<ValueRef, number>[] };
 
 export function plant(rng: Rng, p: Plant): Planted {
   const kinds = p.kinds ?? ['practice', 'race'];
   const ft = p.fieldTau ?? { round: 0, session: 0 };
   const dt = p.driverTau ?? { round: 0, session: 0 };
   const compounds = [...new Set(p.cars.map((c) => c.compound))];
-  const out: Planted = { sessions: [], field: [], drivers: [] };
+  const nt = p.noiseTau;
+  const out: Planted = { sessions: [], field: [], drivers: [], noise: [] };
   for (const t of p.tracks) {
     for (let r = 0; r < p.rounds; r++) {
       const fieldRound = new Map(compounds.map((c) => [c, ft.round * gauss(rng)]));
       const driverRound = new Map(p.cars.map((c) => [c.driver, dt.round * gauss(rng)]));
+      // drawn only when the draw plants a noise level, so the draws without one stay as they were
+      const noiseRound = new Map(p.cars.map((c) => [c.driver, nt === undefined ? 0 : nt.round * gauss(rng)]));
       for (const kind of kinds) {
         const fieldSession = new Map(compounds.map((c) => [c, ft.session * gauss(rng)]));
         const driverSession = new Map(p.cars.map((c) => [c.driver, dt.session * gauss(rng)]));
+        const noiseSession = new Map(p.cars.map((c) => [c.driver, nt === undefined ? 0 : nt.session * gauss(rng)]));
+        const noise: Record<ValueRef, number> = {};
         const field: Record<ValueRef, number> = {};
         for (const c of compounds) field[ref(`track:${t}`, K.compound(c))] = p.correction(t, c) * Math.exp((fieldRound.get(c) ?? 0) + (fieldSession.get(c) ?? 0));
         const drivers: Record<ValueRef, number> = {};
         const cars: SessionCar[] = p.cars.map((c) => {
           const level = (driverRound.get(c.driver) ?? 0) + (driverSession.get(c.driver) ?? 0);
           drivers[ref(c.driver, K.driver)] = p.driver(c.driver) * Math.exp(level);
+          const sd = Math.max(0, (p.noise?.(c.driver) ?? p.lapSd) + (noiseRound.get(c.driver) ?? 0) + (noiseSession.get(c.driver) ?? 0));
+          noise[ref(c.driver, K.lapNoise)] = sd;
           const mean = Math.log(p.factor(c.compound) * p.driver(c.driver)) + level + Math.log(field[ref(`track:${t}`, K.compound(c.compound))] ?? 1);
-          return { ...c, ratios: Array.from({ length: p.laps }, () => Math.exp(mean + p.lapSd * gauss(rng))) };
+          return { ...c, ratios: Array.from({ length: p.laps }, () => Math.exp(mean + sd * gauss(rng))) };
         });
         out.sessions.push(wearSession({ uid: `${p.prefix}-t${t}-r${r}-${kind}`, weekend: `${p.prefix}-t${t}-r${r}`, kind, track: t, cars, ...(p.shape !== undefined && { shape: p.shape }) }));
         out.field.push(field);
         out.drivers.push(drivers);
+        out.noise.push(noise);
       }
     }
   }
@@ -327,13 +348,17 @@ export const tausOf = (key: EntryKey, round: number, session: number, population
 export const FIELD_TAU = { round: 0.03, session: 0.05 } as const;
 /** A driver role's planted level τs (in logs). */
 export const DRIVER_TAU = { round: 0.008, session: 0.012 } as const;
+/** The lap noise's planted level τs (in its unit, a log scatter). */
+export const NOISE_TAU = { round: 0.002, session: 0.003 } as const;
+/** The lap noise the populations hold (a log scatter): the AI field's, driver defaults'; and how much a driver's differs around it. */
+export const NOISE = { ai: 0.03, person: 0.05, between: 0.005 } as const;
 /** How much an AI driver's factor differs around the AI field (about 2 %), a person's around driver defaults. */
 export const BETWEEN = { tyre: 0.05, overall: 0.1, compound: 0.05, ai: 0.02, person: 0.15 } as const;
 
 /**
  * The population values every estimator reads as parents and between spreads (R61): the tyre population's factor, the
- * track population's corrections, the AI driver population's and driver defaults' driver factor, each with its
- * `tauBetween`, `raceLengthBetween` and, for kind-1 entries, its level τs.
+ * track population's corrections, the AI driver population's and driver defaults' driver factor and lap noise, each
+ * with its `tauBetween`, `raceLengthBetween` (where per setting) and, for kind-1 entries, its level τs.
  */
 export const populationValues = (): ProfileValues => ({
   'tyre:population': {
@@ -359,14 +384,23 @@ export const populationValues = (): ProfileValues => ({
     [`${K.driver}.tauBetween`]: learned(BETWEEN.ai, 0),
     [`${K.driver}.raceLengthBetween`]: learned(0.05, 0),
     ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session, true),
+    [K.lapNoise]: learned(NOISE.ai, 0.002),
+    [`${K.lapNoise}.tauBetween`]: learned(NOISE.between, 0),
+    ...tausOf(K.lapNoise, NOISE_TAU.round, NOISE_TAU.session, true),
   },
   'driver:defaults': {
     [K.driver]: learned(1.25, 0.05),
     [`${K.driver}.tauBetween`]: learned(BETWEEN.person, 0),
     [`${K.driver}.raceLengthBetween`]: learned(0.05, 0),
     ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session, true),
+    [K.lapNoise]: learned(NOISE.person, 0.005),
+    [`${K.lapNoise}.tauBetween`]: learned(NOISE.between, 0),
+    ...tausOf(K.lapNoise, NOISE_TAU.round, NOISE_TAU.session, true),
   },
 });
+
+/** Each of `drivers` with its learned lap noise `sd` (a log scatter: what every wear observation's variance reads, E12 Q1 (a)). */
+export const noiseValues = (drivers: readonly ProfileId[], sd: number): ProfileValues => Object.fromEntries(drivers.map((d) => [d, { [K.lapNoise]: learned(sd, 0.001) }]));
 
 /** Several sets of values merged profile by profile. */
 export const merged = (...sets: readonly ProfileValues[]): ProfileValues => {

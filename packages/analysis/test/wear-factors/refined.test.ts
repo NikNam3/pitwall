@@ -10,7 +10,7 @@ import { WEAR_FACTORS_ESTIMATORS, WEAR_FACTORS_LIVE, WEAR_FACTORS_REFINED, wearF
 import { history } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
 import { learned, refineView } from '../shared/refine/support.ts';
-import { aiCars, associationOf, DRIVER_TAU, FIELD_TAU, K, merged, num, populationValues, projectionOf, SLICKS, tausOf, type SessionCar } from './support.ts';
+import { aiCars, associationOf, DRIVER_TAU, FIELD_TAU, K, merged, NOISE_TAU, noiseValues, num, populationValues, projectionOf, SLICKS, tausOf, type SessionCar } from './support.ts';
 
 /** The tyre factor per compound of the snapshot. */
 const F: Readonly<Record<number, number>> = { 16: 0.62, 17: 0.63, 18: 0.66, 19: 0.68, 20: 0.7, 21: 0.72, 22: 0.6, 7: 0.64, 8: 0.64 };
@@ -28,7 +28,11 @@ const SNAPSHOT: ProfileValues = merged(
       ...[...SLICKS, 7, 8].reduce<Record<EntryKey, ProfileValue>>((acc, c) => ({ ...acc, ...tausOf(K.compound(c), FIELD_TAU.round, FIELD_TAU.session) }), {}),
     },
   },
-  Object.fromEntries(CARS.map((c) => [c.driver, { [K.driver]: learned(1, 0.02), ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session) }])),
+  Object.fromEntries(CARS.map((c) => [c.driver, { [K.driver]: learned(1, 0.02), ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session), ...tausOf(K.lapNoise, NOISE_TAU.round, NOISE_TAU.session) }])),
+  noiseValues(
+    CARS.map((c) => c.driver),
+    0.03,
+  ),
 );
 
 /** This session's view: a practice on track 3 (setting unknown: the pooled values), `cars`' wear laps, no basis unless given. */
@@ -68,7 +72,7 @@ const carsAt = (n: number, ratio: (slot: number, lap: number) => number): Sessio
 describe('wear-factors-refined (C43; M8 unitRefinedCalculator)', () => {
   it("is the unit's calculator over every estimator's refined output", () => {
     expect(wearFactorsRefinedCalculator.id).toBe(WEAR_FACTORS_REFINED);
-    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(10);
+    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(11);
     for (const e of WEAR_FACTORS_ESTIMATORS) expect(wearFactorsRefinedCalculator.reads, e.id).toEqual(expect.arrayContaining([{ calculator: refinedId(e.id) }]));
   });
 
@@ -89,6 +93,11 @@ describe('wear-factors-refined (C43; M8 unitRefinedCalculator)', () => {
     expect(num(d)).toBeCloseTo(1, 9);
     expect(d.total).toBeGreaterThan(snap('driver:ai:100', K.driver).total);
     expect(d.total).toBeGreaterThanOrEqual(0.99 * Math.hypot(DRIVER_TAU.round, DRIVER_TAU.session));
+    // the lap noise (kind 1, E12 Q1 (a)): its value stays, its spread widens by its levels
+    const n = at(out, 'driver:ai:100', K.lapNoise);
+    expect(num(n)).toBeCloseTo(0.03, 9);
+    expect(n.total).toBeGreaterThan(snap('driver:ai:100', K.lapNoise).total);
+    expect(at(out, 'driver:ai-population', K.lapNoise)).toEqual(snap('driver:ai-population', K.lapNoise));
   });
 
   it('a deferred value never moves (R57): the track\'s inter and wet corrections stay as the snapshot holds them', () => {
@@ -118,7 +127,7 @@ describe('wear-factors-refined (C43; M8 unitRefinedCalculator)', () => {
 
   it('no profiles: the unit passes the unknown through (C3)', () => {
     const view = { ...viewOf([]), profiles: { known: false, reason: 'notApplicable' } as EngineView['profiles'] };
-    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(10);
+    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(11);
     let outputs = new Map(view.outputs);
     for (const e of chainOrder(WEAR_FACTORS_ESTIMATORS)) {
       outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
@@ -130,7 +139,7 @@ describe('wear-factors-refined (C43; M8 unitRefinedCalculator)', () => {
 });
 
 describe('each refined calculator reads only what it declares (C41; batch 5 lesson 2: the guarded view run WITH profiles)', () => {
-  const IDS = ['wear-factors.tyre', 'wear-factors.track-correction', ...SLICKS.map((c) => `wear-factors.track-correction-${c}`), 'wear-factors.driver'];
+  const IDS = ['wear-factors.lap-noise', 'wear-factors.tyre', 'wear-factors.track-correction', ...SLICKS.map((c) => `wear-factors.track-correction-${c}`), 'wear-factors.driver'];
 
   for (const id of IDS) {
     it(`${id}: round and refined over wear laps, through the guarded view, do not throw and are known`, () => {
