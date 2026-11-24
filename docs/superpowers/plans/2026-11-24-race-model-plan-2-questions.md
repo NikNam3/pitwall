@@ -19,7 +19,7 @@ U1 (the plan board's race-length input, contract change 10, R73) waits for your 
 
 Recommendation: A. Only U1 waits for this; nothing else does.
 
-**Answer:**
+**Answer:** A (user, 2026-11-24): build it as drawn.
 
 ## Q2. Which entry gives a driver's big-mistake size spread?
 
@@ -31,7 +31,7 @@ P0's `CarImperfection.bigSize` (`analyses/imperfection.ts`) has `medianMs` and `
 
 Recommendation: A, since the plan already gives every other driver spread its own learned value (R61). Only Plan 3's Monte Carlo switch and E16's entry list wait for this.
 
-**Answer:**
+**Answer:** A (user, 2026-11-24): add `incident-rates.bigMistakeSize.sigmaLog`, learned per driver, pulled toward its population, learned by E16.
 
 ## Q3. S2 says the game's `lapDeltaTime` understates the real tyre loss: learn loss per % from lap times?
 
@@ -43,4 +43,4 @@ S2 (`docs/research/27-item-23-lap-delta-time.md`, scripts in `~/dev/personal/pit
 
 Recommendation: B is the smallest change that captures both the 1.3 and the setting difference while keeping the game's curve shape (S-shaped, which a linear learned loss would miss); A if you want the loss fully data-driven. Waiting on this: E3–E10's implement phases and C7. C1 (lap-model consumer) was merged before S2 by mistake; nothing calls it yet, and it is reworked if the answer changes its formula. Every other task goes on.
 
-**Answer:**
+**Answer:** B (user, 2026-11-24): keep the game's `lapDeltaTime` curve, learn one scale factor on it per race-length setting; the supervisor writes the spec revision for approval before E3–E10 implement.
