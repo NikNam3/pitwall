@@ -32,3 +32,15 @@ P0's `CarImperfection.bigSize` (`analyses/imperfection.ts`) has `medianMs` and `
 Recommendation: A, since the plan already gives every other driver spread its own learned value (R61). Only Plan 3's Monte Carlo switch and E16's entry list wait for this.
 
 **Answer:**
+
+## Q3. S2 says the game's `lapDeltaTime` understates the real tyre loss: learn loss per % from lap times?
+
+S2 (`docs/research/27-item-23-lap-delta-time.md`, scripts in `~/dev/personal/pitwall-research/race-model-item-23/`) compared cars on different set ages in the same laps (AI, dry, clean). Measured loss / the game's stated loss = **1.30 ± 0.06** within races (between races 90 % [0.95, 1.34], random effects 1.15 ± 0.13); C3 1.33 ± 0.09; `full` races 1.29 ± 0.08, `mediumLong` 0.74 ± 0.28 (two Austin races); E3's linear form (one loss per % × wear %) is further off (`full` 1.51). The curve is S-shaped. Six usable races; humans not measurable (27 clean laps). The plan's S2 rule (math §3.2's fallback): if the ratio is not 1, loss per % is learned from lap times, with the race-length setting as its condition, as a within-stint block with evolution. That changes E4's block and the reads of E5–E10.
+
+- **A.** Approve the spec change: loss per % learned from lap times per race-length setting (R68), a within-stint block with evolution; the supervisor revises math §3.2 and the plan's E3/E4 rows for your approval before E3–E10 implement.
+- **B.** Keep `lapDeltaTime` as the stated loss but learn a per-setting scale factor on it (kind 1 or 2), so E3 stays a game statement times a learned factor.
+- **C.** Keep the plan as written (lapDeltaTime as is) and revisit after more races.
+
+Recommendation: B is the smallest change that captures both the 1.3 and the setting difference while keeping the game's curve shape (S-shaped, which a linear learned loss would miss); A if you want the loss fully data-driven. Waiting on this: E3–E10's implement phases and C7. C1 (lap-model consumer) was merged before S2 by mistake; nothing calls it yet, and it is reworked if the answer changes its formula. Every other task goes on.
+
+**Answer:**
