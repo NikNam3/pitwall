@@ -338,6 +338,10 @@ export const cases = {
   // SP4.3f Task 10 (the user's layout, 2026-11-18): the round saved as `Texas 18 Nov 17:20`: the planning line ends
   // with `saved · Texas 18 Nov 17:20` in place of `save`. No baseline (budget).
   planningSaved: { preview: preview(), prepared: round({ lastSaved: LAST_SAVED }) },
+  // Race model Plan 2, U1 (contract change 10, R73; mockup plan-board.html "Planning round: the race-length setting"):
+  // the round opens with LENGTH not set: no planning job runs, `no plan · LENGTH` (amber) in place of the rows, N `–`.
+  // No baseline (budget).
+  planningNoLength: { prepared: round({ raceLength: null }) },
 } satisfies NonNullable<GalleryEntry<typeof widget>['cases']>;
 
 /** Per case, the panel options it is drawn with (the planning cases as the plan workbook sets them: `source: planning`). */
@@ -350,6 +354,7 @@ export const caseOptions = {
   planningConditionsEdited: { source: 'planning' },
   planningNoConditions: { source: 'planning' },
   planningSaved: { source: 'planning' },
+  planningNoLength: { source: 'planning' },
 } satisfies NonNullable<GalleryEntry<typeof widget>['caseOptions']>;
 
 /**
