@@ -19,8 +19,8 @@ const estimator = (id: string): Estimator<unknown> => {
   return e;
 };
 
-/** The live tags of the row: a period's count, exposure and duration change only with a lap. */
-const LIVE = { live: ['laps'] } as const;
+/** The live tags of the row: a period's count, exposure and duration change only with a lap; its measure reads the race's session-phase spans (C41). */
+const LIVE = { live: ['laps', 'spans:session-phase-race'] } as const;
 
 export const raceHazardScRound = roundCalculator(estimator('race-hazard.sc'));
 export const raceHazardScRefined = refinedCalculator(estimator('race-hazard.sc'), LIVE);
