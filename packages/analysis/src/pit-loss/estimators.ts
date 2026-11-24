@@ -1,7 +1,605 @@
-// `pit-loss`'s estimators (race model Plan 2 Task E2; C62a, C86; design §8, math §2.4; R35, R41, R41a, R52, R62, R71):
-// `pit-loss.lane-loss-green|vsc|sc` (a track's lane loss per condition, the stretch against the field over routine stops
-// only) and `pit-loss.in-lap-share` (the stretch's share before the timing line). A stub until E2's implement phase.
-import type { Estimator } from '@pitwall/engine/readers';
+// `pit-loss`'s estimators (race model Plan 2 Task E2; design §8, math §2.4, §3.2, §4.3, §8.1; R35, R41, R41a, R44, R52,
+// R61–R65, R71; C31, C62a): `lane-loss-green|vsc|sc` (a track's lane loss per condition: F7's stretch against the field
+// over routine stops only, per M3's `stopCondition`) and `in-lap-share` (the stretch's part before the timing line over
+// the lane loss). Each a track's term with its own level (kind 1, the field's; R62 for the share).
+//
+// One statistic for all four (`measure`, quick: per race its track and its routine stops' raw stretch values with the
+// stopping driver, no read value, C31). `estimate`, per estimator:
+// 1. per track and session its own observation (`observe`'s θ_s), pooled across sessions through `perSessionPooled`
+//    with each track's round and session τ from `profileTaus`, pulled toward the track population's (R61);
+// 2. the track population's value from its tracks' data-only values (a normal–normal mean with the learned between
+//    spread `<key>.tauBetween`), shrunk toward its declared default (the population is a root);
+// 3. each track's value pulled toward the population's through `tShrink` (Student-t, R65); a track the session names
+//    without data of its own is exactly its parent ± its between spread (C86), its τs the population's (R61).
+//
+// The observations: the lane loss is the robust centre of the session's routine stops of its condition, each stop's
+// Huber cutoff k · σ_stop from its stopping driver's learned σ_stop (R71), with its sensitivity to each σ_stop; the
+// in-lap share is the mean of each routine stop's part before the line (less its stationary time when its box lies
+// before the line, ruling Q2) over the track's learned lane loss of the stop's condition (R44), its spread the stops'
+// own (the normal family's sample σ: no estimator gives the share's per-stop noise; open question in E2's report).
+import {
+  carActivityRaceSpans,
+  known,
+  type CarId,
+  type EntryDeclaration,
+  type EntryKey,
+  type PitStopRecord,
+  type ProfileId,
+  type ProfileValue,
+  type SessionRef,
+  type ValueRef,
+} from '@pitwall/domain';
+import { spansOverlapping, type DeepReadonly, type Estimator, type EstimatorCtx, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import { entryOf } from '../shared/entries/index.ts';
+import { normal, perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { stopStretches } from '../shared/pit-stretch/index.ts';
+import { stopClasses, stopCondition, type StopCondition } from '../shared/slices/index.ts';
+import { PIT_LOSS_BEHAVIOUR } from './behaviour.ts';
 
-/** Every estimator of `pit-loss`: the three lane losses and the in-lap share. */
-export const PIT_LOSS_ESTIMATORS: readonly Estimator<unknown>[] = [];
+// ---------------------------------------------------------------------------------------------------------------------
+// Keys and ids
+
+const CONDITIONS: readonly StopCondition[] = ['green', 'vsc', 'sc'];
+const laneKey = (c: StopCondition): EntryKey => `pit-loss.laneMs.${c}`;
+const laneId = (c: StopCondition): string => `pit-loss.lane-loss-${c}`;
+const SHARE_KEY = 'pit-loss.inLapShare';
+const SHARE_ID = 'pit-loss.in-lap-share';
+
+const NOISE_MS = 'pit-stop.noiseMs';
+const STOP_TIME = 'pit-stop.stop-time';
+const STOP_NOISE = 'pit-stop.stop-noise';
+
+const TRACK_POPULATION = 'track:population';
+const AI_POPULATION = 'driver:ai-population';
+const DRIVER_DEFAULTS = 'driver:defaults';
+
+const ACTIVITY = carActivityRaceSpans.machine;
+/** The car-activity-race kinds whose spans are box stops (`PIT_LOSS_BEHAVIOUR`, C44). */
+const isBoxStop = (kind: string): boolean => PIT_LOSS_BEHAVIOUR[ACTIVITY]?.[kind]?.boxStop ?? false;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The statistic
+
+/** One routine stop's raw stretch values: its condition, its lane loss, its part before the line (stationary time out), the driver whose σ_stop sets its cutoff. */
+type StopValues = { condition: StopCondition; laneMs: number; inLapMs: number | null; driver: ProfileId };
+
+/** One race: its ref, its round (its weekend id), its age weight, its track and its routine stops. */
+type SessionStops = { ref: SessionRef; round: string; weight: number; track: ProfileId; stops: readonly StopValues[] };
+
+/** The statistic: the sessions in the order combined (raw values: mergeable where a median is not, math §8.2). */
+export type PitLossStat = readonly SessionStops[];
+
+/** Whether `frame` lies in one of `ranges` (`[from, to)`, an open range without `to`, C26). */
+const inRanges = (frame: number, ranges: DeepReadonly<SessionSlice>['roleFrames'][number]['ai']): boolean => ranges.some((r) => r.from <= frame && (r.to === undefined || frame < r.to));
+
+/**
+ * The driver whose σ_stop sets a stop's cutoff (R71): the role driving its car at the frame the stop describes (its pit
+ * exit, C26) as the association names it; an unassigned human role reads driver defaults (C62c), an AI role without a
+ * profile its population. None when no role drove the car then.
+ */
+function stopperOf(slice: DeepReadonly<SessionSlice>, car: CarId, frame: number): ProfileId | null {
+  const frames = slice.roleFrames.find((r) => r.car === car);
+  if (frames === undefined) return null;
+  if (inRanges(frame, frames.ai)) return slice.association.aiDriver[car] ?? AI_POPULATION;
+  if (inRanges(frame, frames.human)) return slice.association.humanDriver[car] ?? DRIVER_DEFAULTS;
+  return null;
+}
+
+/**
+ * Each stop's box (`stopClasses`' rule: the car's last box-stop span after its previous stop up to its own frame, from
+ * the projection module's span coverage, C26): the frame it closed on, by stop key `carId/lap`.
+ */
+function boxEndsOf(source: Parameters<typeof spansOverlapping>[0], stops: readonly DeepReadonly<PitStopRecord>[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const previous = new Map<CarId, number>();
+  for (const stop of [...stops].sort((a, b) => a.frame - b.frame)) {
+    const from = (previous.get(stop.carId) ?? -1) + 1;
+    previous.set(stop.carId, stop.frame);
+    let best: { startFrame: number; endFrame: number } | undefined;
+    for (const s of spansOverlapping(source, from, stop.frame + 1, ACTIVITY, stop.carId)) {
+      if (!isBoxStop(s.kind) || s.startFrame < from || !('endFrame' in s) || typeof s.endFrame !== 'number') continue;
+      if (best === undefined || s.startFrame > best.startFrame) best = { startFrame: s.startFrame, endFrame: s.endFrame };
+    }
+    if (best !== undefined) out.set(`${stop.carId}/${stop.lap}`, best.endFrame);
+  }
+  return out;
+}
+
+/**
+ * One race's routine stops (R41, R41a, R52; L1's `stopClasses`: no penalty served, no repair, not a double stack's
+ * second car, realism-hidden damage routine, unknown damage never), each with F7's stretch over the field, its condition
+ * from its in-lap and out-lap (M3's `stopCondition`) and its stopping driver. A stop F7 cannot measure, or with no role
+ * driving its car, has no values. Only races teach these entries (`teaches: ['race']`).
+ */
+function measureStops(slice: DeepReadonly<SessionSlice>): PitLossStat {
+  if (slice.kind !== 'race') return [];
+  const a = slice.association;
+  const projection = slice.projection;
+  // the teams by car profile: a double stack is two cars of one team
+  const teams = new Map<ProfileId, number>();
+  const teamOf = (car: CarId): number | null => {
+    const p = a.car[car];
+    if (p === null || p === undefined) return null;
+    if (!teams.has(p)) teams.set(p, teams.size);
+    return teams.get(p) as number;
+  };
+  // `stopClasses` and `stopCondition` read of the laps only each stop's in-lap and out-lap, of the spans only the
+  // box-stop spans: they get those alone (every version of each lap, so `currentLaps` resolves them as over the whole list)
+  const stopLaps = new Set<number>();
+  for (const s of projection.pitStops) {
+    stopLaps.add(s.carId * 100_000 + s.lap);
+    stopLaps.add(s.carId * 100_000 + s.lap + 1);
+  }
+  const ownLaps = projection.laps.filter((l) => stopLaps.has(l.carId * 100_000 + l.lapNumber));
+  const boxes = (projection.spans[ACTIVITY] ?? []).filter((s) => isBoxStop(s.kind));
+  const source = { history: { ...projection, laps: ownLaps, spans: { [ACTIVITY]: boxes } } };
+  const routine = stopClasses(source, teamOf).routine;
+  // F7 takes each lap number's current laps itself, only those its pace ratios read (C25)
+  const stretches = routine.length === 0 ? new Map<string, never>() : stopStretches(routine, projection.crossings, projection.laps, boxEndsOf(source, routine));
+  const stops: StopValues[] = [];
+  for (const stop of routine) {
+    const s = stretches.get(`${stop.carId}/${stop.lap}`);
+    const driver = stopperOf(slice, stop.carId, stop.frame);
+    if (s === undefined || driver === null) continue;
+    const inLapMs = s.inLapMs === undefined ? null : s.boxBeforeLine === true ? s.inLapMs - stop.stationaryTimeMs : s.inLapMs;
+    stops.push({ condition: stopCondition(stop, ownLaps), laneMs: s.laneMs, inLapMs, driver });
+  }
+  return [{ ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.ref.weekendId, weight: 1, track: a.track, stops }];
+}
+
+/** The statistic's algebra (math §8.1): concatenation; `subtract` removes the last sessions; `discount` scales each session's age weight. */
+const combine = (a: PitLossStat, b: PitLossStat): PitLossStat => (b.length === 0 ? a : a.length === 0 ? b : [...a, ...b]);
+const sameSession = (a: SessionStops, b: SessionStops): boolean => JSON.stringify(a) === JSON.stringify(b);
+const subtract = (a: PitLossStat, b: PitLossStat): PitLossStat => {
+  if (b.length === 0) return a;
+  if (b.length > a.length) throw new Error('pit-loss: subtracting more sessions than the statistic holds');
+  const head = a.slice(0, a.length - b.length);
+  a.slice(a.length - b.length).forEach((s, i) => {
+    if (!sameSession(s, b[i] as SessionStops)) throw new Error('pit-loss: subtracting a session that is not the last ones combined');
+  });
+  return head;
+};
+const discount = (s: PitLossStat, factor: number): PitLossStat => (factor === 1 ? s : s.map((x) => ({ ...x, weight: x.weight * factor })));
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The sessions' own observations
+
+/** A session's own value of one entry for its track (in the entry's unit, review F2), or none. */
+type Own = { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> };
+
+const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key}`;
+
+const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
+
+/** A learned value the estimator reads: it always exists (R33, R63: learning saves one without data as its parent ± spread; a run's snapshot holds every key). */
+const readNumber = (profile: ProfileId, key: EntryKey, read: ReadValue): { x: number; df: number } => {
+  const v = read(profile, key);
+  const x = numberOf(v);
+  if (v === undefined || x === undefined) throw new Error(`pit-loss: no learned ${key} for ${profile}`);
+  return { x, df: v.df };
+};
+
+/** Huber's tuning constant (95 % efficiency at the normal), as `robust`'s. */
+const HUBER_K = 1.345;
+const MAX_ITERATIONS = 200;
+
+const median = (xs: readonly number[]): number => {
+  const s = [...xs].sort((a, b) => a - b);
+  const n = s.length;
+  return n % 2 === 1 ? (s[(n - 1) / 2] as number) : ((s[n / 2 - 1] as number) + (s[n / 2] as number)) / 2;
+};
+
+/**
+ * The Huber centre of a session's lane losses `xs`, each with its own cutoff `c_i = k · σ_i` from its stopping driver's
+ * σ_stop (R71): the root of Σ ψ_{c_i}(x_i − μ) = 0, found by reweighting from the median and then solved exactly for its
+ * split into stops inside and outside their cutoffs, μ = (Σ_in x_i + Σ_out sign_i · c_i) / n_in. Its variance
+ * Σ h_i σ_i² / (Σ h_i)² with the Huber weights h_i = min(1, c_i / |x_i − μ|) (σ² / n_eff for one σ, as `pit-stop`'s
+ * stop time); its sensitivity to σ_j (math §8.1) from the estimating equation: k · sign_j / n_in for a stop outside its
+ * cutoff, none inside.
+ */
+function centreOf(xs: readonly number[], sigmas: readonly number[]): { value: number; variance: number; dSigma: number[] } {
+  const n = xs.length;
+  const c = sigmas.map((s) => HUBER_K * s);
+  let mu = median(xs);
+  for (let it = 0; it < MAX_ITERATIONS; it++) {
+    let sw = 0;
+    let swx = 0;
+    for (let i = 0; i < n; i++) {
+      const d = Math.abs((xs[i] as number) - mu);
+      const w = d <= (c[i] as number) ? 1 : (c[i] as number) / d;
+      sw += w;
+      swx += w * (xs[i] as number);
+    }
+    const next = swx / sw;
+    const moved = Math.abs(next - mu);
+    mu = next;
+    if (moved <= 1e-12 * (1 + Math.abs(mu))) break;
+  }
+  // the exact root for the split the reweighting found (repeated while the split moves)
+  let inside: boolean[] = [];
+  for (let it = 0; it < MAX_ITERATIONS; it++) {
+    inside = xs.map((x, i) => Math.abs(x - mu) <= (c[i] as number));
+    let nIn = 0;
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      if (inside[i] === true) {
+        nIn += 1;
+        sum += xs[i] as number;
+      } else sum += Math.sign((xs[i] as number) - mu) * (c[i] as number);
+    }
+    if (nIn === 0) break;
+    const next = sum / nIn;
+    const same = xs.every((x, i) => (Math.abs(x - next) <= (c[i] as number)) === inside[i]);
+    mu = next;
+    if (same) break;
+  }
+  const nIn = inside.filter(Boolean).length;
+  let sh = 0;
+  let shs = 0;
+  for (let i = 0; i < n; i++) {
+    const d = Math.abs((xs[i] as number) - mu);
+    const h = d <= (c[i] as number) ? 1 : (c[i] as number) / d;
+    sh += h;
+    shs += h * (sigmas[i] as number) ** 2;
+  }
+  const dSigma = xs.map((x, i) => (inside[i] === true || nIn === 0 ? 0 : (HUBER_K * Math.sign(x - mu)) / nIn));
+  return { value: mu, variance: shs / (sh * sh), dSigma };
+}
+
+type Spec = {
+  id: string;
+  key: EntryKey;
+  isolatedBy: string;
+  reads: readonly string[];
+  /** The session's own observation for its track (`read`: the learned values it applies), or none. */
+  own(s: SessionStops, read: ReadValue): Own | null;
+  /** Every learned value `own` reads for this session. */
+  readRefs(s: SessionStops): ValueRef[];
+};
+
+/** A lane loss's session observation: the robust centre of the session's routine stops of condition `c` (R71). */
+const laneOwn = (c: StopCondition) => (s: SessionStops, read: ReadValue): Own | null => {
+  const stops = s.stops.filter((x) => x.condition === c);
+  if (stops.length === 0) return null;
+  const noise = stops.map((x) => readNumber(x.driver, NOISE_MS, read));
+  const r = centreOf(
+    stops.map((x) => x.laneMs),
+    noise.map((x) => x.x),
+  );
+  const sensitivities: Record<ValueRef, number> = {};
+  stops.forEach((x, i) => {
+    const d = r.dSigma[i] as number;
+    if (d === 0) return;
+    const ref = refOf(x.driver, NOISE_MS);
+    sensitivities[ref] = (sensitivities[ref] ?? 0) + d;
+  });
+  return { value: r.value, variance: r.variance, df: Math.min(...noise.map((x) => x.df)), sensitivities };
+};
+
+/** The in-lap share's session observation: each routine stop's part before the line over the track's learned lane loss of its condition, averaged (R44); its spread the stops' own. */
+const shareOwn = (s: SessionStops, read: ReadValue): Own | null => {
+  const stops = s.stops.filter((x) => x.inLapMs !== null);
+  const lanes = new Map<StopCondition, number>();
+  for (const x of stops) if (!lanes.has(x.condition)) lanes.set(x.condition, readNumber(s.track, laneKey(x.condition), read).x);
+  const shares = stops.map((x) => (x.inLapMs as number) / (lanes.get(x.condition) as number));
+  const stat = normal.of(shares);
+  const sigma = normal.sigma(stat);
+  if (!sigma.known) return null;
+  const n = shares.length;
+  const sensitivities: Record<ValueRef, number> = {};
+  stops.forEach((x, i) => {
+    const ref = refOf(s.track, laneKey(x.condition));
+    sensitivities[ref] = (sensitivities[ref] ?? 0) - (shares[i] as number) / (lanes.get(x.condition) as number) / n;
+  });
+  return { value: stat.mean, variance: (sigma.value.value * sigma.value.value) / n, df: sigma.value.df, sensitivities };
+};
+
+const SPECS: readonly Spec[] = [
+  ...CONDITIONS.map(
+    (c): Spec => ({
+      id: laneId(c),
+      key: laneKey(c),
+      isolatedBy: `F7's stretch against the field (the stopping car's time between the mini-sector boundaries around its pit lane less the field's over them, scaled by its pace ratio, less its stationary time) over a race's routine stops of condition ${c} (by the in-lap and out-lap; no penalty served, no repair, not a double stack's second car; realism-hidden damage routine, R41, R41a, R52), its robust centre per session with each stop's cutoff from its driver's learned σ_stop (R71)`,
+      reads: [STOP_NOISE, STOP_TIME],
+      own: laneOwn(c),
+      readRefs: (s) => [...new Set(s.stops.filter((x) => x.condition === c).map((x) => refOf(x.driver, NOISE_MS)))],
+    }),
+  ),
+  {
+    id: SHARE_ID,
+    key: SHARE_KEY,
+    isolatedBy: "the part of F7's stretch before the timing line (less the stationary time where the box lies before the line) over the track's learned lane loss of the stop's condition, over a race's routine stops, its mean per session",
+    reads: CONDITIONS.map(laneId),
+    own: shareOwn,
+    readRefs: (s) => [...new Set(s.stops.filter((x) => x.inLapMs !== null).map((x) => refOf(s.track, laneKey(x.condition))))],
+  },
+];
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The estimate
+
+/** A positive value ± spread as a log-normal prior on it. */
+const logPrior = (v: DeepReadonly<ProfileValue> | undefined, fallback: { value: number; spread: number }): TauPrior => {
+  const value = numberOf(v) ?? fallback.value;
+  const spread = v === undefined ? fallback.spread : v.total;
+  // numerics only: a log-normal needs a positive sd
+  return { logMean: Math.log(value), logSd: Math.max(Math.sqrt(Math.log1p((spread / value) ** 2)), 1e-3) };
+};
+
+/** A τ posterior as a log-normal prior (its median and central 95 % interval). */
+const fromPosterior = (p: TauPosterior): TauPrior => ({ logMean: Math.log(p.median), logSd: Math.max((Math.log(p.hi) - Math.log(p.lo)) / (2 * 1.959963984540054), 1e-6) });
+
+const declaredOf = (key: EntryKey): { value: number; spread: number } => {
+  const d: EntryDeclaration | undefined = entryOf(key);
+  if (d === undefined || !('value' in d.declared) || !d.declared.value.known) throw new Error(`pit-loss: ${key} has no declared number`);
+  return { value: d.declared.value.value, spread: d.declared.spread };
+};
+
+/** The root's prior of `key` on the track population: its declared default, a file's as the snapshot resolved it (`prior`). */
+const rootOf = (key: EntryKey, prior: ReadValue): { value: number; spread: number } => {
+  const d = entryOf(key);
+  if (d !== undefined && 'value' in d.declared) return declaredOf(key);
+  const v = prior(TRACK_POPULATION, key);
+  const x = numberOf(v);
+  if (v === undefined || x === undefined) throw new Error(`pit-loss: no ${key} of ${TRACK_POPULATION} from its track file`);
+  return { value: x, spread: v.total };
+};
+
+/** One session of one track: `y ± √v`, its age weight and its round. */
+type Group = { y: number; v: number; a: number; round: string };
+
+/**
+ * The normal nested marginal of one track's sessions, `y_i = μ + u_round + u_session + e_i`, μ flat and integrated out
+ * (as `pooled`'s, at ν = ∞), an age weight `a` multiplying each session's precision: what `profileTaus` grids.
+ */
+const nestedLogLik = (groups: readonly Group[]): ((lr: number, ls: number) => number) => {
+  const rounds = new Map<string, Group[]>();
+  for (const g of groups) rounds.set(g.round, [...(rounds.get(g.round) ?? []), g]);
+  const byRound = [...rounds.values()].map((gs) => ({ gs, meanA: gs.reduce((s, g) => s + g.a, 0) / gs.length }));
+  return (lr, ls) => {
+    const tauR2 = Math.exp(2 * lr);
+    const tauS2 = Math.exp(2 * ls);
+    let logDet = 0;
+    let quad = 0;
+    let num = 0;
+    let prec = 0;
+    for (const { gs, meanA } of byRound) {
+      const w = tauR2 / meanA;
+      let sd = 0;
+      let sdy = 0;
+      let sdyy = 0;
+      for (const g of gs) {
+        const v = (g.v + tauS2) / g.a;
+        logDet += Math.log(v);
+        sd += 1 / v;
+        sdy += g.y / v;
+        sdyy += (g.y * g.y) / v;
+      }
+      const k = 1 + w * sd;
+      logDet += Math.log(k);
+      quad += sdyy - (w * sdy * sdy) / k;
+      prec += sd / k;
+      num += sdy / k;
+    }
+    return -0.5 * (logDet + Math.log(prec) + quad - (num * num) / prec);
+  };
+};
+
+type ValueOptions = { df?: number; sensitivities?: Record<ValueRef, number>; sessions?: readonly SessionRef[]; noData?: boolean; ctx: EstimatorCtx };
+
+const value = (x: number, total: number, own: number, o: ValueOptions): ProfileValue => ({
+  value: known(x, 0),
+  total,
+  own,
+  df: o.df ?? 0,
+  spreadKind: 'parameter',
+  sensitivities: o.sensitivities ?? {},
+  source: {
+    kind: 'learned',
+    sessions: (o.sessions ?? []).map((ref) => ({ ref, stats: '' })),
+    used: {},
+    hyper: o.ctx.hyper,
+    against: '',
+    gameVersion: null,
+    estimatorVersion: 1,
+    learnedAt: '',
+    ...(o.noData === true && { noData: true as const }),
+  },
+  stale: false,
+});
+
+/** A τ posterior as a stored value: its median ± half its 95 % interval in sds. */
+const tauValue = (p: TauPosterior, ctx: EstimatorCtx): ProfileValue => {
+  const sd = (p.hi - p.lo) / (2 * 1.959963984540054);
+  return value(p.median, sd, sd, { ctx });
+};
+
+/** A flat prior: the data alone. */
+const FLAT = { mean: 0, sd: Number.POSITIVE_INFINITY };
+
+/** One track's sessions with the refs of the sessions it learned from and of the values its observations read. */
+type TrackData = { groups: Group[]; sessions: SessionRef[]; reads: Set<ValueRef> };
+
+/** Each track's data in `s`, and every track the statistic names (data or none). */
+function trackData(spec: Spec, s: PitLossStat, read: ReadValue): { named: ProfileId[]; data: Map<ProfileId, TrackData> } {
+  const named = new Set<ProfileId>();
+  const data = new Map<ProfileId, TrackData>();
+  for (const session of s) {
+    named.add(session.track);
+    const own = spec.own(session, read);
+    if (own === null || !(own.variance > 0) || !(session.weight > 0)) continue;
+    let d = data.get(session.track);
+    if (d === undefined) {
+      d = { groups: [], sessions: [], reads: new Set() };
+      data.set(session.track, d);
+    }
+    d.groups.push({ y: own.value, v: own.variance, a: session.weight, round: session.round });
+    d.sessions.push(session.ref);
+    // every value it reads, also one its value does not move with: the sessions' weights do
+    for (const ref of spec.readRefs(session)) d.reads.add(ref);
+  }
+  return { named: [...named].sort(), data };
+}
+
+/** One track's data-only value from its sessions, its τs given (`perSessionPooled`, design §6). */
+const ownValue = (groups: readonly Group[], taus: { round: TauPosterior; session: TauPosterior }, nu: number): { value: number; se: number } => {
+  const est = perSessionPooled(
+    { estimate: (g: Group) => ({ value: g.y, se: Math.sqrt(g.v) }) },
+    groups.map((g) => ({ s: g, weight: g.a, round: g.round })),
+    FLAT,
+    { session: fromPosterior(taus.session), round: fromPosterior(taus.round) },
+    nu,
+  );
+  return { value: est.value, se: est.spread };
+};
+
+/** The estimate of `spec`: the track population and every track the statistic names. */
+function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: ReadValue, ctx: EstimatorCtx): ProfileValues {
+  const key = spec.key;
+  const nu = ctx.hyper.nu;
+  const pop = TRACK_POPULATION;
+  const tauKeys = { round: `${key}.tauRound`, session: `${key}.tauSession` } as const;
+  const between = {
+    key: `${key}.tauBetween`,
+    round: `${key}.tauRound.tauBetween`,
+    session: `${key}.tauSession.tauBetween`,
+  } as const;
+  const { named, data } = trackData(spec, s, read);
+  const withData = [...data.keys()].sort();
+
+  // 1. each track's round and session τ, pulled toward the population's (R61)
+  const taus = profileTaus(
+    withData.map((id) => ({ id, logLik: nestedLogLik((data.get(id) as TrackData).groups) })),
+    { round: logPrior(prior(pop, tauKeys.round), declaredOf(tauKeys.round)), session: logPrior(prior(pop, tauKeys.session), declaredOf(tauKeys.session)) },
+    logPrior(prior(pop, between.session), declaredOf(between.session)),
+  );
+  const tausOf = (id: ProfileId) => taus.byProfile[id] ?? taus.population;
+
+  // 2. each track's data-only value; the between spread and the population's value from them (the population a root)
+  const own = new Map<ProfileId, { value: number; se: number }>();
+  for (const id of withData) own.set(id, ownValue((data.get(id) as TrackData).groups, tausOf(id), nu));
+  const groups = withData.map((id) => ({ y: (own.get(id) as { value: number }).value, v: (own.get(id) as { se: number }).se ** 2 }));
+  const root = rootOf(key, prior);
+  const popValues: Record<EntryKey, ProfileValue> = {};
+  let population: { value: number; sd: number };
+  let tb: number;
+  if (groups.length === 0) {
+    // no track's data: every population value its root's declared default (C86)
+    population = { value: root.value, sd: root.spread };
+    tb = declaredOf(between.key).value;
+    popValues[key] = value(root.value, root.spread, root.spread, { ctx, noData: true });
+    for (const k of [tauKeys.round, tauKeys.session, between.key, between.round, between.session]) {
+      const d = declaredOf(k);
+      popValues[k] = value(d.value, d.spread, d.spread, { ctx, noData: true });
+    }
+  } else {
+    const tbPost = tauPosterior(groups, logPrior(prior(pop, between.key), declaredOf(between.key)), 401, nu);
+    tb = tbPost.median;
+    let sw = 0;
+    let swy = 0;
+    for (const g of groups) {
+      const w = 1 / (g.v + tb * tb);
+      sw += w;
+      swy += w * g.y;
+    }
+    const r = shrink(swy / sw, 1 / Math.sqrt(sw), root.value, root.spread);
+    population = { value: r.value, sd: r.spread };
+    popValues[key] = value(population.value, population.sd, population.sd, { ctx, sessions: withData.flatMap((id) => (data.get(id) as TrackData).sessions) });
+    popValues[tauKeys.round] = tauValue(taus.population.round, ctx);
+    popValues[tauKeys.session] = tauValue(taus.population.session, ctx);
+    popValues[between.key] = tauValue(tbPost, ctx);
+    popValues[between.round] = tauValue(taus.spread, ctx);
+    popValues[between.session] = tauValue(taus.spread, ctx);
+  }
+  const out: ProfileValues = { [pop]: popValues };
+
+  // a value of the population as a track without data has it (C86): its value ± its between spread
+  const asParent = (k: EntryKey, tbKey: EntryKey): ProfileValue => {
+    const p = popValues[k] as ProfileValue;
+    const t = numberOf(popValues[tbKey]) as number;
+    return value(numberOf(p) as number, Math.hypot(t, p.total), t, { ctx, sensitivities: { [refOf(pop, k)]: 1 }, noData: true });
+  };
+
+  // 3. each track pulled toward the population (R65); without data exactly its parent ± its between spread (C86)
+  const pulled = (o: { value: number; se: number }, mean: number) => tShrink(o, { mean, tauBetween: tb }, nu);
+  const popRef = refOf(pop, key);
+  for (const id of named) {
+    const o = own.get(id);
+    if (o === undefined) {
+      out[id] = { [key]: asParent(key, between.key), [tauKeys.round]: asParent(tauKeys.round, between.round), [tauKeys.session]: asParent(tauKeys.session, between.session) };
+      continue;
+    }
+    const t = tausOf(id);
+    const d = data.get(id) as TrackData;
+    const p = pulled(o, population.value);
+    // the sensitivities (math §8.1): central secants, step the read's own spread
+    const sensitivities: Record<ValueRef, number> = {};
+    const h = population.sd > 0 ? population.sd : 1e-6 * Math.max(1, Math.abs(population.value));
+    sensitivities[popRef] = (pulled(o, population.value + h).value - pulled(o, population.value - h).value) / (2 * h);
+    let readVar = 0;
+    const sessionsOf = s.filter((session) => session.track === id);
+    for (const ref of [...d.reads].sort()) {
+      const at = ref.indexOf('|');
+      const [profile, rk] = [ref.slice(0, at), ref.slice(at + 1)];
+      const rv = read(profile, rk);
+      const x = numberOf(rv);
+      if (rv === undefined || x === undefined) continue;
+      const step = rv.own > 0 ? rv.own : 1e-6 * Math.max(1, Math.abs(x));
+      const shifted = (by: number): number => {
+        const moved: ReadValue = (pp, kk) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : read(pp, kk));
+        const groupsAt = trackData(spec, sessionsOf, moved).data.get(id);
+        if (groupsAt === undefined) return p.value;
+        return pulled(ownValue(groupsAt.groups, t, nu), population.value).value;
+      };
+      const sens = (shifted(step) - shifted(-step)) / (2 * step);
+      sensitivities[ref] = sens;
+      readVar += (sens * rv.total) ** 2;
+    }
+    const total = Math.sqrt(p.sd * p.sd + ((sensitivities[popRef] as number) * population.sd) ** 2 + readVar);
+    out[id] = {
+      [key]: value(p.value, total, p.sd, { ctx, sensitivities, sessions: d.sessions, df: Math.max(0, d.groups.length - 1) }),
+      [tauKeys.round]: tauValue(t.round, ctx),
+      [tauKeys.session]: tauValue(t.session, ctx),
+    };
+  }
+  return out;
+}
+
+/** The estimator of `spec` (C62a): parents per entry-keys §3, a track's the track population's same key, the population a root. */
+function pitLossEstimator(spec: Spec): Estimator<PitLossStat> {
+  const key = spec.key;
+  const each = [key, `${key}.tauRound`, `${key}.tauSession`];
+  const population = [`${key}.tauBetween`, `${key}.tauRound.tauBetween`, `${key}.tauSession.tauBetween`];
+  return {
+    id: spec.id,
+    unit: 'pit-loss',
+    entries: [...each, ...population],
+    isolatedBy: spec.isolatedBy,
+    reads: spec.reads,
+    kind: 'quick',
+    version: 1,
+    parents: {
+      ...Object.fromEntries(each.map((k) => [k, { track: { profile: TRACK_POPULATION, key: k }, trackPopulation: null }])),
+      ...Object.fromEntries(population.map((k) => [k, { trackPopulation: null }])),
+    },
+    measure: (slice) => measureStops(slice),
+    empty: [],
+    combine,
+    subtract,
+    discount,
+    estimate: (s, prior, read, ctx) => estimateTracks(spec, s, prior, read, ctx),
+    fromValue: () => [],
+    observe: (s, read) => {
+      const values: Record<ValueRef, Observation> = {};
+      for (const session of s) {
+        const own = spec.own(session, read);
+        if (own === null) continue;
+        values[refOf(session.track, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: own.sensitivities };
+      }
+      return { values, blocks: [] };
+    },
+  };
+}
+
+/** Every estimator of `pit-loss`, in chain order: the three lane losses, then the in-lap share that reads them. */
+export const PIT_LOSS_ESTIMATORS: readonly Estimator<unknown>[] = SPECS.map((spec) => pitLossEstimator(spec) as Estimator<unknown>);
