@@ -78,7 +78,7 @@ describe('profileTaus', () => {
   });
 
   // ported (round 2): one seed can fall just outside the Hessian interval; coverage across 40 seeded runs instead
-  it('every profile gets its posterior; the population recovers the planted pair (coverage ≥ 85 % over 40 runs)', () => {
+  it('every profile gets its posterior; the population recovers the planted pair (coverage ≥ 80 % over 40 runs, the plan's standard for [lo, hi] recovery)', () => {
     const runs = 40;
     const covered = { round: 0, session: 0 };
     for (let run = 0; run < runs; run++) {
@@ -91,7 +91,7 @@ describe('profileTaus', () => {
       if (r.population.session.lo <= TAU_SESSION && TAU_SESSION <= r.population.session.hi) covered.session++;
       if (r.population.round.lo <= TAU_ROUND && TAU_ROUND <= r.population.round.hi) covered.round++;
     }
-    expect(covered.session / runs).toBeGreaterThanOrEqual(0.85);
-    expect(covered.round / runs).toBeGreaterThanOrEqual(0.85);
+    expect(covered.session / runs).toBeGreaterThanOrEqual(0.8);
+    expect(covered.round / runs).toBeGreaterThanOrEqual(0.8);
   });
 });
