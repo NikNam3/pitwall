@@ -10,5 +10,4 @@ export const NOT_YET_BOUND: ReadonlySet<TopicName> = new Set<TopicName>([
   'plans.preview',
   // the feed's run inputs of the race model (C54, C62a, C62c): published by the feed's pipeline from race-model Plan 2
   'profiles.active',
-  'profiles.association',
 ]);

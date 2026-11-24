@@ -2,9 +2,9 @@
 // with the feed's health, its session files and its storage alongside.
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { ConfigEffectiveValue } from '@pitwall/contracts';
-import { CAR_STATUS, carsInSessionOf, copyPlain, type BasisContext, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
-import { carId, carKeyOf, sessionUidString, toSessionTime, type CalibrationActiveValue, type CarId, type CarKey, type DecisionRecord, type FeedId, type Known, type LiveSeat, type PriorsSnapshot, type ProfileSnapshot, type RunPriors, type SavedPlan, type SessionBasis, type StoredSessionRef, type SessionTime, type TeamId, type TrackFile, type TrackId, type WeekendPhase } from '@pitwall/domain';
+import type { ConfigEffectiveValue, ProfilesAssociation } from '@pitwall/contracts';
+import { CAR_STATUS, carsInSessionOf, copyPlain, roleFramesOf, type BasisContext, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import { carId, carKeyOf, sessionUidString, toSessionTime, type Association, type CalibrationActiveValue, type CarId, type CarKey, type DecisionRecord, type FeedId, type Known, type LiveSeat, type PriorsSnapshot, type ProfileSnapshot, type RunPriors, type SavedPlan, type SessionBasis, type StoredSessionRef, type SessionTime, type TeamId, type TrackFile, type TrackId, type WeekendPhase } from '@pitwall/domain';
 import type { CalibrationStore } from '../calibration/store.ts';
 import type { ProfileStore, SlotIdentity } from '../drivers/store.ts';
 import { profilesSidecarPath, recordingProfiles } from './profile-sidecar.ts';
@@ -39,6 +39,11 @@ import { SessionStorage, type StorageMode } from './session-storage.ts';
 import { StaleSweep } from './stale-sweep.ts';
 import type { PlanDecision, TeamFeeds } from './team-feeds.ts';
 import { TopicPublisher } from './topic-publisher.ts';
+import { finalAssociation, startAssociation, type SeatNaming, type StartSlots } from '../profiles/association/association.ts';
+import type { SessionDecision, SessionFeeds } from '../profiles/association/session-feeds.ts';
+
+/** The game's driver id of a human driver's slot (Participants): it names no AI driver (C62c). */
+const HUMAN_DRIVER_ID = 255;
 
 export type FeedPipelineOptions = {
   feedId: FeedId;
@@ -158,6 +163,16 @@ export type FeedPipelineOptions = {
    * team once the session's Participants name it.
    */
   teams?: TeamFeeds;
+  /**
+   * Live: the session's association (C62c, C76; race model Plan 2 Task M6). At the session's first frame with its slots
+   * known the pipeline builds the start association from `namings()` (`startAssociation`), publishes it as
+   * `profiles.association`, and joins `feeds` with its session uid: every `association` decision of the session reaches
+   * its engine with the next frame and its decisions sidecar with its record index, a human role's entry with the role's
+   * seat (team + race number) and the time it was committed (`RecordedDecision.seat`, `.committedAt`; R27); the newest
+   * per role committed before it joined is handed to it then. `profiles.association` follows each decision. It leaves
+   * at the session's end.
+   */
+  association?: { feeds: SessionFeeds; namings: () => readonly SeatNaming[] };
   /**
    * Live: the run's sweep of stale stored sessions (C59, C1a), shared by every feed of the run: the pipeline tells it its
    * first Session packet and asks it to sweep when a session starts that continues nothing. Unset, a pipeline that
@@ -446,6 +461,11 @@ export class FeedPipeline {
   #sawSession = false;
   /** How the newest session that ended ended, as frame assembly split it (`sessionEnded`'s reason). */
   #newestEnd: SessionEndReason | undefined;
+  /**
+   * The running session's association (C62c; `association`): `joined` once its slots are known (the leave of
+   * `SessionFeeds`), `start` its start association once built, `published` the `profiles.association` value last sent.
+   */
+  #association: { session: SessionProcessor; leave: (() => void) | undefined; start: { association: Association; human: readonly boolean[] } | undefined; published: string | undefined } | undefined;
 
   constructor(opts: FeedPipelineOptions) {
     this.#o = opts;
@@ -1105,7 +1125,10 @@ export class FeedPipeline {
         this.#updateTeam(event.frame);
         // Before the frame, like the late join's: the frame carries the commit, and a replay places it on the same frame (C76).
         this.#raceStart();
+        // The session's slots are known with its Participants: the newest association per role joins this frame (C76).
+        if (event.frame.participants !== undefined) this.#joinSessionFeeds(event.frame.participants);
         this.#session?.push(event.frame);
+        this.#publishAssociation();
         return;
       case 'sessionEnded':
         this.#newestEnd = event.reason;
@@ -1163,6 +1186,96 @@ export class FeedPipeline {
     this.#noticedSeat = seat;
     const { trackId } = session;
     this.#guarded('planning', () => this.#o.planning?.seatKnown?.(this.#feedId, seat, trackId));
+  }
+
+  /**
+   * The running session's slots are known (C62c, C76): live, the feed joins `SessionFeeds` with its session uid, so every
+   * association decision of the session reaches it, the newest per role committed before at once (with this frame). A
+   * replay, also a continued recording's (C59), has them in its decisions sidecar and joins nothing.
+   */
+  #joinSessionFeeds(participants: NonNullable<Frame['participants']>): void {
+    const run = this.#association;
+    const feeds = this.#o.association?.feeds;
+    const session = this.#session;
+    if (run === undefined || feeds === undefined || session === undefined || run.session !== session || run.leave !== undefined) return;
+    if (this.#o.recorded !== undefined || this.#replaying) return;
+    // the seats of this frame's Participants: the live state has them only once this frame is applied
+    const seatOf = (car: CarId): CarKey | undefined => {
+      const live = session.view.live.cars[car];
+      if (live !== undefined && live.updatedAt.participants !== undefined) return carKeyOf(live.identity);
+      const p = participants.participants[car];
+      return p === undefined ? undefined : carKeyOf(p);
+    };
+    run.leave = feeds.join(this.#feedId, session.key.sessionUid, (decision) => this.#guarded('association decision', () => this.#commitSessionDecision(session, decision, seatOf)));
+  }
+
+  /**
+   * A session-scoped decision (C76) for the running session: it goes to the runner with the next frame and, placed at the
+   * session's record index, to the decisions sidecar; a human role's association entry with its seat (team + race
+   * number, the slot's live identity) and the time it was committed (C62c, R27). A session that ended takes none.
+   */
+  #commitSessionDecision(session: SessionProcessor, decision: SessionDecision, seatOf: (car: CarId) => CarKey | undefined): void {
+    const run = this.#decisions;
+    if (this.#session !== session || run === undefined) return;
+    session.decide(decision);
+    const placed: RecordedDecision = session.place(decision);
+    if (decision.kind === 'association' && decision.role.kind === 'humanDriver') {
+      const seat = seatOf(decision.role.car);
+      if (seat !== undefined) placed.seat = seat;
+      placed.committedAt = this.#now();
+    }
+    run.decisions.push(placed);
+    if (run.file !== undefined) this.#writeSidecar(decisionsSidecarPath(run.file), run.decisions);
+  }
+
+  /**
+   * `profiles.association` (C54, C62c): `null` until the running session's slots are known; then its start association
+   * (`startAssociation` over the slots and the namings by seat) with the projection's association decisions over it
+   * (`finalAssociation`), and how many human roles name no person. Sent when it changes.
+   */
+  #publishAssociation(): void {
+    const run = this.#association;
+    const session = this.#session;
+    if (run === undefined || session === undefined || run.session !== session) return;
+    if (run.start === undefined) {
+      const view = session.view;
+      if (!view.live.cars.some((car) => car.updatedAt.participants !== undefined)) return;
+      run.start = this.#startAssociation(view, session.trackId);
+    }
+    const association = finalAssociation(run.start.association, session.decisions, null);
+    const human = run.start.human;
+    const value: ProfilesAssociation = { association, unassigned: association.humanDriver.filter((p, slot) => human[slot] === true && p === null).length };
+    const json = JSON.stringify(value);
+    if (json === run.published) return;
+    run.published = json;
+    this.#o.hub.publishState(this.#feedId, 'profiles.association', () => value);
+  }
+
+  /**
+   * The start association of the running session (C62c): its slots from the live identity (a human slot's driver id, the
+   * game's 255, is none), each slot's frames human while its open car-driver span is (`roleFramesOf`), and the namings.
+   */
+  #startAssociation(view: EngineView, trackId: number): { association: Association; human: boolean[] } {
+    // the slots up to the last one car-status has in the session (C43); a slot between that is not, or that Participants
+    // has not filled, holds no car
+    const inSession = new Set<number>(carsInSessionOf(view.situation.byMachine[CAR_STATUS]));
+    const cars = view.live.cars.slice(0, Math.max(-1, ...inSession) + 1);
+    const known = cars.map((car, slot) => inSession.has(slot) && car.updatedAt.participants !== undefined);
+    const human = cars.map((car) => roleFramesOf(view, car.id).human.some((range) => range.to === undefined));
+    const slots: StartSlots = {
+      trackId,
+      cars: cars.map((car, slot) => (known[slot] ? { teamId: car.identity.teamId, driverId: car.identity.driverId === HUMAN_DRIVER_ID ? null : car.identity.driverId } : null)),
+      compounds: [],
+      aiSlots: human.map((h) => !h),
+      carKeys: cars.map((car) => carKeyOf(car.identity)),
+    };
+    let namings: readonly SeatNaming[] = [];
+    try {
+      namings = this.#o.association?.namings() ?? [];
+    } catch (error) {
+      this.#log.error({ feedId: this.#feedId, err: error }, 'namings not read: every human role starts unassigned');
+    }
+    return { association: startAssociation(slots, namings), human };
   }
 
   #reportSeat(seat: Seat): void {
@@ -1255,6 +1368,14 @@ export class FeedPipeline {
       ...(this.#o.calcStats && { calcStats: this.#o.calcStats }),
     });
     this.#session = session;
+    // The session's association (C62c): none until its slots are known.
+    this.#association?.leave?.();
+    this.#association = undefined;
+    if (this.#o.association !== undefined) {
+      this.#association = { session, leave: undefined, start: undefined, published: undefined };
+      const none: ProfilesAssociation = { association: null, unassigned: 0 };
+      hub.publishState(feedId, 'profiles.association', () => none);
+    }
     // A live session that continues nothing (C59): every other stored session nobody continues is finished from its
     // recording, in the background, once every feed of the run has received its first Session packet (C1a).
     if (continued === undefined && this.#continuesRecordings) this.#sweep?.request();
@@ -1406,6 +1527,9 @@ export class FeedPipeline {
     this.#session = undefined;
     this.#basisRun?.close();
     this.#basisRun = undefined;
+    // A session that ended takes no session-scoped decision any more (C76).
+    this.#association?.leave?.();
+    if (this.#association !== undefined) this.#association.leave = undefined;
     this.#ended = session;
     this.#betweenSessions = true;
     // A session that ended runs no seat any more (C62c).

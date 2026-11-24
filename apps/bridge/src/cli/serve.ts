@@ -43,6 +43,9 @@ import { recordingDecisions } from '../pipeline/decision-sidecars.ts';
 import { recordingProfiles } from '../pipeline/profile-sidecar.ts';
 import { ProfileStore } from '../drivers/store.ts';
 import { ProfileStore as ProfilesStore } from '../profiles/store.ts';
+import { seatNamings } from '../profiles/association/namings.ts';
+import { AssociationRouting } from '../profiles/association/routing.ts';
+import { SessionFeeds } from '../profiles/association/session-feeds.ts';
 import { committedTrackFiles } from '../profiles/defaults.ts';
 import { publishProfiles } from '../profiles/publish.ts';
 import { storedIds } from '../profiles/stored-ids.ts';
@@ -284,6 +287,23 @@ export async function serve(opts: ServeOptions): Promise<number> {
       undo.push(() => profileStore.close());
       undo.push(publishProfiles(profileStore, hub));
     }
+    // The association (C62c, C76): a set is a decision of every feed of the feed's session (`SessionFeeds`), a correction a
+    // stored session's file; the profile store checks each and hands it on. Live sessions start from the namings by seat.
+    const sessionFeeds = new SessionFeeds();
+    const associationNamings = storage && opts.uiDir !== undefined
+      ? { dataDir: dirname(opts.uiDir), recordingsDir: storage.recordingsDir }
+      : undefined;
+    if (profileStore && associationNamings) {
+      const routing = new AssociationRouting({
+        feeds: sessionFeeds,
+        sessionOf: (feed) => pipelines.get(feed)?.runningSession()?.sessionUid,
+        dataDir: associationNamings.dataDir,
+        seatOf: (ref, car) => calibrationRepo?.sessionsOf(ref.weekendId).find((row) => row.sessionUid === ref.sessionUid)?.cars.find((c) => c.carId === car)?.carKey ?? null,
+        now: () => new Date().toISOString(),
+        markStale: (ref) => profileStore.markStaleFrom(ref),
+      });
+      profileStore.routeAssociations((action) => routing.apply(action));
+    }
     // A rebuild changes the stored projections the sets' sources and the persons' links rest on (C61).
     const rebuildThenRecompute = checkedRebuild && (async (row: StoredSessionRow) => {
       await checkedRebuild(row);
@@ -519,6 +539,10 @@ export async function serve(opts: ServeOptions): Promise<number> {
       // A replay (and dev) runs with the track file its recording was made with (C62b); live loads the committed file.
       ...(opts.replay && { tracks: (trackId: number) => recordingTrack(opts.replay.path, trackId, TRACKS_DIR, pipelineLog) }),
       ...(planning && { planning }),
+      // Live: each session's association starts from the namings by seat and takes the session's association decisions (C62c, C76).
+      ...(profileStore && associationNamings && isLive && {
+        association: { feeds: sessionFeeds, namings: () => seatNamings(associationNamings.dataDir, associationNamings.recordingsDir) },
+      }),
       });
       // A replay's backward jump builds the feed's pipeline anew; the newest one takes the feed's demand and picks.
       pipelines.set(source.feedId, pipeline);
