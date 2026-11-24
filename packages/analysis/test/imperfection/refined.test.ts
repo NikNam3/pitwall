@@ -11,7 +11,7 @@ import { imperfectionRefinedCalculator } from '../../src/imperfection/refined.ts
 import { refinedCalculator, refinedId, roundCalculator, roundId, sessionValue, type LiveOutput, type RoundOutput } from '../../src/shared/refine/index.ts';
 import { chain, raceOf, runAt, viewAt, type Delay, type Race } from '../mistakes/race.ts';
 import { association, learned, NU_NORMAL, num } from '../shared/refine/support.ts';
-import { DISTRIBUTION, estimatorOf, paceChainValues, SCALE_KEY, SHAPE_KEY } from './support.ts';
+import { C3_CODE, DISTRIBUTION, estimatorOf, paceChainValues, SCALE_KEY, SHAPE_KEY, TYRE } from './support.ts';
 
 const est = (): Estimator<unknown> => estimatorOf(IMPERFECTION_ESTIMATORS, DISTRIBUTION);
 const specOf = (): Parameters<typeof refinedCalculator>[1] => {
@@ -45,7 +45,7 @@ const driverEntries = (): Record<string, ProfileValue> =>
 const DRIVERS = ['driver:ai:5', 'driver:ai:6', 'driver:ai-population', 'driver:defaults'];
 /** The run snapshot's values: the imperfection entries, and the pace chain the estimator reads (review F8) at its declared defaults. */
 const VALUES: ProfileValues = (() => {
-  const pace = paceChainValues([...DRIVERS, 'car:0', 'car:1', 'car:population', 'tyre:16', 'tyre:population', 'track:3', 'track:population']);
+  const pace = paceChainValues([...DRIVERS, 'car:0', 'car:1', 'car:population', TYRE, 'tyre:population', 'track:3', 'track:population']);
   const out: Record<string, Record<string, ProfileValue>> = Object.fromEntries(Object.entries(pace).map(([p, v]) => [p, { ...v }]));
   for (const d of DRIVERS) out[d] = { ...(out[d] ?? {}), ...driverEntries() };
   return out;
@@ -68,7 +68,7 @@ const raceWith = (o: { laps?: number; delays?: readonly Delay[] } = {}): Race =>
 const viewOf = (race: Race, t?: number, delta?: EngineView['delta']): EngineView => {
   const v = viewAt(race, t, delta);
   const session = { ...v.live.session, settings: { ...v.live.session.settings, raceLength: 'unknown' as const } };
-  const base = { ...v, live: { ...v.live, session }, profiles: known({ snapshot: 'S', association: association(), values: VALUES }, 0) } as EngineView;
+  const base = { ...v, live: { ...v.live, session }, profiles: known({ snapshot: 'S', association: association({ tyre: { [C3_CODE]: TYRE } }), values: VALUES }, 0) } as EngineView;
   return { ...base, outputs: new Map([['mistakes', runAt(base)]]) };
 };
 

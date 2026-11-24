@@ -11,7 +11,7 @@ import { IMPERFECTION_ESTIMATORS, IMPERFECTION_LIVE } from '../../src/imperfecti
 import { mistakesCalculator } from '../../src/mistakes/calculator.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
 import { learned } from '../shared/refine/support.ts';
-import { DISTRIBUTION, estimatorOf, paceChainValues, SCALE_KEY, SHAPE_KEY } from './support.ts';
+import { C3_CODE, DISTRIBUTION, estimatorOf, paceChainValues, SCALE_KEY, SHAPE_KEY, TYRE } from './support.ts';
 
 const PASSES = 5;
 const REFINED_MS = 2;
@@ -19,7 +19,7 @@ const ROUND_MS = 150;
 
 const race = longRace();
 const cars = Array.from({ length: 20 }, (_, c) => c);
-const assoc = { track: 'track:3', car: cars.map((c) => `car:${c}`), tyre: { 16: 'tyre:16' }, aiDriver: cars.map((c) => `driver:ai:${c}`), humanDriver: cars.map(() => null) };
+const assoc = { track: 'track:3', car: cars.map((c) => `car:${c}`), tyre: { [C3_CODE]: TYRE, 19: 'tyre:19' }, aiDriver: cars.map((c) => `driver:ai:${c}`), humanDriver: cars.map(() => null) };
 
 /** The long race's final projection as a stored session holds it: every span closed (C28), the open ones at the last frame. */
 const storedProjection = (): Projection => {
@@ -58,7 +58,7 @@ const driverEntries = (): Record<string, ProfileValue> => ({
 });
 const DRIVERS = [...assoc.aiDriver, 'driver:ai-population', 'driver:defaults'];
 const VALUES: ProfileValues = (() => {
-  const pace = paceChainValues([...DRIVERS, ...assoc.car, 'car:population', 'tyre:16', 'tyre:population', 'track:3', 'track:population']);
+  const pace = paceChainValues([...DRIVERS, ...assoc.car, 'car:population', TYRE, 'tyre:19', 'tyre:population', 'track:3', 'track:population']);
   const out: Record<string, Record<string, ProfileValue>> = Object.fromEntries(Object.entries(pace).map(([p, v]) => [p, { ...v }]));
   for (const d of DRIVERS) out[d] = { ...(out[d] ?? {}), ...driverEntries() };
   return out;
