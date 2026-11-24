@@ -5,7 +5,7 @@
 import type { DeepReadonly } from '@pitwall/engine/readers';
 import type { Association, CarKey, DecisionRecord, ProfileId, ProfileRole, RunSnapshots } from '@pitwall/domain';
 import type { StoredSlots } from '../check/stored-slices.ts';
-import { associationOf } from '../slices.ts';
+import { associationOf } from '../basis/slots-association.ts';
 import type { AssociationCorrection } from './corrections.ts';
 
 /** C62c, contract change 7, R27: one naming of a person for a seat, from a decisions-sidecar entry or a correction file. */

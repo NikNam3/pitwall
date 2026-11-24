@@ -119,6 +119,7 @@ export * from './strategy/index.ts';
 export * from './undercut/index.ts';
 export * from './pit-sweep/index.ts';
 export { FORECAST_FIELD_CONFIG } from './shared/forecast-field/config.ts';
+export { FORECAST_UNITS } from './shared/forecast-field/index.ts';
 export { planningInputFrom } from './shared/strategy-input/index.ts';
 // The race model's entry catalogue and the owner units' refined-output skeletons (Plan 1 F8, C62a).
 export { ALL_ENTRIES, entryOf, neutralOf, F1_25_TEAMS, ZERO_POINTS, type Neutral, type NeutralValues, type RefinedValues } from './shared/entries/index.ts';
