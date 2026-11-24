@@ -169,3 +169,91 @@ describe('checkEstimator (C86)', () => {
     expect(brokenProperty(() => checkEstimator(narrow, toyDriverCheck(STOP, POPULATION_PARENTS)))).toBe('recovery');
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Race model Plan 2 M8: the observe properties and the no-data τs (contract change 5, math §8.1, R61).
+
+type ToyStat = Parameters<ReturnType<typeof toyDriver>['observe']>[0];
+
+/**
+ * The toy driver estimator with an `observe`: each profile's session mean plus `k · (pop − 3)` (0 at the snapshot's
+ * 3.0), so its sensitivity to the AI driver population's value is `k`; `claimed` the sensitivity it reports.
+ */
+const observingToy = (o: { k?: number; claimed?: number; bias?: number } = {}) => {
+  const { k = 0.5, claimed = k, bias = 0 } = o;
+  const popRef = `driver:ai-population|${STOP}` as const;
+  const e = toyDriver(STOP, POPULATION_PARENTS);
+  return {
+    ...e,
+    observe: (s: ToyStat, read: ReadValue) => {
+      const pop = read('driver:ai-population', STOP);
+      const p0 = pop !== undefined && pop.value.known ? pop.value.value : 0;
+      const values = Object.fromEntries(
+        Object.entries(s)
+          .filter(([, x]) => x.n > 0)
+          .map(([p, { n, sum }]) => [`${p}|${STOP}`, { kind: 'normal' as const, value: sum / n + k * (p0 - 3) + bias, variance: 0.09 / n, df: n - 1, sensitivities: { [popRef]: claimed } }]),
+      );
+      return { values, blocks: [] };
+    },
+  };
+};
+
+/** `toyDriverCheck`'s draws with each session's planted θ_s: the toy plants no session level, so θ_s is each profile's truth. */
+const plantedCheck = () => {
+  const check = toyDriverCheck(STOP, POPULATION_PARENTS);
+  return {
+    ...check,
+    simulate: (rng: Parameters<typeof check.simulate>[0]) => {
+      const sim = check.simulate(rng);
+      const theta = Object.fromEntries(Object.entries(sim.truth).map(([p, byKey]) => [`${p}|${STOP}`, byKey[STOP]!]));
+      return { ...sim, sessionTruth: sim.sessions.map(() => theta) };
+    },
+  };
+};
+
+describe('checkEstimator: observe (M8; contract change 5)', () => {
+  it('an observe whose sensitivities are its finite differences and whose values recover the planted θ_s passes', () => {
+    expect(brokenProperty(() => checkEstimator(observingToy(), plantedCheck()))).toBeUndefined();
+  });
+  it("observe's sensitivities equal central finite differences of its value (1e-6): a wrong one fails", () => {
+    expect(brokenProperty(() => checkEstimator(observingToy({ claimed: 0.25 }), plantedCheck()))).toBe('observeSensitivities');
+  });
+  it('observe recovers a planted session value θ_s within 2 spreads in ≥ 90 % of draws: a biased one fails', () => {
+    expect(brokenProperty(() => checkEstimator(observingToy({ bias: 1 }), plantedCheck()))).toBe('observeRecovery');
+  });
+});
+
+describe("checkEstimator: no data → the population's τs (M8; R61)", () => {
+  const TAU = `${STOP}.tauSession`;
+  /** The toy driver estimator that also gives each profile its `tauSession`: its population's, or `wrong` for a profile without data. */
+  const withTaus = (wrong?: number) => {
+    const e = toyDriver(STOP, POPULATION_PARENTS);
+    const estimate = e.estimate;
+    return {
+      ...e,
+      estimate: ((s, prior, read, ctx) => {
+        const out = estimate(s, prior, read, ctx);
+        return Object.fromEntries(
+          Object.entries(out).map(([p, byKey]) => {
+            const above = p.startsWith('driver:ai:') ? 'driver:ai-population' : 'driver:defaults';
+            const own = wrong !== undefined && (s[p]?.n ?? 0) === 0 ? pv(wrong, 0) : (read(above, TAU) as ProfileValue);
+            return [p, { ...byKey, [TAU]: own }];
+          }),
+        );
+      }) as typeof estimate,
+    };
+  };
+  const check = () => {
+    const c = toyDriverCheck(STOP, POPULATION_PARENTS);
+    return {
+      ...c,
+      values: { ...c.values, 'driver:ai-population': { ...c.values['driver:ai-population'], [TAU]: pv(0.2, 0) }, 'driver:defaults': { ...c.values['driver:defaults'], [TAU]: pv(0.5, 0) } },
+    };
+  };
+  it("with no data of its own a profile's τs are its population's", () => {
+    expect(brokenProperty(() => checkEstimator(withTaus(), check()))).toBeUndefined();
+  });
+  it('a profile without data holding another τ fails', () => {
+    expect(brokenProperty(() => checkEstimator(withTaus(0.123), check()))).toBe('noDataTaus');
+  });
+});

@@ -1,0 +1,70 @@
+// M8's speed targets (race model Plan 2, Global constraints "Speed targets"): a refined calculator ≤ 2 ms per pass (the
+// mean over lap 70 of the long-race builder, 70 laps × 20 cars, with three full basis sessions loaded) and a round
+// calculator ≤ 150 ms per run (three full basis sessions; it runs only on its triggers). Toy estimators over real keys
+// (each lap one sample); each figure is the best of several warm passes, so machine load cannot flake it
+// (docs/testing.md 6). The timer is in this test only.
+import { known, type LapRecord } from '@pitwall/domain';
+import type { EngineView, Estimator } from '@pitwall/engine/readers';
+import { describe, expect, it } from 'vitest';
+import { longRace } from '../../../../../test-support/builders/long-race.ts';
+import { refinedCalculator, roundCalculator, roundId } from '../../../src/shared/refine/index.ts';
+import { basisOf, driverValues, fieldValues, merged, stored, toyDriverPace, toyField } from './support.ts';
+
+const PASSES = 5;
+/** At most 2 ms per pass of a refined calculator (Global constraints). */
+const REFINED_MS = 2;
+/** At most 150 ms per run of a round calculator (Global constraints). */
+const ROUND_MS = 150;
+
+const race = longRace();
+const finalLaps = race.viewAt(race.lastFrame).history.laps as readonly LapRecord[];
+const cars = Array.from({ length: 20 }, (_, c) => c);
+const assoc = { track: 'track:3', car: cars.map((c) => `car:${c}`), tyre: { 16: 'tyre:16' }, aiDriver: cars.map((c) => `driver:ai:${c}`), humanDriver: cars.map(() => null) };
+/** The basis seats are the long race's live identities (C62: the same car by team and race number). */
+const seats = race.viewAt(race.lastFrame).live.cars.slice(0, cars.length).map((c) => ({ teamId: c.identity.teamId, raceNumber: c.identity.raceNumber }));
+const BASIS = basisOf(['fp1', 'fp2', 'q1'].map((uid, i) => stored({ uid, kind: i < 2 ? 'practice' : 'qualifying', laps: [...finalLaps], association: assoc, seats })));
+const VALUES = merged(fieldValues(), driverValues(assoc.aiDriver, assoc.car));
+
+/** The long race's view at `frame` with the profiles and the three basis sessions. */
+const viewAt = (frame: number, outputs?: ReadonlyMap<string, unknown>): EngineView => {
+  const v = race.viewAt(frame, outputs === undefined ? {} : { outputs });
+  return { ...v, basis: BASIS, profiles: known({ snapshot: 'S', association: assoc, values: VALUES }, 0) };
+};
+
+const best = (run: () => void): number => {
+  run(); // warm
+  let min = Infinity;
+  for (let k = 0; k < PASSES; k++) {
+    const start = performance.now();
+    run();
+    min = Math.min(min, performance.now() - start);
+  }
+  return min;
+};
+
+describe('refinement budgets', () => {
+  for (const [name, e] of [['field', toyField()], ['driver', toyDriverPace()]] as const) {
+    const est = e as unknown as Estimator<unknown>;
+
+    it(`budget: the ${name} round calculator, three full basis sessions, at most ${ROUND_MS} ms per run`, () => {
+      const view = viewAt(race.framesOfLap(70)[0]!);
+      const calc = roundCalculator(est);
+      const ms = best(() => calc.compute(view));
+      console.info(`[refine budget] round:${est.id}: ${ms.toFixed(2)} ms per run (target ${ROUND_MS} ms)`);
+      expect(ms).toBeLessThanOrEqual(ROUND_MS);
+    }, 120_000);
+
+    it(`budget: the ${name} refined calculator over lap 70 of the long race, at most ${REFINED_MS} ms per pass`, () => {
+      const frames = race.framesOfLap(70);
+      const roundOut = roundCalculator(est).compute(viewAt(frames[0]!));
+      const views = frames.map((f) => viewAt(f, new Map([[roundId(est.id), roundOut]])));
+      expect(views.length).toBeGreaterThan(0);
+      const calc = refinedCalculator(est, { live: ['laps'] });
+      const ms = best(() => {
+        for (const v of views) calc.compute(v);
+      }) / views.length;
+      console.info(`[refine budget] refined:${est.id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
+      expect(ms).toBeLessThanOrEqual(REFINED_MS);
+    }, 120_000);
+  }
+});

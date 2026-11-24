@@ -1,0 +1,934 @@
+// Refinement through the levels (race model Plan 2 Task M8; math §3, §3.2, §10, §12; design §8, §10; R24a, R30, R35,
+// R40, R43–R47, R49, R57, R61, R68, R72, R78; contract C31, C39, C41, C43, C62, C62a, C62c): "a value in a session"
+// (`sessionValue`, `rateSessionValue`, on the level's scale `levelScale`), the whole term's start spread (`termMembers`,
+// `termVariance`), the sessions refinement reads (`basisRoleFrames`, `liveSlice`, `basisSlices`) and the round and
+// refined calculators. Only kind-1 values of the profiles the roles name that are not deferred move; every other value
+// passes through from the run snapshot unchanged.
+import {
+  carDriverSpans,
+  isDeferred,
+  isPerRaceLength,
+  isRefined,
+  known,
+  LEARN_HYPER_DEFAULTS,
+  profileAbove,
+  profileKindOf,
+  tausAt,
+  weekendPhaseSpans,
+  type Association,
+  type CarKey,
+  type ChainedValue,
+  type EntryDeclaration,
+  type EntryKey,
+  type Known,
+  type LevelDraw,
+  type ProfileId,
+  type ProfileValue,
+  type RaceLength,
+  type SessionKind,
+  type ValueRef,
+} from '@pitwall/domain';
+import {
+  roleFramesOf,
+  type CalculatorId,
+  type ChangeTag,
+  type ChangeTrigger,
+  type DeepReadonly,
+  type Dependency,
+  type EngineView,
+  type Estimator,
+  type EstimatorCtx,
+  type EstimatorId,
+  type FrameRange,
+  type Observation,
+  type ProfileValues,
+  type QuickCalculator,
+  type ReadValue,
+  type SessionSlice,
+  type StoredSession,
+} from '@pitwall/engine/readers';
+import { ALL_ENTRIES, entryOf } from '../entries/index.ts';
+import type { RefinedValues } from '../entries/refined.ts';
+import { chainCovariance, rateLevel, tUpdate } from '../estimation/index.ts';
+import { progressLapsAt, type LapState } from '../lap-formula/index.ts';
+import { sliceOf } from '../slices/slice.ts';
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Types
+
+/**
+ * The level's scale (P0's `levelUnit`; math §0, §2.2; review F2): the learned value, `termVar` and every observation go
+ * onto it, are updated there and come back in the entry's unit. 'pctLap': x / T, variance / T² (`session-levels.base` in
+ * ms, its τs in % of lap); 'log': ln x, variance / x² (wear, fuel, rates); 'entry': as is.
+ */
+export type LevelScale = { unit: 'entry' } | { unit: 'pctLap'; baseMs: number } | { unit: 'log' };
+
+/** One observation of a level in a session (its session name `${sessionUid}@${weekendId}`, as `LevelDraw.observations[].session` holds it). */
+export type RoundObservation = { session: string; obs: Observation };
+
+/** The round part's output (`round:<id>`). */
+export type RoundOutput = {
+  /** The round level given the basis. */
+  round: ProfileValues;
+  /** θ_b per basis session: leave-b-out, then y_b. */
+  bySession: Record<string, ProfileValues>;
+  observations: Record<ValueRef, RoundObservation[]>;
+};
+
+/** The refined part's output (`refined:<id>`). */
+export type LiveOutput = {
+  /** θ_live: own conditional on the reads, total = chainCovariance's diagonal. */
+  live: ProfileValues;
+  /** The next session's value (math §3): `sessionValue(…, 'new')` with this session as one more round observation, built with session kind race. */
+  next: ProfileValues;
+  /** What C7 draws in a live race. */
+  levels: LevelDraw[];
+  /** The same with target 'new': what the planning pass hands C7. */
+  nextLevels: LevelDraw[];
+};
+
+/** A driver role's slot as `termMembers` reads it: the car driven now, the driver, the role; the track and the fitted compound's tyre (absent: their population profile). */
+export type TermSlot = { car: ProfileId | null; driver: ProfileId | null; role: 'ai' | 'human'; track?: ProfileId; tyre?: ProfileId };
+
+/** The session `termMembers` linearises at. */
+export type TermSession = { kind: SessionKind; difficulty: number | null; raceLength: RaceLength | 'unknown' };
+
+type Levels = { tauRound: number; tauSession: number; nu: number; scale: LevelScale };
+type Member = { ref: ValueRef; coef: number };
+type Values = DeepReadonly<ProfileValues>;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Small helpers
+
+const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key}`;
+
+const splitRef = (ref: ValueRef): [ProfileId, EntryKey] => {
+  const at = ref.indexOf('|');
+  return [ref.slice(0, at), ref.slice(at + 1)];
+};
+
+/** The generated spreads' suffixes (a τ, a between spread, a race-length spread). */
+const GENERATED = /\.(tauRound|tauSession|tauBetween|raceLengthBetween)$/;
+
+/** The entry a held key belongs to: its key without `#<rl>` and without a generated spread's suffix. */
+const rootOf = (key: EntryKey): EntryKey => {
+  let k = key;
+  while (GENERATED.test(k)) k = k.replace(GENERATED, '');
+  const hash = k.indexOf('#');
+  return hash < 0 ? k : k.slice(0, hash);
+};
+
+/** The key a session with setting `rl` reads of entry `e` (R68): `<key>#<rl>` for a per-setting entry at a known setting. */
+const keyAt = (e: EntryDeclaration | undefined, key: EntryKey, rl: RaceLength | 'unknown'): EntryKey =>
+  e !== undefined && rl !== 'unknown' && isPerRaceLength(e) && !key.includes('#') ? `${key}#${rl}` : key;
+
+const POPULATION_KINDS: ReadonlySet<string> = new Set(['trackPopulation', 'carPopulation', 'tyrePopulation', 'aiPopulation', 'driverDefaults']);
+
+const isPopulation = (profile: ProfileId): boolean => {
+  try {
+    return POPULATION_KINDS.has(profileKindOf(profile));
+  } catch {
+    return false;
+  }
+};
+
+const own = <T extends object>(o: T | undefined, key: string): T[keyof T] | undefined => (o !== undefined && Object.hasOwn(o, key) ? (o as Record<string, T[keyof T]>)[key] : undefined);
+
+/** The value `values` holds for `profile` and `key`, as is. */
+const held = (values: Values, profile: ProfileId, key: EntryKey): ProfileValue | undefined => own(own(values, profile) as Record<EntryKey, ProfileValue> | undefined, key) as ProfileValue | undefined;
+
+/** The Student-t's predictive variance factor ν / (ν − 2) (math §3.2); 1 for ν ≤ 2 or ν = ∞. */
+const tFactor = (nu: number): number => (Number.isFinite(nu) && nu > 2 ? nu / (nu - 2) : 1);
+
+/** A session's name in observations and level draws (supervisor ruling Q4). */
+const sessionName = (ref: { sessionUid: string; weekendId: string }): string => `${ref.sessionUid}@${ref.weekendId}`;
+
+/** A pinned session deviation for the count level's own-session step (its level fixed at 0: the widening carries it). */
+const PINNED_SCALE = 1e-6;
+
+const DIFFICULTY_CENTRE = 90;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The level's scale
+
+/** The level's scale of an entry (P0's `levelUnit`); `baseMs` the track's T for a `pctLap` level. */
+export function levelScale(e: EntryDeclaration, baseMs: number | null): LevelScale {
+  if (e.levelUnit === 'pctLap' && e.unit !== 'pctLap') {
+    if (baseMs === null) throw new Error(`levelScale: ${e.key} is a pctLap level and needs the track's T`);
+    return { unit: 'pctLap', baseMs };
+  }
+  if (e.levelUnit === 'dimensionless') return { unit: 'log' };
+  return { unit: 'entry' };
+}
+
+/** A value and its variance onto the scale. */
+const onScale = (scale: LevelScale, x: number, variance: number): { x: number; variance: number } => {
+  switch (scale.unit) {
+    case 'entry':
+      return { x, variance };
+    case 'pctLap':
+      return { x: x / scale.baseMs, variance: variance / (scale.baseMs * scale.baseMs) };
+    case 'log':
+      return { x: Math.log(x), variance: variance / (x * x) };
+  }
+};
+
+/** A mean and sd on the scale back in the entry's unit. */
+const offScale = (scale: LevelScale, m: number, sd: number): { value: number; sd: number } => {
+  switch (scale.unit) {
+    case 'entry':
+      return { value: m, sd };
+    case 'pctLap':
+      return { value: m * scale.baseMs, sd: sd * scale.baseMs };
+    case 'log': {
+      const value = Math.exp(m);
+      return { value, sd: sd * value };
+    }
+  }
+};
+
+/** The entry-unit length of one unit on the scale at the learned value `x` (exact for pctLap, linearised for log). */
+const unitAt = (scale: LevelScale, x: number): number => (scale.unit === 'pctLap' ? scale.baseMs : scale.unit === 'log' ? x : 1);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A value in a session
+
+const withValue = (learned: ProfileValue, value: number, sd: number): ProfileValue => ({
+  ...learned,
+  value: known(value, 0),
+  total: sd,
+  own: sd,
+  spreadKind: 'predictive',
+});
+
+/** The round level's posterior on the scale: prior the learned value ± √(termVar + τ_W²), each round observation but `target`'s with its session level (t, τ_S). */
+const roundOnScale = (x: number, termVar: number, levels: Levels, round: readonly RoundObservation[], target: string | 'new'): { mean: number; sd: number } | null => {
+  const at = onScale(levels.scale, x, termVar);
+  if (!Number.isFinite(at.x)) return null;
+  const obs = round.flatMap((o) => {
+    if (o.session === target || o.obs.kind !== 'normal' || (levels.scale.unit === 'log' && !(o.obs.value > 0))) return [];
+    const y = onScale(levels.scale, o.obs.value, o.obs.variance);
+    return [{ value: y.x, variance: y.variance }];
+  });
+  return tUpdate({ mean: at.x, sd: Math.sqrt(at.variance + levels.tauRound * levels.tauRound) }, obs, levels.tauSession, levels.nu);
+};
+
+/**
+ * The one meaning of "a value in a session" (math §3.2, R35): a kind-1 term starts at its learned value with the
+ * variance `termVariance` gives, widened by its round and session τ (Student-t, its recorded ν); the round level is
+ * updated by every round observation except `target`'s (each with variance + τ_S², t weights by tUpdate); θ_target =
+ * that, widened by τ_S (its predictive variance τ_S² · ν / (ν − 2)), updated by target's own observation ('new': none,
+ * the next session's prediction). Everything runs on the level's scale.
+ */
+export function sessionValue(learned: ProfileValue, termVar: number, levels: Levels, round: readonly RoundObservation[], target: string | 'new'): ProfileValue {
+  if (!learned.value.known) return learned;
+  const r = roundOnScale(learned.value.value, termVar, levels, round, target);
+  if (r === null) return learned;
+  const widened = Math.sqrt(r.sd * r.sd + levels.tauSession * levels.tauSession * tFactor(levels.nu));
+  const own = target === 'new' ? [] : round.filter((o) => o.session === target && o.obs.kind === 'normal' && (levels.scale.unit !== 'log' || o.obs.value > 0));
+  const obs = own.map((o) => {
+    const n = o.obs as Extract<Observation, { kind: 'normal' }>;
+    const y = onScale(levels.scale, n.value, n.variance);
+    return { value: y.x, variance: y.variance };
+  });
+  const t = tUpdate({ mean: r.mean, sd: widened }, obs, 0, levels.nu);
+  const back = offScale(levels.scale, t.mean, t.sd);
+  return withValue(learned, back.value, back.sd);
+}
+
+/** The count level's round posterior on the log-rate (R43). */
+const rateRound = (x: number, termVar: number, levels: { tauRound: number; tauSession: number; nu: number }, round: readonly RoundObservation[], target: string | 'new') => {
+  const sessions = round.flatMap((o) => (o.session !== target && o.obs.kind === 'counts' ? [{ events: o.obs.events, exposure: o.obs.exposure, weight: 1 }] : []));
+  return rateLevel({ logMean: Math.log(x), logSd: Math.sqrt(termVar / (x * x) + levels.tauRound * levels.tauRound) }, { round: 0, session: levels.tauSession }, levels.nu, sessions);
+};
+
+/** `sessionValue` for a count entry (R43), through M2b's rateLevel (on the log-rate). */
+export function rateSessionValue(
+  learned: ProfileValue,
+  termVar: number,
+  levels: { tauRound: number; tauSession: number; nu: number },
+  round: readonly RoundObservation[],
+  target: string | 'new',
+): ProfileValue {
+  if (!learned.value.known || !(learned.value.value > 0)) return learned;
+  const r = rateRound(learned.value.value, termVar, levels, round, target);
+  const widened = { logMean: r.logMean, logSd: Math.sqrt(r.logSd * r.logSd + levels.tauSession * levels.tauSession * tFactor(levels.nu)) };
+  const own = target === 'new' ? [] : round.flatMap((o) => (o.session === target && o.obs.kind === 'counts' ? [{ events: o.obs.events, exposure: o.obs.exposure, weight: 1 }] : []));
+  const t = own.length === 0 ? widened : rateLevel(widened, { round: 0, session: PINNED_SCALE }, levels.nu, own);
+  const value = Math.exp(t.logMean);
+  return withValue(learned, value, t.logSd * value);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The term's start spread (R45)
+
+/** Per entries list, the kind-2 entries by the term they lie in (`in`; a `<compound>` placeholder kept as written). */
+const membersIndex = new WeakMap<readonly EntryDeclaration[], { byIn: Map<EntryKey, EntryDeclaration[]>; byKey: Map<EntryKey, EntryDeclaration> }>();
+const indexOf = (entries: readonly EntryDeclaration[]) => {
+  let ix = membersIndex.get(entries);
+  if (ix === undefined) {
+    const byIn = new Map<EntryKey, EntryDeclaration[]>();
+    const byKey = new Map<EntryKey, EntryDeclaration>();
+    for (const e of entries) {
+      byKey.set(e.key, e);
+      // the pooled entries only: a member's per-setting copy is read through `keyAt` (R68)
+      if (e.in !== undefined && !e.key.includes('#') && !GENERATED.test(e.key)) byIn.set(e.in, [...(byIn.get(e.in) ?? []), e]);
+    }
+    ix = { byIn, byKey };
+    membersIndex.set(entries, ix);
+  }
+  return ix;
+};
+
+/** The compound a per-compound term names (`wear-factors.trackCorrection.16` → 16), for `in` placeholders. */
+const COMPOUND_TERM = /\.(\d+)$/;
+
+/** The profile a member entry belongs to for this slot; null where the slot names none (or the entry's frames are not this role's). */
+const memberProfile = (e: EntryDeclaration, slot: TermSlot, compound: string | null): ProfileId | null => {
+  if (e.frames === 'ai' && slot.role !== 'ai') return null;
+  if (e.frames === 'human' && slot.role !== 'human') return null;
+  if (e.scope === 'population') {
+    const holders = e.holders ?? (e.holder === undefined ? [] : [e.holder]);
+    if (e.type === 'driver') return holders.find((h) => (slot.role === 'human' ? h === 'driver:defaults' : h === 'driver:ai-population')) ?? e.holder ?? null;
+    return e.holder ?? null;
+  }
+  switch (e.type) {
+    case 'track':
+      return slot.track ?? 'track:population';
+    case 'car':
+      return slot.car;
+    case 'tyre':
+      return slot.tyre ?? (compound === null ? 'tyre:population' : `tyre:${compound}`);
+    case 'driver':
+      return slot.driver;
+  }
+};
+
+/** A member's coefficient in ms per member unit from L1's lap formula linearised at `state` (T = `baseMs`); 1 for an entry outside the lap formula. */
+const coefOf = (e: EntryDeclaration, slot: TermSlot, session: TermSession, state: LapState, baseMs: number): number => {
+  if (e.teaches.length > 0 && e.teaches.every((k) => k === 'race') && session.kind !== 'race') return 0;   // race mode only in a race
+  switch (e.unit) {
+    case 'pctLap':
+      return baseMs;
+    case 'pctLapPerLap':
+      return baseMs * state.progressLaps;
+    case 'perPoint':
+      return slot.role === 'ai' && session.difficulty !== null ? baseMs * (session.difficulty - DIFFICULTY_CENTRE) : 0;
+    case 'msPerKg':
+      return state.fuelKg;
+    default:
+      return 1;
+  }
+};
+
+/**
+ * R45: the whole term's members: the kind-1 value and every kind-2 value with `in: term`, for this car and session (the
+ * car driven now, race mode only in a race, the difficulty term on AI frames at this lobby; no rating term, R60),
+ * coefficients in ms per member unit from L1's lap formula linearised at `state` (T `baseMs`; so γ's is the lap's fuel
+ * load), and with coefficient 0 the whole read closure of their estimators, transitively. Values at the session's
+ * setting (`<key>#<rl>`, review L7). The AI difficulty coefficient is `driver-pace.difficultySlope`'s alone: the
+ * population's δ_diff (its parent) enters only through the slope's chain (coefficient 0), so it is never counted twice.
+ */
+export function termMembers(
+  entries: readonly EntryDeclaration[],
+  estimators: readonly Estimator<unknown>[],
+  term: EntryKey,
+  slot: TermSlot,
+  session: TermSession,
+  state: LapState,
+  baseMs = 1,
+): Member[] {
+  const { byIn, byKey } = indexOf(entries);
+  const termEntry = byKey.get(term);
+  if (termEntry === undefined) throw new Error(`termMembers: no entry ${term}`);
+  const compound = COMPOUND_TERM.exec(term)?.[1] ?? null;
+  const placeholder = compound === null ? undefined : term.replace(COMPOUND_TERM, '.<compound>');
+  const inside = [...(byIn.get(term) ?? []), ...(placeholder === undefined ? [] : (byIn.get(placeholder) ?? []))];
+  const out = new Map<ValueRef, number>();
+  const add = (e: EntryDeclaration, coef: number): void => {
+    const profile = memberProfile(e, slot, compound);
+    if (profile === null) return;
+    const ref = refOf(profile, keyAt(e, e.key, session.raceLength));
+    if (!out.has(ref)) out.set(ref, coef);
+  };
+  const termProfile = memberProfile(termEntry, { ...slot, role: slot.role }, compound);
+  if (termProfile !== null) out.set(refOf(termProfile, keyAt(termEntry, term, session.raceLength)), coefOf(termEntry, slot, session, state, baseMs));
+  for (const e of inside) {
+    if (e.key === 'session-levels.difficultySlope') continue;   // δ_diff: through driver-pace.difficultySlope's chain only
+    const coef = coefOf(e, slot, session, state, baseMs);
+    if (coef !== 0) add(e, coef);
+  }
+  // the whole read closure of the members' estimators, transitively (review C8, F7)
+  const byId = new Map(estimators.map((x) => [x.id, x]));
+  const seen = new Set<EstimatorId>();
+  const visit = (id: EstimatorId): void => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const est = byId.get(id);
+    if (est === undefined) return;
+    for (const read of est.reads) {
+      const r = byId.get(read);
+      if (r === undefined) continue;
+      for (const key of r.entries) {
+        const e = byKey.get(key);
+        if (e !== undefined) add(e, 0);
+      }
+      visit(read);
+    }
+  };
+  for (const e of [termEntry, ...inside]) visit(e.estimator);
+  return [...out].map(([ref, coef]) => ({ ref, coef }));
+}
+
+/** The chained values of `refs` and of every value their sensitivities reach, transitively (known values only). */
+const chainedClosure = (refs: Iterable<ValueRef>, values: ReadValue): ChainedValue[] => {
+  const out = new Map<ValueRef, ChainedValue>();
+  const queue = [...refs];
+  while (queue.length > 0) {
+    const ref = queue.pop() as ValueRef;
+    if (out.has(ref)) continue;
+    const [profile, key] = splitRef(ref);
+    const v = values(profile, key);
+    if (v === undefined || !v.value.known) continue;
+    out.set(ref, { ref, value: v.value.value, own: v.own, df: v.df, sensitivities: v.sensitivities, ...(v.block !== undefined && { block: v.block }) });
+    for (const s of Object.keys(v.sensitivities) as ValueRef[]) if (!out.has(s)) queue.push(s);
+  }
+  return [...out.values()];
+};
+
+/** The variance of Σ coef · value over the members, by chainCovariance over the values `values` gives (and every value they read). */
+export function termVariance(members: readonly Member[], values: ReadValue): number {
+  const chained = chainedClosure(
+    members.map((m) => m.ref),
+    values,
+  );
+  const present = new Set(chained.map((c) => c.ref));
+  const used = members.filter((m) => present.has(m.ref) && m.coef !== 0);
+  if (used.length === 0) return 0;
+  // independent values (no sensitivity, no block): the chain covariance is diag(own²)
+  if (chained.every((c) => c.block === undefined && Object.keys(c.sensitivities).length === 0)) {
+    const ownOf = new Map(chained.map((c) => [c.ref, c.own]));
+    return used.reduce((s, m) => s + m.coef * m.coef * (ownOf.get(m.ref) as number) ** 2, 0);
+  }
+  const cov = chainCovariance(chained, [], used.map((m) => m.ref));
+  let v = 0;
+  used.forEach((a, i) => used.forEach((b, j) => (v += a.coef * b.coef * ((cov[i] as number[])[j] as number))));
+  return Math.max(0, v);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The sessions refinement reads
+
+/** R47: the frames of basis session `b` that count for a driver role whose profile is now `profile`: the seat's role frames where b's recorded final association names `profile`. */
+export function basisRoleFrames(b: DeepReadonly<StoredSession>, seat: CarKey, role: 'ai' | 'human', profile: ProfileId): FrameRange[] {
+  const car = b.cars.find((c) => c.carKey.teamId === seat.teamId && c.carKey.raceNumber === seat.raceNumber);
+  if (car === undefined) return [];
+  const named = role === 'ai' ? b.association.aiDriver[car.carId] : b.association.humanDriver[car.carId];
+  if (named !== profile) return [];
+  return roleFramesOf({ history: b.projection as never }, car.carId)[role];
+}
+
+const sessionKindOf = (kind: string | undefined): SessionKind | 'none' => (kind === 'practice' || kind === 'qualifying' || kind === 'race' ? kind : 'none');
+
+/** This session's race-length setting (R68, R72): the live state's; a practice or qualifying reads pooled ('unknown'). */
+const raceLengthOf = (view: EngineView): RaceLength | 'unknown' => view.live.session.settings.raceLength;
+
+const associationOf = (view: EngineView): Association => {
+  if (!view.profiles.known) throw new Error('refine: no profiles in the view');
+  return view.profiles.value.association as Association;
+};
+
+/** This session as a slice (review H8, I14): weekend id `String(session.link.weekend)`, no game version, no start time (C2); its role frames from the closed and open car-driver spans. */
+export function liveSlice(view: EngineView): DeepReadonly<SessionSlice> {
+  const s = view.live.session;
+  const association = associationOf(view);
+  const roleFrames = association.car.map((_, slot) => ({ car: slot as never, ...roleFramesOf(view, slot as never) }));
+  return {
+    ref: { sessionUid: view.live.sessionUid, weekendId: String(s.link.weekend) },
+    feedCar: view.live.playerCar,
+    kind: sessionKindOf(view.situation.weekendPhase.kind),
+    startedAt: '',
+    projection: view.history,
+    settings: {
+      aiDifficulty: known(s.settings.aiDifficulty, s.updatedAt),
+      equalCars: known(s.settings.equalCarPerformance, s.updatedAt),
+      totalLaps: known(s.totalLaps, s.updatedAt),
+      raceLength: raceLengthOf(view),
+    },
+    track: view.track,
+    association,
+    gameVersion: null,
+    roleFrames,
+  } as DeepReadonly<SessionSlice>;
+}
+
+/** The basis's sessions as slices, oldest first: each with its recorded association, settings and start time, and this run's race-length setting (R72). */
+export function basisSlices(view: EngineView): DeepReadonly<SessionSlice>[] {
+  const rl = raceLengthOf(view);
+  return (view.basis?.sessions ?? []).map((b) =>
+    sliceOf({
+      ref: { sessionUid: b.sessionUid, weekendId: b.weekendId },
+      feedCar: b.playerCar,
+      kind: sessionKindOf(b.projection.spans[weekendPhaseSpans.machine]?.[0]?.kind),
+      startedAt: b.startedAt,
+      projection: b.projection as never,
+      settings: { ...(b.settings as SessionSlice['settings']), raceLength: rl },
+      track: view.track as SessionSlice['track'],
+      association: b.association as Association,
+      gameVersion: null,
+    }) as DeepReadonly<SessionSlice>,
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The calculators
+
+/** 'round:<id>'. */
+export const roundId = (e: EstimatorId): CalculatorId => `round:${e}`;
+
+/** 'refined:<id>'. */
+export const refinedId = (e: EstimatorId): CalculatorId => `refined:${e}`;
+
+/** What one pass knows of the run: the values, the setting, the association, T and the context. */
+type Run = {
+  values: Values;
+  rl: RaceLength | 'unknown';
+  association: Association;
+  baseMs: number | null;
+  ctx: EstimatorCtx;
+  kind: SessionKind | 'none';
+  difficulty: number;
+  progressLaps: () => number;
+  fuelKg: (driver: ProfileId | null) => number;
+};
+
+const runOf = (view: EngineView, withLaps: boolean): Run => {
+  const profiles = view.profiles as Extract<EngineView['profiles'], { known: true }>;
+  const values = profiles.value.values as Values;
+  const association = profiles.value.association as Association;
+  const t = held(values, association.track, 'session-levels.base');
+  const baseMs = t !== undefined && t.value.known ? t.value.value : null;
+  const rl = raceLengthOf(view);
+  const kind = sessionKindOf(view.situation.weekendPhase.kind);
+  const session = view.live.session;
+  // session progress (R48) once per pass, read only by the terms whose coefficients need it
+  let progress: number | undefined;
+  const progressLaps = (): number => (progress ??= withLaps ? progressLapsAt(view.history.laps, view.live.sessionTime) : 0);
+  const learnedAt = (profile: ProfileId | null, key: EntryKey): number | null => {
+    if (profile === null) return null;
+    const v = held(values, profile, keyAt(entryOf(key), key, rl));
+    return v !== undefined && v.value.known ? v.value.value : null;
+  };
+  return {
+    values,
+    rl,
+    association,
+    baseMs,
+    ctx: { config: view.config, hyper: LEARN_HYPER_DEFAULTS },
+    kind,
+    difficulty: session.settings.aiDifficulty,
+    progressLaps,
+    // γ's coefficient: the lap's fuel load, the laps left × fuel.base × fuel.burnFactor; none outside a race (unknown there)
+    fuelKg: (driver) => {
+      if (kind !== 'race') return 0;
+      const base = learnedAt(association.track, 'fuel.base');
+      if (base === null) return 0;
+      return Math.max(0, session.totalLaps - progressLaps()) * base * (learnedAt(driver, 'fuel.burnFactor') ?? 1);
+    },
+  };
+};
+
+/** The learned value a session reads (R68: at its setting), from the snapshot; undefined where the view holds none (C39, R49). */
+const learnedRead =
+  (run: Run): ReadValue =>
+  (profile, key) =>
+    held(run.values, profile, keyAt(entryOf(key), key, run.rl));
+
+/** A read that gives the upstream levels' session values where `levelValues` holds them (R40), else the learned value. */
+const readWith = (run: Run, levelValues: readonly Values[]): ReadValue => {
+  const learned = learnedRead(run);
+  return (profile, key) => {
+    const k = keyAt(entryOf(key), key, run.rl);
+    for (const lv of levelValues) {
+      const v = held(lv, profile, k);
+      if (v !== undefined) return v;
+    }
+    return learned(profile, key);
+  };
+};
+
+/** Whether the estimator learns from races only (race mode): its observation reads its levelReads' round level, the round's push sessions' (review I5). */
+const raceOnly = (e: Estimator<unknown>): boolean =>
+  e.entries.every((k) => {
+    const d = entryOf(k);
+    return d === undefined || d.teaches.length === 0 || d.teaches.every((t) => t === 'race');
+  }) && e.entries.some((k) => (entryOf(k)?.teaches.length ?? 0) > 0);
+
+/** One moving value: its ref, profile, held key, entry, learned value and levels. */
+type Moving = { ref: ValueRef; profile: ProfileId; key: EntryKey; entry: EntryDeclaration; learned: ProfileValue; levels: Levels; rate: boolean };
+
+/** The ν recorded with a τ (R25a; ruling Q3): its source's, else the pipeline's default for a declared τ. */
+const nuOf = (v: ProfileValue | undefined): number => (v !== undefined && v.source.kind === 'learned' ? v.source.hyper.nu : LEARN_HYPER_DEFAULTS.nu);
+
+/** The estimator's values a pass reads: per profile (populations included) the held keys of its entries, as the snapshot holds them. */
+const ownValues = (e: Estimator<unknown>, values: Values): Record<ProfileId, Record<EntryKey, ProfileValue>> => {
+  const entries = new Set(e.entries);
+  const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
+  for (const [profile, byKey] of Object.entries(values)) {
+    const keys = Object.keys(byKey).filter((k) => entries.has(rootOf(k)));
+    if (keys.length > 0) out[profile] = Object.fromEntries(keys.map((k) => [k, byKey[k] as ProfileValue]));
+  }
+  return out;
+};
+
+/** What moves (R24a, R30, R57, R68): the kind-1, not deferred values at the session's setting of the profiles the roles name. */
+const movingOf = (e: Estimator<unknown>, run: Run): Moving[] => {
+  const out: Moving[] = [];
+  const refined = e.entries.flatMap((root) => {
+    const entry = entryOf(root);
+    return entry !== undefined && isRefined(entry) ? [{ root, entry, key: keyAt(entry, root, run.rl) }] : [];
+  });
+  if (refined.length === 0) return out;
+  for (const [profile, byKey] of Object.entries(run.values) as [ProfileId, Record<EntryKey, ProfileValue>][]) {
+    if (!refined.some((r) => Object.hasOwn(byKey, r.key)) || isPopulation(profile)) continue;
+    const population = (profileAbove(profile) === null ? undefined : (run.values[profileAbove(profile) as ProfileId] as Record<EntryKey, ProfileValue> | undefined)) ?? {};
+    for (const { root, entry, key } of refined) {
+      const learned = own(byKey, key);
+      if (learned === undefined || isDeferred(entry, profile, key) || !learned.value.known) continue;
+      const taus = tausAt(byKey, root, run.rl, population);
+      const tauKey = `${run.rl === 'unknown' ? root : `${root}#${run.rl}`}.tauSession`;
+      const nu = nuOf(own(byKey, tauKey) ?? own(population, tauKey));
+      const scale = levelScale(entry, entry.key === 'session-levels.base' ? learned.value.value : run.baseMs);
+      out.push({ ref: refOf(profile, key), profile, key, entry, learned, levels: { tauRound: taus.round, tauSession: taus.session, nu, scale }, rate: entry.unit === 'perLap' });
+    }
+  }
+  return out;
+};
+
+/** The slot a moving value's term is linearised for (R45). */
+const slotOf = (m: Moving, run: Run): TermSlot => {
+  const a = run.association;
+  const base = { track: a.track };
+  switch (m.entry.type) {
+    case 'driver': {
+      const ai = a.aiDriver.indexOf(m.profile);
+      const human = a.humanDriver.indexOf(m.profile);
+      const slot = ai >= 0 ? ai : human;
+      return { ...base, car: slot >= 0 ? (a.car[slot] ?? null) : null, driver: m.profile, role: ai >= 0 || human < 0 ? 'ai' : 'human' };
+    }
+    case 'car':
+      return { ...base, car: m.profile, driver: null, role: 'ai' };
+    case 'tyre':
+      return { ...base, car: null, driver: null, role: 'ai', tyre: m.profile };
+    case 'track':
+      return { ...base, car: null, driver: null, role: 'ai' };
+  }
+};
+
+/** Whether a term's coefficients read the lap's state (a member per lap run or per kg of fuel). */
+const termReadsState = (term: EntryKey): boolean => {
+  const { byIn, byKey } = indexOf(ALL_ENTRIES);
+  const placeholder = COMPOUND_TERM.test(term) ? term.replace(COMPOUND_TERM, '.<compound>') : undefined;
+  const all = [byKey.get(term), ...(byIn.get(term) ?? []), ...(placeholder === undefined ? [] : (byIn.get(placeholder) ?? []))];
+  return all.some((e) => e !== undefined && (e.unit === 'pctLapPerLap' || e.unit === 'msPerKg'));
+};
+
+/** The term's members and its start variance in the term entry's unit (ruling Q2: own total² where the term's coefficient is 0). */
+const termOf = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind): { members: Member[]; termVar: number } => {
+  const slot = slotOf(m, run);
+  const difficulty = slot.role === 'ai' ? run.difficulty : null;
+  const root = rootOf(m.key);
+  // the state only where a coefficient reads it: evolution by progress, γ by the fuel load (R48)
+  const stated = termReadsState(root);
+  const state: LapState = { progressLaps: stated ? run.progressLaps() : 0, fuelKg: stated ? run.fuelKg(slot.driver) : 0, setAgeLaps: 0, wearPct: 0, difficulty, race: kind === 'race' };
+  const members = termMembers(ALL_ENTRIES, [e], root, slot, { kind, difficulty, raceLength: run.rl }, state, run.baseMs ?? 1);
+  const own = members.find((x) => x.ref === m.ref)?.coef ?? 0;
+  const read: ReadValue = (p, k) => held(run.values, p, k);
+  const termVar = own === 0 ? m.learned.total * m.learned.total : termVariance(members, read) / (own * own);
+  return { members, termVar };
+};
+
+/** A moving value's learned number (movingOf keeps known values only). */
+const learnedNumber = (m: Moving): number => (m.learned.value.known ? m.learned.value.value : Number.NaN);
+
+/** A session value, normal or count, by the moving value's kind. */
+const valueIn = (m: Moving, termVar: number, round: readonly RoundObservation[], target: string | 'new'): ProfileValue =>
+  m.rate || round.some((o) => o.obs.kind === 'counts')
+    ? rateSessionValue(m.learned, termVar, m.levels, round, target)
+    : sessionValue(m.learned, termVar, m.levels, round, target);
+
+/** The round level's own value (no session widening), in the entry's unit. */
+const roundValue = (m: Moving, termVar: number, round: readonly RoundObservation[]): ProfileValue => {
+  const x = learnedNumber(m);
+  if (m.rate || round.some((o) => o.obs.kind === 'counts')) {
+    if (!(x > 0)) return m.learned;
+    const r = rateRound(x, termVar, m.levels, round, 'new');
+    const value = Math.exp(r.logMean);
+    return withValue(m.learned, value, r.logSd * value);
+  }
+  const r = roundOnScale(x, termVar, m.levels, round, 'new');
+  if (r === null) return m.learned;
+  const back = offScale(m.levels.scale, r.mean, r.sd);
+  return withValue(m.learned, back.value, back.sd);
+};
+
+/** The observation refs at the session's setting (R68): an estimator names the pooled key, the session reads `<key>#<rl>`. */
+const observationsAt = (obs: Record<ValueRef, Observation>, run: Run): [ValueRef, Observation][] =>
+  (Object.entries(obs) as [ValueRef, Observation][]).map(([ref, o]) => {
+    const [profile, key] = splitRef(ref);
+    return [refOf(profile, keyAt(entryOf(key), key, run.rl)), o];
+  });
+
+/** Whether `session` is in the value's provenance (design §8: it enters only as history, never twice). */
+const inProvenance = (v: ProfileValue, session: string): boolean => v.source.kind === 'learned' && v.source.sessions.some((s) => sessionName(s.ref) === session);
+
+const valuesWith = (base: Record<ProfileId, Record<EntryKey, ProfileValue>>, replaced: ReadonlyMap<ValueRef, ProfileValue>): ProfileValues => {
+  const out: ProfileValues = {};
+  for (const [profile, byKey] of Object.entries(base)) out[profile] = { ...byKey };
+  for (const [ref, v] of replaced) {
+    const [profile, key] = splitRef(ref);
+    (out[profile] ??= {})[key] = v;
+  }
+  return out;
+};
+
+const unknownOf = <T>(k: unknown): Known<T> | undefined => {
+  if (k === undefined) return { known: false, reason: 'notApplicable' } as Known<T>;
+  const known_ = k as Known<T>;
+  return known_.known ? undefined : known_;
+};
+
+/**
+ * R47: whether basis session `b`'s observation of a driver role's value counts: this role's seat (team and race number
+ * of the car slot the association names its profile for, from the live state's identity) has frames in `b` where b's
+ * recorded final association names the same profile for that role (`basisRoleFrames`). A slot whose live identity is no
+ * seat of `b` takes no frames of `b` (C62). Car and field values: by seat (C62), always counted.
+ */
+const countsForRole = (view: EngineView, run: Run, b: DeepReadonly<StoredSession>, m: Moving): boolean => {
+  if (m.entry.type !== 'driver') return true;
+  const a = run.association;
+  for (const role of ['ai', 'human'] as const) {
+    const slots = (role === 'ai' ? a.aiDriver : a.humanDriver).flatMap((p, slot) => (p === m.profile ? [slot] : []));
+    for (const slot of slots) {
+      const identity = view.live.cars[slot]?.identity;
+      const seat = identity === undefined ? undefined : b.cars.find((c) => c.carKey.teamId === identity.teamId && c.carKey.raceNumber === identity.raceNumber)?.carKey;
+      if (seat !== undefined && basisRoleFrames(b, seat, role, m.profile).length > 0) return true;
+    }
+  }
+  return false;
+};
+
+/** The round part: the round levels from the basis (R47 by the stored association, never twice by provenance). */
+export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<DeepReadonly<RoundOutput>>> {
+  const upstream = e.levelReads ?? [];
+  return {
+    id: roundId(e.id),
+    kind: 'quick',
+    reads: [...upstream.map((id) => ({ calculator: roundId(id) })), 'decisions', 'session', 'identity'],
+    cadence: { onChange: ['basis', 'profiles'] },
+    compute: (view) => {
+      if (!view.profiles.known) return view.profiles;
+      const ups: DeepReadonly<RoundOutput>[] = [];
+      for (const id of upstream) {
+        const out = view.outputs.get(roundId(id));
+        const bad = unknownOf<DeepReadonly<RoundOutput>>(out);
+        if (bad !== undefined) return bad;
+        ups.push((out as { value: DeepReadonly<RoundOutput> }).value);
+      }
+      const run = runOf(view, false);
+      const moving = movingOf(e, run);
+      const byRef = new Map(moving.map((m) => [m.ref, m]));
+      const observations: Record<ValueRef, RoundObservation[]> = {};
+      const names: string[] = [];
+      const stored = view.basis?.sessions ?? [];
+      for (const [i, slice] of basisSlices(view).entries()) {
+        const name = sessionName(slice.ref);
+        const b = stored[i] as DeepReadonly<StoredSession>;
+        names.push(name);
+        const levelValues = raceOnly(e) ? ups.map((u) => u.round as Values) : ups.map((u) => (u.bySession[name] ?? {}) as Values);
+        const stat = e.measure(slice, run.ctx);
+        const { values } = e.observe(stat, readWith(run, levelValues), run.ctx);
+        for (const [ref, obs] of observationsAt(values, run)) {
+          const m = byRef.get(ref);
+          if (m === undefined || inProvenance(m.learned, name) || !countsForRole(view, run, b, m)) continue;
+          (observations[ref] ??= []).push({ session: name, obs });
+        }
+      }
+      const round = new Map<ValueRef, ProfileValue>();
+      const bySession = new Map<string, Map<ValueRef, ProfileValue>>(names.map((n) => [n, new Map()]));
+      for (const m of moving) {
+        const { termVar } = termOf(e, m, run, run.kind === 'none' ? 'practice' : run.kind);
+        const obs = observations[m.ref] ?? [];
+        round.set(m.ref, roundValue(m, termVar, obs));
+        for (const n of names) bySession.get(n)?.set(m.ref, valueIn(m, termVar, obs, n));
+      }
+      const base = ownValues(e, run.values);
+      return known(
+        {
+          round: valuesWith(base, round),
+          bySession: Object.fromEntries([...bySession].map(([n, r]) => [n, valuesWith(base, r)])),
+          observations,
+        } as DeepReadonly<RoundOutput>,
+        0,
+      );
+    },
+  };
+}
+
+/** The level draw of a moving value (math §12): in the entry's unit (exact for pctLap, linearised at the learned value for log), a count level on the log-rate. */
+const levelDraw = (m: Moving, round: readonly RoundObservation[], target: string | 'new'): LevelDraw => {
+  const x = learnedNumber(m);
+  const k =m.rate ? 1 : unitAt(m.levels.scale, x);
+  const observations = round.flatMap((o): LevelDraw['observations'] => {
+    if (o.obs.kind === 'counts') {
+      const events = Math.max(o.obs.events, 0.5);
+      return [{ session: o.session, value: Math.log(events / o.obs.exposure) - Math.log(x), variance: 1 / events, events: o.obs.events, exposure: o.obs.exposure, sensitivities: { ...o.obs.sensitivities, [m.ref]: -1 } }];
+    }
+    if (m.levels.scale.unit === 'log' && !(o.obs.value > 0)) return [];
+    const y = onScale(m.levels.scale, o.obs.value, o.obs.variance);
+    const at = onScale(m.levels.scale, x, 0).x;
+    const d = m.levels.scale.unit === 'log' ? x / o.obs.value : 1;
+    const sensitivities: Record<ValueRef, number> = {};
+    for (const [r, s] of Object.entries(o.obs.sensitivities) as [ValueRef, number][]) sensitivities[r] = s * d;
+    sensitivities[m.ref] = (sensitivities[m.ref] ?? 0) - 1;
+    return [{ session: o.session, value: (y.x - at) * k, variance: y.variance * k * k, sensitivities }];
+  });
+  return { ref: m.ref, target, tauRound: m.levels.tauRound * k, tauSession: m.levels.tauSession * k, nu: m.levels.nu, rate: m.rate || round.some((o) => o.obs.kind === 'counts'), observations };
+};
+
+/**
+ * The spread of Σ c · (value + level) over the term by the chain covariance (layer 1 and 2): `total` with every value
+ * and the upstream levels its observations read; `own` conditional on the reads (every value outside the term's members
+ * at own spread 0, no upstream level). Without reads the two are the same and computed once.
+ */
+const chainSpread = (members: readonly Member[], m: Moving, draws: readonly LevelDraw[], ownDraw: LevelDraw, run: Run): { total: number; own: number } => {
+  const termCoef = members.find((x) => x.ref === m.ref)?.coef ?? 0;
+  const others = termCoef === 0 ? [] : members.filter((x) => x.ref !== m.ref && x.coef !== 0);
+  const read: ReadValue = (p, k) => held(run.values, p, k);
+  const keep = new Set<ValueRef>([m.ref, ...others.map((x) => x.ref)]);
+  const refs = new Set<ValueRef>(keep);
+  for (const o of ownDraw.observations) for (const r of Object.keys(o.sensitivities) as ValueRef[]) refs.add(r);
+  const upstream = draws.filter((d) => d.ref !== m.ref && refs.has(d.ref));
+  for (const l of upstream) for (const o of l.observations) for (const r of Object.keys(o.sensitivities) as ValueRef[]) refs.add(r);
+  const chained = chainedClosure(refs, read);
+  const present = new Set(chained.map((c) => c.ref));
+  if (!present.has(m.ref)) return { total: 0, own: 0 };
+  const sel = [{ ref: m.ref, c: 1 }, ...others.filter((x) => present.has(x.ref)).map((x) => ({ ref: x.ref, c: x.coef / termCoef }))];
+  const variance = (values: readonly ChainedValue[], levels: readonly LevelDraw[]): number => {
+    const cov = chainCovariance(values, levels, sel.map((s) => s.ref));
+    let v = 0;
+    sel.forEach((a, i) => sel.forEach((b, j) => (v += a.c * b.c * ((cov[i] as number[])[j] as number))));
+    return Math.max(0, v);
+  };
+  const total = Math.sqrt(variance(chained, [...upstream, ownDraw]));
+  const reads = upstream.length > 0 || chained.some((c) => !keep.has(c.ref));
+  if (!reads) return { total, own: total };
+  const fixed = chained.map((c) => (keep.has(c.ref) ? c : ({ ref: c.ref, value: c.value, own: 0, df: c.df, sensitivities: c.sensitivities } as ChainedValue)));
+  return { total, own: Math.min(total, Math.sqrt(variance(fixed, [ownDraw]))) };
+};
+
+/** The refined part: this session's values, the next session's, the level draws (R35, R40, R44, R45). */
+export function refinedCalculator(
+  e: Estimator<unknown>,
+  spec: { live: readonly ChangeTrigger[]; liveFrom?: { unit: CalculatorId; statistic: (output: unknown) => unknown } },
+): QuickCalculator<Known<DeepReadonly<LiveOutput>>> {
+  const upstream = e.levelReads ?? [];
+  const tags = spec.live.filter((t): t is ChangeTag => t !== 'leaderLap' && t !== 'ourLap' && t !== 'sessionSettings' && t !== 'basis' && t !== 'profiles');
+  const reads: Dependency[] = [
+    { calculator: roundId(e.id) },
+    ...upstream.map((id) => ({ calculator: refinedId(id) })),
+    ...(raceOnly(e) ? upstream.map((id) => ({ calculator: roundId(id) })) : []),
+    ...(spec.liveFrom === undefined ? [] : [{ calculator: spec.liveFrom.unit }]),
+    'decisions',
+    'session',
+    ...(spec.liveFrom === undefined ? (['laps', `spans:${carDriverSpans.machine}`] as ChangeTag[]) : (['laps'] as ChangeTag[])),
+    ...tags,
+  ];
+  const unique = reads.filter((r, i) => reads.findIndex((x) => (typeof x === 'object' && typeof r === 'object' ? x.calculator === r.calculator : x === r)) === i);
+  return {
+    id: refinedId(e.id),
+    kind: 'quick',
+    reads: unique,
+    cadence: { onChange: [...spec.live, 'profiles'] },
+    compute: (view) => {
+      if (!view.profiles.known) return view.profiles;
+      const roundOut = view.outputs.get(roundId(e.id));
+      const badRound = unknownOf<DeepReadonly<LiveOutput>>(roundOut);
+      if (badRound !== undefined) return badRound;
+      const round = (roundOut as { value: DeepReadonly<RoundOutput> }).value;
+      const ups: DeepReadonly<LiveOutput>[] = [];
+      for (const id of upstream) {
+        const out = view.outputs.get(refinedId(id));
+        const bad = unknownOf<DeepReadonly<LiveOutput>>(out);
+        if (bad !== undefined) return bad;
+        ups.push((out as { value: DeepReadonly<LiveOutput> }).value);
+      }
+      const upRounds: DeepReadonly<RoundOutput>[] = [];
+      if (raceOnly(e)) {
+        for (const id of upstream) {
+          const out = view.outputs.get(roundId(id));
+          const bad = unknownOf<DeepReadonly<LiveOutput>>(out);
+          if (bad !== undefined) return bad;
+          upRounds.push((out as { value: DeepReadonly<RoundOutput> }).value);
+        }
+      }
+      const run = runOf(view, true);
+      const name = sessionName({ sessionUid: view.live.sessionUid, weekendId: String(view.live.session.link.weekend) });
+      const stat = spec.liveFrom === undefined ? e.measure(liveSlice(view), run.ctx) : spec.liveFrom.statistic(view.outputs.get(spec.liveFrom.unit));
+      const levelValues = raceOnly(e) ? upRounds.map((u) => u.round as Values) : ups.map((u) => u.live as Values);
+      const { values: obs } = e.observe(stat, readWith(run, levelValues), run.ctx);
+      const liveObs = new Map<ValueRef, RoundObservation[]>();
+      for (const [ref, o] of observationsAt(obs, run)) liveObs.set(ref, [...(liveObs.get(ref) ?? []), { session: name, obs: o }]);
+      const upLevels = ups.flatMap((u) => u.levels as LevelDraw[]);
+      const live = new Map<ValueRef, ProfileValue>();
+      const next = new Map<ValueRef, ProfileValue>();
+      const levels: LevelDraw[] = [];
+      const nextLevels: LevelDraw[] = [];
+      for (const m of movingOf(e, run)) {
+        const basisObs = (round.observations[m.ref] ?? []) as RoundObservation[];
+        const own = inProvenance(m.learned, name) ? [] : (liveObs.get(m.ref) ?? []);
+        const all = [...basisObs, ...own];
+        const kind = run.kind === 'none' ? 'practice' : run.kind;
+        const here = termOf(e, m, run, kind);
+        const race = kind === 'race' ? here : termOf(e, m, run, 'race');
+        const draw = levelDraw(m, all, name);
+        const nextDraw = levelDraw(m, all, 'new');
+        levels.push(draw);
+        nextLevels.push(nextDraw);
+        const v = valueIn(m, here.termVar, all, name);
+        const n = valueIn(m, race.termVar, all, 'new');
+        if (draw.rate) {
+          live.set(m.ref, v);
+          next.set(m.ref, n);
+          continue;
+        }
+        // θ_live's total: the chain covariance's diagonal; next: sessionValue's predictive form (math §3), the race's term
+        live.set(m.ref, { ...v, ...chainSpread(here.members, m, upLevels, draw, run) });
+        next.set(m.ref, n);
+      }
+      const base = ownValues(e, run.values);
+      return known({ live: valuesWith(base, live), next: valuesWith(base, next), levels, nextLevels } as DeepReadonly<LiveOutput>, 0);
+    },
+  };
+}
+
+/** F8's `<unit>-refined`: the union of its estimators' `live`; read only by consumers. */
+export function unitRefinedCalculator<Out extends RefinedValues>(id: CalculatorId, estimators: readonly Estimator<unknown>[]): QuickCalculator<Known<DeepReadonly<Out>>> {
+  return {
+    id,
+    kind: 'quick',
+    reads: [...estimators.map((e) => ({ calculator: refinedId(e.id) })), 'decisions'],
+    cadence: 'frame',
+    compute: (view) => {
+      if (!view.profiles.known) return view.profiles;
+      const byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
+      for (const e of estimators) {
+        const out = view.outputs.get(refinedId(e.id));
+        const bad = unknownOf<DeepReadonly<Out>>(out);
+        if (bad !== undefined) return bad;
+        for (const [profile, byKey] of Object.entries((out as { value: DeepReadonly<LiveOutput> }).value.live)) byProfile[profile] = { ...byProfile[profile], ...(byKey as Record<EntryKey, ProfileValue>) };
+      }
+      return known({ byProfile } as DeepReadonly<Out>, 0);
+    },
+  };
+}
