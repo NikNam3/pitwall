@@ -1,6 +1,6 @@
 # The race model: math and structure (working document, 2026-11-22)
 
-Status: working document, not approved design text. It records the race model's math and structure as the user and Claude settled it from 2026-11-20 to 2026-11-22, while reviewing the draft design `2026-11-20-race-model-profiles-design.md`. That draft is revised after the spike (see the companion `2026-11-22-race-model-review-decisions.md`, "Next steps"); this document is the revision's source for every formula. Where a choice is still open it says so. Updated 2026-11-22 with the spike (research 26) and decisions R3, for revision 2 of the draft.
+Status: working document, not approved design text. It records the race model's math and structure as the user and Claude settled it from 2026-11-20 to 2026-11-22, while reviewing the draft design `2026-11-20-race-model-profiles-design.md`. That draft is revised after the spike (see the companion `2026-11-22-race-model-review-decisions.md`, "Next steps"); this document is the revision's source for every formula. Where a choice is still open it says so. Updated 2026-11-22 with the spike (research 26) and decisions R3, for revision 2 of the draft. **Updated 2026-11-23 for design revision 3 (decisions R15–R21) and its review (R22–R28):** §3.1 two levels, no level zero points; §3.2 levels for every predicting quantity, only levels move in a run, the heavy tail; §7.5 dry and wet laps; §8.1 uncertainty along the chain; §9.6 age weighting replaces drift; §11 no widening; §12 the draw. **Updated 2026-11-23 for the review of Plan 2 revision 7 (R44–R47):** §3.2 observations subtract every learned value, levels from push sessions, the term's start spread, the full-prediction field reference, basis laps by seat and profile.
 
 Read with:
 - `2026-11-22-race-model-review-decisions.md`: the review findings, every user decision with its reason, the contract scope, open items.
@@ -30,7 +30,7 @@ Read with:
 | `tyre` | actual compound C0–C6, inter, wet | fresh offset, wet slope, wear factor, drying and heat wear terms, loss per % of wear, warm-up, neutralised wear factor (§7) |
 | `driver` | AI driver (keyed by the game's driver id), person, plus one default human profile | pace `p_d`, race mode, wear factor, wet value κ, burn factor, stop time, noise and mistakes, racecraft; for AI drivers also the game's ratings as entries (§5) |
 
-- **One profile per thing, no copies** (decision R5): every track, car, compound and AI driver has exactly one profile; persons get their own. A second profile of one thing would leave `Σ C_c = 0` undefined and the start association blind to it; a new season or patch goes through drift with the game-version break (§9.6).
+- **One profile per thing, no copies** (decision R5): every track, car, compound and AI driver has exactly one profile; persons get their own. A second profile of one thing would leave `Σ C_c = 0` undefined and the start association blind to it; a new season or patch is relearned; a value learned under another game version is flagged stale (§9.6).
 - **Entries** are declared by units for every profile of a type (key, unit, range, declared default with source, family, parent). A key never changes meaning or unit.
 
 ### 1.2 Roles and the association
@@ -41,7 +41,7 @@ Read with:
 | each actual compound of the session | `tyre` | the compound's default profile |
 | each car slot's car | `car` | the slot's team's car profile |
 | each car slot's AI-driven frames | `driver` | the AI driver profile of the game's driver id in that slot |
-| each car slot's human-driven frames | `driver` | the person the previous stored session's final association names for the same seat (team, race number), else **null** |
+| each car slot's human-driven frames | `driver` | the person the newest earlier association decision or correction for the same seat (team, race number) named, else **null** (R20, contract change 7) |
 
 - **Null means unassigned.** A null human role reads the default human profile's values. The top bar's `unassigned n` counts null human roles.
 - Which of a slot's two driver roles applies at a frame is the car-driver sub-machine's (C17). One engine reader helper resolves it (`driverRoleAt(car, frame)` / `profileFor(role)`); no unit repeats that lookup. Live state is kept per role, not per slot, so a human-to-AI handover never mixes laps.
@@ -50,7 +50,7 @@ Read with:
 
 | Stored (profiles, user data) | Computed, never stored in a profile |
 |---|---|
-| `T_track`, τ_W, τ_S, the τ pair (τ_v,W, τ_v,S) per entry kind (AI and human populations apart), every entry's value, total and own spread, sensitivities, n_eff or df, block, provenance | weekend effect `W`, session effect `E` (fitted per weekend/session in learning and set aside; estimated live in a run) |
+| `T_track`, τ_W, τ_S, the round and session τ of each levelled quantity (§3.2; each profile's own, shrunk toward its population's, R61), every entry's value, total and own spread, sensitivities, n_eff or df, block, provenance | weekend effect `W`, session effect `E` (fitted per weekend/session in learning and set aside; estimated live in a run) |
 | | refined values in a run (§10) |
 | | per-session learning statistics (a cache, rebuilt freely) |
 
@@ -64,8 +64,8 @@ For lap `ℓ` of car `c` driven by driver `d` in session `s`:
 
 ```
 t = T_track + W_weekend + E_session + evo_track(session progress)      session effect (§3)
-  + C_c + u_c,s                                                           car, and its own swing this session (§3.1)
-  + p_d + u_d,s                                                           driver pace (§5), and its own swing this session (§3.1)
+  + C_c                                                                   car (§5.2)
+  + p_d + u_d,s                                                           driver pace (§5), and the driver role's own swing this session (§3.1, R17)
   + δ_diff · (D_s − 90)            on AI-driven frames only               AI difficulty (§5.4)
   + m_d · [race session]                                                  race mode (push → race pace)
   + offset_k(track) + loss_k · wear% + warm_k(set age)                    tyre (§7)
@@ -77,7 +77,7 @@ t = T_track + W_weekend + E_session + evo_track(session progress)      session e
   + imperfection ε_d ≥ 0  +  big events                                   driver noise (§2.7)
 ```
 
-- In the stored form the %-offsets multiply the base lap: `t = T · (1 + W + E + evo + (C_c + u_c,s) + (p_d + u_d,s) + δ_diff·(D − 90) + m_d + offset_k) + the ms terms` (design §1).
+- In the stored form the %-offsets multiply the base lap: `t = T · (1 + W + E + evo + C_c + (p_d + u_d,s) + δ_diff·(D − 90) + m_d + offset_k) + the ms terms` (design §1).
 - The difficulty term applies to AI frames because the game applies the difficulty to the AI; that is an input the game gives, not a code path for AI cars (goal "fair").
 - `p_d` is push pace (what practice and qualifying teach); `m_d` is the race-mode gap, learned across weekends with both.
 - Track evolution between sessions is systematic and lives in `evo_track`; what remains of a session's deviation is random (`E`).
@@ -91,7 +91,7 @@ wear/lap = 70/usableLife_k × factor_k × track_k × driver_d × (1 + drying_k �
 log wear = log(70/usableLife_k) + log factor_k + log track_k + log driver_d + drying_k · Δw + log neutralised_k + u_wear,s + u_wear,d,s
 ```
 
-- `70/usableLife_k` is the game's own rate (TyreSets; it already includes track, compound and the race-distance setting; research 22).
+- `70/usableLife_k` is the game's own rate (TyreSets; it already includes track, compound and the race-length setting; research 22).
 - `factor_k` (tyre): the AI field's wear against the game's rate, in the model's one measure, the **mean of the four corners**: 0.56–0.69, median about 0.64 (research 26 §2; research 22's 0.86 is the worst corner, decision R3-Q4). `track_k`: the track's correction per compound, parent the track's overall correction, parent 1. `driver_d`: the driver's factor against the AI field (1×).
 - Inters also carry the heat term (`heatPerC` per °C of carcass above the reference; research 20).
 - The game's wear figure is the mean of the four corners; the model uses that one measure (research 23a, design §1). Between sessions the field factor moves about 6 % (τ 0.059 in logs against an SE of 0.013, research 26 §2): a session effect of wear, learned like `E`.
@@ -104,16 +104,28 @@ Burn per lap: track base burn × driver burn factor (× SC/VSC burn factors, tra
 
 ```
 a stop's cost in the race = laneLoss_track(condition) + stationary_d + noise_stop        the pit entries
+                          + repair_d                 only for a stop whose policy says repair (damage in the model, deferred
+                                                     strategy item 27); no forecast stop carries it until then (R41b)
+                          + wait                     if the team's other car is still in the box (double stack, R41):
+                            wait = max(0, first car's box exit + releaseGap_d − this car's box arrival)
                           + the tyre change through the lap model: fresh offset and loss per % of the new set
                             against the old, warm-up on the out-lap                    tyre entries, never in laneLoss
 condition ∈ { green, vsc, sc } (by the in-lap and out-lap, §14); in-lap share_track splits laneLoss at the timing line
 ```
 
 - Lane and stationary times are game-stated (LapData `pitLaneTimeInLaneInMS`, `pitStopTimerInMS`), stage 1 of learning (§9.4).
-- Stop noise σ_stop is its own entry (per track or global; measured 1.1–1.9 s per stop, research 26 §1), so a session's few stops are weighted against the prior by spread (§8.3), never by a fixed k.
+- Stop noise σ_stop is its own entry (a driver value, R62, R71; measured 1.1–1.9 s per stop, research 26 §1; the lane-loss cutoff reads the stopping driver's), so a session's few stops are weighted against the prior by spread (§8.3), never by a fixed k.
 - **Lane loss is measured over the stretch, against the field** (decision R10; outside review, 2026-11-22): the stopping car's time from the last mini-sector boundary before pit entry to the first after pit exit, minus the field's median time over the same boundaries in the same lap, minus its stationary time. The earlier measure (in-lap + out-lap − 2 × the laps before, finding 30) subtracted the fresh-tyre gain of each stop's own tyres, which depends on the old set's wear and the new compound: a tyre effect inside a track entry, varying stop by stop. Over the stretch the stopping car's tyres do not enter (old set only over the short approach, new set only after the exit), the field's tyres and fuel average out, and no lap-model value is read. The in-lap share is the stretch's loss before the timing line. New; the pilot validates it on the stored races first. The field's median is scaled by the stopping car's own ratio to the field over its last green laps, and cars that pit in the same lap are left out of the field. Warm-up (§7) is measured and applied only on the out-lap outside the stretch.
 - `stationary_d` is an entry of **every** driver, pooled (decision R3-Q3): the AI drivers show no effect (3.32 s, ± 9 ms between races, no driver beyond noise, research 26 §2), so pooling holds them at the population value.
 - The condition is judged by the stop's in-lap and out-lap: ≥ 2 s under SC or VSC on either is not green (R3-Q4).
+- **Clean data** (R41): the stationary timer counts whatever happens in the box, so stop time and lane loss learn only from routine stops. Left out:
+  - a stop where a time penalty was served (the penalties sub-machine's spans);
+  - a repair (front wing damage before the stop, none after);
+  - a double stack's second car (the team's other car in the box at its arrival).
+  - A stop whose damage realism hides counts as routine (R52); a stop with other unknown damage is unclassified and teaches nothing.
+
+  Repair stops teach `pit-stop.repairMs`: the user measured 2.5 s → 7.7 s with a front-wing change. Double stacks teach `pit-stop.releaseGapMs`: F1 25 makes the second car wait.
+- **Penalties in the lane teach nothing** (R41a): drive-throughs are rare and leave no stop record; stop-gos are penalty-served stops. Both are left out, so lane loss learns only from routine stops.
 - The track file's lane-loss defaults are real-F1 values 9–26 % off the game: declared spread about 15 % (R3-Q4).
 
 ### 2.5 Wetness dynamics
@@ -150,7 +162,7 @@ W ~ 0 ± τ_W       what a weekend's sessions share: lobby, settings, temperatur
 E ~ 0 ± τ_S       what one session adds: rubber, the day's temperature, wind
 ```
 
-- **Stored:** `T_track` (track profile), τ_W and τ_S (global, shared by all tracks: few weekends have two or more sessions; decision Q4 A).
+- **Stored:** `T_track` (track profile), τ_W and τ_S per track, each shrunk toward the global value (R61; with few rounds a track sits at the global value).
 - **The three layers of live refinement are these levels:** run snapshot's profile → `T`; the weekend's earlier sessions (`view.basis`) → `W`; this session's laps → `E`.
 - **Shrinkage across levels.** Practice measured `x` above `T` with measurement spread `m`:
   ```
@@ -158,32 +170,98 @@ E ~ 0 ± τ_S       what one session adds: rubber, the day's temperature, wind
   next session's prior: T + W ± √(τ_S² + var(W)),  var(W) = 1 / (1/τ_W² + 1/(τ_S² + m²))
   ```
   Worked example with the measured spreads (research 26 §5; a 100 s lap): τ_W 210 ms, τ_S 440 ms, practice +600 ± 50 → `W` ≈ +110 ms, var(W) ≈ 190² ms²; the race prior's field level moves to `T` + 110 and narrows only from ± 488 to ± 479 ms (± 498 to ± 490 with `T` ± 100). **For the field, practice barely moves the race** (third outside review, 2026-11-22); what an earlier session carries into the race is mainly each driver's and car's weekend level (§3.1).
-- **Learning τ_S and τ_W:** τ_S first, from the spread of push sessions within a round (after evolution; `T`, `δ_diff` and `W` cancel there; driven sessions only, one per kind per round, the most substantial, so restarts do not pull it down; pairs whose difficulties differ skipped); then `T`, τ_W and `δ_diff` together as one block from the rounds' levels, with τ_S fixed. Boundary-avoiding estimator (§4.3). Measured on the stored weekends after the difficulty term: τ_W 0.21 % [0.06, 0.50], τ_S 0.44 % [0.29, 0.66], P(τ_W > τ_S) 0.18 (research 26 §5); kept and learned (decision R3-Q2): a small τ_W makes `W` ≈ 0.
+- **Learning τ_S and τ_W:** τ_S first, from the spread of push sessions within a round (after evolution; `T`, `δ_diff` and `W` cancel there; driven sessions only, one per kind per round, the most substantial, so restarts do not pull it down; pairs whose difficulties differ skipped); then `T`, τ_W and `δ_diff` from the rounds' levels, with τ_S fixed, in two steps (R51, R53): `δ_diff` and τ_W first, age-weighted, from what `T` cancels in (one track's rounds at different difficulties, `W` integrated out with the τ_W this step learns; AI laps only, R54); then `T` per track, unweighted, with `δ_diff` and τ_W fixed. τ_W is per track, pulled toward the global value (R61; supersedes R53's one global value). Boundary-avoiding estimator (§4.3). Measured on the stored weekends after the difficulty term: τ_W 0.21 % [0.06, 0.50], τ_S 0.44 % [0.29, 0.66], P(τ_W > τ_S) 0.18 (research 26 §5); kept and learned (decision R3-Q2): a small τ_W makes `W` ≈ 0.
 - **Double counting** (decisions R6, R11, R12): a **round** is the race and the sessions it names (its confirmed basis, and its qualifying's), whatever their game weekend ids; a session nobody names is a round of one. Learning skips the sessions of an open round (open until its race is stored complete), and the basis feeds the model only with the round's own sessions (as `W` and the weekend levels). A session learned while it belonged to no round and named later counts, for each value learned from it, as history, not as that round's evidence. No value is relearned at session start. Wherever this document says weekend, it means the round.
 - **Planning before the weekend:** the session effect is `T` ± √(SE_T² + τ_W² + τ_S²), so the planning forecast is honestly wide.
 
-### 3.1 Session levels per value
+### 3.1 Session levels per driver role (revision 3, R17)
 
-`W` and `E` are what every car shares. Values of one car, one driver or one compound also move between sessions by their own amount (second outside review, 2026-11-22; research 26 §2–3). **Every entry that predicts a new session declares a session level**; its τ is learned, and one that comes out near 0 costs nothing (the level is declared, never chosen by the data):
+`W` and `E` are what every car shares (the round and session levels of `T`). Each **driver role** (a driver in its car) also moves between sessions by its own amount, relative to the field:
 
 ```
-v_s = v + u_v,w + u_v,s,   u_v,w ~ 0 ± τ_v,W,   u_v,s ~ 0 ± τ_v,S       one τ pair per value kind, stored (global, like τ_W, τ_S)
+v_d,s = v_d + u_d,w + u_d,s,   u_d,w ~ 0 ± τ_d,W,   u_d,s ~ 0 ± τ_d,S       each profile's own τ pair per value kind, shrunk toward its population's (R61)
 ```
 
-| Value | `τ_v,S` measured | Source |
+| Value | `τ_d,S` measured | Source |
 |---|---|---|
-| AI driver pace `p_d` (own) | ≈ 0.37 % (0.40 % total, minus the car's share) | research 26 §2, §3 |
-| car pace `C_c` (own) | ≈ 0.16 % | research 26 §3 (team τ 0.31 % against 0.40/√2 for independent drivers) |
+| AI driver role's pace (driver in its car) | ≈ 0.40 % | research 26 §2, §3 |
 | the AI field's wear factor (per compound) | ≈ 6 % (0.059 in logs) | research 26 §2 |
-| a driver's wear factor | unmeasured (persistent effect ≈ 2.4 %) | research 26 §2 |
+| a driver role's wear factor | unmeasured (persistent effect ≈ 2.4 %) | research 26 §2 |
 | stationary time | ≈ 9 ms: negligible | research 26 §2 |
 
-- **Estimation:** the pooled-sessions family (§8.2): per session the value's own estimate ± its within-session SE, then `v` and `τ_v,S` (grid posterior, §4.3); the spread of `v` counts sessions, not laps. Laps are never treated as independent given `v`.
-- **Zero points of the levels** (§6.1; outside review, 2026-11-22): each level follows its value's constraint, as `Σ C_c = 0` does for the cars: car levels sum to 0 over the teams in a session (the shared part is `E`), driver levels over a team's drivers in a session (the shared part is the car's level), the same per weekend, and driver wear levels over the session's drivers per compound. Without them the levels trade against `E`, `W` and each other and separate only through their penalties (§4: every nested level needs a zero point). The split of research 26 §3 (driver 0.37 %, car 0.16 % of a 0.40 % swing) is this structure.
-- **Live:** `u_v,s` is the value's third layer (§10), prior 0 ± `τ_v,S`, refined by this session's laps.
-- **Prediction of a new session:** `v ± √(SE_v² + τ_v,S²)`: the predictive spread (§4.3).
-- **Weekend levels per value, declared too:** `v_s = v + u_v,w + u_v,s`, `u_v,w ~ 0 ± τ_v,W`, τ learned like every other. First measurement (research 26 §7, check 7; deviations of the same driver in two sessions of one weekend against two of different weekends): AI driver τ_v,W ≈ 0.17–0.26 % (qualifying/race 0.26 %, practice/qualifying 0.24 %, both clearly above 0; practice/race 0.17 %, not); car 0–0.26 %, noisy. So about 0.2–0.25 % of a driver's 0.40 % per-session swing is shared within a weekend. A weekend is one track and one lobby difficulty, so this level mixes the driver's form, the driver-by-track fit and the per-driver difficulty deviation; within one weekend they act alike, and five or six weekends cannot separate them (a data gap).
-- **Worked example (one AI driver, a 100 s lap):** τ_d,W 0.22 %, τ_d,S within the weekend √(0.40² − 0.22²) ≈ 0.33 %, qualifying shows +0.50 % ± 0.15 % → `u_d,w` ≈ +0.13 %, var ≈ 0.19² %²; the race prior shifts by +0.13 % (130 ms) and narrows from ± 0.40 % to ± 0.38 %. Earlier sessions move a driver's race prior by about a third of what they showed but narrow it little; most of the gain comes live, from the race's own laps.
+- **No car level, no split, no level zero points** (revision 3; user: "a typical split is a fallacy since we're learning what typical means"). A driver role's day is that role's: research 26 §3's 0.16 % shared between AI teammates stays inside each role's level. A teammate's slow car day does not move the other car's forecast; its own laps show it. The car's value `C_c` keeps its value zero point `Σ C_c = 0` (§6.1); it has a between-profile spread, no session level of its own.
+- **Estimation:** the value's own estimator, pooled-sessions family (§8.2): per session the role's own estimate (relative to the field) ± its within-session SE, then `v` and `τ_d,S` (grid posterior, §4.3), **heavy-tailed**: the session effect is Student-t, so a bad day mostly widens the spread and barely moves the value (user, R17). The spread of `v` counts sessions, not laps; old sessions weigh less by age (§9.6).
+- **Live:** `u_d,s` is the role's third layer (§10), prior 0 ± `τ_d,S`, refined by this session's own laps.
+- **Prediction of a new session:** `v ± √(SE_v² + τ_d,W² + τ_d,S²)`.
+- **Weekend levels:** measured τ_d,W ≈ 0.17–0.26 % for AI drivers (research 26 §7, check 7); within a round they mix the driver's form, the driver-by-track fit and the per-driver difficulty deviation, which five or six rounds cannot separate (a data gap).
+- **Worked example (one AI driver, a 100 s lap):** τ_d,W 0.22 %, τ_d,S ≈ 0.33 %, qualifying shows +0.50 % ± 0.15 % → `u_d,w` ≈ +0.13 %; the race prior shifts by +0.13 % and narrows from ± 0.40 % to ± 0.38 %.
+
+### 3.2 Which entries have levels, and what moves in a run (R30, R32, R34; supersedes R24)
+
+**The three-kind rule** (R34). Every entry is exactly one of:
+1. **a term with its own level**: the field's level (on a track, tyre or field entry) or a driver role's level (on a driver entry; the driver in its car), each with a round and a session spread (R32), Student-t (below), the spread learned by the entry's estimator (near 0 if the term does not swing). A term is what one formula adds for one input; inputs that move together in every session form one term (fuel and evolution, both with the lap number all race: one block, one level, R36). A race whose evolution differs from the learned one moves that term's level and does not drift all race;
+2. **a value inside a kind-1 term**: a constant of that term whose session data the term's level already holds. No level, not refined;
+3. **a model spread (a τ), a game statement or what a game statement fixes** (`tyre-pace.*`, `ratings.*`, `driver-pace.ratingGuess`): no level, not refined. A measured shape or spread of the world (σ_stop, a duration, the mistake distribution's shape) is kind 1 since R62: with few events per session its levels stay at the population's τ (R61).
+
+**In a run only kind-1 levels move** (the basis the round levels, this session the session levels); a refined value is its learned value plus its levels. Values change only by learning. A session's data is counted once, and a teammate's slow day does not move the other car's forecast (R17).
+
+| Entry (key) | Kind | Level |
+|---|---|---|
+| `session-levels.base` (T) | 1 | field (`W`, `E`) |
+| `driver-pace.offset` | 1 | driver role |
+| `track-evolution.evolution` (with γ: the block's lap slope) | 1 | field |
+| `tyre-warmup.lap1`, `.lap2` | 1 | field, per compound |
+| `wear-factors.trackCorrection.<compound>` | 1 | field (the field's wear level) |
+| `wear-factors.driver` | 1 | driver role |
+| `fuel.base` | 1 | field |
+| `fuel.burnFactor` | 1 | driver role |
+| `pit-loss.laneMs.green`, `.vsc`, `.sc` | 1 | field |
+| `pit-stop.stopMs` | 1 | driver role |
+| `race-hazard.sc`, `.vsc` | 1 | field (overdispersion: a race's rate around the track's; the level Student-t on the log-rate, R43) |
+| `race-interaction.passDifficulty` | 1 | field |
+| `race-interaction.racecraft` | 1 | driver role |
+| `incident-rates.retirement`, `.bigMistake`, `.bigMistakeSize` | 1 | driver role |
+| `imperfection.scale` | 1 | driver role |
+| `track-evolution.fuelEffect` (γ) | 2 | in the evolution term's level (one block, R36) |
+| `car-pace.offset` | 2 | in the driver role's pace level |
+| `driver-pace.raceMode`, `driver-pace.difficultySlope` | 2 | in the driver role's pace level |
+| `session-levels.difficultySlope` (population) | 2 | in the levels it feeds |
+| `wear-factors.tyre`, `wear-factors.trackCorrection` (overall) | 2 | in the field's wear level per compound |
+| `pit-stop.noiseMs` (σ_stop), `pit-stop.repairMs`, `pit-stop.releaseGapMs`, `imperfection.shape` | 1 | driver role (R62: few events per session keep the levels' τs at the population's, R61) |
+| `pit-loss.inLapShare`, `race-hazard.scLaps`, `.vscLaps` (durations), `fuel.sc`, `fuel.vsc`, `wear-terms.neutralised.sc`, `.vsc` | 1 | field (R62) |
+| `tyre-pace.freshOffset`, `tyre-pace.lossPerPct` (both the game's `lapDeltaTime`: new sets, and used sets against wear %), `ratings.*`, every τ (a level's τ is a learned value of each profile, its parent its population's, R61) | 3 | – |
+| `wet-pace.*`, `track-wetness.*`, `wear-terms.dryingPerS`, `.heatPerC` | deferred (R31; never move, in learning or in a run, R57; also every value of `tyre:7`, `tyre:8` and `trackCorrection.7`, `.8`) | – |
+
+- **A term's starting point in a run** (R35; DU3): its learned value with its **total** spread, which carries every kind-2 value inside the term through the chain covariance (§8.1: for a driver role's pace, the car offset, race mode, the difficulty and rating terms), widened by the term's round and session spread. So a wide value anywhere inside a term widens the start, and the race's own data moves the term's session value almost all the way to what it shows:
+  - lane loss on its ±4 s default: the first stop;
+  - a new team's car (My Team, 41) on its default: its drivers' first laps;
+  - a person in their first sessions, on driver defaults: their own first laps.
+
+  **The term's spread** (R45): "total" means the whole term's: the variance of the sum of the kind-1 value and every kind-2 value inside it for this car and session (the car driven now, race mode only in a race, the difficulty and rating terms at this lobby), from the chain covariance over those values. A value's own stored total lacks what it was not learned against (a person learned in another car, race mode learned after the driver value), so it is not enough. Each kind-2 entry names its term (the table's "Level" column).
+
+  The stored values keep their numbers until the next learning run; only the term's session value follows the race ("only levels move"). The Monte Carlo draws from the same start (§12).
+- **Spreads count sessions everywhere,** so no value looks lap-precise.
+- **Few cars on a compound** (R28): the field's wear level and those roles' levels separate only by their priors; their sum is measured. Accepted.
+- **Basis laps by seat and profile** (R47): a basis session's frames count for a driver role only where that session's own final association names the profile this role has now, frame by frame; car and field terms match by seat (C62).
+- **Each level from its isolating measurement** (R38, replaces R36's joint update; DW2). Every kind-1 level has its own estimator, which observes it on the data that isolates it, in chain order. The levels read each other's session values, so the chain's sensitivities (§8.1) carry their correlation into the Monte Carlo. No joint update across estimators is needed, and none exists (C43, design §8). For pace:
+  - **the field's `E`** is observed on laps outside warm-up windows;
+  - **warm-up** on a set's laps 1–2 and on out-laps, against `E` from the other laps;
+  - **a driver role's level** against the field (`E` is the field's mean, so the two separate);
+  - **evolution with fuel** is one term already.
+  - **"The same laps" in every session kind** (R42; DY3; R46): a lap is first taken as its residual against its car's learned prediction (fuel load, compound, set age and wear, evolution by session progress). In the field reference each **other** car's lap is its residual against its **full** learned prediction (also car, driver, difficulty, race mode), so only their levels remain (R46); in learning's AI stage the reference holds AI-driven laps only, in the human stage and in a run every car's. A car with no learned values in the view (a basis session's driver no role of this session names) is left out of the reference; in learning, the other cars' terms the estimator is itself estimating (E7's car offsets, E11's driver offsets) are held at their prior, a bias of about 1/19 accepted (R49). Session progress is the field's mean completed laps at the lap's start, in a race the lap number; evolution is linear in it (R48). The field reference for a driver's clean lap is the other cars' clean laps that started within a race-clock window around it (a measuring knob, a few minutes). So practice programmes and qualifying runs compare fairly. In a race this is in effect the same lap. A window with few other laps gives a wider observation; a lap with no other clean lap in its window gives none.
+  - **Why every car's laps are safe in a run** (user, 2026-11-23): `E` and the field reference use the same laps, each as its full residual, so a car whose learned value is off (a person on driver defaults) shifts `E` by its error / n and every other car's level by about −error / n; the two cancel in each other car's forecast, and the error stays in that car's own level. Only the different priors of `E` and the driver levels leave a remainder, under 0.01 % of a lap.
+  - **Direction, so no two levels read each other** (R40; DX1): a driver role's level is measured against that field reference (leave-one-out: the other cars; with about 19 of them their own levels average out and widen the observation slightly), so it reads no level. The field's `E` is measured from the field's laps outside warm-up windows with every car's **learned** values fixed (from the run snapshot), so it reads no driver level. Warm-up reads `E`'s session value; `E` reads nothing of warm-up, because it leaves the warm-up laps out. A level reads only levels earlier in this order (`E` → warm-up), never one later, so the refined calculators form no cycle. **Learned values are not levels** (R44): an observation subtracts every learned value, also of an estimator later in the chain (race mode, warm-up, `δ_diff`): in a run from the snapshot, in learning from the stage before. Driver levels, like `E`, use laps outside warm-up windows. In learning, `E` (with `T`, τ_W, `δ_diff`) and the driver levels learn from push sessions only, so race mode never enters them (§9.4).
+
+  Early in a race a level whose window has no laps yet stays at its prior; on laps 1–2 warm-up is measured against `E`'s prior, which is wide. Strategy candidates are compared through the Monte Carlo; the DP alone uses point values.
+- **Wear within a stint** (R36): the wear part of a lap time is not learned from the lap-time slope. Loss per % is the game's `lapDeltaTime` (E3), and wear % is telemetry, so the wear levels are measured from wear data and the only lap-time slope learned is the evolution term's. This rests on `lapDeltaTime` matching the real lap-time loss (deferred strategy item 23), which the closure check's stint windows test. If it fails, loss per % is learned from lap times, and its level is observed across cars on different tyre ages in the same laps, which isolates it from evolution (R38).
+- **A new entry** declares its kind with the entry (the catalogue's `levels` and `refined` follow from it).
+
+**The heavy tail, one convention everywhere** (R25; DR3, DT4): a session effect (each level) is Student-t with **ν degrees of freedom**. ν is a hyperparameter of the learning pipeline like the half-lives (default 4), the same in learning, refinement and the Monte Carlo, and **recorded with every learned value** (its provenance, so in the run snapshot). Refinement and the draw use each τ's own recorded ν, never a current setting, so changing ν changes no stored spread's meaning. A value learned under other pipeline hyperparameters (ν, half-lives) is flagged stale.
+- The stored τ is the t's **scale**; the predictive standard deviation is `τ · √(ν / (ν − 2))`.
+- Learning fits it as a scale mixture of normals.
+- Refinement updates a level under the t prior by the scale-mixture fixed point (three iterations of the closed-form normal update, each session's weight `(ν + 1) / (ν + r²)` with `r` its standardised deviation). A genuinely bad day in this session's own laps is followed quickly, and an outlying basis session is down-weighted.
+- The Monte Carlo draws each level from the t.
+- **Count entries** (rates: SC and VSC, retirements, big mistakes) follow the same convention (R43): the level is Student-t on the log-rate; its update against Poisson counts is a one-dimensional numeric integration, since a t prior is not conjugate.
 
 ## 4. Parents and pooling
 
@@ -203,10 +281,9 @@ For drivers the tree is `driver defaults` → persons and `driver defaults` → 
 | slick entry of C0…C6 | the slick family value | declared default |
 | inter, wet entries | — | declared default (thin data) |
 | track's wear correction per compound | track's overall correction | 1× (AI field average) |
-| AI driver pace `p_d` | `β_kind · (rating.pace_d − r_ref)`, the session kind's rating slope | — (slopes learned) |
-| AI driver missing from the ratings file | the AI population's mean (as if rated `r_ref`), τ widened by the ratings' spread × the slope | — |
-| rating slopes per session kind | one family value, spread between kinds learned | weak prior |
-| human pace `p_h` | the default human's `p` | declared default |
+| AI driver pace `p_d` | its declared default `β_guess · (rating.pace_d − r_ref)` (R60) | — (`β_guess` declared, never learned) |
+| AI driver missing from the ratings file | the AI population's mean (as if rated `r_ref`), τ widened by the ratings' spread × `β_guess` | — |
+| a person's push pace `p_d` | the human default (driver defaults) | declared default |
 | driver wear factor (AI driver) | the AI driver population's | 1× |
 | driver wear factor (human) | the default human's | 1× |
 | driver wet value κ (human) | the default human's κ | 0 |
@@ -217,7 +294,7 @@ For drivers the tree is `driver defaults` → persons and `driver defaults` → 
 | noise and small mistakes (imperfection), big-mistake rate | AI: the AI population's; human: the default human's | declared default |
 | racecraft | AI: the AI population's (later the racecraft rating, §5.5); human: the default human's | 0 (the field) |
 | stop time (stationary) | AI: the AI population's (3.32 s); human: driver defaults' (2.5 s); the game's crew differs by who drives (user, 2026-11-22, R14; supersedes R3-Q3's pooling) | the game's measured median |
-| session and weekend level spreads τ_v,S, τ_v,W | AI driver: the AI population's τ; **human: the human population's τ** (the default human's), never the AI's | weak prior |
+| each profile's round and session level spreads (every kind-1 entry; R61) | its population's τ: an AI driver's the AI population's, a person's driver defaults', a track's, car's or compound's its type's population's (the field's τ_W and τ_S: the global value) | weak prior; the spread of log τ between profiles learned |
 | each τ (between-thing spread) | the τ across all things of its kind | weak prior (§4.3) |
 | the default human's values | learned from **all** human frames: the human population | declared default |
 
@@ -228,9 +305,10 @@ For drivers the tree is `driver defaults` → persons and `driver defaults` → 
   value = (y/se² + μ/τ²) / (1/se² + 1/τ²),   spread = 1 / √(1/se² + 1/τ²)
   ```
   Example: C0's loss per % = 30 ± 20 ms, slick parent 18 ± 3, τ 5 → 18.7 ± 4.9.
-- **Extreme things** (very fast or very slow humans) are over-shrunk by plain pooling: cap each value's move from its own data ("limited translation", about 0.8; Efron–Morris, research 24).
+- **Extreme things** (very fast or very slow humans) are over-shrunk by plain pooling: a profile's deviation from its parent is Student-t with the pipeline's ν (a scale mixture, as the levels, §3.2), so a profile its own data puts far from the parent escapes the pull (R65, user 2026-11-23; replaces the fixed "limited translation" cap of about 0.8, Efron–Morris, research 24).
 - **Three spreads, three uses** (research 24): `σ²/n` how well a session knows itself; the posterior spread for a known thing; `τ² + SE(μ)²` for predicting a new session. A spread is labelled parameter or predictive.
 - **τ with few groups:** never DerSimonian–Laird (biased, often 0 with few groups). A one-dimensional grid posterior over τ with the closed-form normal–normal likelihood (cost O(k × grid)), or Chung-penalised REML; the prior on τ per kind a log-normal fitted offline across all things of that kind (for example all 17 tracks). Many laps do not make τ precise; only more sessions do.
+- **A τ is a value like any other** (R61, user 2026-11-23): each profile's round and session τ of a kind-1 entry is shrunk toward its population's τ on the log scale, the spread of log τ between profiles learned (weak prior), exactly as a value toward its parent. With thin data a profile's τ is its population's; with a season of sessions its own takes over. No thin-data rule decides this.
 - **Small samples:** the predictive is Student-t (counts: negative binomial), degrees of freedom tied to sessions, not laps.
 
 ## 5. Drivers, cars and ratings
@@ -239,23 +317,24 @@ For drivers the tree is `driver defaults` → persons and `driver defaults` → 
 
 - AI driver profiles carry `rating.pace` (and `rating.awareness`, `rating.racecraft`, `rating.experience`): **game-stated declared defaults**, never learned, overridable.
 - Source: a committed ratings file per game version (EA's published table; for the recordings so far the 2025-season table dated 2026-05-20). Updated by hand when a patch changes them; an unknown game version falls back to the newest file, shown amber (decision Q6 A). The UDP header carries the game version.
-- Humans have no game rating: their `rating.*` entries are `unknown` (C3). The panel may show a human's equivalent rating `r_ref + p_h / β` (computed, not stored).
+- Humans have no game rating: their `rating.*` entries are `unknown` (C3). The panel may show a human's equivalent rating `r_ref + p_h / β_guess` (computed, not stored).
 
 ### 5.2 Separating the driver from the car
 
 > **Keys** (Plan 1 F8, 2026-11-22): entry names in this document are descriptive; the binding keys (`<owner unit>.<name>[.<qualifier>]`) are listed in `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md` once F8 has written it, and in Plan 1's F8 table until then.
 
-One formula for every driver; only the parent of `p_d` differs:
+One formula for every driver; only the declared default of `p_d` differs (R60, replaces the rating slopes per session kind):
 
 ```
-AI driver d in car c:  t = S + C_c + p_d + …,   p_d = β_kind · (rating.pace_d − r_ref) + δ_d,   δ_d ~ 0 ± τ_u
-human h in car c:      t = S + C_c + p_h + …,   p_h = p_defaultHuman + δ_h,              δ_h ~ 0 ± τ_human
+driver d in car c:  t = S + C_c + p_d + m_d · [race] + …
+AI driver:          p_d declared default = β_guess · (rating.pace_d − r_ref) ± a wide spread (ratings file, C62b)
+person:             p_d declared default = the human default ± its spread (driver defaults)
 ```
 
-- **The rating slope per session kind** `β_kind`, kind ∈ {practice, qualifying, race} (decision R9; keys `pace.ratingSlope.<kind>`), each from AI teammates in sessions of its kind: same car and session, so `t_d1 − t_d2 = β_kind · (r_d1 − r_d2) + (δ_d1 − δ_d2)`. Nine or ten pairs per session. Each means the pace per rating point in its kind, net of what the model explains there (races: net of the modelled interaction; until it exists the race slope carries dirty air). One family parent with a learned spread between kinds. A lap uses its session's slope; race simulations use the race slope; `δ_d` is shared by all kinds and race mode `m_d` holds only what the race slope leaves. Measured: qualifying about 25 ms per point (≈ 0.026 %, r 0.62), race about 36 ms (≈ 0.036 %, r 0.77), practice not measured (research 25, 26 §6).
-- **δ_d**: what the rating does not explain (for example Lawson faster than Hadjar against their ratings), pulled toward 0 by τ_u.
-- **C_c**: the team's AI laps minus their rating-based pace, compared across teams in the same session; `Σ_c C_c = 0` over all teams (§6.1). Because each AI driver is held near its rating, the car takes what both teammates share (the soft form of "δ sums to zero within a team").
-- **Humans:** `p_h` = the human's laps minus `S + C_c`. Cleanest with an AI teammate, whose laps carry the lobby's difficulty and the human's do not: `p_h = t_h − t_AI + β · (r_AI − r_ref) + δ_AI + (δ_diff + δ_diff,AI) · (D − 90)` (outside review, 2026-11-22). A team change just works: `C_c` changes, `p_h` does not.
+- **The rating is only a declared default** (R60; user, 2026-11-23): `β_guess` is a research figure (about 25 ms per rating point in push sessions, research 25 and 26) with an honest wide spread and its source; it is **not learned**. Learning moves each driver's `p_d` from its default with that driver's own push laps, and its race mode `m_d` (§5.3) holds the driver's own push-to-race translation, AI and persons alike. No rating term is in the lap formula.
+- **What learning adds** to an AI driver's default: what the rating does not explain (for example Lawson faster than Hadjar against their ratings).
+- **C_c**: the team's AI laps minus their drivers' declared defaults (R60), compared across teams in the same session; `Σ_c C_c = 0` over all teams (§6.1). Because each AI driver is held near its rating, the car takes what both teammates share (the soft form of "δ sums to zero within a team").
+- **Humans:** `p_h` = the human's laps minus `S + C_c`. Cleanest with an AI teammate, whose laps carry the lobby's difficulty and the human's do not: `p_h = t_h − t_AI + p_AI + (δ_diff + δ_diff,AI) · (D − 90)` (outside review, 2026-11-22). A team change just works: `C_c` changes, `p_h` does not.
 - **Assumption that stays:** the rating effect is linear and the same in every car; if both of a team's AI drivers miss their ratings the same way, it is counted as car pace. Not separable without team changes; accepted.
 - `r_ref` (the reference rating): a builder's choice, for example the grid's mean pace rating; recorded with every value.
 
@@ -269,7 +348,7 @@ Car-dependent pace-like entries (wear factor, burn factor) are relative to the A
 - **The per-driver deviation and the weekend level** (decision R8): one weekend has one difficulty, so within a weekend a driver's deviation looks like its `u_d,w`; it shows only as the trend of the driver's weekend levels against difficulty across weekends at several difficulties, with `τ_d,W` as the scatter around that trend. Until such weekends exist it stays near 0, held by its penalty toward the global slope.
 - Data (research 25): the AI field's spread (0.4–0.7 % of lap) and order are the same at difficulty 62–65, 80–83 and 90; per-driver slopes are small (±0.3 % per 10 points) and unrelated to rating: consistent with one global slope. Only 3 sessions at 90.
 - The slope's size cancels within a session. Measured on references that do not depend on difficulty (research 26 §4): **about −0.08 % of lap per point** (−0.8 % per 10 points); Suzuka 2026-11-06, difficulty 65 and 90 run 47 minutes apart, −0.82 % per 10 points; human-referenced −0.64 ± 0.26 (biased toward 0 by the humans' improvement). Declared default −0.08 ± 0.02 % per point.
-- **Identification:** `δ_diff` is constant within a session, like `W + E`, and within a weekend, like `W`, so neither a session's laps nor a weekend's sessions separate it. The weekends' field levels differ by track, difficulty and `W` at once: `T`, τ_W and `δ_diff` are one block, one marginal-likelihood fit with τ_S fixed (τ_S comes first, from push sessions within weekends, where `T`, `δ_diff` and `W` cancel). Human laps across lobbies (the same person and car against itself) are further data on `δ_diff`; no human value is learned there. Without the term the weekend level absorbs the lobby's difficulty (research 26 §5). (Outside review, 2026-11-22: in sequence `T`, τ and `δ_diff` formed two cycles.)
+- **Identification:** `δ_diff` is constant within a session, like `W + E`, and within a weekend, like `W`, so neither a session's laps nor a weekend's sessions separate it. The weekends' field levels differ by track, difficulty and `W` at once: `T`, τ_W and `δ_diff` are one estimator with τ_S fixed (τ_S comes first, from push sessions within weekends, where `T`, `δ_diff` and `W` cancel), fitted in two steps so each keeps its own age weighting (R51, R53, 2026-11-23): `δ_diff` and τ_W (each track's, pulled toward the global one, R61) first, age-weighted by frame kind, from one track's rounds at different difficulties (`T` cancels, `W` integrated out with that τ_W); then `T` per track, unweighted, with `δ_diff` and τ_W fixed and their uncertainty carried along the chain (§8.1). `δ_diff` learns from AI laps only (R54: the cut holds; human laps across lobbies are not used in Plan 2). Without the term the weekend level absorbs the lobby's difficulty (research 26 §5). (Outside review, 2026-11-22: in sequence `T`, τ and `δ_diff` formed two cycles.)
 
 ### 5.5 The same pattern later
 
@@ -285,9 +364,7 @@ Only constants of different owners that add into one measured number need a zero
 |---|---|---|
 | lap time: track + car + driver | `Σ_c C_c = 0` over **all** teams (never the cars present in one session); AI drivers at `r_ref`; difficulty 90; base state | track `T`: pace of the average car with an `r_ref` driver at difficulty 90, base state; car: offset from the average car; driver: offset from an `r_ref` driver |
 | session effect | `W` and `E` mean 0 | `T` absorbs the long-run level; `W`, `E` are never stored |
-| car levels `u_c,s`, `u_c,w` | `Σ_c u_c,s = 0` over the ten teams in each session; `Σ_c u_c,w = 0` per weekend | what every car shares is `E` (`W`) |
-| driver levels `u_d,s`, `u_d,w` | `Σ u_d,s = 0` over the drivers of one team's cars in the session, by their frames (AI, human, both after a handover); the same per weekend | what a team's drivers share is the car's level |
-| wear levels `u_wear,d,s` | `Σ u_wear,d,s = 0` over the drivers in the session, per compound | what every driver shares is the field's wear level `u_wear,s` |
+| driver role levels `u_d,s`, `u_d,w`, wear levels | none (revision 3, R17): each level is 0 ± its τ by its prior; relative to the field, so `W` and `E` stay the field's | levels are random effects, not constants of different owners |
 | AI difficulty | 90 = 0 | the global slope; per-AI-driver deviations |
 | compound | actual compound C3 = 0 | tyre profiles: fresh offset against C3 |
 | wetness scale | the slick's wet slope = 1 (definition) | inter and wet slopes relative to it; driver κ on top of it |
@@ -298,7 +375,7 @@ Only constants of different owners that add into one measured number need a zero
 
 ### 6.2 Constraints make blocks
 
-Values tied by one constraint are estimated together: all car profiles are the car block (`Σ = 0`), so a one-profile run never moves the zero point.
+Values tied by one constraint are estimated together: all car profiles are the car block (`Σ = 0`), so no run moves the zero point.
 
 ## 7. The tyre profile and wetness
 
@@ -335,6 +412,20 @@ tyre part = freshOffset_k(track) + loss_k · wear% + warm_k(set age) + (slope_k 
 
 The wet slopes and offsets rest on one race each. The crossover is identified only when two tyre classes run at the same wetness, and `w` itself is identified only while slicks run (their slope is fixed at 1). The structure is ready; the data is missing: a drying race or wet start with switches on different laps, and a heavy-rain session with inters and wets together.
 
+### 7.5 Which laps teach which tyre values (revision 3, R19)
+
+- A lap is **dry** when the game's current weather (`m_weather`, not the forecast's rain chance) has stayed below light rain in every weather record of the session up to it, and no AI-driven car is on an inter or wet tyre that lap (the game's AI picks tyres from its own track water; a wet start without rain is negligibly rare and covered by it). On a dry lap `w` = 0.
+- "That lap" is a car's lap by its frames (the lap's frame range in the projection, C26), never by lap number: a car's lap is dry when every weather record up to its last frame is below light rain, and no AI-driven car is on an inter or wet tyre at any frame of it. In a lobby without AI cars the weather condition alone decides; a wet start without rain is negligibly rare (user).
+- **Slick values** (pace offsets, warm-up, wear, fuel) learn from dry laps.
+- **Inter and wet values** (R23; DR6):
+  - **relative values** (a driver role against the field on the same tyre in the same frames: wet skill κ, the role's inter wear relative to the field) learn from any wet lap, because `w` is the same for every car there and cancels;
+  - **absolute values** (an inter's or wet's pace and wear against a slick or the game's rate, the wet slopes) learn only from laps where slicks and inters run together: `w` per lap is the field's slick loss against the dry prediction, measured, never a filter's estimate;
+  - fully wet absolute values stay at their declared defaults until such laps exist, a stated data gap (§7.4);
+  - **fresh offsets** are the game's `lapDeltaTime` on each set, stated without a lap, so no lap rule applies to them.
+- A human's inter lap on a dry track teaches nothing.
+- No estimator reads a wetness estimate to decide dryness, so the chain has no cycle.
+- Weather is a fact list (a recorder writes the current weather when it changes), so stored sessions hold it.
+
 ## 8. The estimator: one per value
 
 **The invariant: every value has exactly one estimator,** used for learning, the basis and live; no unit estimates a value outside it.
@@ -352,21 +443,17 @@ type Estimator<S> = {
   measure(slices: SessionSlices, ctx: Ctx): S;        // one session, the roles the value concerns: a mergeable statistic that uses NO read value (C31)
   combine(a: S, b: S): S;  empty: S;                  // associative
   subtract(a: S, b: S): S;                            // exact on per-session statistics (leave-one-session-out); never on a stored value
-  discount(s: S, factor: number): S;                  // drift / layer boundaries (§9.6)
+  discount(s: S, factor: number): S;                  // layer boundaries
   estimate(s: S, prior: Values, reads: Values): Estimate; // applies the current read values; per role: value ± spread, n_eff/df, parameter or predictive (covariance within a block)
   fromValue(v: Values): S;                            // stored values as priors
 };
 ```
 
 - A **slice** is the part of a session's projection that concerns one role: the frames the association gives that role (the projection's membership, C26).
-- **The same estimator serves three uses:** learning (combine over stored sessions), the basis layer (combine over this weekend's sessions of `view.basis`, into `W` and `u_v,w`; decisions R6, R11), live (incremental; an accumulator that equals the from-scratch result because `combine` is associative, C31).
+- **The same estimator serves three uses:** learning (combine over stored sessions), the basis layer (`observe` of each of the round's sessions in `view.basis`, into the levels, §3.2; decisions R6, R11), live (incremental; an accumulator that equals the from-scratch result because `combine` is associative, C31).
 - **Read values only at `estimate`** (C31): `measure` and `combine` never use a read value, so the statistic is a pure fold over projection entries (raw stop times; sums and cross-products of raw lap data, in logs for wear; raw values for robust and logistic estimators), and a live accumulator equals `init` over the current projection however the read values move during the session. The models are linear in the read values (in logs for wear) or keep raw values, so `estimate` can apply them afterwards.
-- **The cut:** an estimator fixes the values in its `reads` at their refined values; their uncertainty reaches it by multiple imputation: draw the read values `m` = 20–50 times, refit, pool (Rubin's rules):
-  ```
-  v̂ = mean of the m refits;   σ_own² = W = mean within-refit variance;   B = variance between the refits
-  total spread² = W + (1 + 1/m) · B;   s_ij = regression slope of the refits on the draws of value j
-  ```
-  `σ_own` and `s_ij` are what the chained Monte Carlo draw uses (§12); the total spread is for the value used or shown on its own. Inflation (no refits) is allowed only with sensitivities from the estimator's own derivative.
+- **The cut and its uncertainty, along the chain** (revision 3, R18; replaces multiple imputation): an estimator fixes the values in its `reads` at their values. It stores its **own spread** `σ_own` with the reads fixed and its **sensitivity** to each read, `s_ij = ∂v_i/∂v_j`, by central finite differences with a step of read `j`'s own spread (a secant, so a non-linear estimator is linearised at the scale that matters). Every **total spread** is a diagonal of one joint covariance along the chain, `A Aᵀ` with `A = (I − S)⁻¹ diag(σ_own)` and block covariances inside, so ties such as `Σ C_c = 0` and shared upstream values count once. `σ_own` and `s_ij` are what the chained Monte Carlo draw uses (§12); held-out coverage checks the first-order result.
+- **`observe`** (contract change 5): one session's statistic → that session's own value of each entry (`v + u_w + u_s` for that session), with its spread and its sensitivities to the reads' values in that session, or its counts and exposure. The preview, the held-out check and live refinement use it.
 - Two generic tests over the estimator registry: `combine` is associative, incremental equals from scratch, `subtract(combine(a, b), b) = a`; and recovery: simulated data with known values, every estimator in chain order recovers its value within its spread (no cut leaks).
 - The garage preview is free: each session's own `estimate(measure(session))` against `estimate(combined)` (replaces today's per-entry `residual`).
 
@@ -390,13 +477,13 @@ Today's pit loss `(n·median + 2·prior)/(n + 2)` is the precision-weighted form
 
 ### 9.1 Manual, previewed, user data
 
-- The user picks one profile (or "fit everything") and the sessions; learning previews old against new per value and spread, each session's own value, its distance from the result and flags; the user excludes sessions and saves. Nothing learns on its own.
+- The user picks the sessions (learning always fits everything, R33); learning previews old against new per value and spread, each session's own value, its distance from the result and flags; the user excludes sessions and saves. Nothing learns on its own.
 - **Which frames count:** within the chosen sessions, the frames the final association gives that profile's roles.
 - **Learned values are user data**, kept in their own files; only per-session statistics are a cache.
 
 ### 9.2 What a stored value holds
 
-value, spread (labelled parameter or predictive), its own spread given the values it read (`σ_own`) and its sensitivity to each of them (`s_ij = ∂v_i/∂v_j`, from the estimator's solve or the imputation draws), effective sample size or degrees of freedom, the block it was solved in (with the covariance), and provenance: the sessions it rests on, the fingerprints of the values it was learned against, the zero-point reference (`against: carSum0@90, r_ref`), the data window (tracks, stints, fuel and wetness ranges covered), the game version, the estimator version, the date.
+value, spread (labelled parameter or predictive), its own spread given the values it read (`σ_own`) and its sensitivity to each of them (`s_ij = ∂v_i/∂v_j`, by finite differences, §8.1), effective sample size or degrees of freedom, the block it was solved in (with the covariance), and provenance: the sessions it rests on, the fingerprints of the values it was learned against, the zero-point reference (`against: carSum0@90, r_ref`), the data window (tracks, stints, fuel and wetness ranges covered), the game version, the estimator version, the date.
 
 ### 9.3 Staleness
 
@@ -410,29 +497,28 @@ A learned value is flagged stale, never dropped or recomputed, when:
 
 1. **Game-stated or directly measured:** pit-lane time per track, stationary time per driver, fuel per lap, compound offsets from `lapDeltaTime`, the ratings (§5.1).
 2. **The AI stage: the estimators in chain order on AI-driven frames, one pass** (design §8), each from its isolating measurement with the earlier values fixed; in logs for wear and rates; the joint solve over all of them is the offline check (§9.7); the penalties from the parent tree (§4); τ by the grid posterior. Not an iteration "until stable": that is Gauss–Seidel and stalls where values are near-collinear; one pass of isolating estimators does not iterate, and where no measurement isolates (fuel against evolution) the values form a block.
-3. **Humans,** each estimator again on human-driven frames with its AI-stage values fixed: a cut model (research 24), right because human data is the likelier to be wrong. The AI stage's uncertainty reaches human spreads by multiple imputation (20–50 draws of the AI-stage values, refit, pool) or by inflation.
+3. **Humans,** after the whole AI stage (R44), each estimator again on human-driven frames with every AI-stage value fixed (so `δ_diff` and race mode too): a cut model (research 24), right because human data is the likelier to be wrong. The AI stage's uncertainty reaches human spreads along the chain (§8.1).
 
-- **One-profile learning** runs the profile's estimators with every other profile held at its saved values. The car profiles are learned together (their block). **Fit everything** solves all stages and saves together.
-- **Session kinds teach components** (research 23 §2.13): each entry declares which session kinds teach it; practice and qualifying teach push pace and the components of race pace (`δ_d` only from them, so it never absorbs race mode); race mode comes from weekends with both; each rating slope from its own kind.
-- **Guards:** a minimum of data per stage; sessions that disagree strongly are flagged; equal-car-performance sessions teach driver values only (excluded from car values, `T` and the levels: the equalised car need not be the average car; within a session the offset cancels); values hidden by realism are skipped, never read around.
+- **Learning always fits everything** (R33): one run over the chosen sessions solves every stage for every profile and saves all together; the user picks the sessions (and, per profile, sessions it excludes) and sees a preview of every profile. No one-profile learning: every saved value rests on the same sessions, hyperparameters and upstream values, and the age reference is the newest session of that one run.
+- **Session kinds teach components** (research 23 §2.13): each entry declares which session kinds teach it; practice and qualifying teach push pace and the components of race pace (each driver's push pace `p_d` and the car offsets `C_c` only from them, so neither absorbs race mode, R58); race mode comes from weekends with both (R60: no rating slope is learned).
+- **Guards:** no minimum of data (R64: a little data moves a value a little, through its parent and spreads); sessions that disagree strongly are flagged; equal-car-performance sessions teach driver values only (excluded from car values, `T` and the levels: the equalised car need not be the average car; within a session the offset cancels); values hidden by realism are skipped, never read around.
 
 ### 9.5 Identifiability check before saving
 
 - The graph of drivers, cars and sessions: its components and bridges (a link carried by one session).
 - Zero and near-zero eigenvalues of the solve beyond those the declared constraints remove; their eigenvectors name the confounded values.
-- A coefficient whose input never varied in its data window (a difficulty slope from sessions all at 90, a wet slope with one tyre class) is reported `unknown` (C3), not saved as a number.
+- A coefficient whose input never varied in its data window (a difficulty slope from sessions all at 90, a wet slope with one tyre class) is saved as its parent ± its spread (C86's no-data rule), flagged "no data" (R63, user 2026-11-23; replaces reporting it `unknown`).
 - Practice programmes that vary fuel at fixed tyre age and run long on each compound raise identifiability at the source.
 
-### 9.6 Drift (one value per profile)
+### 9.6 Age weighting (revision 3, R15, R16; replaces drift)
 
-- Each profile carries a **drift** value: how far its values may move per unit of age. Age is **sessions driven** since (decision Q4 a): a session counts for a profile only if its role had at least N clean laps there (a measuring knob), so restarts and aborted starts age no one; plus a break at a game version change.
-- One model for a session's estimate of a value: `y_i = v_now + walk_i + u_v,i + e_i`, the walk with variance `drift² · age_i`, the session level `u ~ 0 ± τ_v,S` (§3.1), the noise `e ~ 0 ± SE_i`. So:
-  ```
-  learning weight of session i:   1 / (SE_i² + τ_v,S² + drift² · age_i)
-  a new session predicted to:     v ± √(SE_v² + τ_v,S² + drift² · sessions since it was learned)
-  ```
-  (a random-walk / Kalman weighting with a random effect; Glicko's growing rating uncertainty is the same idea). Live, a profile value's spread grows the same way, so a human who has not driven for a while gives way to this session's laps faster. The widened spread is computed at snapshot time and frozen in the run snapshot; a replay never recomputes it (C38).
-- Defaults by type: humans high, AI drivers low (with the version break), cars low, tracks and tyres zero. Drift is learnable offline, separate from τ: `var(y_i − y_j) = SE_i² + SE_j² + 2 τ_v,S² + drift² · |age_i − age_j|` (a variogram over the session gap); τ is the part that does not grow with the gap, drift the slope.
+- **No drift.** A value = learned value + parameter spread + round and session level spreads. Change over time is handled by relearning; the user picks the sessions. A value learned under another game version is flagged stale.
+- **Old sessions weigh less in learning:** each session's weight is multiplied by `0.5^(age / half-life)`, age in days between that session and the newest session learned from. There are **two half-lives, one for AI frames and one for human frames** (user, R16), hyperparameters of the learning pipeline (defaults 365 and 90 days), changeable in the preview and recorded in the value's provenance; a relearn with another half-life is a relearn. Track, car and tyre values are unweighted (they change only with a game version).
+- The weights enter the pooled estimate as `w_i = a_i / (SE_i² + τ_S²)` (heavy-tailed, §3.1), and the effective number of sessions `(Σa_i)² / Σa_i²` sets the degrees of freedom, so a value resting on old sessions is honestly wide.
+- **How the weights enter** (R26; DR5): each session's own statistic, as the cache holds it, is multiplied by its weight through the estimator's `discount(s, a_i)` before `combine`, for every family. Sufficient statistics scale (counts, sums, cross-products, exposure), and the pooled family's per-session entries carry the weight. A newer session therefore never invalidates a cached statistic, only the weights.
+- **Age reference** (R26): the newest session of the whole learn, not per profile, so a profile whose last session is old (an AI driver who left the grid) weighs as little as its age says. The AI half-life applies to AI frames' data, the human one to human frames'.
+- **No game-version break** (user, R22; DR4): a value learned under another game version is flagged stale as a hint to relearn. The user leaves old-version sessions out by hand in the preview.
+- Nothing is widened between learning and use; the run snapshot holds values as resolved (§11).
 
 ### 9.7 Offline checks
 
@@ -445,25 +531,31 @@ A joint fit over all stages, judged by held-out predictive score stage by stage 
 - **One owner per estimator:** its unit outputs, per role, the refined value ± spread (with the covariance within a block): profile value (`T` etc.) ⊕ basis (this weekend's sessions only → `W` and the entries' weekend levels; R6, R11) ⊕ live (`E` and the entries' session levels, incremental). Units read only its output (C43); nobody blends privately.
 - The live chain: this session's AI laps refine track, tyre, car and AI driver values first (many consistent cars); human values on top.
 - **As fast as correct:** per mini-sector where the data allows.
-- Change within a session is modelled (evolution, wear with wetness); older laps weigh less only through drift and the models' inputs.
+- Change within a session is modelled (evolution, wear with wetness); older laps weigh less only through the models' inputs.
 - Profiles never change during a session; an edit makes a new snapshot (below).
 
 ## 11. Snapshots and replay
 
-- At session start the run snapshot holds every stored profile resolved (value, total spread, own spread `σ_own`, sensitivities `s_ij`, n_eff/df, covariance within a block, source), each spread **already widened by drift** for the sessions since it was learned and frozen there (C38: a replay never recomputes it), and the start association.
+- At session start the run snapshot holds every stored profile resolved (value, total spread, own spread `σ_own`, sensitivities `s_ij`, n_eff/df, covariance within a block, source), frozen there as resolved (no widening, §9.6; C38: a replay reads it), and the start association. It reads no stored session, so it enters once the session's slots are known, at a recorded record index (contract change 5).
 - **Mid-session edits** (decision Q3 B): an edit or a new profile makes a new snapshot; the bridge adds it to the sidecar by fingerprint and commits a decision naming it (as C62a does today). A profile created mid-session is then usable with its own values, never declared defaults.
 - Decoding is generic (key → value); a key the code wants that the snapshot lacks gets the declared default, marked "not in this recording"; extra keys are kept and ignored. Old sidecars decode where keys match.
 
 ## 12. The Monte Carlo
 
-- Per simulated race, draw the parameter vector **once, in chain order**:
-  ```
-  draw_i = v̂_i + Σ_j s_ij · (draw_j − v̂_j) + σ_own,i · z_i        j over the values estimator i read; z_i standard (Student-t with its df)
-  ```
-  a block's values jointly from its covariance; each value's session level `u_v,s` from `τ_v,S` (less what the session has already shown); the noise scale drawn too (Student-t predictive); then the laps. The chain keeps the correlations it creates (a high β moves the car values computed from it); independent marginals overstate sums such as `T + C_c + p_d`, and per-lap draws average the uncertainty away.
-- **Only `σ_own` enters the draw, never the total spread:** the inherited part arrives through `s_ij · (draw_j − v̂_j)`; adding it again through the total spread counts the earlier stage twice (a human's `p_h` against the AI stage's `S + C_c`).
+Per simulated race, two layers, in chain order (R39; DW1):
+
+1. **Learned values:**
+   ```
+   draw_i = v̂_i + Σ_j s_ij · (draw_j − v̂_j) + σ_own,i · z_i        j over the values estimator i read; z_i Student-t with its df
+   ```
+   A block's values are drawn jointly from its covariance. Together this layer has every value's total spread (§8.1).
+2. **Levels:** each kind-1 level is drawn from its posterior **given the drawn values**. Its prior is `0 ±` its own round and session spread (Student-t with its ν), never the total. Its observations (the basis and this session so far) are shifted by their sensitivities to the drawn values and to earlier levels' draws.
+
+Integrated over layer 1, a term's session value has exactly R35's starting point and its update, so the parameter uncertainty enters once. Refinement's point forecast uses R35's marginal form; the Monte Carlo uses these two layers; both describe the same distribution.
+
+- **Only `σ_own` enters layer 1:** the inherited part arrives through `s_ij · (draw_j − v̂_j)`. Adding it again through the total spread would count the earlier stage twice.
 - One seeded sub-stream per race index (C2). The strategy DP uses point values.
-- The forecasts are wide while values are amber or poorly learned and narrow as learning and live data improve them; the whole-race spread is scored to check that width.
+- The forecasts are wide while values are amber or poorly learned, and narrow as learning and live data improve them; the whole-race spread is scored to check that width.
 
 ## 13. Checking
 
@@ -481,7 +573,7 @@ Conditions are a closed list, like the signal list (C12); a new one is a design 
 | wetness w | lap time, wear | tyre `wet.slope`, `wear.dryingPerS`; driver κ |
 | neutralisation (green, VSC, SC) | pit loss, lap time, wear, burn | track lane loss per condition, neutralised lap time; tyre neutralised wear; SC/VSC burn |
 | session kind (practice, qualifying, race) | lap time | driver race mode; which session kinds teach which entries |
-| race-distance setting | wear | none of its own: inside the game's `usableLife` |
+| race-length setting (the game's `m_sessionLength`, R56) | wear, loss per %, fuel, evolution, SC and VSC rates, incident rates, race mode (R68) | a value per setting of each such entry beside its pooled value, its parent the pooled value, the spread between settings learned (R68, R61): with thin data it sits at the pooled value, it splits by itself once settings differ; wear also through the game's `usableLife` |
 | AI difficulty | lap time on AI frames | global slope + per-AI-driver deviation |
 | equal car performance | lap time | the session teaches driver values only: excluded from car values, `T` and the levels (the equalised car need not be the average car) |
 
@@ -501,7 +593,7 @@ Temperature is not a condition: research 21 found no measurable effect on wear w
 | AI driver wear factor vs the field | persistent effect ≈ 2.4 % | research 26 §2 |
 | stationary time | 3.32 s, ± 9 ms between races; no AI driver effect | research 26 §2 |
 | pit-lane loss, game against the track file | Austin −9 %, Singapore +14 %, Miami +26 % (2 stops); σ_stop 1.1–1.9 s | research 26 §1 |
-| race-distance setting | medium length wears about 2.1× full | research 21 |
+| race-length setting | medium length wears about 2.1× full | research 21 |
 | temperature on wear | no measurable effect | research 21 |
 | slick/inter crossover | w = 7 s (inter 3.5 s + 0.5 w) | research 19, 21 |
 | inter drying wear | +6 % per s of wetness lost | research 21 |

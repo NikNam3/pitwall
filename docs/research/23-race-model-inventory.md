@@ -97,7 +97,7 @@ Forecast: `wear += rate_worst · (1 | 0.36 SC | 0.35 VSC)` (`race-forecast/field
 
 | Contribution | Owner | Input | Teaches | Step | Default today (source) | Live today → target |
 |---|---|---|---|---|---|---|
-| game expected rate | — (input) | GAME `70/usableLife` per set | every session | 0 | — (r22 §1.2: `usableLife` holds car, compound, track, race distance) | read from the first TyreSets packet |
+| game expected rate | — (input) | GAME `70/usableLife` per set | every session | 0 | — (r22 §1.2: `usableLife` holds car, compound, track, race-length setting) | read from the first TyreSets packet |
 | driver wear factor k | DRIVER, per actual compound, per axle (ZP if a tyre multiplier is added) | game rate | P long runs, R | 6 (AI), 23 (human) | AI 0.86 (260 AI stints, IQR 0.80–0.95), human 1.3 (12 stints) (`tyre-model/config.ts:10,12`; r22 §1.2); human profile k per **visual** (`tyre-model/profiles.ts:49-91`) | hard switch to measured after 3 laps / 5 %; only the current set feeds it; no basis → profile → weekend → session by confidence |
 | heat | TYRE | SESSION carcass − Tref (AI: 0 by data) | P, R (human frames only: AI carcass is constant) | 12 | slick 0, inter 0.042 %/lap/°C (404 corner-laps, r20 §6), wet 0 (`types/*.ts:12`) | human only, per frame → every car |
 | drying / wetting | TYRE (inter, wet) | SESSION Δwetness | R wet | 12 | 0.06 per s of drying, multiplies the measured rate only (`types/inter.ts:14,20-29`; r21 §3) | product, measured rate only → additive, prior too |
@@ -579,7 +579,7 @@ Effects not represented today, with the owner and input they would take. Grouped
 | ERS deployment; fuel mix; lift and coast | DRIVER | GAME ERS store/mode, mix; decision |
 | standing start, lap-1 loss, T1 shuffle, launch | TRACK × DRIVER | lap 1, grid place |
 | fresh-set peak and warm-up laps 2–3 per compound | TYRE | lap on set |
-| loss per % by race length (full 74 vs short 48 ms/%, r21 §5) | TYRE | GAME race distance |
+| loss per % by race length (full 74 vs short 48 ms/%, r21 §5) | TYRE | GAME race-length setting |
 | inter/wet loss on a drying track (−41 steady vs +124 ms/% drying, r21 §5); wetness separated from wear in the fit | TYRE | wetness trend |
 | per actual compound everywhere; per-track allocation (visual → actual) | TYRE; GAME TyreSets | — |
 | C0 and C6 (no loss, no Tref, no band) | TYRE | — |

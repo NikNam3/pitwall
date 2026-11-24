@@ -4,17 +4,39 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 | Plan | Document | Status |
 |---|---|---|
-| 1 Foundation | `2026-11-22-race-model-plan-1-foundation.md` | **approved by the user 2026-11-22, go given**: implementation starts in a fresh session |
-| 2 Estimators, consumers, checks | written at Plan 1's ready marker from `2026-11-22-race-model-handoff-plan-2.md` | – |
+| 1 Foundation | `2026-11-22-race-model-plan-1-foundation.md` | **done 2026-11-22**: every task merged on `race-model/integ` (head 97b6454a), each reviewed (C89) |
+| 2 Estimators, consumers, checks | written at Plan 1's ready marker from `2026-11-22-race-model-handoff-plan-2.md` | **ready to be written** (ready marker reached 2026-11-22) |
 | 3 Integrate, migrate, accept | written at Plan 2's ready marker | – |
 
 ## Tasks
 
 | Task | What | Commits | Review |
 |---|---|---|---|
+| F1 | types and contracts (supervisor, delegated) | 084f28f6, review fix 7e15c655 | 3 findings, fixed: C39 `view.profiles` is a `ProfilesView` (association at the frame, named + population profiles only), not the whole snapshot; C41 guard pinned by M1's test; C1a/C76 `profiles.association.set` gains `feedId` |
+| F5 | ratings file `f1-25-2025` (20 drivers, ids from Participants, cross-checked with the PDF; EA table 2026-05-20), loader, depcruise rule | 4f9986fc, b9021307, merge dc2ad3d3 | clean |
+| F7 | stretch helper `shared/pit-stretch` | test 9ebccffd, 966db599, fix d4fc7b02, merge 877157a8 | clean (supervisor fix before merge: the owners guard, C43: uses `lap-classes`' `isNeutralisedLap`) |
+| M2 | statistic families `shared/estimation` | test a2508732, 9e43968e, merge d34fd2c9 | clean |
+| F4 | forecast-score breakdown, coverage, PIT bins | test eabb7912, ea740608, merge c1a0db15 | clean |
+| F2 | storage schema 8: driver id per slot (NULL for 255 and for a slot without a participant), start basis, `finalBasisInputs`; schema 7 migrated in place, sessions stale until rebuilt | test d0bbd43d, port 300565a2, d801a185, fix 3dc3c772, merge 7669e70d | clean; note: a caller of `finalBasisInputs` makes the session current first (C61) |
+| M1 | `view.profiles` (`ProfilesView`), `profilesOf`, roles helpers, estimator registry, `checkEstimator` | test 402e88a5, 7c06a00a, readers 062e9765, merge 15d1e6d2, review fix 4978d703 | 1 finding fixed: C26, `driverRoleAt` takes membership from `situationAt` |
+| M3 | slices, rounds (sprint rounds merge, open until every race complete), conditions, `finalBasis`, `feedOf` | test 1750b534, f8456545, `stopCondition` e2badb8b (supervisor), merge 09590aa9 | clean |
+| F6 | mistake detector `mistakes` (incremental) | test f124267e + 40761b68, b43c386c, guard 9d595d73, C26 fix 2e6488fd, merge a01d3f1f | clean (fix round 1 before merge: span coverage from `spansOverlapping`, C26) |
+| F8 | entry catalogue (157 entries), `ZERO_POINTS`, skeletons, entry-keys document | 2239d670, merge 13cc6da2 | clean; notes for Plan 2 in the handoff |
+| M4 | profile store, files, defaults, resolution, validation, stats cache, `profiles.*` publishing and action routing | test 7a8b26a0, 901639f4, merge 3f06f931, wiring 9c555773 | clean; notes for M5 in the handoff |
+| M11 | held-out check harness, `pitwall profiles check` | test 3e933c5a, registration 8889a492, 8164d634, merge 71541713 | 2 findings fixed in a fix round (test 088dcea4, 41482906, merge 97b6454a): C62a rounds from every row + sidecars; C3 `meanAbs`/`coverage80` `Known`; re-review resolved |
+| H1 | handoff for Plan 2's writer | `2026-11-22-race-model-handoff-plan-2.md` | ready marker reached |
+| F3 | garage panel mockups, **approved by the user as drawn** with the five recommended answers | 7490e8d9, merge 69c75dd2 | docs only |
 
 ## Rulings and user decisions
 
+- Ruling (run): F8 Q1–Q6 (a): AI-only driver entries have one unsuffixed τ in `driver:ai-population` (one family τ for the rating slopes left to E6's brief); the track files' `pitLossMs` are real-F1 totals, so lane-loss defaults are wide (±4 s green, ±9 s SC/VSC); `race-hazard.sc|vsc` research defaults, shape for E15; wear in factor units; a neutral default without a natural nothing = mid-range ± range/4; every τ default neutral, research τ only as expected values. M4: a declared default has df 0 (estimators take it as a normal prior); every stored non-null driver id counts as an AI driver.
+- Ruling (run): M1: roles helpers take a `MembershipSource` (open spans count); a track-null association decision is ignored by the engine and rejected by the bridge (C73); `chainOrder` throws on an unregistered read. M4: `resolvedFrom` 'override' when any part is overridden; a broken profile file rejects changes; file-based `field` = dot path (`defaults.pitLossMs.green`) or `DriverRatings` field name; `against` = `id[@version]` tokens checked on open; session refs checked by shape until Plan 2. F6: the owners guard allows `mistakes`' own per-segment reference; the finished phase gives no entries (per-car finished/cool-down spans when a reader needs them). M3: `stopCondition` sums `lap-classes`' new `neutralisedMsByKind` over in- and out-lap.
+- Ruling (run): M3 `finalBasis(startBasis, decisions, ownWeekendEarlier: { ref, kind }[], kind)` (a bare `SessionRef` cannot tell practice from qualifying); M3's conditions use `lap-classes`' helpers, never `scShare`/`vscShare` (owners guard, C43). M2: `linear` takes τ_S, τ_W as inputs (grid in Plan 2), sessions carry their round, Huber cutoff k·σ, τ grid = prior ± 8 log-sd. F2: `startBasis` on storage rows only; every migrated session stale, also one without a recording; `finalBasisInputs` callers make the session current. F4: a case's compound on an out-lap record is the old set (what was known; follow-up); coverage and PIT stay empty until a sampled forecast. F6: a loss's `at`/`frame` = the segment's closing crossing; the supervisor added `mistakes` to the analysis index and the incremental rewind property.
+- Ruling (run): after F1's review, `EngineView.profiles: Known<ProfilesView>` (`{ snapshot, association, values }`, C39); M1's `profilesOf` applies the projection's association decisions; `profileFor(view, role)`. F4: a case is sliced by the newest lap record at its predict frame; an unnamed slot is `car <id>`. F7: the helper applies `currentCrossings` itself (C25).
+- Run note: the machine rebooted at ~16:15 mid-run; F4/F7 test commits survived, F2/F6/M2/M3 test phases resumed from their uncommitted work, F5's `pnpm check` reruns.
+- Ruling (run): F5's id 10 seen as HULKENBERG and HÜLKENBERG is one driver, not a pairing conflict; names compared normalized (NFD, marks stripped, uppercase); the file keeps the game's majority spelling.
+- Ruling (run): F1 kept the plan's name `SessionKind` and narrowed the SP4.3c one-vocabulary guard to "declared only in `domain/profiles.ts`"; F1 added the `notYet` action outcome (contract version 16).
+- Ruling (run): F2 migrates a schema-7 database in place and marks its sessions stale, so they rebuild on first use (C61); M1's test phase writes `checkEstimator` whole (test/support is read-only in implement), taking the zero points as an argument (C1); M3: rounds sharing a session merge, open until every race in it is complete.
 - User, 2026-11-22: **Plan 1 approved as it stands; go for implementation**, started in a fresh session (this session is cleared).
 
 - Plan review 2026-11-22: the parent tables now name the zero points (`wear-factors.driver` → `ai-wear-1`, `race-interaction.racecraft` → `ai-racecraft-0` for AI drivers; `wear-factors.trackCorrection` → `track-wear-1`; `car-pace.offset` → `car-sum-0`), never the population's learned value of the key (which would lose the frame); the fairness guard allows a zero point like `rating` for AI drivers; an F8 test keeps the tables and `ZERO_POINTS` in step.
@@ -68,8 +90,30 @@ One sub-project, integration branch `race-model/integ`, three plans written one 
 
 - User, 2026-11-22: one sub-project, three plans; the session is cleared between plans, so each plan ends with everything written down (handoff file); a progress page with one bar per plan and a ready marker for the next plan's writing.
 
+- User, 2026-11-22 (Plan 2's writing session): handoff §5 answers: Q1 B (track files keep the total-loss fields, wide lane-loss spreads; the user first chose A, then B once a lane-loss field turned out to need a source outside our learning); Q2 one family τ `rating-slope.family.tauBetween` replaces the three per-kind τs (P0); Q3 B (checks with `--track`, peak memory logged, a fix only near the limit); Q4 B (each car's own values from its own feed: `SessionSlice.ownFeeds`, P0/M12/M7); Q5 A (F4's slicer as built); Q6 (b) (a diagnostic CLI refuses to rebuild beside a running bridge, M12). Plan 2 written: `docs/superpowers/plans/2026-11-22-race-model-plan-2-estimators.md`, awaiting the user's explicit approval.
+
+- User, 2026-11-22: **contract change 5 approved** (`docs/superpowers/specs/2026-11-22-race-model-contract-change-5-observe-and-start-snapshot.md`, revision 2): C62a gains `observe`, the start snapshot enters once the stored sessions it reads are current (record index in the sidecar), refinement updates the snapshot value by observations through the levels with τ fixed, population entries not refined; C61 rebuilds every stale session from bridge start, newest first. Applied to `docs/architecture.md` and ADR 0015 on main. C0: Plan 2's R1 adapts the rebuild service before any further code. Plan 2 revision 3's decisions 1–7 and the plan itself still await approval.
+
+- Plan 2 revision 4 (2026-11-22) answers the third review (V1–V12); contract change 6 drafted (`docs/superpowers/specs/2026-11-22-race-model-contract-change-6-rebuild-yields.md`: background rebuilds yield to a served session), awaiting approval; decisions 1–10 and the plan await approval.
+
+- Plan 2 revision 5 (2026-11-23) answers the fourth review (Y1–Y7): levels are nested random effects (decision 9, replaces level zero points); dry laps by the current weather code on any tyre; 3-D hyperparameter grid; R1 carries the data lock and cancels background rebuilds when serving starts; one-profile learning holds population entries. Contract change 6, decisions 1–10 and the plan await approval.
+
+- Plan 2 revision 6 (2026-11-23) answers the fifth review (Z1–Z6): level-components blocks E21/E22 before values; provenance of every used value; dry = weather + AI tyre choice, each tyre learned in its regime; one bridge per data dir with CLIs as clients of its rebuild service; no cancellation by serving. Contract change 6, decisions 1–11 and the plan await approval.
+
+- User, 2026-11-23 (design revision 3, spec points first): (1) **drift dropped completely**: values are learned value + parameter spread + round and session level spreads; change over time by relearning (the user picks the sessions); a value learned under another game version is flagged stale; the drift-age question is moot. (2) **Start association by naming**: a seat's human role gets the person the newest earlier association decision or correction for that seat named (bridge data, no log; C62c change). (3) **C61 reverted** to 'nothing at bridge start' (rebuild at first read); contract change 6 withdrawn; the start snapshot needs no stored session, so it enters once slots are known (record index kept). The CLIs still refuse to rebuild beside a running bridge (Q6 b). Plan 2 revision 6's decisions move into design revision 3 as spec text.
+
+- User, 2026-11-23: **one feed per session** (reverts the handoff's Q4 B; R29): own feeds dropped (no `ownFeeds`, `carSource`, cross-feed joins); realism-hidden values skipped.
+
+- User, 2026-11-23: **design revision 3 (R15–R42) and contract change 7 approved**; contract change 7 applied to `docs/architecture.md` (C61 back to nothing at bridge start; C62a run snapshot reads no stored session, learning fits every profile in one run; C62c start association by the seat's newest naming) and ADR 0015; contract change 6 withdrawn. No existing code needs adapting (C0): main's rebuild service already rebuilds only at first read, and nothing implements the snapshot, learning or the new association yet. Next: Plan 2 rewritten to implement and cite the spec.
+
 ## Follow-ups (not built)
 
+- Plan 2 M7: basis is team-scoped (C76), so feeds of different teams may carry different bases for one session; rounds must merge every row's bases per session (M11 fix Q1, left as is in Plan 1).
+- `WeekendRepository.weekendIds()` instead of M11's `SELECT DISTINCT weekend_id`; M11 holds every slice in memory (per-session statistics later).
+- **For the user:** a lane-loss field (not the real-F1 total) in the track files (`data/tracks/**`, made outside pitwall), so `pit-loss.laneMs.*` can default from the file with a tight spread.
+- Speed: `mistakes.work.test.ts`' C31.1 from-scratch test takes ~5 s and times out under load; profile the from-scratch path to a target (never raise the timeout).
+- If a display ever shows both `incidents`' time loss and `mistakes`' loss for one mini-sector, C43 needs a ruling on which is the loss.
+- F4: the slicer may use a confirmed lap record appended after the predict frame (it describes the crossing, C25/C26); whether design §13 wants the provisional record there is open. On an out-lap record the compound is the old set.
 - Reading one feed per session (`feedOf`) loses what only the other feed sees unhidden under realism (its own player car's values, C8). A per-car choice of feed (each car from the feed whose player car it is) would recover it; it changes no saved reference (profile data uses `SessionRef`). Decide in Plan 2 with learning (M7).
 
 ## How to resume
