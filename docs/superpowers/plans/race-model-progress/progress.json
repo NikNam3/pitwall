@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-24T14:31+01:00",
+ "updated": "2026-11-24T16:20+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "next checkpoint (batch 5 merged, about 20 of 44 tasks) ~15:30 today; Plan 2 done in roughly 12–16 h of run time at 4 workers (2–3 more sessions; usage limits add pauses)"
+ "eta": "next checkpoint (batch 5 merged, about 22 of 44 tasks) ~17:30 today (M5 slower than expected); Plan 2 done in roughly 12–16 h of run time at 4 workers (2–3 more sessions; usage limits add pauses)"
 }
