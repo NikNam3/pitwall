@@ -5,9 +5,10 @@
 // red flag counts as a period but has no duration. A practice, a qualifying and an equal-car race teach nothing (the
 // entries teach races only; design §4).
 import { currentLaps, sessionPhaseRaceSpans, type LapRecord, type ProfileId, type Span } from '@pitwall/domain';
-import { spansOverlapping, type DeepReadonly, type SessionSlice } from '@pitwall/engine/readers';
+import { situationAt, spansOverlapping, type DeepReadonly, type SessionSlice } from '@pitwall/engine/readers';
 import { lapNeutralisationKind } from '../lap-classes/index.ts';
 import { isNeutralisation, neutralisationKind } from '../shared/neutralised.ts';
+import { endsRace, rowOf } from './behaviour.ts';
 
 /** One period: its car and its duration in the leader's laps it touches (`null`: cut short, or touching none). */
 export type Period = { kind: 'SC' | 'VSC'; laps: number | null };
@@ -17,11 +18,8 @@ export type RacePeriods = { track: ProfileId; teaches: boolean; laps: number; pe
 
 const MACHINE = sessionPhaseRaceSpans.machine;
 
-/** The session phases after the finish: a period running into one is cut short by it. */
-const FINISH: ReadonlySet<string> = new Set(['finished', 'postSession']);
-
-/** Whether `next` ends a period before its own end: a red flag (`shared/neutralised.ts`) or the finish. */
-const cutsShort = (next: DeepReadonly<Span>): boolean => (isNeutralisation(MACHINE, next) && neutralisationKind(next) === 'red') || FINISH.has(next.kind);
+/** Whether `next` ends a period before its own end: its behaviour-table row says the race is over or stopped (C44). */
+const cutsShort = (next: DeepReadonly<{ kind: string }>): boolean => endsRace(rowOf(MACHINE, next.kind));
 
 /** The leader's laps: per lap number the record completed first (the current one, C25), in lap order. */
 const leaderLaps = (laps: readonly DeepReadonly<LapRecord>[]): DeepReadonly<LapRecord>[] => {
@@ -47,7 +45,7 @@ const lapsTouched = (span: DeepReadonly<Span>, leader: readonly DeepReadonly<Lap
     if (spansOverlapping(only, from, to, MACHINE).length > 0 && lapNeutralisationKind(lap) !== null) n += 1;
     from = to;
   }
-  if (span.endFrame > from) n += 1;
+  if (spansOverlapping(only, from, Number.POSITIVE_INFINITY, MACHINE).length > 0) n += 1;
   return n;
 };
 
@@ -63,7 +61,8 @@ export function racePeriods(slice: DeepReadonly<SessionSlice>): RacePeriods {
     if (!isNeutralisation(MACHINE, span)) continue;
     const kind = neutralisationKind(span);
     if (kind === 'red') continue;
-    const cut = spans.some((next) => next.startFrame === span.endFrame && cutsShort(next));
+    // the session phase covering the period's end frame is the one after it (C26: membership from the projection module)
+    const cut = (situationAt({ history: slice.projection }, span.endFrame)[MACHINE] ?? []).some(cutsShort);
     const laps = cut ? 0 : lapsTouched(span, leader);
     periods.push({ kind, laps: laps > 0 ? laps : null });
   }

@@ -19,7 +19,7 @@ import {
   type SessionRef,
   type Span,
 } from '@pitwall/domain';
-import type { DeepReadonly, EngineView, EstimatorCtx, FrameRange, SessionSlice } from '@pitwall/engine/readers';
+import { spansOverlapping, type DeepReadonly, type EngineView, type EstimatorCtx, type FrameRange, type SessionSlice } from '@pitwall/engine/readers';
 import { mistakesCalculator } from '../mistakes/calculator.ts';
 import { rowOf } from './behaviour.ts';
 
@@ -66,11 +66,14 @@ export function namedProfiles(slice: DeepReadonly<SessionSlice>): ProfileId[] {
 
 const zeroCounts = (slice: DeepReadonly<SessionSlice>): Record<ProfileId, Counts> => Object.fromEntries(namedProfiles(slice).map((p) => [p, { events: 0, exposure: 0 }]));
 
-/** Where the race's chequered flag falls: the frame its `finished` session phase opens on; undefined before it. */
-const finishFrame = (slice: DeepReadonly<SessionSlice>): number | undefined => {
-  let at: number | undefined;
-  for (const s of slice.projection.spans[SESSION_PHASE_RACE] ?? []) if (rowOf(SESSION_PHASE_RACE, s.kind).finish === true && (at === undefined || s.startFrame < at)) at = s.startFrame;
-  return at;
+/**
+ * Whether a frame lies at or after the race's chequered flag: a `finished` session phase (by its row) covers a frame up
+ * to and including it (C26: membership from the projection module's range query); none before the finish.
+ */
+const afterFinishOf = (slice: DeepReadonly<SessionSlice>): ((frame: number) => boolean) => {
+  const finished = (slice.projection.spans[SESSION_PHASE_RACE] ?? []).filter((s) => rowOf(SESSION_PHASE_RACE, s.kind).finish === true);
+  const only = { history: { spans: { [SESSION_PHASE_RACE]: finished } } };
+  return (frame) => spansOverlapping(only, Number.NEGATIVE_INFINITY, frame + 1, SESSION_PHASE_RACE).length > 0;
 };
 
 /**
@@ -91,10 +94,10 @@ export function measureRetirements(slice: DeepReadonly<SessionSlice>): SessionCo
     c.exposure += exposure;
   };
   for (const lap of currentLaps(slice.projection.laps as readonly LapRecord[])) add(roleOf(lap.carId, lap.frame), 0, 1);
-  const finish = finishFrame(slice);
+  const afterFinish = afterFinishOf(slice);
   for (const span of (slice.projection.spans[carStatusSpans.machine] ?? []) as readonly DeepReadonly<Span>[]) {
     if (rowOf(carStatusSpans.machine, span.kind).retirement !== true || !span.confirmed || span.carId === undefined) continue;
-    if (finish !== undefined && span.startFrame >= finish) continue;
+    if (afterFinish(span.startFrame)) continue;
     add(roleOf(span.carId, span.startFrame), 1, 1);
   }
   return out;
