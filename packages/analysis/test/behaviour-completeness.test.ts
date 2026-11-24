@@ -7,6 +7,7 @@ import { SPAN_DECLARATIONS, type SpanDeclaration } from '@pitwall/domain';
 import type { Calculator } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import type { BehaviourTable } from '../src/shared/behaviour.ts';
+import { REFINE_BEHAVIOUR } from '../src/shared/refine/index.ts';
 import { behaviourExport, CALCULATORS, JOB_UNITS, JOBS, loadUnitFolders, PENDING_JOBS } from './units.ts';
 
 /** The sub-machines a unit declares in `reads` (`spans:<machine>`). */
@@ -47,11 +48,28 @@ function tableProblems(
 const folders = await loadUnitFolders();
 
 /** The calculators and analyses, and every job as its unit (its reads and `prepare`, SP4.3b 4.3b2 precondition 7). */
-const UNITS: readonly Calculator[] = [...CALCULATORS, ...JOB_UNITS];
+/** M8's round and refined calculators (`round:<estimator>`, `refined:<estimator>`): one table for all of them, in `shared/refine` (C44). */
+const REFINED = /^(round|refined):/;
+const UNITS: readonly Calculator[] = [...CALCULATORS, ...JOB_UNITS].filter((c) => !REFINED.test(c.id));
+const REFINE_CALCS: readonly Calculator[] = CALCULATORS.filter((c) => REFINED.test(c.id));
+/** The unit a round or refined calculator belongs to: its estimator id's unit (`refined:pit-stop.stop-time` → `pit-stop`). */
+const unitOf = (c: Calculator): string => c.id.replace(REFINED, '').split('.')[0] ?? '';
 
 describe('behaviour tables (C44)', () => {
   it('every exported table covers every kind of every sub-machine its unit reads, and nothing else', () => {
-    const problems = folders.flatMap(({ unit, table }) => (table === undefined ? [] : tableProblems(unit, table, UNITS.find((c) => c.id === unit))));
+    const problems = folders.flatMap(({ unit, table }) =>
+      table === undefined ? [] : UNITS.some((c) => c.id === unit) || !REFINE_CALCS.some((c) => unitOf(c) === unit) ? tableProblems(unit, table, UNITS.find((c) => c.id === unit)) : [],
+    );
+    expect(problems).toEqual([]);
+  });
+
+  it("M8's round and refined calculators are covered by shared/refine's one table (C44)", () => {
+    // the refine path's own machines from REFINE_BEHAVIOUR; every machine the estimator's own measure reads (its live tags) from its unit's table
+    const problems = REFINE_CALCS.flatMap((calc) => {
+      const own = folders.find((f) => f.unit === unitOf(calc))?.table ?? {};
+      const table = { ...own, ...REFINE_BEHAVIOUR } as BehaviourTable<unknown>;
+      return tableProblems(calc.id, table, calc).filter((p) => !p.includes('which it does not read'));
+    });
     expect(problems).toEqual([]);
   });
 
