@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-24T20:30+01:00",
+ "updated": "2026-11-24T22:33+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -242,13 +242,13 @@
      "id": "E2",
      "name": "pit-loss",
      "state": "implement",
-     "updated": "2026-11-24T14:31+01:00"
+     "updated": "2026-11-24T22:33+01:00"
     },
     {
      "id": "E3",
      "name": "tyre-pace",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-24T22:33+01:00"
     },
     {
      "id": "E4",
@@ -296,19 +296,19 @@
      "id": "E12",
      "name": "wear-factors",
      "state": "test",
-     "updated": "2026-11-24T14:31+01:00"
+     "updated": "2026-11-24T22:33+01:00"
     },
     {
      "id": "E13",
      "name": "wear-terms",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-24T22:33+01:00"
     },
     {
      "id": "E14",
      "name": "fuel",
-     "state": "test",
-     "updated": "2026-11-24T14:31+01:00"
+     "state": "implement",
+     "updated": "2026-11-24T22:33+01:00"
     },
     {
      "id": "E15",
@@ -325,14 +325,14 @@
     {
      "id": "E17",
      "name": "race-interaction",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "implement",
+     "updated": "2026-11-24T22:33+01:00"
     },
     {
      "id": "E18",
      "name": "imperfection",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-24T22:33+01:00"
     },
     {
      "id": "C1",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "checkpoint reached 20:30 (batch 5 merged, 22 of 44). Next: batch 6 (E2, E12, E14, M9b, E3) ~01:00 Nov 25; Plan 2 end ~evening Nov 25 if no usage-limit stops"
+ "eta": "batch 6 running (23:45): B5FIX merged; M9b, C1R80 done; E2, E14 implementing; E3, E12, E13, E18 in tests; E17 implement next. Batch 6 merge ~02:00 Nov 25; Plan 2 end ~evening Nov 25 if no usage-limit stops"
 }
