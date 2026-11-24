@@ -595,8 +595,9 @@ const movingOf = (e: Estimator<unknown>, run: Run): Moving[] => {
     for (const { root, entry, key } of refined) {
       const learned = own(byKey, key);
       if (learned === undefined || isDeferred(entry, profile, key) || !learned.value.known) continue;
-      const taus = tausAt(byKey, root, run.rl, population);
-      const tauKey = `${run.rl === 'unknown' ? root : `${root}#${run.rl}`}.tauSession`;
+      const rl = isPerRaceLength(entry) ? run.rl : 'unknown';   // a kind-1 entry with no per-setting copies reads its pooled τs
+      const taus = tausAt(byKey, root, rl, population);
+      const tauKey = `${rl === 'unknown' ? root : `${root}#${rl}`}.tauSession`;
       const nu = nuOf(own(byKey, tauKey) ?? own(population, tauKey));
       const scale = levelScale(entry, entry.key === 'session-levels.base' ? learned.value.value : run.baseMs);
       out.push({ ref: refOf(profile, key), profile, key, entry, learned, levels: { tauRound: taus.round, tauSession: taus.session, nu, scale }, rate: entry.unit === 'perLap' });
@@ -935,3 +936,4 @@ export function unitRefinedCalculator<Out extends RefinedValues>(id: CalculatorI
     },
   };
 }
+export { REFINE_BEHAVIOUR, type RefineEffect } from './behaviour.ts';
