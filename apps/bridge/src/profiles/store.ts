@@ -34,9 +34,11 @@ export type SessionProfiles = { trackId: number; teamIds: readonly number[]; aiD
 
 const OK = { ok: true } as const;
 const NOT_YET = { ok: false, reason: 'notYet' } as const;
-const PLAN_2 = new Set<ProfileAction['kind']>(['profiles.learn.preview', 'profiles.learn.save', 'profiles.association.set', 'profiles.association.correct']);
+const PLAN_2 = new Set<ProfileAction['kind']>(['profiles.learn.preview', 'profiles.learn.save']);
 
-const emptyProfile = (id: ProfileId, name: string, createdBy: Profile['createdBy']): Profile => ({
+type LearnedSource = Extract<ProfileValue['source'], { kind: 'learned' }>;
+
+const emptyProfile =(id: ProfileId, name: string, createdBy: Profile['createdBy']): Profile => ({
   id, type: typeOfId(id) as Profile['type'], name, createdBy, values: {}, overrides: {}, excluded: [],
 });
 
@@ -52,6 +54,8 @@ export class ProfileStore {
   /** The profiles whose file is broken: they resolve to declared defaults and take no change (Review focus 1). */
   readonly #broken = new Set<ProfileId>();
   readonly #listeners = new Set<(ids: ProfileId[]) => void>();
+  /** The association actions' route (`routeAssociations`); none: they answer `notYet`. */
+  #associationRoute: ((action: AssociationAction) => { ok: true } | { ok: false; reason: string }) | undefined;
   #closed = false;
 
   readonly stats: StatsCache;
@@ -119,14 +123,17 @@ export class ProfileStore {
   }
 
   /**
-   * Applies one profile uiAction (C73): an invalid one is rejected with a reason and changes nothing; a valid learning
-   * or association action answers `notYet` until Plan 2.
+   * Applies one profile uiAction (C73): an invalid one is rejected with a reason and changes nothing; a valid
+   * association action goes to its route (`routeAssociations`; `notYet` without one); a learning action answers `notYet`.
    */
   apply(action: ProfileAction): { ok: true } | { ok: false; reason: string } {
     const problem = actionProblem(action, { entries: this.#deps.entries, exists: (id) => this.#profiles.has(id), broken: (id) => this.#broken.has(id) });
     if (problem !== undefined) return { ok: false, reason: problem };
     if (PLAN_2.has(action.kind)) return NOT_YET;
     switch (action.kind) {
+      case 'profiles.association.set':
+      case 'profiles.association.correct':
+        return this.#associationRoute?.(action) ?? NOT_YET;
       case 'profiles.person.create': {
         const slug = slugOf(action.name);
         let id = `driver:person:${slug}`;
@@ -180,6 +187,27 @@ export class ProfileStore {
 
   /** Flags every learned value whose used-value fingerprints include a changed one stale (math §9.3); never drops it. Returns how many it flagged. */
   markStale(changedFingerprints: ReadonlySet<string>): number {
+    return this.#flagStale((source) => Object.values(source.used).some((fp) => changedFingerprints.has(fp)));
+  }
+
+  /**
+   * Flags every learned value resting on stored session `ref` (its `source.sessions` names it) stale (math §9.3: its
+   * association corrected); never drops it. Returns how many it flagged.
+   */
+  markStaleFrom(ref: SessionRef): number {
+    return this.#flagStale((source) => source.sessions.some((s) => sameSession(s.ref, ref)));
+  }
+
+  /**
+   * The association actions' route (C62c, C76; M6's `AssociationRouting.apply`): `apply` hands it every valid
+   * `profiles.association.set|correct` and answers with its answer; without one they answer `notYet`.
+   */
+  routeAssociations(route: (action: AssociationAction) => { ok: true } | { ok: false; reason: string }): void {
+    this.#associationRoute = route;
+  }
+
+  /** Flags every learned value not stale yet whose source `rests` says so; never drops one. Returns how many it flagged. */
+  #flagStale(rests: (source: LearnedSource) => boolean): number {
     let flagged = 0;
     const changed: ProfileId[] = [];
     for (const profile of this.#profiles.values()) {
@@ -187,7 +215,7 @@ export class ProfileStore {
       const values = { ...profile.values };
       let any = false;
       for (const [key, value] of Object.entries(values)) {
-        if (value.stale || value.source.kind !== 'learned' || !Object.values(value.source.used).some((fp) => changedFingerprints.has(fp))) continue;
+        if (value.stale || value.source.kind !== 'learned' || !rests(value.source)) continue;
         values[key] = { ...value, stale: true };
         any = true;
         flagged++;
@@ -199,22 +227,6 @@ export class ProfileStore {
     }
     if (changed.length > 0) this.#notify(changed);
     return flagged;
-  }
-
-  /**
-   * Flags every learned value resting on stored session `ref` (its `source.sessions` names it) stale (math §9.3: its
-   * association corrected); never drops it. Returns how many it flagged.
-   */
-  markStaleFrom(_ref: SessionRef): number {
-    throw new Error('M6');
-  }
-
-  /**
-   * The association actions' route (C62c, C76; M6's `AssociationRouting.apply`): `apply` hands it every valid
-   * `profiles.association.set|correct` and answers with its answer; without one they answer `notYet`.
-   */
-  routeAssociations(_route: (action: AssociationAction) => { ok: true } | { ok: false; reason: string }): void {
-    throw new Error('M6');
   }
 
   /** Creates any missing profile a session's slots name (track, teams, AI drivers, compounds); returns the ids it created. */
