@@ -1,7 +1,8 @@
 // Shared by `pit-stop`'s estimator and refinement tests (race model Plan 2 E1; math §2.4, §3.2, §8.1; R41, R41a, R52,
 // R62, R71; C26, C31, C35, C62a): race slices with pit stops (the game's stationary time on the stop record, the box
 // from the car-activity-race `boxStop` span, the in-lap's and out-lap's damage), the simulated races `checkEstimator`
-// draws, and the resolved values the estimates read.
+// draws, and the resolved values the estimates read (the chain, ruling change 2026-11-24: `stop-noise` reads nothing;
+// `stop-time`, `repair` and `release-gap` read its learned σ_stop; `repair` and `release-gap` the learned stop time too).
 //
 // The race clock runs 1 ms per frame (frame = race-clock ms, C26, C35), so box times are exact to the millisecond. A lap
 // is LAP_MS long: lap n completes on frame n × LAP_MS. A stop on in-lap L enters the lane at L × LAP_MS + 10 s, arrives
@@ -274,18 +275,22 @@ const declaredOf = (d: EntryDeclaration): ProfileValue => {
 
 /**
  * The run snapshot's values of `pit-stop`'s entries in the two driver populations, as declared (F8, P0): the values,
- * their round and session τs, the between spreads and the spreads of log τ between profiles (R61). With `stopTimes`
- * (the estimators that read `stop-time`): each simulated driver's learned stop time too.
+ * their round and session τs, the between spreads and the spreads of log τ between profiles (R61). With `noise` (the
+ * estimators that read `stop-noise`: stop-time, repair, release-gap; ruling change 2026-11-24): each simulated driver's
+ * learned σ_stop (`TRUTH.noise`, or `noiseOf`'s); with `stopTimes` (repair, release-gap): its learned stop time too.
  */
-export const populationValues = (o: { stopTimes?: boolean } = {}): ProfileValues => {
+export const populationValues = (o: { stopTimes?: boolean; noise?: boolean; noiseOf?: Readonly<Partial<Record<ProfileId, number>>> } = {}): ProfileValues => {
   const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = { 'driver:ai-population': {}, 'driver:defaults': {} };
   for (const d of ALL_ENTRIES) {
     if (d.owner !== 'pit-stop') continue;
     const holders = d.scope === 'each' ? POPULATIONS : (d.holders ?? (d.holder === undefined ? [] : [d.holder]));
     for (const h of holders) if (POPULATIONS.includes(h)) (out[h] as Record<EntryKey, ProfileValue>)[d.key] = declaredOf(d);
   }
-  if (o.stopTimes === true) {
-    for (const d of DRIVERS) out[d] = { [STOP_MS]: pv(d === PERSON ? TRUTH.stopHuman : TRUTH.stopAi, 10) };
+  for (const d of DRIVERS) {
+    const own: Record<EntryKey, ProfileValue> = {};
+    if (o.stopTimes === true) own[STOP_MS] = pv(d === PERSON ? TRUTH.stopHuman : TRUTH.stopAi, 10);
+    if (o.noise === true || o.noiseOf?.[d] !== undefined) own[NOISE_MS] = pv(o.noiseOf?.[d] ?? TRUTH.noise, 10);
+    if (Object.keys(own).length > 0) out[d] = own;
   }
   return out;
 };
