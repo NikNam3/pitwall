@@ -84,3 +84,23 @@ The plan says equal-car sessions contribute nothing to car, `T` or level entries
 - (c) Equal-car sessions count for nothing in wear.
 
 **Answer:** _open_
+
+## Q9. Do the game's tyre statements vary between tracks? (E3, fresh-offset and loss-curve)
+
+`tyre-pace.freshOffset` and `tyre-pace.lossCurve.<knot>` are kind 3 (game statements, no level) per compound, read from `lapDeltaTime`. If the game's statement for a compound differs between tracks, the pooled value needs a learned spread of how it differs; a kind-3 entry has none, and a session's own scatter is the forbidden stand-in.
+
+- (A) A learned spread entry per estimator and compound (the statement's spread between sessions), pulled toward the tyre population's; the per-compound value pools over sessions with it.
+- (B) Make them kind 1 (round and session levels, the usual τ machinery).
+- (C) Treat each statement as exact; any spread between tracks shows up only in the data check.
+
+**Answer:** _open_
+
+## Q10. loss-scale's lap noise and its spread between races (E3, R80)
+
+R80 made `tyre-pace.lossScale` kind 3 (no level). Research 27 shows it differs between races (τ about 0.13–0.18), which a kind-3 entry cannot hold, and its per-race fit needs a lap-noise scale for the cutoff and standard error.
+
+- (A) Keep kind 3; add two learned entries: `tyre-pace.lossScale.lapNoiseMs` (lap noise) and a between-race spread entry.
+- (B) Make `lossScale` kind 1 with round and session levels (the race-to-race spread is its session level, learned τ); add the lap-noise entry only.
+- (C) Keep kind 3; the fit's own residual scale as noise, no between-race spread.
+
+**Answer:** _open_
