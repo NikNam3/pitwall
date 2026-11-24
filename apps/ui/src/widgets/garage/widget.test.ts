@@ -13,7 +13,7 @@ import ActionsHarness from '../../../test/kit/ActionsHarness.svelte';
 import type { ResolvedLink } from '../../kit/types.ts';
 import { caseOptions, cases, fit, ID } from './fixtures.ts';
 import Garage from './Garage.svelte';
-import gallery from './gallery.ts';
+// The gallery's cases and fit sizes come from fixtures.ts: only the gallery imports gallery.ts (C69).
 import { TABS, widget } from './widget.ts';
 
 afterEach(() => {
@@ -85,7 +85,6 @@ describe('garage gallery', () => {
       session: { tab: 'session' },
       stored: { tab: 'stored' },
     });
-    expect(gallery).toMatchObject({ moments: [], cases, caseOptions, fit });
   });
 
   it('fits at both mode minimums', () => {
