@@ -4,9 +4,9 @@
 // - `isDeferred(entry, profile, key)`: a deferred value never moves, in learning or in a run (R31, R57): every key of
 //   `tyre:7` and `tyre:8` (the inter and the wet), `wear-factors.trackCorrection.7` and `.8` (and their per-setting
 //   values) on any track, and every entry of kind 'deferred'; nothing else.
-// - `valueAt(values, key, rl, between)`: a session of setting `rl` reads `<key>#<rl>`; an absent one is an unlearned
-//   value like any other, its parent (the pooled `<key>`) ± its spread `raceLengthBetween` (R76); 'unknown' reads the
-//   pooled value (R68).
+// - `valueAt(values, key, rl)`: a session of setting `rl` reads `<key>#<rl>`, 'unknown' the pooled `<key>` (R68); no
+//   fallback: resolution (C62a) already gave every held `<key>#<rl>` its override, learned value or declared default,
+//   and a key missing from a snapshot is the snapshot decoder's case (P1 review fix 1).
 // - `tausAt(values, key, rl, population)`: a kind-1 entry's level τs at setting `rl`: `<key>#<rl>.tauRound|.tauSession`
 //   (R74), each absent one its population's same key (R61; review P6); 'unknown' the pooled key's (R77).
 import { describe, expect, it } from 'vitest';
@@ -115,7 +115,7 @@ describe('isDeferred (R31, R57; review F3)', () => {
   });
 });
 
-describe('valueAt (R68, R76; review K1, M10, N4)', () => {
+describe('valueAt has no fallback: a known setting reads <key>#<rl>, unknown the pooled key (R68; C62a; P1 review fix 1)', () => {
   const values: Record<EntryKey, ProfileValue> = {
     'fuel.base': pv(1.5, 0.2),
     'fuel.base#short': pv(1.7, 0.1),
@@ -123,30 +123,28 @@ describe('valueAt (R68, R76; review K1, M10, N4)', () => {
   };
 
   it("a known setting reads the setting's own value", () => {
-    expect(valueAt(values, 'fuel.base', 'short', 0.3)).toEqual(values['fuel.base#short']);
-    expect(valueAt(values, 'fuel.base', 'full', 0.3)).toEqual(values['fuel.base#full']);
+    expect(valueAt(values, 'fuel.base', 'short')).toEqual(values['fuel.base#short']);
+    expect(valueAt(values, 'fuel.base', 'full')).toEqual(values['fuel.base#full']);
   });
 
   it("'unknown' reads the pooled value", () => {
-    expect(valueAt(values, 'fuel.base', 'unknown', 0.3)).toEqual(values['fuel.base']);
+    expect(valueAt(values, 'fuel.base', 'unknown')).toEqual(values['fuel.base']);
   });
 
-  it('an absent setting reads its parent, the pooled value (R76)', () => {
+  it('a known setting whose <key>#<rl> is missing never reads the pooled value (its parent): it throws, a bug (C3)', () => {
     for (const rl of ['veryShort', 'medium', 'mediumLong', 'long'] as const) {
-      expect(valueAt(values, 'fuel.base', rl, 0.3).value, rl).toEqual(known(1.5, 0));
+      expect(() => valueAt(values, 'fuel.base', rl), rl).toThrow(/fuel\.base#/);
     }
-  });
-
-  it("an absent setting's spread is its parent's widened by raceLengthBetween: the predictive spread of a new group, √(total² + between²) (math §4.3, R76)", () => {
-    const got = valueAt(values, 'fuel.base', 'medium', 0.3);
-    expect(got.total).toBeCloseTo(Math.hypot(0.2, 0.3), 12);
-    // `between` is the role's own population's, passed in: a wider one widens the value
-    expect(valueAt(values, 'fuel.base', 'medium', 0.6).total).toBeGreaterThan(got.total);
-  });
-
-  it('every setting of a key with no per-setting values reads the pooled value', () => {
     const only = { 'fuel.sc': pv(0.4, 0.1) };
-    for (const rl of RACE_LENGTHS) expect(valueAt(only, 'fuel.sc', rl, 0.05).value).toEqual(known(0.4, 0));
+    for (const rl of RACE_LENGTHS) expect(() => valueAt(only, 'fuel.sc', rl), rl).toThrow(/fuel\.sc#/);
+  });
+
+  it("'unknown' with no pooled value throws", () => {
+    expect(() => valueAt({ 'fuel.base#short': pv(1.7, 0.1) }, 'fuel.base', 'unknown')).toThrow(/fuel\.base/);
+  });
+
+  it('takes no between spread: it widens nothing', () => {
+    expect(valueAt.length).toBe(3);
   });
 });
 

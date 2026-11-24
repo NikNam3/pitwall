@@ -5,11 +5,9 @@ import {
   actualCompoundFromCode,
   ActualCompound,
   known,
-  RACE_LENGTHS,
   unknown,
   type Association,
   type Known,
-  type RaceLength,
 } from '@pitwall/domain';
 import type { DeepReadonly, Projection, StoredSession } from '@pitwall/engine/readers';
 import type { SessionRow } from './db.ts';
@@ -19,22 +17,16 @@ const numberSetting = (row: SessionRow, name: string): Known<number> => {
   return typeof v === 'number' ? known(v, 0) : unknown('notReceived');
 };
 
-const isRaceLength = (v: unknown): v is RaceLength => (RACE_LENGTHS as readonly unknown[]).includes(v);
-
 /**
- * The row's settings: AI difficulty, equal car performance and laps as stored, a setting the row lacks
- * `unknown('notReceived')` (C3); the race-length setting the row's own, so only a race row holds one (R69: a practice
- * or qualifying takes one only from a linked race, which is not the row's), and `view.basis` never depends on what is
- * stored later (C38); a row stored without one 'unknown'.
+ * The row's settings (C62): exactly AI difficulty, equal car performance and laps as stored, a setting the row lacks
+ * `unknown('notReceived')` (C3). No race-length setting: a run takes this round's from the live state (R72).
  */
 export function storedSettings(row: SessionRow): StoredSession['settings'] {
   const equal = row.settings['equalCarPerformance'];
-  const raceLength = row.settings['raceLength'];
   return {
     aiDifficulty: numberSetting(row, 'aiDifficulty'),
     equalCars: typeof equal === 'boolean' ? known(equal, 0) : unknown('notReceived'),
     totalLaps: numberSetting(row, 'totalLaps'),
-    raceLength: row.kind === 'race' && isRaceLength(raceLength) ? raceLength : 'unknown',
   };
 }
 
