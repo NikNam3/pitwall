@@ -8,6 +8,7 @@ import { miniSectorsRecorder } from '../recorders/mini-sectors.ts';
 import { penaltiesRecorder } from '../recorders/penalties.ts';
 import { pitStopsRecorder } from '../recorders/pit-stops.ts';
 import { stintsRecorder } from '../recorders/stints.ts';
+import { weatherRecorder } from '../recorders/weather/index.ts';
 import { readSignals } from '../signals/read.ts';
 import { CAR_STATUS, carsInSessionOf } from '../situations/car-status/in-session.ts';
 import { STEP0_CLOCK, type ClockStep } from '../situations/clock/clock.ts';
@@ -92,6 +93,7 @@ export const RECORDERS: Array<Recorder<unknown>> = [
   miniSectorsRecorder,
   penaltiesRecorder,
   decisionsRecorder,
+  weatherRecorder,
 ];
 
 /** The projection of the state's log, kept in the state (`history`, `open.projection`). */
