@@ -375,6 +375,26 @@ describe('liveFrom, the unit calculator, rewinds (C31, C41, C43)', () => {
     expect(num(at(out.live, 'track:3', 'session-levels.base'))).toBeGreaterThan(100_300);
   });
 
+  it('a refined calculator without liveFrom runs on a guarded view built from its own reads (C41)', () => {
+    // a toy whose measure reads the slice's laps and pit stops: the spec declares both lists, the calculator the rest
+    const base = toyField();
+    let pitStopsSeen = -1;
+    const E = any({
+      ...base,
+      measure: (slice: Parameters<typeof base.measure>[0], ctx: Parameters<typeof base.measure>[1]) => {
+        pitStopsSeen = slice.projection.pitStops.length;
+        return base.measure(slice, ctx);
+      },
+    });
+    const calc = refinedCalculator(E, { live: ['laps', 'pitStops'] });
+    const view = refineView({ laps: laps(0, 4, 100_600), open: [openDriverSpan(0, 'ai', 0)], values: fieldValues() });
+    const roundOut = roundCalculator(E).compute(view);
+    const guarded = guardedView({ ...view, outputs: new Map([[roundId(E.id), roundOut]]) }, calc.reads, { unit: calc.id });
+    const out = value<LiveOutput>(calc.compute(guarded));
+    expect(pitStopsSeen).toBe(0);
+    expect(num(at(out.live, 'track:3', 'session-levels.base'))).toBeGreaterThan(100_300);
+  });
+
   it("the unit's <unit>-refined is the union of its estimators' live values", () => {
     const E = any(toyField());
     const D = any(toyDriverPace());
