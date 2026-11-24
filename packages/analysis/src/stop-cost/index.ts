@@ -83,7 +83,7 @@ function compute(view: DeepReadonly<EngineView>): StopCostOutput {
     const stationaryMs = valueOf(stops, driver, 'pit-stop.stopMs');
     const releaseGapMs = valueOf(stops, driver, 'pit-stop.releaseGapMs');
     const noise = valueOf(stops, driver, 'pit-stop.noiseMs');
-    const spreadMs = noise.known ? Math.max(0, noise.value) : 0;
+    const spreadMs: Known<Ms> = noise.known ? known(Math.max(0, noise.value) as Ms, noise.at) : noise;
     out[car] = Object.fromEntries(CONDITIONS.map((c) => [c, { laneMs: laneMs[c], stationaryMs, releaseGapMs, inLapShare, spreadMs }])) as StopCosts[CarId];
   }
   return known(out, profiles.at);

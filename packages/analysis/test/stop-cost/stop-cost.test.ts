@@ -178,7 +178,7 @@ describe('stop-cost: the calculator (C42: no topic)', () => {
   });
 
   it('the spread is a number, never negative', () => {
-    for (const car of [AI_CAR, HUMAN_CAR, UNASSIGNED]) for (const condition of ['green', 'vsc', 'sc'] as const) expect(costOf(car, condition).spreadMs).toBeGreaterThanOrEqual(0);
+    for (const car of [AI_CAR, HUMAN_CAR, UNASSIGNED]) for (const condition of ['green', 'vsc', 'sc'] as const) { const s = costOf(car, condition).spreadMs; expect(s.known).toBe(true); if (s.known) expect(s.value).toBeGreaterThanOrEqual(0); }
   });
 
   it('reads only what it declares (C41): the profiles, the car-driver spans, the two refined outputs', () => {
@@ -244,7 +244,7 @@ describe('unknown → unknown (C3)', () => {
 });
 
 /** A StopCost by hand (the AI role, green). */
-const COST: StopCost = { laneMs: known(16_500, 0), stationaryMs: known(3320, 0), releaseGapMs: known(2000, 0), inLapShare: known(0.4, 0), spreadMs: 250 };
+const COST: StopCost = { laneMs: known(16_500, 0), stationaryMs: known(3320, 0), releaseGapMs: known(2000, 0), inLapShare: known(0.4, 0), spreadMs: known(250, 0) };
 
 describe('doubleStackWaitMs: max(0, first car’s box exit + releaseGap − this car’s box arrival) (math §2.4)', () => {
   it('a lone stop (the team’s other car not in the box) waits none', () => {
