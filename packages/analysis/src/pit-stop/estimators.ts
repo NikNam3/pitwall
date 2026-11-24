@@ -4,6 +4,10 @@
 // stop time) and `release-gap` (a double stack's second car: its box exit minus its stop time minus the first car's box
 // exit, math §2.4's wait solved for the gap). Each a driver role's term with its own level (kind 1, R62).
 //
+// The chain (ruling change, 2026-11-24): `stop-noise` first, reading nothing (a session with one stop gives no
+// observation of it); `stop-time`, `repair` and `release-gap` read its learned σ_stop: a stop-time observation's variance
+// is σ_stop² / n_eff, its robust cutoff k · σ_stop; repair's and release-gap's spread σ_stop per value.
+//
 // One statistic for all four (`measure`, quick: the raw stops per driver role and session, no read value, C31). Per
 // stage (AI drivers, then persons, R44, R60: the cut; the two stages share nothing, so a person's stops never move an AI
 // value) `estimate`:
@@ -29,6 +33,7 @@ import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues,
 import { entryOf } from '../shared/entries/index.ts';
 import { perSessionPooled, profileTaus, robust, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { stopClasses } from '../shared/slices/index.ts';
+import { PIT_STOP_BEHAVIOUR } from './behaviour.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys and ids
@@ -49,7 +54,8 @@ const DRIVER_DEFAULTS = 'driver:defaults';
 type Role = 'ai' | 'human';
 
 const ACTIVITY = carActivityRaceSpans.machine;
-const BOX_STOP = 'boxStop';
+/** The car-activity-race kinds whose spans are box stops (`PIT_STOP_BEHAVIOUR`, C44). */
+const isBoxStop = (kind: string): boolean => PIT_STOP_BEHAVIOUR[ACTIVITY]?.[kind]?.boxStop ?? false;
 const POPULATION_OF: Readonly<Record<Role, ProfileId>> = { ai: AI_POPULATION, human: DRIVER_DEFAULTS };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -93,7 +99,7 @@ function measureStops(slice: DeepReadonly<SessionSlice>): PitStopStat {
     stopLaps.add(s.carId * 100_000 + s.lap + 1);
   }
   const laps = slice.projection.laps.filter((l) => stopLaps.has(l.carId * 100_000 + l.lapNumber));
-  const boxes = (slice.projection.spans[ACTIVITY] ?? []).filter((s) => s.kind === BOX_STOP);
+  const boxes = (slice.projection.spans[ACTIVITY] ?? []).filter((s) => isBoxStop(s.kind));
   const classes = stopClasses({ history: { ...slice.projection, laps, spans: { [ACTIVITY]: boxes } } }, teamOf);
   const byRole = new Map<string, { profile: ProfileId; role: Role; routine: number[]; repair: number[]; stackedAfter: number[] }>();
   const roleAt = (car: CarId, frame: number): { profile: ProfileId; role: Role } | null => {
@@ -147,8 +153,8 @@ const discount = (s: PitStopStat, factor: number): PitStopStat => (factor === 1 
 // ---------------------------------------------------------------------------------------------------------------------
 // Robust location and scale of one role's stops in one session
 
-/** The stop timer counts whole ms (C4): one stop is known to its rounding, variance 1/12 ms². */
-const TIMER_VARIANCE = 1 / 12;
+/** A flat prior: the data alone. */
+const FLAT = { mean: 0, sd: Number.POSITIVE_INFINITY };
 /** MAD → σ at the normal. */
 const MAD_SD = 1.482602218505602;
 /** Huber's tuning constant (95 % efficiency at the normal), as `robust`. */
@@ -190,7 +196,7 @@ const median = (xs: readonly number[]): number => {
   return n % 2 === 1 ? (s[(n - 1) / 2] as number) : ((s[n / 2 - 1] as number) + (s[n / 2] as number)) / 2;
 };
 
-/** The session's own MAD scale of `xs` (ruling Q3 a), 0 with fewer than two distinct values. */
+/** The MAD scale of `xs` (σ_stop's starting scale), 0 with fewer than two values. */
 const madScale = (xs: readonly number[]): number => {
   if (xs.length < 2) return 0;
   const m = median(xs);
@@ -198,14 +204,21 @@ const madScale = (xs: readonly number[]): number => {
 };
 
 /**
- * The robust centre of one role's routine stops (ruling Q3 a): the Huber centre with its cutoff from the session's own
- * MAD scale; its variance one stop's noise (`stopVariance`: the spread of the same stops) over n_eff. A scale the stops
- * cannot give (one stop, or equal stops) is the timer's rounding.
+ * The robust centre of one role's routine stops (ruling change 2026-11-24): the Huber centre with its cutoff k · σ_stop
+ * from the learned σ_stop; its variance σ_stop² / n_eff; its sensitivity to σ_stop (math §8.1) from the centre's
+ * estimating equation Σ ψ_c(x_i − μ) = 0: dμ/dc = Σ_outside sign(x_i − μ) / n_inside, c = k · σ_stop.
  */
-const centreOf = (xs: readonly number[]): { value: number; variance: number; df: number } => {
-  const scale = Math.max(madScale(xs), Math.sqrt(TIMER_VARIANCE));
-  const r = robust.estimate(robust.of(xs), { mean: 0, sd: Number.POSITIVE_INFINITY }, scale);
-  return { value: r.centre, variance: Math.max(spreadOf(xs) ** 2, TIMER_VARIANCE) / r.nEff, df: xs.length - 1 };
+const centreOf = (xs: readonly number[], sigma: number): { value: number; variance: number; dSigma: number } => {
+  const r = robust.estimate(robust.of(xs), FLAT, sigma, HUBER_K);
+  const c = HUBER_K * sigma;
+  let inside = 0;
+  let outside = 0;
+  for (const x of xs) {
+    const d = x - r.centre;
+    if (Math.abs(d) <= c) inside += 1;
+    else outside += Math.sign(d);
+  }
+  return { value: r.centre, variance: (sigma * sigma) / r.nEff, dSigma: inside > 0 ? (HUBER_K * outside) / inside : 0 };
 };
 
 /**
@@ -252,19 +265,21 @@ const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key
 
 const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
 
-/**
- * The variance one stop's noise brings to an observation (ruling Q2 a): the spread of the role's routine stops in the
- * same session (a raw statistic, no read); the timer's rounding where they show none.
- */
-const stopVariance = (r: RoleStops): number => Math.max(spreadOf(r.routine) ** 2, TIMER_VARIANCE);
+/** A learned value the estimator reads: it always exists (R33, R63: learning saves one without data as its parent ± spread; a run's snapshot holds every key). */
+const readNumber = (r: RoleStops, key: EntryKey, read: ReadValue): { x: number; df: number } => {
+  const v = read(r.profile, key);
+  const x = numberOf(v);
+  if (v === undefined || x === undefined) throw new Error(`pit-stop: no learned ${key} for ${r.profile}`);
+  return { x, df: v.df };
+};
 
-/** `xs` minus the role's learned stop time, averaged (R44: an observation subtracts the learned value; ruling Q1 b). */
+/** `xs` minus the role's learned stop time, averaged (R44: an observation subtracts the learned value); its spread σ_stop per value (ruling change 2026-11-24). */
 const lessStopTime = (r: RoleStops, xs: readonly number[], read: ReadValue): Own | null => {
   if (xs.length === 0) return null;
-  const stop = numberOf(read(r.profile, STOP_MS));
-  if (stop === undefined) return null;
+  const stop = readNumber(r, STOP_MS, read).x;
+  const noise = readNumber(r, NOISE_MS, read);
   const mean = xs.reduce((s, x) => s + x, 0) / xs.length;
-  return { value: mean - stop, variance: stopVariance(r) / xs.length, df: Math.max(0, r.routine.length - 1), sensitivities: { [refOf(r.profile, STOP_MS)]: -1 } };
+  return { value: mean - stop, variance: (noise.x * noise.x) / xs.length, df: noise.df, sensitivities: { [refOf(r.profile, STOP_MS)]: -1 } };
 };
 
 type Spec = {
@@ -276,19 +291,19 @@ type Spec = {
   own(r: RoleStops, read: ReadValue): Own | null;
 };
 
+/** The entry of each estimator another one reads (one entry each). */
+const keyOfEstimator = (id: string): EntryKey => {
+  const spec = SPECS.find((s) => s.id === id);
+  if (spec === undefined) throw new Error(`pit-stop: no estimator ${id}`);
+  return spec.key;
+};
+
 const SPECS: readonly Spec[] = [
-  {
-    id: STOP_TIME,
-    key: STOP_MS,
-    isolatedBy: "the game's stationary time of routine stops (no penalty served, no repair, not a double stack's second car; realism-hidden damage routine, R41, R52), its robust centre per session",
-    reads: [],
-    own: (r) => (r.routine.length === 0 ? null : { ...centreOf(r.routine), sensitivities: {} }),
-  },
   {
     id: STOP_NOISE,
     key: NOISE_MS,
-    isolatedBy: "the spread of a session's routine stops around their own robust centre (Huber's proposal 2), per driver role",
-    reads: [STOP_TIME],
+    isolatedBy: "the spread of a session's routine stops around their own robust centre (Huber's proposal 2), per driver role; a session with one stop gives none",
+    reads: [],
     own: (r) => {
       const s = spreadOf(r.routine);
       // proposal 2's sampling variance at the normal, n − 1 for the centre it is taken around
@@ -296,17 +311,30 @@ const SPECS: readonly Spec[] = [
     },
   },
   {
+    id: STOP_TIME,
+    key: STOP_MS,
+    isolatedBy: "the game's stationary time of routine stops (no penalty served, no repair, not a double stack's second car; realism-hidden damage routine, R41, R52), its robust centre per session with its cutoff from the learned σ_stop",
+    reads: [STOP_NOISE],
+    own: (r, read) => {
+      if (r.routine.length === 0) return null;
+      const noise = readNumber(r, NOISE_MS, read);
+      const c = centreOf(r.routine, noise.x);
+      // no stop beyond the cutoff: the centre does not move with σ_stop (a zero sensitivity is none)
+      return { value: c.value, variance: c.variance, df: noise.df, sensitivities: c.dSigma === 0 ? {} : { [refOf(r.profile, NOISE_MS)]: c.dSigma } };
+    },
+  },
+  {
     id: REPAIR,
     key: REPAIR_MS,
     isolatedBy: "a repair stop's stationary time (front-wing damage before the stop, none after) minus the driver's stop time",
-    reads: [STOP_TIME],
+    reads: [STOP_NOISE, STOP_TIME],
     own: (r, read) => lessStopTime(r, r.repair, read),
   },
   {
     id: RELEASE_GAP,
     key: RELEASE_GAP_MS,
     isolatedBy: "a double stack's second car, arrived before the first left: (its box exit − its stop time) − the first car's box exit (math §2.4's wait, solved for the gap)",
-    reads: [STOP_TIME],
+    reads: [STOP_NOISE, STOP_TIME],
     own: (r, read) => lessStopTime(r, r.stackedAfter, read),
   },
 ];
@@ -438,13 +466,12 @@ function stageData(spec: Spec, s: PitStopStat, role: Role, read: ReadValue): { n
       }
       d.groups.push({ y: at.y, v: at.v, a: session.weight, round: session.round });
       d.sessions.push(session.ref);
-      for (const ref of Object.keys(own.sensitivities) as ValueRef[]) d.reads.add(ref);
+      // every value it reads, also one its value does not move with: the sessions' weights do (σ_stop² / n)
+      for (const id of spec.reads) d.reads.add(refOf(r.profile, keyOfEstimator(id)));
     }
   }
   return { named: [...named].sort(), data };
 }
-
-const FLAT = { mean: 0, sd: Number.POSITIVE_INFINITY };
 
 /** One profile's data-only value in the entry's unit from its sessions, its τs given (`perSessionPooled`, design §6). */
 const ownValue = (key: EntryKey, groups: readonly Group[], taus: { round: TauPosterior; session: TauPosterior }, nu: number): { value: number; se: number } => {
@@ -588,5 +615,5 @@ function pitStopEstimator(spec: Spec): Estimator<PitStopStat> {
   };
 }
 
-/** The unit's estimators, one per entry (C62a), in chain order: the stop time first. */
+/** The unit's estimators, one per entry (C62a), in chain order: σ_stop first, then the stop time. */
 export const PIT_STOP_ESTIMATORS: readonly Estimator<unknown>[] = SPECS.map((spec) => pitStopEstimator(spec) as Estimator<unknown>);

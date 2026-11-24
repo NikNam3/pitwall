@@ -35,10 +35,10 @@ export const pitStopReleaseGapRefinedCalculator = refined('pit-stop.release-gap'
 
 /** Every round and refined calculator of the unit, in chain order: what its feature registers. */
 export const PIT_STOP_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [
-  pitStopStopTimeRoundCalculator,
-  pitStopStopTimeRefinedCalculator,
   pitStopStopNoiseRoundCalculator,
   pitStopStopNoiseRefinedCalculator,
+  pitStopStopTimeRoundCalculator,
+  pitStopStopTimeRefinedCalculator,
   pitStopRepairRoundCalculator,
   pitStopRepairRefinedCalculator,
   pitStopReleaseGapRoundCalculator,
