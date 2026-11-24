@@ -4,7 +4,10 @@
 // fact is hidden when a void range covers its position (C27) or, for a fact that is neither a span nor a decision, when
 // the frame it describes lies in the `formation` span of `session-phase-race` (C29). Spans and decisions are never
 // hidden that way.
-import { scopeOf, type CarId, type FactList, type FrameNumber, type MachineId, type OpenSpan, type Span, type WeekendPhase } from '@pitwall/domain';
+import type { FactList, FrameNumber, MachineId, OpenSpan, Span } from '@pitwall/domain/facts';
+import type { CarId } from '@pitwall/domain/ids';
+import { scopeOf } from '@pitwall/domain/span-scopes';
+import type { WeekendPhase } from '@pitwall/domain/weekend-phase';
 import type { Situation } from '../situations/situation.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';
 import { createLog, FACT_LISTS } from './log.ts';
@@ -30,6 +33,7 @@ const emptyProjection = (): ProjectionState => ({
   penalties: [],
   decisions: [],
   clock: [],
+  weather: [],
   spans: {},
   appendedAt: {},
 });

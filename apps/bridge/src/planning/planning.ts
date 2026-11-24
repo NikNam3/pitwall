@@ -47,7 +47,7 @@ export class Planning implements PlanningHooks {
     this.#o = opts;
     this.#defaults = (trackId, format) => {
       const suggested = opts.suggestedLaps(trackId, format);
-      return { laps: suggested.known ? suggested.value : null, sets: 'carried', conditions: IMPORTED };
+      return { laps: suggested.known ? suggested.value : null, sets: 'carried', conditions: IMPORTED, raceLength: null };
     };
   }
 
@@ -138,7 +138,7 @@ export class Planning implements PlanningHooks {
       case 'plans.race.set':
         if (!runner.isOpen(action.feedId)) return { ok: false, reason: 'notSupported' };
         if (decodeUiAction(action) === undefined) return invalid('the race assumptions are malformed: laps from 1, conditions with rising offsets, a known weather and rain 0 to 100');
-        if (action.race.laps > MAX_RACE_LAPS) return invalid(`the race's laps are 1 to ${MAX_RACE_LAPS}`);
+        if (action.race.laps !== null && action.race.laps > MAX_RACE_LAPS) return invalid(`the race's laps are 1 to ${MAX_RACE_LAPS}`);
         runner.setRace(action.feedId, action.race);
         return { ok: true };
       case 'plans.save':

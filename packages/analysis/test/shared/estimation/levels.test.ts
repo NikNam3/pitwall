@@ -1,7 +1,7 @@
-// The levels of the session effect: the round's shift (math §3), drift (§9.6), the zero points (§6.1).
+// The levels of the session effect: the round's shift (math §3), the zero points (§6.1).
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { driftWeight, levelsShift, sumToZero } from '../../../src/shared/estimation/index.ts';
+import { levelsShift, sumToZero } from '../../../src/shared/estimation/index.ts';
 import { FC, near } from './support.ts';
 
 describe('levelsShift', () => {
@@ -15,22 +15,6 @@ describe('levelsShift', () => {
     const r = levelsShift(0, 50, 210, 440);
     expect(r.shift).toBeCloseTo(0, 12);
     expect(r.spread).toBeLessThan(210);
-  });
-});
-
-describe('driftWeight', () => {
-  it('is 1 / (se² + τ_S² + drift² · age)', () => {
-    expect(driftWeight(0.1, 0.2, 0.05, 0)).toBeCloseTo(20, 9);
-    expect(driftWeight(0.1, 0.2, 0.05, 10)).toBeCloseTo(1 / 0.075, 9);
-  });
-
-  it('driftWeight grows the spread with age', () => {
-    const spreads = [0, 1, 2, 5, 10, 20].map((age) => 1 / Math.sqrt(driftWeight(0.1, 0.2, 0.05, age)));
-    for (let i = 1; i < spreads.length; i++) expect(spreads[i]).toBeGreaterThan(spreads[i - 1] as number);
-  });
-
-  it('without drift age changes nothing', () => {
-    expect(driftWeight(0.1, 0.2, 0, 30)).toBe(driftWeight(0.1, 0.2, 0, 0));
   });
 });
 

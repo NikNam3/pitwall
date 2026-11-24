@@ -1,7 +1,8 @@
 // The qualifying race-control sub-machine (contract C9, C14, C15, C17): session-scoped, one `drsFree` span for the whole
 // session (DRS is free to use; the game sends neither DRSE nor DRSD here). No signal tells whether the session was joined,
 // so the span is joined (`joinedAt`), as the car-flags spans are.
-import { raceControlQualifyingSpans, type OpenSpan } from '@pitwall/domain';
+import type { OpenSpan } from '@pitwall/domain/facts';
+import { spans as raceControlQualifyingSpans } from '@pitwall/domain/situations/race-control-qualifying';
 import type { MachineStep, SubMachine } from '../machine.ts';
 
 /** The session's one span, once open (the same object from then on, C40). */

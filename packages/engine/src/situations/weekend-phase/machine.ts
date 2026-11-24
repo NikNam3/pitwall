@@ -1,7 +1,9 @@
 // The weekend-phase sub-machine (contract C14): the phase and format a session type decides, one span per session. The
 // span opens once the phase is decided (types 0, 18 and above 18 at once; the others when the weekend structure
 // arrives) and never changes; until then no span is open and the weekend phase is pending.
-import { weekendPhaseSpans, type OpenSpan, type PracticeFormat, type QualifyingFormat, type WeekendPhase } from '@pitwall/domain';
+import type { OpenSpan } from '@pitwall/domain/facts';
+import { spans as weekendPhaseSpans } from '@pitwall/domain/situations/weekend-phase';
+import type { PracticeFormat, QualifyingFormat, WeekendPhase } from '@pitwall/domain/weekend-phase';
 import type { MachineStep, SubMachine } from '../machine.ts';
 
 type Segment = 1 | 2 | 3 | undefined;

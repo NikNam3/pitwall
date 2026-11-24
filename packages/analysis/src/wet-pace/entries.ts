@@ -20,7 +20,9 @@ export const WET_PACE_ENTRIES: readonly EntryDeclaration[] = withTau([
       from: { kind: 'research', note: 'research 19 §4: inter 0.5 (not identifiable), wet 0.25, one race each; slicks 1 by the zero point; the spread covers all three' },
     },
     expected: { value: 0.5, source: 'research 19 §4 (inter 0.5, wet 0.25; slicks 1 by definition)' },
-    levels: { round: false, session: false, between: false },
+    // deferred: a wet value not learned for now (R31, R57)
+    kind: 'deferred',
+    between: false,
     teaches: ['race'],
     conditions: ['wetness'],
   },
@@ -34,7 +36,9 @@ export const WET_PACE_ENTRIES: readonly EntryDeclaration[] = withTau([
     scope: 'each',
     frames: 'both',
     declared: { value: known(0, 0), spread: 0.5, from: { kind: 'neutral', note: 'an offset: 0 (on top of the tyre’s slope)' } },
-    levels: { round: false, session: false, between: true },
+    // deferred: a wet value not learned for now (R31, R57)
+    kind: 'deferred',
+    between: true,
     teaches: ['race'],
     conditions: ['wetness'],
   },

@@ -140,7 +140,7 @@ describe('TOPICS', () => {
   });
   // M7-R: cars.overview lost `stops`, pitStopCount.byCar is new
   // SP4.3e Task 7b: plans.prepared publishes PlanningRoundState, plans.prepare.laps gives way to plans.race.set
-  it('exports the contract version', () => { expect(CONTRACT_VERSION).toBe(16); });
+  it('exports the contract version', () => { expect(CONTRACT_VERSION).toBe(17); });
 });
 
 describe('defineTopic', () => {

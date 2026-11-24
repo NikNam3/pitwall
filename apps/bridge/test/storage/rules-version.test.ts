@@ -44,7 +44,7 @@ const REACHED = [
   'packages/protocol/src/schema/codec.ts',
   'packages/domain/src/ids.ts',
   'packages/domain/src/situations/car-status.ts',
-  'packages/domain/src/analyses/index.ts',
+  'packages/domain/src/analyses/driver-noise.ts',
   'packages/engine/src/frame/assembler.ts',
   'packages/engine/src/frame/session-tracker.ts',
   'packages/engine/src/log/log.ts',
@@ -189,6 +189,39 @@ describe('rulesVersion: a sha256 over the sorted paths and contents of rulesSour
     expect(await rulesSources(root)).toContain(path);
     expect(await versionWith(root, path, appendComment)).not.toBe(base);
     expect(await rulesVersion(root)).toBe(base);
+  });
+
+  // R0 (race model Plan 2 P0; C90): the log path imports the domain by subpath, so the walk reaches only the domain
+  // modules a log-path module names, its leaf files included, and never the domain's index, profiles or forecast
+  it.each(['packages/domain/src/analyses/forecast-score.ts', 'packages/domain/src/profiles.ts', 'packages/domain/src/forecast.ts'])(
+    'changing %s does not change the rules version (R0)',
+    async (path) => {
+      expect(await versionWith(root, path, appendComment)).toBe(base);
+    },
+  );
+
+  it('changing LEARN_HYPER_DEFAULTS in packages/domain/src/profiles.ts does not change the rules version (R0)', async () => {
+    const path = 'packages/domain/src/profiles.ts';
+    const changed = await versionWith(root, path, (file) => {
+      const text = readFileSync(file, 'utf8');
+      const next = text.replace(/halfLifeAiDays: 365/, 'halfLifeAiDays: 366');
+      expect(next).not.toBe(text);
+      writeFileSync(file, next);
+    });
+    expect(changed).toBe(base);
+  });
+
+  it.each(['packages/domain/src/records.ts', 'packages/domain/src/profile-refs.ts', 'packages/domain/src/policy.ts'])(
+    'changing %s changes the rules version (R0)',
+    async (path) => {
+      expect(await versionWith(root, path, appendComment)).not.toBe(base);
+    },
+  );
+
+  it("the walk's file list holds no profiles.ts, forecast.ts or index.ts of the domain (R0)", async () => {
+    const sources = await walkRulesSources(root);
+    expect(sources.filter((path) => ['packages/domain/src/profiles.ts', 'packages/domain/src/forecast.ts', 'packages/domain/src/index.ts'].includes(path))).toEqual([]);
+    expect(await rulesSources(root)).toEqual(sources);
   });
 
   it.each(GENERATED)('the generated index %s, which the walk reaches, changes the version', async (path) => {

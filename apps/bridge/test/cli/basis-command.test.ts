@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { CONTRACT_VERSION, encodeMessage, type ClientMessage, type ServerMessage, type UiAction } from '@pitwall/contracts';
-import { feedId, IMPORTED, type PreparedCar, type RaceAssumptions, type SessionBasis, type SessionRef, type TeamId, type TrackId } from '@pitwall/domain';
+import { feedId, IMPORTED, type PreparedCar, type RoundRace, type SessionBasis, type SessionRef, type TeamId, type TrackId } from '@pitwall/domain';
 import type { CliIo } from '../../src/cli/io.ts';
 import { main } from '../../src/cli/pitwall.ts';
 
@@ -38,7 +38,7 @@ type PlanningRoundState = {
   open: true;
   qualifying: SessionRef;
   practice: SessionRef[];
-  race: RaceAssumptions;
+  race: RoundRace;
   team: TeamId;
   cars: Record<string, PreparedCar>;
   running: boolean;
@@ -62,7 +62,7 @@ const ROUND: PlanningRoundState = {
   open: true,
   qualifying: QUALIFYING,
   practice: [PRACTICE],
-  race: { laps: 56, sets: 'carried', conditions: IMPORTED },
+  race: { laps: 56, sets: 'carried', conditions: IMPORTED, raceLength: null },
   team: 0,
   cars: {},
   running: false,
@@ -191,8 +191,30 @@ describe('pitwall basis and pitwall plans', { timeout: 30_000 }, () => {
     expect(r.code).toBe(0);
     expect(bridge.actions()).toEqual<UiAction[]>([
       { kind: 'plans.round.open', feedId: FEED, team: 0, qualifying: QUALIFYING, practice: [PRACTICE] },
-      { kind: 'plans.race.set', feedId: FEED, race: { laps: 56, sets: 'fresh', conditions: IMPORTED } },
+      { kind: 'plans.race.set', feedId: FEED, race: { laps: 56, sets: 'fresh', conditions: IMPORTED, raceLength: null } },
     ]);
+  });
+
+  it('pitwall plans open … --laps 56 --sets fresh --race-length short sends the setting with the race (contract change 10)', async () => {
+    const bridge = await fakeBridge();
+    const r = await pitwall(['plans', 'open', '--qualifying', QUALIFYING_TEXT, '--practice', PRACTICE_TEXT, '--laps', '56', '--sets', 'fresh', '--race-length', 'short'], bridge.port);
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    expect(bridge.actions()).toEqual<UiAction[]>([
+      { kind: 'plans.round.open', feedId: FEED, team: 0, qualifying: QUALIFYING, practice: [PRACTICE] },
+      { kind: 'plans.race.set', feedId: FEED, race: { laps: 56, sets: 'fresh', conditions: IMPORTED, raceLength: 'short' } },
+    ]);
+  });
+
+  it.each([
+    ['a setting the game does not have', ['--laps', '56', '--sets', 'fresh', '--race-length', 'longest'], '--race-length is one of'],
+    ['a setting without laps and sets', ['--race-length', 'full'], '--race-length only with --laps and --sets'],
+  ])('pitwall plans open refuses %s before any action (C73)', async (_what, flags, message) => {
+    const bridge = await fakeBridge();
+    const r = await pitwall(['plans', 'open', '--qualifying', QUALIFYING_TEXT, ...flags], bridge.port);
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain(message);
+    expect(bridge.actions()).toEqual([]);
   });
 
   it('pitwall plans open takes the team from the stored qualifying, not the feed (C62d)', async () => {

@@ -127,7 +127,7 @@ describe('the round from the picks (SP4.3f Task 3; C62d, C73)', { timeout: 180_0
     const place = newPlace();
     const qualifying = await storeQualifying(place);
     const p = planningOf(place);
-    const race: RoundRace = { laps: MAX_RACE_LAPS + 1, sets: 'carried', conditions: IMPORTED };
+    const race: RoundRace = { laps: MAX_RACE_LAPS + 1, sets: 'carried', conditions: IMPORTED, raceLength: null };
 
     expect(p.open({ qualifying: qualifying.ref, team: TEAM, race })).toMatchObject({ ok: false, reason: 'invalid' });
     await new Promise((r) => setTimeout(r, 300));
@@ -166,9 +166,9 @@ describe('determinism of the round (C38; spec §4.5)', { timeout: 180_000 }, () 
       const opened = await p.settled(1);
       const [first, second] = samplesOf(opened);
       const conditions = { kind: 'entered' as const, samples: [first!, { ...second!, rainPct: 80 }] };
-      expect(p.setRace({ laps: SUGGESTED, sets: 'fresh', conditions })).toEqual({ ok: true });
+      expect(p.setRace({ laps: SUGGESTED, sets: 'fresh', raceLength: null, conditions })).toEqual({ ok: true });
       await p.settled(2);
-      await vi.waitFor(() => expect(p.round().race).toEqual({ laps: SUGGESTED, sets: 'fresh', conditions }));
+      await vi.waitFor(() => expect(p.round().race).toEqual({ laps: SUGGESTED, sets: 'fresh', raceLength: null, conditions }));
       return p.jobInputs().at(-1);
     };
     const one = await race();

@@ -1,4 +1,7 @@
-import { MAX_CARS, type CarId, type FrameNumber, type Ms, type PitStopRecord, type SessionTime } from '@pitwall/domain';
+import type { FrameNumber } from '@pitwall/domain/facts';
+import { MAX_CARS, type CarId, type SessionTime } from '@pitwall/domain/ids';
+import type { PitStopRecord } from '@pitwall/domain/records';
+import type { Ms } from '@pitwall/domain/units';
 import type { LogWriter } from '../log/types.ts';
 import type { Recorder, RecorderInput } from '../step/types.ts';
 import { carSpanIn } from '../util/car-span.ts';

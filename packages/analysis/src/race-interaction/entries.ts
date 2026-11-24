@@ -5,8 +5,6 @@ import { known, type EntryDeclaration } from '@pitwall/domain';
 import { neutralWithTau, withTau } from '../shared/entries/tau.ts';
 import type { NeutralValues } from '../shared/entries/neutral.ts';
 
-const BETWEEN = { round: false, session: false, between: true } as const;
-
 export const RACE_INTERACTION_ENTRIES: readonly EntryDeclaration[] = withTau([
   {
     key: 'race-interaction.passDifficulty',
@@ -22,7 +20,8 @@ export const RACE_INTERACTION_ENTRIES: readonly EntryDeclaration[] = withTau([
       from: { kind: 'research', note: "research 19 (pass curve refit): the pooled per-zone level −2.629 (5 races, 118 passes); held-out races' passes differ by 2–3 × from it (research 23c), so the spread covers about ± 1 in log-odds" },
     },
     expected: { value: 2.629, source: 'research 19 pass-curve refit (level −2.629)' },
-    levels: BETWEEN,
+    kind: 1,
+    between: true,
     teaches: ['race'],
     conditions: [],
   },
@@ -37,7 +36,8 @@ export const RACE_INTERACTION_ENTRIES: readonly EntryDeclaration[] = withTau([
     frames: 'both',
     declared: { value: known(0, 0), spread: 1.5, from: { kind: 'neutral', note: 'an offset: 0 (the AI field; the zero point ai-racecraft-0 as an AI driver’s parent)' } },
     expected: { value: 0, source: 'ai-racecraft-0 (the AI field); per driver none known yet' },
-    levels: BETWEEN,
+    kind: 1,
+    between: true,
     teaches: ['race'],
     conditions: [],
   },

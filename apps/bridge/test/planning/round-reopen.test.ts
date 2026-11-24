@@ -10,7 +10,7 @@ import { cleanUp, newPlace, planningOf, samplesOf, storePractice, storeQualifyin
 
 afterEach(cleanUp);
 
-const DEFAULTS: RoundRace = { laps: SUGGESTED, sets: 'carried', conditions: IMPORTED };
+const DEFAULTS: RoundRace = { laps: SUGGESTED, sets: 'carried', conditions: IMPORTED, raceLength: null };
 
 /** A round of the qualifying, its race then set to 20 laps, `fresh`, row 2 entered at rain 80; settled. */
 async function entered() {
@@ -23,7 +23,7 @@ async function entered() {
   expect(first.race).toEqual(DEFAULTS);
   const [a, b] = samplesOf(first);
   const conditions: RaceConditions = { kind: 'entered', samples: [a!, { ...b!, rainPct: 80 }] };
-  const race = { laps: 20, sets: 'fresh' as const, conditions };
+  const race = { laps: 20, sets: 'fresh' as const, conditions, raceLength: null };
   expect(p.setRace(race)).toEqual({ ok: true });
   await vi.waitFor(() => expect(p.replays()).toHaveLength(2), { timeout: 60_000 });
   await p.settled(2);

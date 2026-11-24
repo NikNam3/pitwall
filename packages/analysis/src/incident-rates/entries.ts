@@ -4,6 +4,9 @@ import { known, type EntryDeclaration } from '@pitwall/domain';
 import { neutralWithTau, withTau } from '../shared/entries/tau.ts';
 import type { NeutralValues } from '../shared/entries/neutral.ts';
 
+/** Rates are fitted in logs, their levels on the log-rate (R43); the race-length setting acts on the rates (R68). */
+const RATES = ['retirement', 'bigMistake'];
+
 const entry = (name: string, rest: Pick<EntryDeclaration, 'unit' | 'range' | 'declared' | 'expected'>): EntryDeclaration => ({
   key: `incident-rates.${name}`,
   type: 'driver',
@@ -12,9 +15,11 @@ const entry = (name: string, rest: Pick<EntryDeclaration, 'unit' | 'range' | 'de
   scope: 'each',
   frames: 'both',
   ...rest,
-  levels: { round: false, session: false, between: true },
+  kind: 1,
+  ...(RATES.includes(name) && { levelUnit: 'dimensionless' as const }),
+  between: true,
   teaches: ['race'],
-  conditions: [],
+  conditions: RATES.includes(name) ? ['raceLength'] : [],
 });
 
 export const INCIDENT_RATES_ENTRIES: readonly EntryDeclaration[] = withTau([

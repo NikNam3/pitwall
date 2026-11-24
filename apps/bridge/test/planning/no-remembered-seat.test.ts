@@ -42,7 +42,7 @@ describe('no remembered seat (SP4.3f Task 3; C62d, C70)', { timeout: 120_000 }, 
       team: TEAM,
       trackId: TRACK,
       savedAt: '2026-11-17T20:30:00.000Z',
-      computedOn: { basis: { practice: [], qualifying: null }, race: { laps: 5, sets: 'carried', conditions: IMPORTED }, forecast: [], profiles: null },
+      computedOn: { basis: { practice: [], qualifying: null }, race: { laps: 5, raceLength: 'full', sets: 'carried', conditions: IMPORTED }, forecast: [], profiles: null },
       cars: [{ raceNumber: 2, slots: {}, active: null }],
     });
     reads.length = 0;

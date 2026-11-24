@@ -265,7 +265,11 @@ describe('FeedPipeline: the session end', () => {
     const firstProjection = await repo.projectionOf({ sessionUid: '77', weekendId: '0', playerCar: first.playerCar });
     expect(seen.at(-1)).toEqual({
       basis: { practice: [], qualifying: null }, player: { teamId: 0, raceNumber: 1 },
-      sessions: [{ sessionUid: '77', weekendId: '0', playerCar: 0, cars: first.cars.map(({ carId, carKey }) => ({ carId, carKey })), projection: firstProjection }],
+      sessions: [{
+        sessionUid: '77', weekendId: '0', playerCar: 0, cars: first.cars.map(({ carId, carKey }) => ({ carId, carKey })), projection: firstProjection,
+        // contract change 8: its start time, settings and association (filled from the row and the slots by P1, which pins them)
+        startedAt: first.startedAt, settings: expect.any(Object), association: expect.any(Object),
+      }],
     });
   });
 });

@@ -5,7 +5,8 @@
 //  - the inputs line holds the laps field `<input data-testid="laps">` (its value `prepared.race.laps`) and the sets
 //    field `<select data-testid="sets">` with the options `carried` and `fresh` (its value `prepared.race.sets`);
 //  - typing in the laps field is window-local (C73); committing it (its `change`) invokes the command `plans.race.set`
-//    once with `{ feedId: link.feedId, race: { laps: <the number>, sets: <the round's sets> } }`;
+//    once with `{ feedId: link.feedId, race: { laps: <the number>, sets: <the round's sets>, raceLength: <the round's> } }`
+//    (every commit carries the round's race-length setting, contract change 10);
 //  - changing the sets invokes `plans.race.set` once with `{ feedId, race: { laps: <the round's laps>, sets } }`;
 //  - a rejected value (`{ ok: false, message }`) marks the field with the warning role and the bridge's message as its hover.
 // `plans.race.set` must be a widget command (`kit/command-types.ts`, requested of the supervisor) the declaration lists
@@ -49,7 +50,7 @@ const ROUND: PlanningRoundState = {
   open: true,
   qualifying: { sessionUid: '12101553556244014932', weekendId: '548397152' },
   practice: [],
-  race: { laps: 56, sets: 'fresh', conditions: IMPORTED },
+  race: { laps: 56, sets: 'fresh', conditions: IMPORTED, raceLength: 'short' },
   team: TEAM,
   trackId: 0,
   playerCar: carId(0),
@@ -103,7 +104,7 @@ describe('plan board: the race assumptions (plans.race.set)', () => {
     await fireEvent.input(laps);
     expect(mocks.invoke).not.toHaveBeenCalled();
     await fireEvent.change(laps);
-    expect(mocks.invoke.mock.calls).toEqual([['plans.race.set', { feedId: LINK.feedId, race: { laps: 20, sets: 'fresh', conditions: IMPORTED } }]]);
+    expect(mocks.invoke.mock.calls).toEqual([['plans.race.set', { feedId: LINK.feedId, race: { laps: 20, sets: 'fresh', conditions: IMPORTED, raceLength: 'short' } }]]);
     expect(sent).toEqual([]);
   });
 
@@ -112,7 +113,7 @@ describe('plan board: the race assumptions (plans.race.set)', () => {
     const sets = get(c, 'sets') as HTMLSelectElement;
     sets.value = 'carried';
     await fireEvent.change(sets);
-    expect(mocks.invoke.mock.calls).toEqual([['plans.race.set', { feedId: LINK.feedId, race: { laps: 56, sets: 'carried', conditions: IMPORTED } }]]);
+    expect(mocks.invoke.mock.calls).toEqual([['plans.race.set', { feedId: LINK.feedId, race: { laps: 56, sets: 'carried', conditions: IMPORTED, raceLength: 'short' } }]]);
   });
 
   it('a rejected laps value: the field amber with the bridge\'s message on hover', async () => {

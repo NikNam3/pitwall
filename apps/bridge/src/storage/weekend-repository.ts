@@ -312,11 +312,30 @@ export class WeekendRepository {
     return { basis, player: { teamId: player.teamId, raceNumber: player.raceNumber }, sessions };
   }
 
-  /** A stored session as the view carries it (C39, C62): only the slots' team and race number, and its projection. */
+  /**
+   * A stored session as the view carries it (C39, C62): the slots' team and race number, its projection, and (contract
+   * change 8) its start time, settings and association.
+   */
   #storedSession(key: SessionKey): StoredSession {
     // The driver name is the calibration panel's, never the view's.
     const cars = this.#carsOf(key).map(({ carId, carKey }) => ({ carId, carKey }));
-    return { sessionUid: key.sessionUid as SessionUid, weekendId: key.weekendId, playerCar: key.playerCar, cars, projection: this.#projectionOfStored(key) };
+    return { sessionUid: key.sessionUid as SessionUid, weekendId: key.weekendId, playerCar: key.playerCar, cars, projection: this.#projectionOfStored(key), ...this.#basisFields(key) };
+  }
+
+  /**
+   * P1 (contract change 8, review H1): `startedAt` and `settings` from the stored row (a row stored before P1 has no
+   * `raceLength`: 'unknown'), the association from the slots (track's, each slot's team's, each compound's, each AI
+   * driver's profile; human frames none, C62); M5 then puts in the recorded one. Until P1: the row's start time, every
+   * setting unknown and the track's profile alone.
+   */
+  #basisFields(key: SessionKey): Pick<StoredSession, 'association' | 'startedAt' | 'settings'> {
+    const row = this.#row(key);
+    const none = unknown('notApplicable');
+    return {
+      association: { track: `track:${row?.trackId ?? 0}`, car: [], tyre: {}, aiDriver: [], humanDriver: [] },
+      startedAt: row?.startedAt ?? '',
+      settings: { aiDifficulty: none, equalCars: none, totalLaps: none, raceLength: 'unknown' },
+    };
   }
 
   /**

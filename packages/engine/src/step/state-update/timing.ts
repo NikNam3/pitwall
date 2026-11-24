@@ -1,4 +1,7 @@
-import type { ConfirmedLap, Known, Ms, SessionTime } from '@pitwall/domain';
+import type { ConfirmedLap } from '@pitwall/domain/car';
+import type { SessionTime } from '@pitwall/domain/ids';
+import type { Known } from '@pitwall/domain/known';
+import type { Ms } from '@pitwall/domain/units';
 import { known, unknown } from '../../util/hot-domain.ts';
 import type { SessionHistoryPacket } from '@pitwall/protocol';
 import { pick } from '../pick.ts';

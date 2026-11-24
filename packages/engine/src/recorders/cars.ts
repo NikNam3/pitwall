@@ -1,4 +1,4 @@
-import type { CarState } from '@pitwall/domain';
+import type { CarState } from '@pitwall/domain/car';
 import { CAR_STATUS, carsInSessionOf } from '../situations/car-status/in-session.ts';
 import type { RecorderInput } from '../step/types.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';

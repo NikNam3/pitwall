@@ -11,7 +11,7 @@ import { validateProfileFile } from '../validate.ts';
 
 export type ResolveDeps = DefaultSources & { entries: readonly EntryDeclaration[]; zeroPoints?: readonly ZeroPoint[] };
 
-const emptyProfile = (id: ProfileId): Profile => ({ id, type: typeOfId(id) as Profile['type'], name: id, createdBy: 'pitwall', drift: 0, values: {}, overrides: {}, excluded: [] });
+const emptyProfile = (id: ProfileId): Profile => ({ id, type: typeOfId(id) as Profile['type'], name: id, createdBy: 'pitwall', values: {}, overrides: {}, excluded: [] });
 
 /** Every profile file of the data dir that validates, by id; a broken one is reported through `warn` and left out. */
 export function readProfiles(dataDirRoot: string, entries: readonly EntryDeclaration[], warn?: (text: string) => void): Map<ProfileId, Profile> {

@@ -22,7 +22,7 @@ const plan = (cars: SavedPlan['cars']): SavedPlan => ({
   team: 0,
   trackId: 15,
   savedAt: '2026-11-18T09:40:00.000Z',
-  computedOn: { basis: { practice: [], qualifying: { sessionUid: '2745686922413294831', weekendId: '1321303722' } }, race: { laps: 56, sets: 'carried', conditions: IMPORTED }, forecast: [], profiles: null },
+  computedOn: { basis: { practice: [], qualifying: { sessionUid: '2745686922413294831', weekendId: '1321303722' } }, race: { laps: 56, raceLength: 'full', sets: 'carried', conditions: IMPORTED }, forecast: [], profiles: null },
   cars,
 });
 

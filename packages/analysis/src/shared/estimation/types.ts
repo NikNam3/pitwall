@@ -10,7 +10,7 @@ export type TauPrior = { logMean: number; logSd: number };
  * A mergeable statistic (math §8.1): what `measure` folds one session's slices into. Every family is exact under these:
  * - `combine` is associative and `combine(empty, a) = a = combine(a, empty)`;
  * - `subtract(combine(a, b), b) = a` (leave one session out; `b` must be part of its first argument, else a bug: throws);
- * - `discount(s, factor)`, factor in (0, 1]: every observation's weight × factor (drift and layer boundaries, math §9.6);
+ * - `discount(s, factor)`, factor in (0, 1]: every observation's weight × factor (age weights and layer boundaries, math §9.6);
  *   `discount(s, 1) = s` and `discount(combine(a, b), f) = combine(discount(a, f), discount(b, f))`.
  * No family reads a read value here (C31): a statistic is a pure fold over raw projection entries.
  */

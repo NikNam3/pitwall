@@ -2,7 +2,7 @@
 // and the situation at N, with the run's fixed inputs; its scheduled run calls it at the current frame (`asOfNow`).
 // `runAsOf` runs several such units in dependency order, so a profile aggregate or the scoreboard can rebuild a past
 // frame's outputs.
-import { known, unknown, type CarId, type CarKey, type ForecastSample, type FrameNumber, type GameSettings, type Known, type MachineId, type OpenSpan, type SessionTime, type Span } from '@pitwall/domain';
+import { known, unknown, type CarId, type CarKey, type ForecastSample, type FrameNumber, type GameSettings, type Known, type MachineId, type OpenSpan, type RaceLength, type SessionTime, type Span } from '@pitwall/domain';
 import type { DeepReadonly } from '../util/deep-readonly.ts';
 import type { LiveState } from '../state/live-state.ts';
 import type { Projection } from '../log/types.ts';
@@ -31,6 +31,11 @@ export type AsOfFixed = {
   aiDifficulty: Known<number>;
   /** The lobby's safety-car setting (fixed for the session; SP4.3b spec §5.2's lobby factor); absent reads as not received. */
   safetyCar: Known<GameSettings['safetyCar']>;
+  /**
+   * The race-length setting (R56; fixed for the session): the live state's, a planning round's race assumptions' in
+   * `asOfEnded` (contract change 10, R72); `'unknown'` for a stored session (no live state) or a code the game does not list.
+   */
+  raceLength: RaceLength | 'unknown';
   /**
    * Team and race number per car slot, from Participants (C62; `null` for an empty slot): how a unit matches the
    * session's slots to `view.basis`'s. `unknown('notReceived')` before Participants.
@@ -92,6 +97,7 @@ export function asOfNow(view: EngineView): AsOfView {
       get teammateCar() { const t = view.live.teammateCar; return t === undefined ? unknown('notApplicable') : known(t, view.live.sessionTime); },
       get aiDifficulty() { return known(view.live.session.settings.aiDifficulty, view.live.sessionTime); },
       get safetyCar() { return known(view.live.session.settings.safetyCar, view.live.sessionTime); },
+      get raceLength() { return view.live.session.settings.raceLength; },
       get carKeys() { return carKeysNow(view); },
       get setsNow() { return view.live.cars.map((c) => c.tyres.sets); },
       get weatherNow() {
@@ -154,22 +160,27 @@ export const situationAtEnd = (projection: Projection): Situation['byMachine'] =
   return byMachine;
 };
 
-/** The race a planning round assumes (C62d): its laps and, where the round gives them, its forecast samples. */
-export type AsOfRace = { laps: number; nextForecast?: readonly ForecastSample[] };
+/**
+ * The race a planning round assumes (C62d): its laps, its race-length setting (contract change 10; absent: the
+ * session's own) and, where the round gives them, its forecast samples.
+ */
+export type AsOfRace = { laps: number; raceLength?: RaceLength | 'unknown'; nextForecast?: readonly ForecastSample[] };
 
 /**
  * The ended run's view as of its end (SP4.3d2 plan call 1, SP4.3f spec §4.1, C62d): `asOfNow(view)` with the situation at
  * the session's end (`situationAtEnd`: `finish` closed every span, C18), the ended run's live values, `fixed.totalLaps`
- * the race laps the engineer entered in place of the session's, and, with `race.nextForecast` given (an empty list
+ * the race laps the engineer entered in place of the session's, with `race.raceLength` given `fixed.raceLength` the
+ * entered setting in place of the session's (contract change 10), and, with `race.nextForecast` given (an empty list
  * included), `fixed.weatherNow.nextForecast` those samples in place of the session's; the rest of `weatherNow` is the
  * view's. The fields stay getters, as `asOfNow`'s (C41).
  */
 export function asOfEnded(view: EngineView, race: AsOfRace): AsOfView {
   const now = asOfNow(view);
-  const { laps, nextForecast } = race;
+  const { laps, raceLength, nextForecast } = race;
   const fixed = Object.defineProperties({} as AsOfFixed, {
     ...Object.getOwnPropertyDescriptors(now.fixed),
     totalLaps: { get: () => known(laps, view.live.sessionTime), enumerable: true },
+    ...(raceLength === undefined ? {} : { raceLength: { get: (): RaceLength | 'unknown' => raceLength, enumerable: true } }),
     ...(nextForecast === undefined
       ? {}
       : { weatherNow: { get: (): LiveWeather | null => { const w = now.fixed.weatherNow; return w === null ? null : { ...w, nextForecast }; }, enumerable: true } }),
@@ -198,6 +209,6 @@ export function asOfStored(session: StoredDriverSession, ctx: ProfileCtx, profil
     track: session.track,
     basis: undefined,
     outputs: new Map(),
-    fixed: { totalLaps: session.totalLaps, playerCar: known(session.session.feedCar, 0), teammateCar: unknown('notReceived'), aiDifficulty: session.aiDifficulty, safetyCar: unknown('notReceived'), carKeys: carKeysStored(session), setsNow: null, weatherNow: null },
+    fixed: { totalLaps: session.totalLaps, playerCar: known(session.session.feedCar, 0), teammateCar: unknown('notReceived'), aiDifficulty: session.aiDifficulty, safetyCar: unknown('notReceived'), raceLength: 'unknown', carKeys: carKeysStored(session), setsNow: null, weatherNow: null },
   };
 }

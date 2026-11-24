@@ -19,7 +19,9 @@ export const TRACK_WETNESS_ENTRIES: readonly EntryDeclaration[] = withTau([
       from: { kind: 'research', note: "research 19 (wetness dynamics): Singapore's rain onset 8 501 ms per rain lap (5 667 counting a lap of onset); one onset, thin" },
     },
     expected: { value: 8500, source: 'research 19 wetness dynamics (one onset)' },
-    levels: { round: false, session: true, between: true },
+    // deferred: a wet value not learned for now (R31, R57)
+    kind: 'deferred',
+    between: true,
     teaches: ['practice', 'race'],
     conditions: ['wetness'],
   },
@@ -37,7 +39,9 @@ export const TRACK_WETNESS_ENTRIES: readonly EntryDeclaration[] = withTau([
       from: { kind: 'research', note: "research 19 (wetness dynamics): Singapore's drying 3 104 ms per dry lap (2 030 slick only near the floor); one drying, thin" },
     },
     expected: { value: 3000, source: 'research 19 wetness dynamics (one drying)' },
-    levels: { round: false, session: true, between: true },
+    // deferred: a wet value not learned for now (R31, R57)
+    kind: 'deferred',
+    between: true,
     teaches: ['practice', 'race'],
     conditions: ['wetness'],
   },

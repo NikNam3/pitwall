@@ -20,9 +20,12 @@ export const TRACK_EVOLUTION_ENTRIES: readonly EntryDeclaration[] = withTau([
       from: { kind: 'literature', note: 'Bonomi 2023 (real F1: 30 ms per kg); the game measured 20 ms/kg at Texas, ≥ 21 at Mexico (research 12 §3), so the spread covers both' },
     },
     expected: { value: 20, spread: 10, source: 'research 12 §3 (Texas 20 ms/kg, 90 % −2…42; Mexico ≥ 21)' },
-    levels: { round: false, session: false, between: true },
+    // kind 2: γ, the block's lap slope, inside the evolution term's level (one block, R36)
+    kind: 2,
+    in: 'track-evolution.evolution',
+    between: true,
     teaches: ['practice', 'race'],
-    conditions: [],
+    conditions: ['raceLength'],
   },
   {
     key: 'track-evolution.evolution',
@@ -33,11 +36,17 @@ export const TRACK_EVOLUTION_ENTRIES: readonly EntryDeclaration[] = withTau([
     range: [-0.001, 0.001],
     scope: 'each',
     declared: { value: known(0, 0), spread: 0.0005, from: { kind: 'neutral', note: 'a slope: 0; nothing measured yet (today the degradation line absorbs it)' } },
-    levels: { round: false, session: true, between: true },
+    kind: 1,
+    between: true,
     teaches: ['practice', 'qualifying', 'race'],
-    conditions: [],
+    conditions: ['raceLength'],
   },
 ]);
+
+/** The estimator ids that solve several entries together, with the reason no measurement isolates them (C62a). */
+export const TRACK_EVOLUTION_BLOCKS: Readonly<Record<string, string>> = {
+  'track-evolution.fuel-evolution': 'in a race fuel and evolution both run with the lap number (R36)',
+};
 
 export const TRACK_EVOLUTION_NEUTRAL: NeutralValues = neutralWithTau(TRACK_EVOLUTION_ENTRIES, {
   'track-evolution.fuelEffect': { value: 0, spread: 25, note: 'a slope: 0' },

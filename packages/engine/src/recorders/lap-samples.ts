@@ -1,4 +1,8 @@
-import type { ChannelRange, DamageParts, Known, LapRecord, SessionTime, TyreSet } from '@pitwall/domain';
+import type { DamageParts } from '@pitwall/domain/analyses/damage';
+import type { TyreSet } from '@pitwall/domain/car';
+import type { SessionTime } from '@pitwall/domain/ids';
+import type { Known } from '@pitwall/domain/known';
+import type { ChannelRange, LapRecord } from '@pitwall/domain/records';
 import { known, unknown } from '../util/hot-domain.ts';
 import { CORNER_NAMES, mapCorners, type CornerName } from '../step/corners.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';

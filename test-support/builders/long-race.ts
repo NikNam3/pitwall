@@ -329,6 +329,7 @@ function build(): BuilderRace {
       penalties: [],
       decisions: [],
       clock: [],
+      weather: [],
       spans: spansAt,
       appendedAt: {},
     };

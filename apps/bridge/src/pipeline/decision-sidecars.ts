@@ -5,7 +5,9 @@
 // on no priors (`notApplicable`) and no decisions. A sidecar that cannot be read is treated as absent, with one warning.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { decodeUiAction } from '@pitwall/contracts/ui/decode';
-import type { GivenDecision, PriorsSnapshot, RunPriors } from '@pitwall/domain';
+import type { PriorsSnapshot, RunPriors } from '@pitwall/domain/calibration';
+import type { CarKey } from '@pitwall/domain/ids';
+import type { GivenDecision } from '@pitwall/domain/records';
 import type { Logger } from '../log.ts';
 
 /** A decision as the bridge hands it to the runner (C76): without the frame, which the decision recorder adds. */
@@ -14,8 +16,10 @@ export type { GivenDecision };
 /**
  * One entry of the decisions sidecar: the decision and the record index it was committed at, the number of records of
  * the recording before it (C76): a replay hands it to the runner before that record, so it lands on the same frame.
+ * An association decision of a human role also records its seat (team + race number) and when it was committed (C62c,
+ * R27): the newest naming per seat starts a later session's association. Entries without them decode (C38).
  */
-export type RecordedDecision = { recordIndex: number; decision: GivenDecision };
+export type RecordedDecision = { recordIndex: number; decision: GivenDecision; seat?: CarKey; committedAt?: string };
 
 /** What a recording's sidecars hold for a replay: the run's priors and its decisions in record order. */
 export type RecordedRun = { priors: RunPriors; decisions: RecordedDecision[] };
@@ -131,6 +135,11 @@ function decodeGivenDecision(decision: unknown): GivenDecision | undefined {
       const action = decodeUiAction({ kind: 'basis.choose', feedId: '', basis: decision['basis'], plan: undefined });
       return action?.kind === 'basis.choose' ? { kind: 'basisChosen', basis: action.basis } : undefined;
     }
+    case 'snapshotChosen':
+    case 'association':
+      // the run snapshot's fingerprint (C62a) and the role's profile (C62c), with the seat and time of a human role's
+      // naming: decoded by P1 (race model Plan 2)
+      throw new Error('P1');
     default:
       return undefined;
   }

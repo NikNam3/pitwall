@@ -148,7 +148,7 @@ describe('plan board: the race conditions per the mockup', () => {
     expect(mocks.invoke).not.toHaveBeenCalled();
     await fireEvent.change(rain);
     expect(mocks.invoke.mock.calls).toEqual([
-      ['plans.race.set', { feedId: LINK.feedId, race: { laps: LAPS, sets: 'carried', conditions: { kind: 'entered', samples: SAMPLES_EDITED.map(({ offsetMs, weather, rainPct }) => ({ offsetMs, weather, rainPct })) } } }],
+      ['plans.race.set', { feedId: LINK.feedId, race: { laps: LAPS, sets: 'carried', conditions: { kind: 'entered', samples: SAMPLES_EDITED.map(({ offsetMs, weather, rainPct }) => ({ offsetMs, weather, rainPct })) }, raceLength: 'full' } }],
     ]);
     expect(sent).toEqual([]);
   });
@@ -171,7 +171,7 @@ describe('plan board: the race conditions per the mockup', () => {
     const { container: c, sent } = mount(cases.planningConditionsEdited);
     await fireEvent.click(get(c, 'rain'));
     await fireEvent.click(get(c, 'cond-reset'));
-    expect(mocks.invoke.mock.calls).toEqual([['plans.race.set', { feedId: LINK.feedId, race: { laps: LAPS, sets: 'carried', conditions: { kind: 'imported' } } }]]);
+    expect(mocks.invoke.mock.calls).toEqual([['plans.race.set', { feedId: LINK.feedId, race: { laps: LAPS, sets: 'carried', conditions: { kind: 'imported' }, raceLength: 'full' } }]]);
     expect(sent).toEqual([]);
   });
 

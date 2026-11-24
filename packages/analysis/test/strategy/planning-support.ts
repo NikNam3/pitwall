@@ -74,6 +74,7 @@ export function qualifyingAsOf(race: BuilderRace, spec: QualifyingSpec): AsOfVie
       teammateCar: now.fixed.teammateCar,
       aiDifficulty: now.fixed.aiDifficulty,
       safetyCar: now.fixed.safetyCar,
+      raceLength: 'unknown',
       carKeys: known(view.live.cars.map((c) => ({ teamId: c.identity.teamId, raceNumber: c.identity.raceNumber })), 0),
       setsNow: now.fixed.setsNow,
       weatherNow: weatherNow === null ? null : { ...weatherNow, nextForecast: forecast === null ? [] : [...forecast] },

@@ -8,10 +8,10 @@ import type { Neutral } from './neutral.ts';
 export { UNIT_ENTRIES } from './index.generated.ts';
 export type { Neutral, NeutralValues } from './neutral.ts';
 export { refinedSkeleton, type RefinedValues } from './refined.ts';
-export { TAU_SUFFIXES, tauEntriesOf, withTau, neutralWithTau } from './tau.ts';
+export { generatedOf, isGeneratedSpread, neutralWithTau, RACE_LENGTH_BETWEEN, TAU_SUFFIXES, withTau } from './tau.ts';
 export { F1_25_TEAMS, ZERO_POINTS } from './zero-points.ts';
 
-/** Every entry of every owner unit, in unit order, each followed by its τ entries. */
+/** Every entry of every owner unit, in unit order, each followed by its generated entries. */
 export const ALL_ENTRIES: readonly EntryDeclaration[] = UNIT_ENTRIES.flatMap((u) => u.entries);
 
 const BY_KEY: ReadonlyMap<EntryKey, EntryDeclaration> = new Map(ALL_ENTRIES.map((e) => [e.key, e]));

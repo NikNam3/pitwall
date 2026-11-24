@@ -46,7 +46,7 @@ const ACTIONS: ProfileAction[] = [
   { kind: 'profiles.override.clear', profile: 'track:10', key: 'pit-stop.lossMs' },
   { kind: 'profiles.exclude', profile: 'driver:person:dr', session },
   { kind: 'profiles.include', profile: 'driver:person:dr', session },
-  { kind: 'profiles.learn.preview', profiles: 'all', sessions: [session] },
+  { kind: 'profiles.learn.preview', sessions: [session], hyper: { halfLifeAiDays: 365, halfLifeHumanDays: 90, nu: 4 } },
   { kind: 'profiles.learn.save', preview: 'abc' },
   { kind: 'profiles.association.set', feedId: 'f1' as FeedId, role: { kind: 'humanDriver', car: carId(0) }, profile: 'driver:person:dr' },
   { kind: 'profiles.association.correct', session, role: { kind: 'track' }, profile: 'track:10' },

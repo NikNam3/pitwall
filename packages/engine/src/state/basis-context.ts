@@ -1,4 +1,8 @@
-import type { CarId, CarKey, SessionBasis, SessionUid } from '@pitwall/domain';
+import type { SessionBasis } from '@pitwall/domain/basis';
+import type { CarId, CarKey, SessionUid } from '@pitwall/domain/ids';
+import type { Known } from '@pitwall/domain/known';
+import type { Association } from '@pitwall/domain/profile-refs';
+import type { RaceLength } from '@pitwall/domain/session';
 import type { Projection } from '../log/types.ts';
 
 /** A stored session of the basis, as `view.basis` carries it (C39, C62). */
@@ -12,6 +16,15 @@ export type StoredSession = {
   cars: ReadonlyArray<{ carId: CarId; carKey: CarKey }>;
   /** The session's projection; every span in it is closed (C28, C34). */
   projection: Projection;
+  /**
+   * Its recorded final association (C62c) as the basis sidecar holds it; without one, the association from its slots
+   * alone (track's, each slot's team's, each compound's, each AI driver's profile; human frames none; contract change 8).
+   */
+  association: Association;
+  /** Its start time as stored (ISO). */
+  startedAt: string;
+  /** Its session settings as stored (contract change 8, review B2); `raceLength` the row's own setting ('unknown' for a row stored without one, R56). */
+  settings: { aiDifficulty: Known<number>; equalCars: Known<boolean>; totalLaps: Known<number>; raceLength: RaceLength | 'unknown' };
 };
 
 /**

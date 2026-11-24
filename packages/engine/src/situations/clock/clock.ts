@@ -3,7 +3,9 @@
 // flashback is carried over by an offset, so the race clock never falls but at a flashback, and nothing recorded is
 // re-timed (C36). The clock is no member of the step-2 registry (`MACHINES`): step 0 runs before every other step,
 // and the sub-machines read its state as `MachineInput.clock` (`clockInput`), not as an upstream.
-import { clockSpans, type ClockFact, type FrameNumber, type OpenSpan, type SessionTime } from '@pitwall/domain';
+import type { ClockFact, FrameNumber, OpenSpan } from '@pitwall/domain/facts';
+import type { SessionTime } from '@pitwall/domain/ids';
+import { spans as clockSpans } from '@pitwall/domain/situations/clock';
 import type { Frame } from '../../frame/frame.ts';
 import type { EngineState } from '../../state/engine-state.ts';
 import type { FlashbackReport, RewindMark } from '../../step/types.ts';

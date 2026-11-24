@@ -1,5 +1,12 @@
 // UI state shared by the bridge and every window (spec 7.2, 7.5, 7.7, 7.8). JSON-safe.
-import type { CalibrationSource, CarId, EntryKey, FeedId, InsightCategory, PersonId, Policy, ProfileId, ProfileRole, RaceAssumptions, RoundRace, SessionBasis, SessionRef, StoredSessionRef, Slot, TeamId } from '@pitwall/domain';
+import type { RoundRace, SessionBasis, SessionRef } from '@pitwall/domain/basis';
+import type { CalibrationSource } from '@pitwall/domain/calibration';
+import type { PersonId, StoredSessionRef } from '@pitwall/domain/drivers';
+import type { CarId, FeedId, TeamId } from '@pitwall/domain/ids';
+import type { InsightCategory } from '@pitwall/domain/insight';
+import type { Slot } from '@pitwall/domain/plan-slots';
+import type { Policy } from '@pitwall/domain/policy';
+import type { EntryKey, LearnHyper, ProfileId, ProfileRole } from '@pitwall/domain/profile-refs';
 
 export type WindowId = string;
 export type Geometry = { screen: number; x: number; y: number; width: number; height: number };
@@ -82,8 +89,11 @@ export type UiAction =
   | { kind: 'basis.choose'; feedId: FeedId; basis: SessionBasis; plan: string | null | undefined }
   /** Opens a planning round on a qualifying (of `team`'s seat) and a practice basis; `race` omitted: the bridge's defaults. */
   | { kind: 'plans.round.open'; feedId: FeedId; qualifying: SessionRef; team: TeamId; practice: SessionRef[]; race?: RoundRace }
-  /** The round's race assumptions (laps a whole number of at least 1; conditions imported or 1 to 64 entered samples). */
-  | { kind: 'plans.race.set'; feedId: FeedId; race: RaceAssumptions }
+  /**
+   * The round's race assumptions (laps a whole number of at least 1; conditions imported or 1 to 64 entered samples;
+   * the race-length setting, `null` until entered: contract change 10, R73).
+   */
+  | { kind: 'plans.race.set'; feedId: FeedId; race: RoundRace }
   /** Saves the round's (or the race board's) slot choices as a saved plan of the team; `replaces` names the plan it overwrites. */
   | { kind: 'plans.save'; feedId: FeedId; name?: string; replaces?: string }
   | { kind: 'plans.rename'; feedId: FeedId; id: string; name: string }
@@ -98,8 +108,8 @@ export type UiAction =
   | { kind: 'profiles.override.clear'; profile: ProfileId; key: EntryKey }
   /** Excludes a stored session from learning `profile`; `profiles.include` undoes it. */
   | { kind: 'profiles.exclude' | 'profiles.include'; profile: ProfileId; session: SessionRef }
-  /** Computes a learning preview (`profiles.preview`) of `profiles` (or all) from `sessions`; saves nothing (C62a). */
-  | { kind: 'profiles.learn.preview'; profiles: ProfileId[] | 'all'; sessions: SessionRef[] }
+  /** Computes a learning preview (`profiles.preview`) from `sessions` under `hyper`: one run fits every profile (R33, R37); saves nothing (C62a). */
+  | { kind: 'profiles.learn.preview'; sessions: SessionRef[]; hyper: LearnHyper }
   /** Saves the preview of fingerprint `preview` as the learned values (C62a). */
   | { kind: 'profiles.learn.save'; preview: string }
   /** Names the profile (or none) one profile role of the running session names from now on: an `association` decision on every feed of the session (C62c, C76). */

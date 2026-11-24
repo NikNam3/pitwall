@@ -1,15 +1,7 @@
-import {
-  carId,
-  MAX_CARS,
-  sessionUidString,
-  toSessionTime,
-  unknown,
-  type CarId,
-  type CarState,
-  type Corners,
-  type FeedId,
-  type Vec3,
-} from '@pitwall/domain';
+import type { CarState, Vec3 } from '@pitwall/domain/car';
+import type { Corners } from '@pitwall/domain/corners';
+import { carId, MAX_CARS, sessionUidString, toSessionTime, type CarId, type FeedId } from '@pitwall/domain/ids';
+import { unknown } from '@pitwall/domain/known';
 import type { SessionPacket } from '@pitwall/protocol';
 import { newHistory } from '../../log/projection.ts';
 import type { ProjectionBook } from '../../log/types.ts';

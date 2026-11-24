@@ -36,7 +36,7 @@ const NOT_YET = { ok: false, reason: 'notYet' } as const;
 const PLAN_2 = new Set<ProfileAction['kind']>(['profiles.learn.preview', 'profiles.learn.save', 'profiles.association.set', 'profiles.association.correct']);
 
 const emptyProfile = (id: ProfileId, name: string, createdBy: Profile['createdBy']): Profile => ({
-  id, type: typeOfId(id) as Profile['type'], name, createdBy, drift: 0, values: {}, overrides: {}, excluded: [],
+  id, type: typeOfId(id) as Profile['type'], name, createdBy, values: {}, overrides: {}, excluded: [],
 });
 
 const sameSession = (a: { sessionUid: string; weekendId: string }, b: { sessionUid: string; weekendId: string }): boolean =>
@@ -182,7 +182,7 @@ export class ProfileStore {
     this.#write(next);
   }
 
-  /** Flags every learned value whose read fingerprints include a changed one stale (math §9.3); never drops it. Returns how many it flagged. */
+  /** Flags every learned value whose used-value fingerprints include a changed one stale (math §9.3); never drops it. Returns how many it flagged. */
   markStale(changedFingerprints: ReadonlySet<string>): number {
     let flagged = 0;
     const changed: ProfileId[] = [];
@@ -191,7 +191,7 @@ export class ProfileStore {
       const values = { ...profile.values };
       let any = false;
       for (const [key, value] of Object.entries(values)) {
-        if (value.stale || value.source.kind !== 'learned' || !Object.values(value.source.reads).some((fp) => changedFingerprints.has(fp))) continue;
+        if (value.stale || value.source.kind !== 'learned' || !Object.values(value.source.used).some((fp) => changedFingerprints.has(fp))) continue;
         values[key] = { ...value, stale: true };
         any = true;
         flagged++;

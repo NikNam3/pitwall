@@ -1,11 +1,11 @@
 // The append-only log (contract C21-C24): one list per fact type, the void facts and one span list per sub-machine.
 // Only the projection, the runner, step, the history writers and the storage writer import this module (C28).
-import type { FactList, FrameNumber, MachineId } from '@pitwall/domain';
+import type { FactList, FrameNumber, MachineId } from '@pitwall/domain/facts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';
 import type { FactOf, Log, LogLengths, LogVoidFact, LogWriter } from './types.ts';
 
 /** The lists of the log that hold one fact type each; the span lists are `spans:<machine>`. */
-export const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock'] as const satisfies readonly FactList[];
+export const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock', 'weather'] as const satisfies readonly FactList[];
 
 const SPANS = 'spans:';
 
@@ -22,6 +22,7 @@ export const createLog = (): Log => ({
   penalties: [],
   decisions: [],
   clock: [],
+  weather: [],
   voids: [],
   spans: {},
 });

@@ -194,7 +194,7 @@ export const ROUND: PlanningRoundState = {
   open: true,
   qualifying: { sessionUid: '7001', weekendId: 'spa-2026' },
   practice: [],
-  race: { laps: 44, sets: 'carried', conditions: IMPORTED },
+  race: { laps: 44, sets: 'carried', conditions: IMPORTED, raceLength: 'full' },
   team: 0,
   trackId: 0,
   playerCar: KUH,

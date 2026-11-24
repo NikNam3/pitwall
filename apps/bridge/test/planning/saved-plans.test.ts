@@ -42,7 +42,7 @@ const plan = (o: Partial<SavedPlan> & Pick<SavedPlan, 'id'>): SavedPlan => ({
   savedAt: '2026-11-18T09:40:00.000Z',
   computedOn: {
     basis: { practice: [{ sessionUid: '100', weekendId: '7' }], qualifying: { sessionUid: '102', weekendId: '7' } },
-    race: { laps: 56, sets: 'fresh', conditions: IMPORTED },
+    race: { laps: 56, raceLength: 'full', sets: 'fresh', conditions: IMPORTED },
     forecast: [],
     profiles: null,
   },
@@ -67,7 +67,7 @@ describe('the saved plans (Task 7b row c; C62d, C70)', () => {
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(morning);
     expect((JSON.parse(readFileSync(file, 'utf8')) as SavedPlan).computedOn).toEqual({
       basis: { practice: [{ sessionUid: '100', weekendId: '7' }], qualifying: { sessionUid: '102', weekendId: '7' } },
-      race: { laps: 56, sets: 'fresh', conditions: IMPORTED },
+      race: { laps: 56, raceLength: 'full', sets: 'fresh', conditions: IMPORTED },
     forecast: [],
     profiles: null,
     });
@@ -89,7 +89,7 @@ describe('the saved plans (Task 7b row c; C62d, C70)', () => {
     ] as SavedPlan['computedOn']['forecast'];
     const rainy = plan({
       id: 'rainy',
-      computedOn: { ...plan({ id: 'x' }).computedOn, race: { laps: 56, sets: 'fresh', conditions: { kind: 'entered', samples } }, forecast: samples, profiles: 'fingerprint-of-the-snapshot' },
+      computedOn: { ...plan({ id: 'x' }).computedOn, race: { laps: 56, raceLength: 'short', sets: 'fresh', conditions: { kind: 'entered', samples } }, forecast: samples, profiles: 'fingerprint-of-the-snapshot' },
     });
     new SavedPlanStore(dir, log).save(rainy);
     const again = new SavedPlanStore(dir, log);
@@ -103,12 +103,35 @@ describe('the saved plans (Task 7b row c; C62d, C70)', () => {
     const log = warnLog();
     const old = plan({ id: 'old' });
     const { forecast: _forecast, profiles: _profiles, ...computedOn } = old.computedOn;
-    // as SP4.3e wrote it: no conditions in the race, no forecast, no profiles
-    const { conditions: _conditions, ...race } = computedOn.race;
+    // as SP4.3e wrote it: no conditions and no race-length setting in the race, no forecast, no profiles
+    const { conditions: _conditions, raceLength: _raceLength, ...race } = computedOn.race;
     mkdirSync(join(dir, 'plans', String(MERCEDES)), { recursive: true });
     writeFileSync(fileOf(dir, MERCEDES, 'old'), JSON.stringify({ ...old, computedOn: { ...computedOn, race } }));
-    expect(new SavedPlanStore(dir, log).read('old')).toEqual(old);
+    expect(new SavedPlanStore(dir, log).read('old')).toEqual({ ...old, computedOn: { ...old.computedOn, race: { ...old.computedOn.race, raceLength: 'unknown' } } });
     expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('a saved plan from before Plan 2 still loads: without a race-length setting it reads as not set, `unknown` (R73; review L4, M8)', () => {
+    const dir = dataDir();
+    const log = warnLog();
+    const old = plan({ id: 'before-plan-2' });
+    const { raceLength: _raceLength, ...race } = old.computedOn.race;
+    mkdirSync(join(dir, 'plans', String(MERCEDES)), { recursive: true });
+    writeFileSync(fileOf(dir, MERCEDES, 'before-plan-2'), JSON.stringify({ ...old, computedOn: { ...old.computedOn, race } }));
+    const store = new SavedPlanStore(dir, log);
+    expect(store.read('before-plan-2')).toEqual({ ...old, computedOn: { ...old.computedOn, race: { ...race, raceLength: 'unknown' } } });
+    expect(store.list(MERCEDES, AUSTIN).map((p) => p.id)).toEqual(['before-plan-2']);
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it('a saved plan whose race-length setting is none of the game\'s is skipped with a warning (C3)', () => {
+    const dir = dataDir();
+    const log = warnLog();
+    const bad = plan({ id: 'bad-setting' });
+    mkdirSync(join(dir, 'plans', String(MERCEDES)), { recursive: true });
+    writeFileSync(fileOf(dir, MERCEDES, 'bad-setting'), JSON.stringify({ ...bad, computedOn: { ...bad.computedOn, race: { ...bad.computedOn.race, raceLength: 'endurance' } } }));
+    expect(new SavedPlanStore(dir, log).read('bad-setting')).toBeUndefined();
+    expect(log.warn).toHaveBeenCalled();
   });
 
   it('list gives the team\'s plans on the track only', () => {

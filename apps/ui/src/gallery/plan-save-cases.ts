@@ -14,7 +14,7 @@ const ONE_SAVED: PlanningRoundState = {
   open: true,
   qualifying: Q17,
   practice: [],
-  race: { laps: 56, sets: 'fresh', conditions: { kind: 'imported' } },
+  race: { laps: 56, sets: 'fresh', conditions: { kind: 'imported' }, raceLength: 'full' },
   team: 0,
   trackId: TEXAS,
   playerCar: carId(0),

@@ -64,7 +64,7 @@ const ENDED = once((): EngineView => {
 });
 
 /** The planning input on `asOf` for the entered laps, the qualifying's sets carried, no prepared plans. */
-const inputOn = (asOf: AsOfView): StrategyInput => planningInputFrom(asOf, { laps: LAPS, race: { laps: LAPS, sets: 'carried', conditions: IMPORTED }, prepared: NO_PLANS(OURS) });
+const inputOn = (asOf: AsOfView): StrategyInput => planningInputFrom(asOf, { laps: LAPS, race: { laps: LAPS, raceLength: 'unknown', sets: 'carried', conditions: IMPORTED }, prepared: NO_PLANS(OURS) });
 
 describe("the planning input on the round's conditions (SP4.3f Task 2)", () => {
   it('planning-conditions: planning.rainPct is the given samples\' highest rain chance, known(80), not the qualifying\'s 1', () => {

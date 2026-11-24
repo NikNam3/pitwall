@@ -1,5 +1,5 @@
 // The span kind of a game flag, shared by the car-flags and zone-flags sub-machines (both read the game's `ZoneFlag`).
-import type { ZoneFlag } from '@pitwall/domain';
+import type { ZoneFlag } from '@pitwall/domain/session';
 
 export type FlagKind = 'noFlag' | 'green' | 'blue' | 'yellow' | 'unknown';
 

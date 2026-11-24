@@ -45,14 +45,18 @@ function checkValue(json: unknown, path: string, entry: EntryDeclaration, errors
   }
   if (typeof json['spreadKind'] !== 'string' || !SPREAD_KINDS.includes(json['spreadKind'])) errors.push(`${path}.spreadKind: not parameter or predictive`);
   const sensitivities = json['sensitivities'];
-  if (!isRec(sensitivities) || !Object.values(sensitivities).every(isNum)) errors.push(`${path}.sensitivities: not a record of numbers`);
+  if (!isByValueRef(sensitivities, isNum)) errors.push(`${path}.sensitivities: not a record of numbers by value (profile|key)`);
   const block = json['block'];
-  if (block !== undefined && !(isRec(block) && typeof block['id'] === 'string' && isRec(block['covariance']) && Object.values(block['covariance']).every(isNum))) {
+  if (block !== undefined && !(isRec(block) && typeof block['id'] === 'string' && isByValueRef(block['covariance'], isNum))) {
     errors.push(`${path}.block: not a block`);
   }
   checkSource(json['source'], `${path}.source`, errors);
   if (typeof json['stale'] !== 'boolean') errors.push(`${path}.stale: not a boolean`);
 }
+
+/** A record keyed by `ValueRef` (`<profile>|<key>`, math §8.1) whose every value passes `isValue`. */
+const isByValueRef = (json: unknown, isValue: (v: unknown) => boolean): boolean =>
+  isRec(json) && Object.entries(json).every(([ref, v]) => /^[^|]+\|[^|]+$/.test(ref) && isValue(v));
 
 function checkSource(json: unknown, path: string, errors: string[]): void {
   if (!isRec(json)) return void errors.push(`${path}: not an object`);
@@ -65,9 +69,13 @@ function checkSource(json: unknown, path: string, errors: string[]): void {
       return;
     case 'learned': {
       const sessions = json['sessions'];
-      if (!Array.isArray(sessions) || !sessions.every(isSessionRef)) errors.push(`${path}.sessions: not a list of sessions`);
-      const reads = json['reads'];
-      if (!isRec(reads) || !Object.values(reads).every((v) => typeof v === 'string')) errors.push(`${path}.reads: not a record of fingerprints`);
+      if (!Array.isArray(sessions) || !sessions.every((s) => isRec(s) && isSessionRef(s['ref']) && typeof s['stats'] === 'string')) {
+        errors.push(`${path}.sessions: not a list of sessions with their statistics' fingerprints`);
+      }
+      if (!isByValueRef(json['used'], (v) => typeof v === 'string')) errors.push(`${path}.used: not a record of fingerprints by value (profile|key)`);
+      const hyper = json['hyper'];
+      if (!(isRec(hyper) && isNum(hyper['halfLifeAiDays']) && isNum(hyper['halfLifeHumanDays']) && isNum(hyper['nu']))) errors.push(`${path}.hyper: not the pipeline's hyperparameters`);
+      if (json['noData'] !== undefined && json['noData'] !== true) errors.push(`${path}.noData: not true`);
       if (typeof json['against'] !== 'string') errors.push(`${path}.against: not a string`);
       if (json['gameVersion'] !== null && typeof json['gameVersion'] !== 'string') errors.push(`${path}.gameVersion: not a string or null`);
       if (!isNum(json['estimatorVersion'])) errors.push(`${path}.estimatorVersion: not a number`);
@@ -102,7 +110,6 @@ export function validateProfileFile(
   if (json['type'] !== typeOfId(id) || !(PROFILE_TYPES as readonly unknown[]).includes(json['type'])) errors.push(`type: ${JSON.stringify(json['type'])}, expected ${typeOfId(id)}`);
   if (typeof json['name'] !== 'string') errors.push('name: not a string');
   if (json['createdBy'] !== 'pitwall' && json['createdBy'] !== 'user') errors.push('createdBy: not pitwall or user');
-  if (!isNum(json['drift'])) errors.push('drift: not a number');
   const values = json['values'];
   if (!isRec(values)) errors.push('values: not an object');
   else {
@@ -188,12 +195,8 @@ export function actionProblem(action: ProfileAction, ctx: ActionContext): string
     case 'profiles.include':
       return profileProblem(action.profile) ?? (isSessionRef(action.session) ? undefined : 'not a session (session uid and weekend id)');
     case 'profiles.learn.preview': {
-      const { profiles, sessions } = action;
-      if (profiles !== 'all') {
-        if (!Array.isArray(profiles) || profiles.length === 0) return 'a preview needs profiles or all';
-        const missing = profiles.find((id) => !ctx.exists(id));
-        if (missing !== undefined) return `no profile ${missing}`;
-      }
+      // one run fits every profile (R33, R37): sessions and the pipeline's hyperparameters, no profile list
+      const { sessions } = action;
       if (!Array.isArray(sessions) || sessions.length === 0) return 'a preview needs sessions';
       return sessions.every(isSessionRef) ? undefined : 'not a session (session uid and weekend id)';
     }

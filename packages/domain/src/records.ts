@@ -1,15 +1,16 @@
 // History entries (spec 6.3): append-only facts about the session.
 import type { DamageParts } from './analyses/damage.ts';
 import type { SessionBasis } from './basis.ts';
-import type { ProfileId, ProfileRole } from './profiles.ts';
+import type { ProfileId, ProfileRole } from './profile-refs.ts';
 import type { ActualCompound, VisualCompound } from './compounds.ts';
 import type { TyreSet } from './car.ts';
 import type { Corners } from './corners.ts';
 import type { FactRef, FrameNumber } from './facts.ts';
-import type { Policy } from './forecast.ts';
+import type { Policy } from './policy.ts';
 import type { Slot } from './plan-slots.ts';
 import type { CarId, SessionTime } from './ids.ts';
 import type { Known } from './known.ts';
+import type { Weather } from './session.ts';
 import type { Celsius, Joules, Kg, Ms, Percent, Ratio } from './units.ts';
 
 /** The lowest and highest value a channel had over a span, e.g. one lap. */
@@ -107,6 +108,13 @@ export type PenaltyRecord = {
   at: SessionTime;
   frame: FrameNumber;
 };
+
+/**
+ * The track's weather as live state holds it (race model Plan 2 P0; W1's recorder appends one at the first frame with
+ * the weather known, at every change of one of its three fields and at the first frame after formation, C29): the
+ * current weather, the track's and the air's temperature. No forecast field (R19: the forecast's rain chance is not rain).
+ */
+export type WeatherRecord = { frame: FrameNumber; at: Ms; weather: Known<Weather>; trackTempC: Known<number>; airTempC: Known<number> };
 
 export type RaceEventKind =
   | 'overtake'

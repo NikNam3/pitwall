@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { decodeUiAction } from '../../src/ui/decode.ts';
 
 const SESSION = { sessionUid: '4011121896695002375', weekendId: '548397152' };
+/** The learning pipeline's hyperparameters (R16, R25): one run fits every profile (R33, R37). */
+const HYPER = { halfLifeAiDays: 365, halfLifeHumanDays: 90, nu: 4 };
 
 describe('decodeUiAction profile actions', () => {
   it.each([
@@ -14,8 +16,8 @@ describe('decodeUiAction profile actions', () => {
     { kind: 'profiles.override.clear', profile: 'tyre:16', key: 'tyre-wear.rate' },
     { kind: 'profiles.exclude', profile: 'driver:person:dr', session: SESSION },
     { kind: 'profiles.include', profile: 'driver:ai:42', session: SESSION },
-    { kind: 'profiles.learn.preview', profiles: 'all', sessions: [SESSION] },
-    { kind: 'profiles.learn.preview', profiles: ['track:10', 'driver:defaults'], sessions: [] },
+    { kind: 'profiles.learn.preview', sessions: [SESSION], hyper: HYPER },
+    { kind: 'profiles.learn.preview', sessions: [], hyper: { halfLifeAiDays: 0.5, halfLifeHumanDays: 30, nu: 2.5 } },
     { kind: 'profiles.learn.save', preview: 'abc123' },
     { kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'track' }, profile: 'track:10' },
     { kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'humanDriver', car: 3 }, profile: null },
@@ -38,8 +40,13 @@ describe('decodeUiAction profile actions', () => {
     ['an override total that is not finite', { kind: 'profiles.override.set', profile: 'track:10', key: 'k', total: null, note: 'n' }],
     ['a clear without a key', { kind: 'profiles.override.clear', profile: 'track:10' }],
     ['an exclusion naming a session with its feed only', { kind: 'profiles.exclude', profile: 'track:10', session: { sessionUid: '1', feedCar: 0 } }],
-    ['a preview of profiles that is neither all nor a list', { kind: 'profiles.learn.preview', profiles: 'some', sessions: [] }],
-    ['a preview without sessions', { kind: 'profiles.learn.preview', profiles: 'all' }],
+    ['a preview without sessions', { kind: 'profiles.learn.preview', hyper: HYPER }],
+    ['a preview without hyperparameters', { kind: 'profiles.learn.preview', sessions: [SESSION] }],
+    ['a preview with ν = 2 (no finite predictive variance, C73)', { kind: 'profiles.learn.preview', sessions: [SESSION], hyper: { ...HYPER, nu: 2 } }],
+    ['a preview with ν below 2', { kind: 'profiles.learn.preview', sessions: [SESSION], hyper: { ...HYPER, nu: 1 } }],
+    ['a preview with an AI half-life of 0', { kind: 'profiles.learn.preview', sessions: [SESSION], hyper: { ...HYPER, halfLifeAiDays: 0 } }],
+    ['a preview with a negative human half-life', { kind: 'profiles.learn.preview', sessions: [SESSION], hyper: { ...HYPER, halfLifeHumanDays: -90 } }],
+    ['a preview with a half-life that is no number', { kind: 'profiles.learn.preview', sessions: [SESSION], hyper: { ...HYPER, halfLifeAiDays: '365' } }],
     ['a save without a preview', { kind: 'profiles.learn.save' }],
     ['a role of no known kind', { kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'weather' }, profile: null }],
     ['a car role outside the car slots', { kind: 'profiles.association.set', feedId: 'car19', role: { kind: 'car', car: 22 }, profile: 'car:1' }],

@@ -19,7 +19,7 @@ describe('shared/tyre-prior', () => {
     expect(gamePriorRatePct(28, 0.86, 70)).toBeCloseTo(2.15, 9);
     expect(gamePriorRatePct(28, 1.3, 70)).toBeCloseTo(3.25, 9);
     expect(gamePriorRatePct(28, 1.19, 70)).toBeCloseTo((1.19 * 70) / 28, 9);
-    // scale-free in k: twice the usable life, half the rate (research 22 §1.3, the race-distance setting)
+    // scale-free in k: twice the usable life, half the rate (research 22 §1.3, the race-length setting)
     expect(gamePriorRatePct(56, 0.86, 70)).toBeCloseTo(1.075, 9);
   });
 

@@ -178,7 +178,7 @@ async function bridge(dataDir: string) {
 
 type Bridge = Awaited<ReturnType<typeof bridge>>;
 
-const raceSet = (laps: number) => ({ kind: 'plans.race.set', feedId: A, race: { laps, sets: 'carried', conditions: IMPORTED } });
+const raceSet = (laps: number) => ({ kind: 'plans.race.set', feedId: A, race: { laps, sets: 'carried', conditions: IMPORTED, raceLength: null } });
 const roundOpen = { kind: 'plans.round.open', feedId: A, team: TEAM, qualifying: ref(QUALIFYING), practice: [ref(PRACTICE)] };
 
 /** Waits until feed A's round is open with its job done. */
@@ -312,7 +312,7 @@ describe('case A: a qualifying\'s live end preselects every pick (SP4.3f Task 3;
       trackId: TRACK,
       playerCar: 0,
       teammateCar: 1,
-      race: { laps: 10, sets: 'carried', conditions: IMPORTED },
+      race: { laps: 10, sets: 'carried', conditions: IMPORTED, raceLength: null },
       forecast: { source: { ref: ref(QUALIFYING) } },
       rebuilding: false,
     });

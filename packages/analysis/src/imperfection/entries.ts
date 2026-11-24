@@ -21,7 +21,9 @@ export const IMPERFECTION_ENTRIES: readonly EntryDeclaration[] = withTau([
       from: { kind: 'research', note: "research 23b, research 12 §2: the AI's lap scatter 138–257 ms (a symmetric σ standing in for the one-sided scale); humans 205–885 ms, so the spread covers the AI–human gap" },
     },
     expected: { value: 200, source: 'research 23b (AI σ 138–257 ms; humans DR 205–331, Asymetrisch 765–885)' },
-    levels: { round: false, session: true, between: true },
+    kind: 1,
+    levelUnit: 'dimensionless',
+    between: true,
     teaches: ['practice', 'race'],
     conditions: [],
   },
@@ -35,11 +37,19 @@ export const IMPERFECTION_ENTRIES: readonly EntryDeclaration[] = withTau([
     scope: 'each',
     frames: 'both',
     declared: { value: known(1, 0), spread: 2.45, from: { kind: 'neutral', note: 'shape 1 (an exponential), nothing better known; the family is chosen on the stored races (design, left to the builder)' } },
-    levels: { round: false, session: false, between: true },
+    // kind 1 by R62: few events per session keep its levels' τs at the population's (R61)
+    kind: 1,
+    levelUnit: 'dimensionless',
+    between: true,
     teaches: ['practice', 'race'],
     conditions: [],
   },
 ]);
+
+/** The estimator ids that solve several entries together, with the reason no measurement isolates them (C62a). */
+export const IMPERFECTION_BLOCKS: Readonly<Record<string, string>> = {
+  'imperfection.distribution': 'scale and shape are two parameters of one fitted distribution of the same losses',
+};
 
 export const IMPERFECTION_NEUTRAL: NeutralValues = neutralWithTau(IMPERFECTION_ENTRIES, {
   'imperfection.scale': { value: 1500, spread: 750, note: 'the middle of the range' },

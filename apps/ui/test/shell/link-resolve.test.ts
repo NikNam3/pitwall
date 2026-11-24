@@ -121,7 +121,7 @@ describe('resolveLink between sessions: the planning round\'s cars (SP4.3f Task 
     open: true,
     qualifying: { sessionUid: '12101553556244014932', weekendId: '548397152' },
     practice: [{ sessionUid: '5022233344455566677', weekendId: '548397152' }],
-    race: { laps: 56, sets: 'fresh', conditions: { kind: 'imported' } },
+    race: { laps: 56, sets: 'fresh', conditions: { kind: 'imported' }, raceLength: 'full' },
     team: TEAM,
     trackId: 15,
     playerCar: carId(playerCar),

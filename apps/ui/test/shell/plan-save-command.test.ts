@@ -37,7 +37,7 @@ const OPEN: PlanningRoundState = {
   open: true,
   qualifying: { sessionUid: '12101553556244014932', weekendId: '548397152' },
   practice: [],
-  race: { laps: 56, sets: 'fresh', conditions: { kind: 'imported' } },
+  race: { laps: 56, sets: 'fresh', conditions: { kind: 'imported' }, raceLength: 'full' },
   team: 0,
   trackId: 15,
   playerCar: carId(0),

@@ -6,7 +6,7 @@
 // kept). A diagnostic command (C47): it stores and publishes nothing; `--json` writes the report to the file it names.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Association, ProfileId } from '@pitwall/domain';
+import { LEARN_HYPER_DEFAULTS, type Association, type ProfileId } from '@pitwall/domain';
 import type { Estimator } from '@pitwall/engine/readers';
 import type { TodaysNumbers } from '../../profiles/check/report.ts';
 import { cliLogger, type CliIo } from '../io.ts';
@@ -139,7 +139,7 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
       const own = new Set([...estimator.entries, ...ALL_ENTRIES.filter((e) => e.estimator === estimator.id).map((e) => e.key)]);
       const read = startValues(resolved, { fromNeutral: o.fromNeutral, neutralOf: (key) => (own.has(key) ? neutralOf(key) : undefined) });
 
-      const result = heldOut(estimator, sessions, o.leave, read, { config });
+      const result = heldOut(estimator, sessions, o.leave, read, { config, hyper: LEARN_HYPER_DEFAULTS });
       const report = checkReport(result, {
         estimator: estimator.id,
         leave: o.leave,

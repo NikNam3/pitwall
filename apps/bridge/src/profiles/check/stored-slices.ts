@@ -232,8 +232,12 @@ function sliceFor(row: StoredSessionRow, projection: Projection, track: Known<De
       aiDifficulty: numberSetting(row, 'aiDifficulty'),
       equalCars: typeof equal === 'boolean' ? known(equal, 0) : unknown('notReceived'),
       totalLaps: numberSetting(row, 'totalLaps'),
+      // M12: the race's own setting, a practice's or qualifying's linked race's (`linkedRaceLength`, R69, R75)
+      raceLength: 'unknown',
     },
     track,
     association: associationOf({ trackId: row.trackId, cars, compounds: compoundsOf(projection) }),
+    // M12: the recording header's game version (R22)
+    gameVersion: null,
   }) as DeepReadonly<SessionSlice>;
 }

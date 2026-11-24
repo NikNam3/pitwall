@@ -1,4 +1,5 @@
-import { toSessionTime, type ForecastSample, type GameSettings, type SessionState } from '@pitwall/domain';
+import { toSessionTime } from '@pitwall/domain/ids';
+import type { ForecastSample, GameSettings, SessionState } from '@pitwall/domain/session';
 import type { SessionPacket } from '@pitwall/protocol';
 import type { SessionSignals } from '../../signals/types.ts';
 import { pick } from '../pick.ts';
@@ -49,6 +50,8 @@ const settingsFrom = (p: SessionPacket): GameSettings => ({
   formationLap: p.formationLap === 1,
   aiDifficulty: p.aiDifficulty,
   gameMode: p.gameMode,
+  // P1 (R56): from `m_sessionLength`, 2 very short … 7 full, any other code 'unknown'
+  raceLength: 'unknown',
 });
 
 /**

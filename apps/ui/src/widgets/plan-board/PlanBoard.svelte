@@ -215,7 +215,7 @@
       lapsDraft = null;
       return;
     }
-    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps: Number(typed.trim()), sets: round.race.sets, conditions: round.race.conditions } });
+    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps: Number(typed.trim()), sets: round.race.sets, conditions: round.race.conditions, raceLength: round.race.raceLength } });
     if (lapsDraft !== typed) return;
     if (outcome.ok) {
       lapsDraft = null;
@@ -227,7 +227,7 @@
     const laps = round?.race.laps ?? null;
     if (round === undefined || laps === null) return;
     setsRejected = null;
-    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets, conditions: round.race.conditions } });
+    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets, conditions: round.race.conditions, raceLength: round.race.raceLength } });
     setsRejected = outcome.ok ? null : (outcome.message ?? text.rejectedNoReason);
   }
   /** The round's race laps: the bridge's suggestion until entered; `null` while neither is known. */
@@ -302,7 +302,7 @@
     actionRejected = null;
     const edit = ++conditionsEdit;
     if (conditions === null || laps === null) return;
-    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets: round.race.sets, conditions } });
+    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets: round.race.sets, conditions, raceLength: round.race.raceLength } });
     // a later edit (or closing the editor) supersedes this outcome
     if (edit !== conditionsEdit) return;
     if (outcome.ok) {
@@ -332,7 +332,7 @@
     conditionsDraft = null;
     rainTyped = {};
     conditionRejected = null;
-    void outcomeOf(commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets: round.race.sets, conditions: IMPORTED } }));
+    void outcomeOf(commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets: round.race.sets, conditions: IMPORTED, raceLength: round.race.raceLength } }));
   }
 </script>
 

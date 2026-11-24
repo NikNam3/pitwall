@@ -130,9 +130,13 @@ function fileValue(declared: { file: 'track' | 'ratings'; field: string }, id: P
  */
 export function declaredValue(entry: EntryDeclaration, id: ProfileId, sources: DefaultSources): ProfileValue {
   const { declared } = entry;
-  const value: Known<number> = 'file' in declared
-    ? ((v) => (v === undefined ? unknown('notApplicable') : known(v, 0)))(fileValue(declared, id, sources))
-    : declared.value;
+  const value: Known<number> =
+    'file' in declared
+      ? ((v) => (v === undefined ? unknown('notApplicable') : known(v, 0)))(fileValue(declared, id, sources))
+      : 'value' in declared
+        ? declared.value
+        : // M5: the grid's mean of the ratings file's pace (R70)
+          unknown('notApplicable');
   const spread = value.known ? declared.spread : 0;
   return {
     value, total: spread, own: spread, df: 0, spreadKind: 'parameter', sensitivities: {},

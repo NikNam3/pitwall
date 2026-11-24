@@ -34,6 +34,7 @@ import {
   type EngineView,
   type FeedMetricsView,
   type Projection,
+  type StoredSession,
 } from '../../packages/engine/src/index.ts';
 import { buildPacket } from '../../packages/engine/test/builders/index.ts';
 import { createCarState } from '../../packages/engine/src/step/state-update/initial.ts';
@@ -393,6 +394,18 @@ export const NO_DRIVERS: ProfileSnapshot | null = null;
 /** The run's snapshots of a run without any (C62a): `view.profiles` is `notApplicable`. */
 export const NO_PROFILES: RunSnapshots | null = null;
 
+/**
+ * A stored basis session's start time, settings and association (C39, C62; contract change 8) for a test that does not
+ * read them: every setting unknown, the race-length setting 'unknown', the track's profile alone (human frames none).
+ */
+export function storedBasisFields(o: { trackId?: number; startedAt?: string } = {}): Pick<StoredSession, 'association' | 'startedAt' | 'settings'> {
+  return {
+    association: { track: `track:${o.trackId ?? 0}`, car: [], tyre: {}, aiDriver: [], humanDriver: [] },
+    startedAt: o.startedAt ?? '2026-01-01T00:00:00.000Z',
+    settings: { aiDifficulty: unknown('notApplicable'), equalCars: unknown('notApplicable'), totalLaps: unknown('notApplicable'), raceLength: 'unknown' },
+  };
+}
+
 /** The view's situation by default: a race, no span open (the session phase is in the projection's spans, C20). */
 export const RACING: EngineView['situation'] = { weekendPhase: { kind: 'race', format: 'grandPrix' }, byMachine: {} };
 
@@ -472,7 +485,7 @@ export function engineView({
 
 /** A projection with every list empty. */
 const emptyProjection = (): Projection => ({
-  laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], spans: {}, appendedAt: {},
+  laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], spans: {}, appendedAt: {},
 });
 
 /** A projection with the given lists and the rest empty: pass it to `engineView({ history })`. */

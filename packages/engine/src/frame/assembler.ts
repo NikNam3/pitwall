@@ -1,4 +1,4 @@
-import { toSessionTime, type FeedId } from '@pitwall/domain';
+import { toSessionTime, type FeedId } from '@pitwall/domain/ids';
 import { PacketId, type Packet } from '@pitwall/protocol';
 import { MENU_RATE_SLOTS, type Frame } from './frame.ts';
 import { CadenceTracker, emptyMetrics, type FrameMetrics } from './metrics.ts';

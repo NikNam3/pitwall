@@ -28,6 +28,7 @@ import { DEGRADATION } from '../../src/degradation/index.ts';
 import { FORECAST_FIELD_CONFIG } from '../../src/shared/forecast-field/config.ts';
 import { trackWetnessCalculator } from '../../src/track-wetness/calculator.ts';
 import { guardedQuick, PRACTICE } from '../situated.ts';
+import { storedBasisFields } from '../../../../test-support/builders/index.ts';
 
 const calc = guardedQuick(trackWetnessCalculator);
 const LAP_MODEL = FORECAST_FIELD_CONFIG.defaults;
@@ -89,7 +90,7 @@ function storedPractice(session: BuilderRace, race: BuilderRace, uid: string): S
   const history = final.history as Projection;
   const projection: Projection = { ...history, spans: { ...history.spans, 'weekend-phase': practiceSpans } };
   const cars = race.viewAt(1).live.cars.map((c) => ({ carId: c.id, carKey: { teamId: c.identity.teamId, raceNumber: c.identity.raceNumber } }));
-  return { sessionUid: uid, weekendId: 'w1', playerCar: carId(0), cars, projection };
+  return { sessionUid: uid, weekendId: 'w1', playerCar: carId(0), cars, projection, ...storedBasisFields() };
 }
 
 /** The weekend context of `race` with `sessions` before it. */

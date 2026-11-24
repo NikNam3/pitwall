@@ -127,9 +127,12 @@ describe('WeekendRepository.weekendContext (C39, C62)', () => {
    * A session as the weekend context holds it: every slot's team and race number (C39, C62), not its driver name (SP4.1a
    * fx2: the name is stored with the row for the calibration panel only).
    */
+  // contract change 8: each stored session also carries its start time, settings and association (filled from the row
+  // and the slots by P1, which pins them)
   const storedSession = (row: SessionRow, l: Log) => ({
     sessionUid: row.sessionUid, weekendId: row.weekendId, playerCar: row.playerCar,
     cars: [...row.cars].sort((a, b) => a.carId - b.carId).map(({ carId, carKey }) => ({ carId, carKey })), projection: projected(l),
+    startedAt: row.startedAt, settings: expect.any(Object), association: expect.any(Object),
   });
 
   it('matches cars by team and race number when the slots differ between sessions: the player\'s earlier sessions, oldest first', () => {

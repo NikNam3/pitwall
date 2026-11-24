@@ -1,7 +1,9 @@
 // The machine's open spans as the recorders read them (contract C10, C13, C20, C43): a car's activity (the weekend
 // phase's activity sub-machine), location and lap validity, the session's neutralisation and its end. Each reader takes the frame's
 // situation and decides nothing again: the kinds are the machine's. Protocol-free and signal-free (C6, C13).
-import type { CarId, NeutralisedDetail, OpenSpan } from '@pitwall/domain';
+import type { OpenSpan } from '@pitwall/domain/facts';
+import type { CarId } from '@pitwall/domain/ids';
+import type { NeutralisedDetail } from '@pitwall/domain/situations/session-phase-race';
 import type { Situation } from '../situations/situation.ts';
 import { carSpanIn } from '../util/car-span.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';

@@ -19,6 +19,11 @@ export type ForecastSample = {
 
 type Level = 'off' | 'reduced' | 'standard' | 'increased';
 
+/** The game's race-length setting (Session `m_sessionLength`, 2 very short … 7 full; R56, C12a). */
+export type RaceLength = 'veryShort' | 'short' | 'medium' | 'mediumLong' | 'long' | 'full';
+/** The six settings in the game's order. */
+export const RACE_LENGTHS = ['veryShort', 'short', 'medium', 'mediumLong', 'long', 'full'] as const satisfies readonly RaceLength[];
+
 /** The game's assists and rules for this session. */
 export type GameSettings = {
   safetyCar: Level;
@@ -37,6 +42,8 @@ export type GameSettings = {
   formationLap: boolean;
   aiDifficulty: number;
   gameMode: number;
+  /** The race-length setting (R56); `'unknown'` for a code the game's table does not list (0 in practice and qualifying). */
+  raceLength: RaceLength | 'unknown';
 };
 
 /** The session's values as the Session packet describes them (spec 6.1); its signals are no part of it (C13). */

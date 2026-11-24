@@ -1,4 +1,4 @@
-// The levels of the session effect, their zero points and drift (race-model math §3, §6.1, §9.6).
+// The levels of the session effect and their zero points (race-model math §3, §6.1).
 
 /**
  * An earlier session of the round measured `x` above `T` with measurement spread `m` (math §3): the round level
@@ -9,10 +9,6 @@ export const levelsShift = (x: number, m: number, tauW: number, tauS: number): {
   const other = tauS * tauS + m * m;
   return { shift: (x * w2) / (w2 + other), spread: Math.sqrt((w2 * other) / (w2 + other)) };
 };
-
-/** A session's learning weight under drift (math §9.6): `1 / (se² + tauS² + drift² · age)`, age in sessions driven. */
-export const driftWeight = (se: number, tauS: number, drift: number, age: number): number =>
-  1 / (se * se + tauS * tauS + drift * drift * age);
 
 /**
  * The zero point of a set of levels (math §6.1): `values` minus their weighted mean, so `Σ wᵢ · resultᵢ = 0` and every

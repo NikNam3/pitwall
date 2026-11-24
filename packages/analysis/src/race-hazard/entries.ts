@@ -5,7 +5,8 @@ import { known, type EntryDeclaration } from '@pitwall/domain';
 import { neutralWithTau, withTau } from '../shared/entries/tau.ts';
 import type { NeutralValues } from '../shared/entries/neutral.ts';
 
-const BETWEEN = { round: false, session: false, between: true } as const;
+/** The hazards are rates, their levels on the log-rate (R43), and the race-length setting acts on them (R68); the durations are positive (logs, review K5). */
+const RATES = ['race-hazard.sc', 'race-hazard.vsc'];
 
 const entry = (key: string, estimator: string, rest: Pick<EntryDeclaration, 'unit' | 'range' | 'declared' | 'expected'>): EntryDeclaration => ({
   key,
@@ -14,9 +15,11 @@ const entry = (key: string, estimator: string, rest: Pick<EntryDeclaration, 'uni
   estimator,
   scope: 'each',
   ...rest,
-  levels: BETWEEN,
+  kind: 1,
+  levelUnit: 'dimensionless',
+  between: true,
   teaches: ['race'],
-  conditions: [],
+  conditions: RATES.includes(key) ? ['raceLength'] : [],
 });
 
 export const RACE_HAZARD_ENTRIES: readonly EntryDeclaration[] = withTau([

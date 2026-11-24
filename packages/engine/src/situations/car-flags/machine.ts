@@ -1,6 +1,8 @@
 // The car-flags sub-machine (contract C9, C15, C17, C18): per car, the flag race control shows it (signal `fiaFlag`), one
 // span per flag: a new span on every change. Every car slot has a span from the session's first frame on. Shared.
-import { carFlagsSpans, carId as toCarId, type OpenSpan } from '@pitwall/domain';
+import type { OpenSpan } from '@pitwall/domain/facts';
+import { carId as toCarId } from '@pitwall/domain/ids';
+import { spans as carFlagsSpans } from '@pitwall/domain/situations/car-flags';
 import { FLAG_TRANSITIONS, flagKind } from '../flag-kind.ts';
 import type { MachineStep, SubMachine } from '../machine.ts';
 import { sameEntries } from '../same-entries.ts';

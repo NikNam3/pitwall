@@ -2,8 +2,8 @@
 // every estimator's tests call. Toy estimators that keep each property pass it; a toy that breaks one fails with that
 // property named. The expected value of a profile with no data of its own (`parentExpectation`) is pinned by numbers.
 import { describe, expect, it } from 'vitest';
-import type { EntryKey, ProfileValue, ZeroPoint } from '@pitwall/domain';
-import type { ReadValue } from '../../src/calc/estimator-types.ts';
+import { LEARN_HYPER_DEFAULTS, type EntryKey, type ProfileValue, type ZeroPoint } from '@pitwall/domain';
+import type { EstimatorCtx, ReadValue } from '../../src/calc/estimator-types.ts';
 import { brokenProperty, checkEstimator, parentExpectation, type ParentContext } from '../support/estimator-properties.ts';
 import { pv } from '../support/profile-values.ts';
 import {
@@ -33,6 +33,9 @@ const WEAR_PARENTS = { aiDriver: { zeroPoint: AI_WEAR_1.id }, person: { profile:
 const PACE = 'toy.paceOffset';
 const RATING_PARENTS = { aiDriver: { rating: true }, person: { profile: 'driver:defaults', key: PACE } } as const;
 
+/** The estimators' context: no config, the pipeline's default hyperparameters. */
+const CTX: EstimatorCtx = { config: {}, hyper: LEARN_HYPER_DEFAULTS };
+
 /** A read over `values` (profile → key → value). */
 const reading =
   (values: Record<string, Record<EntryKey, ProfileValue>>): ReadValue =>
@@ -43,19 +46,19 @@ describe('parentExpectation: no data → parent (C86, math §4.3)', () => {
   const ctx = (o: Partial<ParentContext> = {}): ParentContext => ({ zeroPoints: [AI_WEAR_1], entries: [], ...o });
 
   it('no data → parent: a zero-point parent 1 with τ_b 0.05 gives 1 ± 0.05 (total) and own 0.05', () => {
-    const read = reading({ 'driver:ai-population': { [`${WEAR}.tauBetween.ai`]: pv(0.05, 0) } });
+    const read = reading({ 'driver:ai-population': { [`${WEAR}.tauBetween`]: pv(0.05, 0) } });
     expect(parentExpectation({ zeroPoint: AI_WEAR_1.id }, { profile: 'driver:ai:9999', key: WEAR, kind: 'aiDriver' }, read, ctx())).toEqual({ value: 1, total: 0.05, own: 0.05 });
   });
 
   it('no data → parent: a parent 3.0 ± 0.2 with τ_b 0.15 gives total 0.25', () => {
-    const read = reading({ 'driver:ai-population': { [STOP]: pv(3.0, 0.2), [`${STOP}.tauBetween.ai`]: pv(0.15, 0) } });
+    const read = reading({ 'driver:ai-population': { [STOP]: pv(3.0, 0.2), [`${STOP}.tauBetween`]: pv(0.15, 0) } });
     const e = parentExpectation(POPULATION_PARENTS.aiDriver, { profile: 'driver:ai:9999', key: STOP, kind: 'aiDriver' }, read, ctx());
-    expect(e).toMatchObject({ value: 3.0, own: 0.15, sensitivities: { [STOP]: 1 }, spreadKind: 'parameter' });
+    expect(e).toMatchObject({ value: 3.0, own: 0.15, sensitivities: { [`driver:ai-population|${STOP}`]: 1 }, spreadKind: 'parameter' });
     expect(typeof e === 'object' && e.total).toBeCloseTo(0.25, 12);
   });
 
-  it('a person\'s parent in driver defaults takes the human between spread', () => {
-    const read = reading({ 'driver:defaults': { [STOP]: pv(2.5, 0.3), [`${STOP}.tauBetween.human`]: pv(0.4, 0) }, 'driver:ai-population': { [`${STOP}.tauBetween.ai`]: pv(0.01, 0) } });
+  it('a person\'s parent in driver defaults takes driver defaults\' between spread, not the AI driver population\'s (R61)', () => {
+    const read = reading({ 'driver:defaults': { [STOP]: pv(2.5, 0.3), [`${STOP}.tauBetween`]: pv(0.4, 0) }, 'driver:ai-population': { [`${STOP}.tauBetween`]: pv(0.01, 0) } });
     const e = parentExpectation(POPULATION_PARENTS.person, { profile: 'driver:person:x', key: STOP, kind: 'person' }, read, ctx());
     expect(e).toMatchObject({ value: 2.5, own: 0.4 });
     expect(typeof e === 'object' && e.total).toBeCloseTo(0.5, 12);
@@ -63,11 +66,11 @@ describe('parentExpectation: no data → parent (C86, math §4.3)', () => {
 
   it('no data → parent with a rating parent: value β·(rating − r_ref), sensitivity to β = rating − r_ref', () => {
     const read = reading({
-      'driver:ai-population': { [`${PACE}.tauBetween.ai`]: pv(0.1, 0), [TOY_RATING.slope]: pv(0.04, 0.01), [PACE]: pv(0.2, 0.05) },
+      'driver:ai-population': { [`${PACE}.tauBetween`]: pv(0.1, 0), [TOY_RATING.slope]: pv(0.04, 0.01), [PACE]: pv(0.2, 0.05) },
       'driver:ai:9999': { 'ratings.pace': pv(90, 0) },
     });
     const e = parentExpectation({ rating: true }, { profile: 'driver:ai:9999', key: PACE, kind: 'aiDriver' }, read, ctx({ rating: TOY_RATING }));
-    expect(e).toMatchObject({ own: 0.1, sensitivities: { [TOY_RATING.slope]: 5 }, spreadKind: 'parameter' });
+    expect(e).toMatchObject({ own: 0.1, sensitivities: { [`driver:ai-population|${TOY_RATING.slope}`]: 5 }, spreadKind: 'parameter' });
     expect(typeof e === 'object' && e.value).toBeCloseTo(0.2, 12);
     expect(typeof e === 'object' && e.total).toBeCloseTo(Math.hypot(0.1, 5 * 0.01), 12);
     // unrated: the AI driver population's value, widened by the ratings' spread × the slope
@@ -82,7 +85,7 @@ describe('parentExpectation: no data → parent (C86, math §4.3)', () => {
   });
 
   it('a missing between spread or parent value is named', () => {
-    expect(parentExpectation(POPULATION_PARENTS.aiDriver, { profile: 'driver:ai:9999', key: STOP, kind: 'aiDriver' }, reading({}), ctx())).toMatch(/tauBetween\.ai/);
+    expect(parentExpectation(POPULATION_PARENTS.aiDriver, { profile: 'driver:ai:9999', key: STOP, kind: 'aiDriver' }, reading({}), ctx())).toMatch(/tauBetween in driver:ai-population/);
   });
 });
 
@@ -125,9 +128,9 @@ describe('checkEstimator (C86)', () => {
     expect(brokenProperty(() => checkEstimator(toy, check))).toBeUndefined();
     const read: ReadValue = (p, k) => check.values[p]?.[k];
     const sessions = [toySlice([...TOY_AI.map((p) => ({ ai: p, samples: [0.9, 1.2, 1.05] })), { human: TOY_PERSON, samples: [1.3, 1.2] }])];
-    const base = sessions.map((s) => toy.measure(s, { config: {} })).reduce(toy.combine, toy.empty);
-    const before = toy.estimate(base, read, read, { config: {} });
-    const after = toy.estimate(toy.combine(base, check.noData('driver:ai:9999')), read, read, { config: {} });
+    const base = sessions.map((s) => toy.measure(s, CTX)).reduce(toy.combine, toy.empty);
+    const before = toy.estimate(base, read, read, CTX);
+    const after = toy.estimate(toy.combine(base, check.noData('driver:ai:9999')), read, read, CTX);
     expect(after['driver:ai:9999']![WEAR]).toMatchObject({ value: { known: true, value: 1 }, total: 0.05, own: 0.05 });
     for (const p of [...TOY_AI, TOY_PERSON]) expect(after[p]).toEqual(before[p]);
   });
@@ -143,8 +146,8 @@ describe('checkEstimator (C86)', () => {
     expect(brokenProperty(() => checkEstimator(toy, check))).toBeUndefined();
     const read: ReadValue = (p, k) => check.values[p]?.[k];
     const teams = TOY_TEAMS.map((p, i) => ({ car: p, samples: [0.3 * (i - 1), 0.3 * (i - 1) + 0.1] }));
-    const withoutMyTeam = toy.estimate(toy.measure(toySlice(teams), { config: {} }), read, read, { config: {} });
-    const withMyTeam = toy.estimate(toy.measure(toySlice([...teams, { car: MY_TEAM, samples: [1.4, 1.6, 1.5, 1.5] }]), { config: {} }), read, read, { config: {} });
+    const withoutMyTeam = toy.estimate(toy.measure(toySlice(teams), CTX), read, read, CTX);
+    const withMyTeam = toy.estimate(toy.measure(toySlice([...teams, { car: MY_TEAM, samples: [1.4, 1.6, 1.5, 1.5] }]), CTX), read, read, CTX);
     const mean = (out: typeof withMyTeam) => TOY_TEAMS.reduce((m, p) => m + (out[p]!['toy.carOffset']!.value as { value: number }).value, 0) / TOY_TEAMS.length;
     expect(Math.abs(mean(withMyTeam) - TOY_CAR_SUM.value)).toBeLessThanOrEqual(1e-9);
     for (const p of TOY_TEAMS) expect(withMyTeam[p]).toEqual(withoutMyTeam[p]);

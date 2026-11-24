@@ -3,19 +3,20 @@
 // actual compound and driver, the population profiles above them, what every entry declares, the roles a session's
 // profiles fill and the snapshot a run reads. JSON-safe. Structure only: values are the estimators' (C43).
 import type { SessionRef } from './basis.ts';
-import type { CarId } from './ids.ts';
 import type { Known } from './known.ts';
+import type { Association, EntryKey, EntryKind, LearnHyper, ProfileId, ValueRef } from './profile-refs.ts';
+import type { RaceLength } from './session.ts';
+
+export type { Association, EntryKey, EntryKind, LearnHyper, ProfileId, ProfileRole, ValueRef } from './profile-refs.ts';
 
 export const PROFILE_TYPES = ['track', 'car', 'tyre', 'driver'] as const;
 export type ProfileType = (typeof PROFILE_TYPES)[number];
-/** `track:<trackId>`, `car:<teamId>`, `tyre:<actualCompound>` (game id, inter 7, wet 8), `driver:ai:<driverId>`, `driver:person:<slug>`; the population profiles (contract change 2) `track:population`, `car:population`, `tyre:population`, `driver:ai-population`, and `driver:defaults` (the root of the driver profiles: contract change 3). */
-export type ProfileId = string;
-/** `<unit>.<name>[.<qualifier>]`; never changes meaning or unit. */
-export type EntryKey = string;
 export const SESSION_KINDS = ['practice', 'qualifying', 'race'] as const;
 export type SessionKind = (typeof SESSION_KINDS)[number];
 /** The closed condition list (C12a). */
-export const CONDITIONS = ['wetness', 'neutralisation', 'sessionKind', 'raceDistance', 'aiDifficulty', 'equalCars'] as const;
+export const CONDITIONS = ['wetness', 'neutralisation', 'sessionKind', 'raceLength', 'aiDifficulty', 'equalCars'] as const;
+/** The learning pipeline's default hyperparameters (design §9, math §3.2): outside the rules version's walk (R0), so a changed half-life rebuilds nothing. */
+export const LEARN_HYPER_DEFAULTS: LearnHyper = { halfLifeAiDays: 365, halfLifeHumanDays: 90, nu: 4 };
 /**
  * An entry's unit (C4 where it applies). `pctLap`: a fraction of the track's base lap; `perPoint`: a fraction of the lap
  * per rating or difficulty point; `pctLapPerLap`: a fraction of the lap per lap run; `msPerKg`: ms per kg of fuel;
@@ -51,7 +52,7 @@ export type ZeroPoint = { id: string; key: EntryKey; value: number; on: { profil
  * The fixed set a mean-over zero point averages over: never "every profile of a kind", which grows whenever a profile is
  * created (My Team, an F2 car) and would shift every learned value without an error. Profiles outside the set are
  * measured in its frame and never move it. The set belongs to a game version (a season pack adding an eleventh team
- * changes it only at a version change, already a deliberate drift break, design §2, §9); every learned value records
+ * changes it only at a version change, which flags every value learned in another version stale, R22); every learned value records
  * the set's version in `against`.
  */
 export type ReferenceSet = { kind: ProfileKind; version: string; members: readonly ProfileId[] };
@@ -80,24 +81,53 @@ export type EntryDeclaration = {
    */
   declared:
     | { value: Known<number>; spread: number; from: { kind: 'game' | 'literature' | 'research' | 'neutral'; note: string } }
-    | { file: 'track' | 'ratings'; field: string; spread: number; from: { kind: 'file'; note: string } };
+    | { file: 'track' | 'ratings'; field: string; spread: number; from: { kind: 'file'; note: string } }
+    /** The grid's mean of a ratings-file field (`ratings.paceRef`, r_ref: R70; review L9). */
+    | { ratingsMean: 'pace'; spread: number; from: { kind: 'ratingsMean'; field: 'pace'; note: string } };
   /** What our own research found (math §15, research 19–26): never used by the model, only by the checks that learning rediscovers it. */
   expected?: { value: number; spread?: number; source: string };
   /**
-   * Which spreads the entry has, each its own population entry, never stored inside a value:
-   * `round`, `session`: how its value varies between rounds and sessions (math §3.1) → `<key>.tauRound`, `<key>.tauSession`;
-   * `between`: how profiles of one kind differ around their parent, what an estimator shrinks with (math §4.2–4.3) →
-   * `<key>.tauBetween`. Held by the type's population; for driver entries two of each, `.ai` (holder
-   * `driver:ai-population`, AI frames) and `.human` (holder `driver:defaults`, human frames), e.g.
-   * `pit-stop.stopMs.tauBetween.human`. F8 declares them from these flags.
+   * Math §3.2's three-kind rule (R34): 1, a term with its own level (round and session τ, generated on every profile of
+   * the type, R61); 2, a value inside a kind-1 term (`in`); 3, a model spread, a game statement or what one fixes;
+   * `'deferred'`, a wet value not learned for now (R31), kept at its declared default.
    */
-  levels: { round: boolean; session: boolean; between: boolean };
+  kind: EntryKind;
+  /** Has `<key>.tauBetween`: a parent other than a root (math §4.2). */
+  between: boolean;
+  /**
+   * Its round and session τ's unit when not the entry's: `pctLap` for `session-levels.base` (math §0: W, E are % offsets);
+   * `dimensionless` (logs) for every positive value (noise, repair and release gap, imperfection's scale and shape, the
+   * SC and VSC durations; review K5: no negative draw) and for entries fitted in logs: wear, fuel, rates (math §2.2, §2.3, §4.1).
+   */
+  levelUnit?: EntryUnit;
+  /** Kind 2 only: the kind-1 term it lies inside (math §3.2's "Level" column, R45), e.g. `car-pace.offset` → `driver-pace.offset`. */
+  in?: EntryKey;
+  /**
+   * A population-only entry held by several populations (a driver τ's `tauBetween` and a driver entry's
+   * `raceLengthBetween`: `driver:ai-population` and `driver:defaults`; R61, review K9, N3). `holder` names the first.
+   */
+  holders?: readonly ProfileId[];
   teaches: readonly SessionKind[];
   conditions: readonly (typeof CONDITIONS)[number][];
 };
 export type ValueSource =
   | { kind: 'declared'; from: string }
-  | { kind: 'learned'; sessions: SessionRef[]; reads: Record<EntryKey, string>; /** the zero points and reference-set versions it was learned in, e.g. `car-sum-0@f1-25-teams` (a zero-point parent is recorded by its id: `ai-wear-1`) */ against: string; gameVersion: string | null; estimatorVersion: number; learnedAt: string }
+  | {
+      kind: 'learned';
+      /** Each session it learned from with its statistic's fingerprint (math §9.2, §9.3). */
+      sessions: { ref: SessionRef; stats: string }[];
+      /** Every value the estimate used (reads, parents, level τs) by its fingerprint (math §9.3). */
+      used: Record<ValueRef, string>;
+      /** The pipeline's hyperparameters it was learned under (R16, R25a). */
+      hyper: LearnHyper;
+      /** the zero points and reference-set versions it was learned in, e.g. `car-sum-0@f1-25-teams` (a zero-point parent is recorded by its id: `ai-wear-1`) */
+      against: string;
+      gameVersion: string | null;
+      estimatorVersion: number;
+      learnedAt: string;
+      /** No data of its own: its parent ± spread (R63). */
+      noData?: true;
+    }
   | { kind: 'override'; note: string };
 /** An entry's value in one profile (C62a, math §9.2). Spreads in the entry's unit. */
 export type ProfileValue = {
@@ -107,23 +137,18 @@ export type ProfileValue = {
   own: number;                 // own spread given the values it read (what the chained draw uses)
   df: number;                  // degrees of freedom of the predictive (sessions, not laps)
   spreadKind: 'parameter' | 'predictive';
-  sensitivities: Record<EntryKey, number>;
-  block?: { id: string; covariance: Record<EntryKey, number> };
+  /** By the value read (math §8.1: the car block and a driver's reads cross profiles). */
+  sensitivities: Record<ValueRef, number>;
+  block?: { id: string; covariance: Record<ValueRef, number> };
   source: ValueSource; stale: boolean;
 };
 export type Profile = {
-  id: ProfileId; type: ProfileType; name: string; createdBy: 'pitwall' | 'user'; drift: number;
+  id: ProfileId; type: ProfileType; name: string; createdBy: 'pitwall' | 'user';
   values: Record<EntryKey, ProfileValue>;                      // learned values only
   overrides: Record<EntryKey, { value?: number; total?: number; note: string }>;
   excluded: SessionRef[];
 };
-/** A part of a session one profile describes (C62c). */
-export type ProfileRole =
-  | { kind: 'track' } | { kind: 'car'; car: CarId } | { kind: 'tyre'; compound: number }
-  | { kind: 'aiDriver'; car: CarId } | { kind: 'humanDriver'; car: CarId };
-/** Which profile each role names; index = car slot; `null` human = unassigned (reads `driver:defaults`, C62c). */
-export type Association = { track: ProfileId; car: (ProfileId | null)[]; tyre: Record<number, ProfileId>; aiDriver: (ProfileId | null)[]; humanDriver: (ProfileId | null)[] };
-/** Every profile resolved, drift-widened at session start and frozen (C62a, C38). */
+/** Every profile resolved and frozen as resolved (no widening, R15; C62a, C38). */
 export type RunSnapshot = { fingerprint: string; values: Record<ProfileId, Record<EntryKey, ProfileValue>>; start: Association };
 /**
  * What a unit sees of the profiles (C39), from the run snapshot in force (`snapshot`, its fingerprint): `association` =
@@ -132,8 +157,66 @@ export type RunSnapshot = { fingerprint: string; values: Record<ProfileId, Recor
  * profile reaches a unit. A unit finds a role's profile only through the engine's reader helper.
  */
 export type ProfilesView = { snapshot: string; association: Association; values: Record<ProfileId, Record<EntryKey, ProfileValue>> };
-/** The snapshot sidecar `<recording>.snapshot.json`. */
-export type RunSnapshots = { start: string; snapshots: Record<string, RunSnapshot> };
+/** The snapshot sidecar `<recording>.snapshot.json`: `startAt`, the record index the start snapshot entered at (contract change 5). */
+export type RunSnapshots = { start: string; startAt: number | null; snapshots: Record<string, RunSnapshot> };
+
+/**
+ * R68, review K1: a per-setting key. The generator declares `<key>#<rl>` for the six settings of every
+ * `isPerRaceLength` entry: same estimator, kind, unit and teaches, parent the pooled key, spread
+ * `<key>.raceLengthBetween` (a population value, neutral weak prior, learned once over every profile of the key, R61;
+ * review M2; for a driver entry held through `holders` by `driver:ai-population` and `driver:defaults`, the AI one
+ * learned in the AI stage over AI drivers, the defaults one in the human stage over persons, so the cut holds; review
+ * N3); for a kind-1 entry only, its own round and session τs `<key>#<rl>.tauRound`, `.tauSession` (R74; review M10,
+ * N2), and the pooled key keeps its own τs (R77).
+ */
+export type RaceLengthKey = `${EntryKey}#${RaceLength}`;
+
+/** R68: whether the race-length setting acts on the entry, so it holds a value per setting. Body: P1. */
+export const isPerRaceLength = (_e: EntryDeclaration): boolean => {
+  throw new Error('P1');
+};
+
+/**
+ * Review O3: a kind-1 entry's round and session τs at setting `rl`: `<key>#<rl>.tauRound|tauSession` for a known
+ * setting (R74; absent → the population profile's same `<key>#<rl>` τ, its parent, R61; review P6), the pooled key's
+ * for 'unknown' (R77). Body: P1.
+ */
+export const tausAt = (
+  _values: Readonly<Record<EntryKey, ProfileValue>>,
+  _key: EntryKey,
+  _rl: RaceLength | 'unknown',
+  _population: Readonly<Record<EntryKey, ProfileValue>>,
+): { round: number; session: number } => {
+  throw new Error('P1');
+};
+
+/**
+ * R68: the value a session with race-length `rl` reads: `<key>#<rl>`, else the pooled `<key>` ('unknown' reads the
+ * pooled). Resolution: an absent per-setting value follows C86's rule for any value with no data of its own: its
+ * parent, the pooled value, ± its `raceLengthBetween` (R76; review K1, L7, M10); the resolver, `valueAt` and
+ * `decodeSnapshot` share this one rule. `between`: the role's own population's `raceLengthBetween` (R76; review N3,
+ * N4). Body: P1.
+ */
+export const valueAt = (
+  _values: Readonly<Record<EntryKey, ProfileValue>>,
+  _key: EntryKey,
+  _rl: RaceLength | 'unknown',
+  _between: number,
+): ProfileValue => {
+  throw new Error('P1');
+};
+
+/** Whether a run refines the entry through its levels: kind 1 only (population entries are never kind 1; design §10). */
+export const isRefined = (e: EntryDeclaration): boolean => e.kind === 1;
+
+/**
+ * R31, R57 ("inter and wet tyre values … stay at their declared defaults"; never moved, in learning or in a run;
+ * review F3): by key (kind 'deferred') and by profile: every value of `tyre:7` and `tyre:8`, and
+ * `wear-factors.trackCorrection.7|8`. Body: P1.
+ */
+export const isDeferred = (_e: EntryDeclaration, _profile: ProfileId, _key: EntryKey): boolean => {
+  throw new Error('P1');
+};
 
 /** The game's actual compound ids of the intermediate and the wet (F1 25 UDP spec); every other tyre id is a slick. */
 const INTER_COMPOUND = '7';
