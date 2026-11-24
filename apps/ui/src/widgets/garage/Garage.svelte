@@ -114,8 +114,12 @@
     openKey = openKey === key ? null : key;
   }
 
-  /** The provenance lines of an open entry: label-value pairs packed into the entry table's width. */
-  function provenanceLines(v: ProfileValue, decl: EntryDeclaration | undefined): string[][] {
+  /** The provenance lines of an open entry: label-value pairs (the label faint) packed into the entry table's width. */
+  function provenanceLines(v: ProfileValue, decl: EntryDeclaration | undefined): Array<Array<{ label: string; value: string }>> {
+    const pair = (t: string): { label: string; value: string } => ({ label: t.slice(0, t.indexOf(' ')), value: t.slice(t.indexOf(' ')) });
+    return provenanceTexts(v, decl).map((line) => line.map(pair));
+  }
+  function provenanceTexts(v: ProfileValue, decl: EntryDeclaration | undefined): string[][] {
     const width = 2 + entryCols.key + 1 + entryCols.value + 2 + entryCols.spread + 1 + entryCols.unit + 1 + entryCols.source - 4;
     const first = [`${text.provenance.own} ${shownSpread(v.own, decl?.unit) || '0'}`, `${text.provenance.df} ${String(v.df)}`];
     const sens = Object.entries(v.sensitivities).map(([ref, f]) => `${ref.slice(ref.indexOf('|') + 1)} ${text.provenance.factor(factorText(f))}`);
@@ -423,10 +427,11 @@
                 >{/if}{GAP}{#if e.v.stale}<span style:color={role(presentation.stale.role)}>{text.stale}</span>{/if}</div>
             {#if openBlock !== undefined && openBlock.key === key}
               <div data-testid="prov-{key}">
-                {#each openBlock.lines as parts, i (i)}
-                  <div class="line">{GAP}{GAP}{GAP}{GAP}{#each parts as part, j (j)}{#if j > 0}{GAP}{GAP}{GAP}{/if}<span style:color={role(faintRole)}
-                        >{part.slice(0, part.indexOf(' '))}</span
-                      >{part.slice(part.indexOf(' '))}{/each}</div>
+                {#each openBlock.lines as pairs, i (i)}
+                  <div class="line">{GAP}{GAP}{GAP}{GAP}{#each pairs as item, j (j)}{#if j > 0}{GAP}{GAP}{GAP}{/if}<TextCell
+                        text={item.label}
+                        role={faintRole}
+                      />{item.value}{/each}</div>
                 {/each}
               </div>
               <div class="line">{GAP}{GAP}{GAP}{GAP}<span style:color={role(faintRole)}>{text.provenance.value}</span>{GAP}<input
