@@ -824,9 +824,10 @@ describe('choosing a saved plan in a race (Task 7b row e, ported from SP4.3d2 Ta
     await b.ended(1);
     await vi.waitFor(() => expect(b.prepared().at(-1)).toMatchObject({ open: true, running: false }), { timeout: 60_000 });
     const [ours, prepared] = Object.entries(b.round().cars)[0]!;
-    // no stored race suggests the laps: the engineer enters them before the round plans (ruling R16)
-    expect(await b.send({ kind: 'plans.race.set', feedId: A, race: { laps: 56, sets: 'carried', conditions: IMPORTED, raceLength: null } })).toEqual({ ok: true });
-    await vi.waitFor(() => expect(b.round().race).toEqual({ laps: 56, sets: 'carried', conditions: IMPORTED, raceLength: null }));
+    // no stored race suggests the laps: the engineer enters them, and the race-length setting, before the round plans
+    // and can be saved (ruling R16; R73)
+    expect(await b.send({ kind: 'plans.race.set', feedId: A, race: { laps: 56, sets: 'carried', conditions: IMPORTED, raceLength: 'full' } })).toEqual({ ok: true });
+    await vi.waitFor(() => expect(b.round().race).toEqual({ laps: 56, sets: 'carried', conditions: IMPORTED, raceLength: 'full' }));
     expect(await b.send({ kind: 'plans.prepare.accept', feedId: A, carId: Number(ours), slot: 'A', policy: POLICY_A })).toEqual({ ok: true });
     expect(await b.send({ kind: 'plans.save', feedId: A, name: 'Texas' })).toEqual({ ok: true });
     await vi.waitFor(() => expect(b.round().saved).toHaveLength(1));
@@ -1067,8 +1068,9 @@ describe('basis.active shows the chosen plan (Task 7e; C1a, C54, C55, C62d)', { 
     await b.ended(1);
     await vi.waitFor(() => expect(b.prepared(B).at(-1)).toMatchObject({ open: true }), { timeout: 60_000 });
     const OVERWRITE_LAPS = 44;
-    expect(await b.send({ kind: 'plans.race.set', feedId: B, race: { laps: OVERWRITE_LAPS, sets: 'carried', conditions: IMPORTED, raceLength: null } })).toEqual({ ok: true });
-    await vi.waitFor(() => expect(b.round(B)).toMatchObject({ race: { laps: OVERWRITE_LAPS, sets: 'carried', conditions: IMPORTED, raceLength: null }, running: false }), { timeout: 60_000 });
+    // the setting entered too: a round without one cannot be saved (R73)
+    expect(await b.send({ kind: 'plans.race.set', feedId: B, race: { laps: OVERWRITE_LAPS, sets: 'carried', conditions: IMPORTED, raceLength: 'full' } })).toEqual({ ok: true });
+    await vi.waitFor(() => expect(b.round(B)).toMatchObject({ race: { laps: OVERWRITE_LAPS, sets: 'carried', conditions: IMPORTED, raceLength: 'full' }, running: false }), { timeout: 60_000 });
 
     // the race on feed A commits Q, the team's last choice
     choosePlan(b.dataDir, Q);

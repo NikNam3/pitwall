@@ -6,7 +6,7 @@
 // Synthetic sessions in fresh temporary data dirs (C84): the stale one stored under an older rules version. Every
 // `ensureCurrent` is held until the test lets it go, so the state while it runs is seen (`round-harness.ts`).
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanUp, newPlace, OLDER_RULES, planningOf, rowsOf, RULES, storePractice, storeQualifying, TEAM, type Stored } from './round-harness.ts';
+import { cleanUp, newPlace, OLDER_RULES, planningOf, RACE, rowsOf, RULES, storePractice, storeQualifying, TEAM, type Stored } from './round-harness.ts';
 
 afterEach(cleanUp);
 
@@ -22,7 +22,7 @@ function gate(): { hold: Promise<void>; release: () => void } {
 /** The pick `stale` rebuilt and replayed after: rebuilding while held, then the replay, `stale`'s row current at the end. */
 async function waitsFor(o: { qualifying: Stored; practice: Stored[]; stale: Stored; place: ReturnType<typeof newPlace>; g: ReturnType<typeof gate>; p: ReturnType<typeof planningOf> }) {
   const { p, g } = o;
-  expect(p.open({ qualifying: o.qualifying.ref, team: TEAM, practice: o.practice.map((s) => s.ref) })).toEqual({ ok: true });
+  expect(p.open({ qualifying: o.qualifying.ref, team: TEAM, practice: o.practice.map((s) => s.ref), race: RACE })).toEqual({ ok: true });
 
   // while the rebuild runs: the round is open and rebuilding, nothing replayed yet
   await vi.waitFor(() => expect(p.prepared().at(-1)).toMatchObject({ open: true, rebuilding: true }), { timeout: 30_000 });

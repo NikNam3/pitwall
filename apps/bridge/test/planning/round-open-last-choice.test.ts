@@ -178,7 +178,8 @@ async function bridge(dataDir: string) {
 
 type Bridge = Awaited<ReturnType<typeof bridge>>;
 
-const raceSet = (laps: number) => ({ kind: 'plans.race.set', feedId: A, race: { laps, sets: 'carried', conditions: IMPORTED, raceLength: null } });
+/** The race assumptions with the setting entered (`'full'`): without it no job runs and no save is accepted (R73). */
+const raceSet = (laps: number) => ({ kind: 'plans.race.set', feedId: A, race: { laps, sets: 'carried', conditions: IMPORTED, raceLength: 'full' } });
 const roundOpen = { kind: 'plans.round.open', feedId: A, team: TEAM, qualifying: ref(QUALIFYING), practice: [ref(PRACTICE)] };
 
 /** Waits until feed A's round is open with its job done. */

@@ -23,8 +23,12 @@ import { segmentPath } from '../fixtures/replay.ts';
 import { tmp } from './snapshot-support.ts';
 
 const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
-/** LAP10's topic stream hash on this task's base, `profiles.active` and `profiles.association` left out. */
-const REFERENCE = '0d49a7d18e5cc6fef255a08ca2bb90e1e24d854fec9ba01ebbc4971b5895f0b5';
+/**
+ * LAP10's topic stream hash, `profiles.active` and `profiles.association` left out (`leaveOut` honoured). Recomputed in
+ * M5's test round 2 on the branch with batch 5 merged: round 1's value (`0d49a7d1…f0b5`) was taken on a base whose
+ * `topicStreamHash` stub ignored `leaveOut`, so it hashed those topics too.
+ */
+const REFERENCE = '33d8a6f08aef48fb2cb0ec7587b47f841e12b5046c06145960817694130fe100';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */
