@@ -595,8 +595,9 @@ const movingOf = (e: Estimator<unknown>, run: Run): Moving[] => {
     for (const { root, entry, key } of refined) {
       const learned = own(byKey, key);
       if (learned === undefined || isDeferred(entry, profile, key) || !learned.value.known) continue;
-      const taus = tausAt(byKey, root, run.rl, population);
-      const tauKey = `${run.rl === 'unknown' ? root : `${root}#${run.rl}`}.tauSession`;
+      const rl = isPerRaceLength(entry) ? run.rl : 'unknown';   // a kind-1 entry with no per-setting copies reads its pooled τs
+      const taus = tausAt(byKey, root, rl, population);
+      const tauKey = `${rl === 'unknown' ? root : `${root}#${rl}`}.tauSession`;
       const nu = nuOf(own(byKey, tauKey) ?? own(population, tauKey));
       const scale = levelScale(entry, entry.key === 'session-levels.base' ? learned.value.value : run.baseMs);
       out.push({ ref: refOf(profile, key), profile, key, entry, learned, levels: { tauRound: taus.round, tauSession: taus.session, nu, scale }, rate: entry.unit === 'perLap' });
@@ -701,9 +702,8 @@ const unknownOf = <T>(k: unknown): Known<T> | undefined => {
 /**
  * R47: whether basis session `b`'s observation of a driver role's value counts: this role's seat (team and race number
  * of the car slot the association names its profile for, from the live state's identity) has frames in `b` where b's
- * recorded final association names the same profile for that role (`basisRoleFrames`). Where the live state's identity
- * of the slot names no seat of `b`, the seat is b's slot of the same index (see the M8 report's open question). Car and field values: by seat (C62),
- * always counted.
+ * recorded final association names the same profile for that role (`basisRoleFrames`). A slot whose live identity is no
+ * seat of `b` takes no frames of `b` (C62). Car and field values: by seat (C62), always counted.
  */
 const countsForRole = (view: EngineView, run: Run, b: DeepReadonly<StoredSession>, m: Moving): boolean => {
   if (m.entry.type !== 'driver') return true;
@@ -712,8 +712,7 @@ const countsForRole = (view: EngineView, run: Run, b: DeepReadonly<StoredSession
     const slots = (role === 'ai' ? a.aiDriver : a.humanDriver).flatMap((p, slot) => (p === m.profile ? [slot] : []));
     for (const slot of slots) {
       const identity = view.live.cars[slot]?.identity;
-      const live = identity === undefined ? undefined : b.cars.find((c) => c.carKey.teamId === identity.teamId && c.carKey.raceNumber === identity.raceNumber)?.carKey;
-      const seat = live ?? b.cars.find((c) => c.carId === slot)?.carKey;
+      const seat = identity === undefined ? undefined : b.cars.find((c) => c.carKey.teamId === identity.teamId && c.carKey.raceNumber === identity.raceNumber)?.carKey;
       if (seat !== undefined && basisRoleFrames(b, seat, role, m.profile).length > 0) return true;
     }
   }
@@ -844,8 +843,8 @@ export function refinedCalculator(
     ...(spec.liveFrom === undefined ? [] : [{ calculator: spec.liveFrom.unit }]),
     'decisions',
     'session',
-    'identity',
-    ...(['laps', `spans:${carDriverSpans.machine}`] as ChangeTag[]),
+    // both paths measure `liveSlice` (liveFrom's statistic takes it too): identity (feed car), the weekend phase (kind), the car-driver spans (role frames)
+    ...(['laps', 'identity', `spans:${weekendPhaseSpans.machine}`, `spans:${carDriverSpans.machine}`] as ChangeTag[]),
     ...tags,
   ];
   const unique = reads.filter((r, i) => reads.findIndex((x) => (typeof x === 'object' && typeof r === 'object' ? x.calculator === r.calculator : x === r)) === i);
@@ -937,3 +936,4 @@ export function unitRefinedCalculator<Out extends RefinedValues>(id: CalculatorI
     },
   };
 }
+export { REFINE_BEHAVIOUR, type RefineEffect } from './behaviour.ts';

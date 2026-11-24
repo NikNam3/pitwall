@@ -266,7 +266,9 @@ export const association = (o: Partial<Association> = {}): Association => ({
 /**
  * The view a round or refined calculator runs on: this session's laps and car-driver spans (closed in the projection,
  * open in the situation), its weekend phase (`kind`), the race-length setting of the live state, the profiles view
- * (`values` for every profile `assoc` names and the populations: C39), the basis and the upstream outputs.
+ * (`values` for every profile `assoc` names and the populations: C39), the basis and the upstream outputs. Each live
+ * car slot's identity (team, race number) is `seats[slot]`, default `seatOf(slot)`: the seat the basis sessions give
+ * that slot (C62: the same car across sessions by team and race number).
  */
 export const refineView = (o: {
   laps?: LapRecord[];
@@ -280,6 +282,7 @@ export const refineView = (o: {
   outputs?: ReadonlyMap<string, unknown>;
   delta?: EngineView['delta'];
   weekend?: number;
+  seats?: readonly CarKey[];
 }): EngineView => {
   const kind = o.kind ?? 'race';
   const view = engineView({
@@ -293,7 +296,11 @@ export const refineView = (o: {
     ...(o.outputs !== undefined && { outputs: o.outputs }),
     ...(o.delta !== undefined && { delta: o.delta }),
   });
-  return { ...view, basis: o.basis === undefined ? undefined : basisOf(o.basis) };
+  const cars = view.live.cars.map((c, slot) => {
+    const seat = o.seats?.[slot] ?? seatOf(slot);
+    return { ...c, identity: { ...c.identity, teamId: seat.teamId, raceNumber: seat.raceNumber } };
+  });
+  return { ...view, live: { ...view.live, cars }, basis: o.basis === undefined ? undefined : basisOf(o.basis) };
 };
 
 /**
