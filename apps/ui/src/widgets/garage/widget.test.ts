@@ -4,8 +4,7 @@
 // C73, C74). Each tab has a gallery case, drawn at both sizes. Contract assumed of `Garage.svelte` (props
 // `WidgetProps<typeof widget>`): it renders the tab its `tab` option names (the profiles tab on the type its `type` option
 // names) and the tab line of buttons `tab-track`, `tab-car`, `tab-tyre`, `tab-driver`, `tab-learn`, `tab-session` (only
-// while `association` names an association) and `tab-stored`. Fails until `Garage.svelte` exists (implementation) and
-// the topic `profiles.sessions` exists (requested of the supervisor).
+// while `association` names an association) and `tab-stored`. Fails until `Garage.svelte` exists (implementation).
 import { carId, feedId, PROFILE_TYPES } from '@pitwall/domain';
 import { cleanup, render } from '@testing-library/svelte';
 import type { Component } from 'svelte';

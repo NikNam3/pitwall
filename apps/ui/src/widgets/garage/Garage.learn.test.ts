@@ -6,8 +6,13 @@
 //    `sessions.used`, `profiles.sessions`); `learn-fresh`: `new <n>` (`sessions.fresh`);
 //  - the hyperparameter fields `hyper-ai`, `hyper-human` (half-lives, days), `hyper-nu` (ν): the run's `hyper`, else
 //    the domain's `LEARN_HYPER_DEFAULTS`; a draft is window-local (C73);
-//  - `learn-run` (`fit everything`) sends one `profiles.learn.preview { sessions, hyper }`: every stored session of
-//    `profiles.sessions` in its order (the bridge skips what learning may not read and reports why), the fields' values;
+//  - the session choice (C62a: the user picks the sessions; C73: a window-local draft, rebuilt on reload): per stored
+//    session of `profiles.sessions`, in its order, a row `learn-session-<sessionUid>` with a toggle
+//    `learn-choose-<sessionUid>` (`[x]` chosen, `[ ]` left out), every session chosen at first; a click flips it and
+//    sends nothing;
+//  - `learn-run` (`fit everything`) sends one `profiles.learn.preview { sessions, hyper }`: exactly the chosen stored
+//    sessions, in `profiles.sessions`' order (the bridge skips what learning may not read and reports why), the fields'
+//    values;
 //  - `learn-save` (`save all`) sends one `profiles.learn.save { preview: <the run's fingerprint> }`; absent without a
 //    run and while the run computes;
 //  - while the run computes (`progress`) `learn-progress` shows `measure <measured>/<toMeasure>` and
@@ -27,7 +32,7 @@
 //    `profiles.include` for the profile and the session; no toggle on a session skipped for another reason; `drill-back`
 //    returns to the summary;
 //  - a rejected action shows the bridge's message in `rejection`, in `warning`.
-// Fails until `Garage.svelte` exists (implementation) and the topic `profiles.sessions` exists (supervisor).
+// Fails until `Garage.svelte` exists (implementation).
 import type { ActionOutcome, UiAction } from '@pitwall/contracts';
 import { carId, feedId, LEARN_HYPER_DEFAULTS, type SessionRef } from '@pitwall/domain';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
@@ -36,7 +41,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import ActionsHarness from '../../../test/kit/ActionsHarness.svelte';
 import type { ResolvedLink } from '../../kit/types.ts';
 import { role } from '../../theme/index.ts';
-import { ai, car, cases, ID, KEY, RUN, S, storedSessions, SUMMARY, tyre } from './fixtures.ts';
+import { ai, car, cases, HYPER, ID, KEY, RUN, S, storedSessions, SUMMARY, tyre } from './fixtures.ts';
 import Garage from './Garage.svelte';
 import { widget } from './widget.ts';
 
@@ -145,6 +150,48 @@ describe('garage learn: the run\'s inputs', () => {
     const rejection = get(c, 'rejection');
     expect(textOf(rejection)).toContain('a run is computing');
     expect(colourOf(cellWithText(rejection, textOf(rejection)) ?? rejection, c)).toBe(role('warning'));
+  });
+});
+
+describe('garage learn: the session choice (the user picks the sessions, window-local)', () => {
+  const UIDS = ALL_STORED.map((s) => s.sessionUid);
+
+  it('each stored session toggles in and out, all in by default, window-local: nothing is sent until fit everything', async () => {
+    const { container: c, sent } = mount(cases.learn);
+    expect(ids(c, 'learn-session-')).toEqual(UIDS);
+    for (const uid of UIDS) expect(textOf(get(c, `learn-choose-${uid}`)), uid).toBe('[x]');
+    await fireEvent.click(get(c, `learn-choose-${S.monzaR.sessionUid}`));
+    expect(textOf(get(c, `learn-choose-${S.monzaR.sessionUid}`))).toBe('[ ]');
+    await fireEvent.click(get(c, `learn-choose-${S.monzaR.sessionUid}`));
+    expect(textOf(get(c, `learn-choose-${S.monzaR.sessionUid}`))).toBe('[x]');
+    await fireEvent.click(get(c, `learn-choose-${S.texasQ.sessionUid}`));
+    await flush();
+    expect(sent).toEqual([]);
+    // rebuilt on reload: a new window starts with every session chosen
+    cleanup();
+    const { container: again } = mount(cases.learn);
+    expect(textOf(get(again, `learn-choose-${S.texasQ.sessionUid}`))).toBe('[x]');
+  });
+
+  it('fit everything sends exactly the chosen sessions, in the stored order', async () => {
+    const { container: c, sent } = mount(cases.learn);
+    await fireEvent.click(get(c, `learn-choose-${S.texasQ.sessionUid}`));
+    await fireEvent.click(get(c, `learn-choose-${S.suzukaFp.sessionUid}`));
+    await fireEvent.click(get(c, 'learn-run'));
+    await flush();
+    expect(sent).toEqual([{
+      kind: 'profiles.learn.preview',
+      sessions: ALL_STORED.filter((s) => s.sessionUid !== S.texasQ.sessionUid && s.sessionUid !== S.suzukaFp.sessionUid),
+      hyper: HYPER,
+    }]);
+  });
+
+  it('with every session left out, fit everything sends an empty list', async () => {
+    const { container: c, sent } = mount(cases.learnEmpty);
+    for (const uid of UIDS) await fireEvent.click(get(c, `learn-choose-${uid}`));
+    await fireEvent.click(get(c, 'learn-run'));
+    await flush();
+    expect(sent).toEqual([{ kind: 'profiles.learn.preview', sessions: [], hyper: LEARN_HYPER_DEFAULTS }]);
   });
 });
 

@@ -22,7 +22,7 @@ export const widget = declareWidget({
     values: topic('profiles.values'),
     // The learning run's preview (`{ preview: null }` without one); absent until the bridge publishes it.
     preview: optional(topic('profiles.preview')),
-    // Every stored session with its final association (requested of the supervisor: see fixtures.ts `ProfilesSessions`).
+    // Every stored session with its final association (core topic `profiles.sessions`).
     sessions: optional(topic('profiles.sessions')),
     // The running session's association (feed-scoped); absent without a session.
     association: optional(topic('profiles.association')),

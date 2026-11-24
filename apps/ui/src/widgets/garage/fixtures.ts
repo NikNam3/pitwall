@@ -3,22 +3,11 @@
 // L23/53; our car Mercedes #12 (Kuhnlein), teammate #63 Asymetrisch, Ferrari #16 DR, two guests unassigned (Williams #55,
 // McLaren #81). Entry keys from the mockups; every number illustrative.
 //
-// `ProfilesSessions` (topic `profiles.sessions`) is requested of the supervisor (report, "Requested changes"): every
-// stored session, newest first, with its final association (C62c), as the learn tab's session list and the stored tab
-// need it. The shape these fixtures assume:
-//   export type ProfilesSession = {
-//     ref: SessionRef; kind: SessionKind; trackId: TrackId; startedAt: string;  // ISO
-//     open: boolean;                  // still running, or its round's race not stored complete (learning skips it)
-//     association: Association;       // its final association (correction, else newest decision, else start; C62c)
-//     corrections: ProfileRole[];     // the roles a correction names
-//     unassigned: number;             // human roles its final association leaves unassigned
-//     slots: { carId: CarId; teamId: TeamId; raceNumber: number; humanLaps: number; aiLaps: number }[];
-//     stale: { profile: ProfileId; count: number }[];  // learned values resting on it that are stale now
-//   };
-//   export type ProfilesSessions = { sessions: ProfilesSession[] };
-//   defineTopic<NoParams, ProfilesSessions>({ owner: 'core', scope: 'global', mode: 'state', maxHz: Infinity })
+// `ProfilesSessions` (core topic `profiles.sessions`, supervisor commit eb53fcdd): every stored session, newest first,
+// with its final association (C62c), as the learn tab's session list and the stored tab need it.
 import type {
-  CarOverview, MachineSpans, ProfilesAssociation, ProfilesList, ProfilesPreview, ProfilesSession, ProfilesSessions, ProfilesValues,
+  CarOverview, MachineSpans, ProfilesAssociation, ProfilesList, ProfilesPreview, ProfilesPreviewRun, ProfilesSession, ProfilesSessions,
+  ProfilesValues,
 } from '@pitwall/contracts';
 import { carId, known, LEARN_HYPER_DEFAULTS, toSessionTime, unknown } from '@pitwall/domain';
 import type {
@@ -26,9 +15,6 @@ import type {
 } from '@pitwall/domain';
 import type { GalleryEntry } from '../../kit/gallery-types.ts';
 import type { widget } from './widget.ts';
-
-/** The learning run of `profiles.preview` (the contracts index exports only the topic's value). */
-export type ProfilesPreviewRun = NonNullable<ProfilesPreview['preview']>;
 
 // ---------------------------------------------------------------- profiles
 

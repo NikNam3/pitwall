@@ -23,7 +23,7 @@
 //    `profiles.person.create { name }`;
 //  - a rejected action (the panel's `send` resolves `{ ok: false, message }`) shows the bridge's message in
 //    `rejection`, in `warning`, until the next action (C73).
-// Fails until `Garage.svelte` exists (implementation) and the topic `profiles.sessions` exists (supervisor).
+// Fails until `Garage.svelte` exists (implementation).
 import type { ActionOutcome, UiAction } from '@pitwall/contracts';
 import { carId, feedId } from '@pitwall/domain';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
