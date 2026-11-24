@@ -1,0 +1,32 @@
+// E15 (race model Plan 2, "Every estimator task"; C41, C62a, C63): `race-hazard`'s feature registers its four
+// estimators, per estimator M8's round calculator and its refined calculator on the row's live tag (`laps`), and the
+// unit calculator `race-hazard-refined`; today's `race-hazard` calculator stays (nothing changes a run's output).
+import { RACE_HAZARD, RACE_HAZARD_REFINED, refinedId, roundId } from '@pitwall/analysis';
+import { describe, expect, it } from 'vitest';
+import feature from '../../../src/features/race-hazard/register.ts';
+
+const IDS = ['race-hazard.sc', 'race-hazard.vsc', 'race-hazard.sc-duration', 'race-hazard.vsc-duration'];
+
+describe('race-hazard feature (E15)', () => {
+  it('registers the four estimators', () => {
+    expect((feature.estimators ?? []).map((e) => e.id).sort()).toEqual([...IDS].sort());
+  });
+
+  it("registers each estimator's round and refined calculators, the unit calculator and today's calculator", () => {
+    const ids = feature.calculators.map((c) => c.id);
+    for (const id of IDS) {
+      expect(ids).toContain(roundId(id));
+      expect(ids).toContain(refinedId(id));
+    }
+    expect(ids).toContain(RACE_HAZARD_REFINED);
+    expect(ids).toContain(RACE_HAZARD);
+  });
+
+  it("each refined calculator reruns on the row's live tag laps", () => {
+    for (const id of IDS) {
+      const calc = feature.calculators.find((c) => c.id === refinedId(id));
+      const cadence = calc?.cadence;
+      expect(typeof cadence === 'object' && cadence !== null && 'onChange' in cadence ? cadence.onChange : []).toContain('laps');
+    }
+  });
+});
