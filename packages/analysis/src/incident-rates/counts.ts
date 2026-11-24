@@ -21,6 +21,7 @@ import {
 } from '@pitwall/domain';
 import type { DeepReadonly, EngineView, EstimatorCtx, FrameRange, SessionSlice } from '@pitwall/engine/readers';
 import { mistakesCalculator } from '../mistakes/calculator.ts';
+import { rowOf } from './behaviour.ts';
 
 /** Events over exposure (laps driven). */
 export type Counts = { events: number; exposure: number };
@@ -68,7 +69,7 @@ const zeroCounts = (slice: DeepReadonly<SessionSlice>): Record<ProfileId, Counts
 /** Where the race's chequered flag falls: the frame its `finished` session phase opens on; undefined before it. */
 const finishFrame = (slice: DeepReadonly<SessionSlice>): number | undefined => {
   let at: number | undefined;
-  for (const s of slice.projection.spans[SESSION_PHASE_RACE] ?? []) if (s.kind === 'finished' && (at === undefined || s.startFrame < at)) at = s.startFrame;
+  for (const s of slice.projection.spans[SESSION_PHASE_RACE] ?? []) if (rowOf(SESSION_PHASE_RACE, s.kind).finish === true && (at === undefined || s.startFrame < at)) at = s.startFrame;
   return at;
 };
 
@@ -92,7 +93,7 @@ export function measureRetirements(slice: DeepReadonly<SessionSlice>): SessionCo
   for (const lap of currentLaps(slice.projection.laps as readonly LapRecord[])) add(roleOf(lap.carId, lap.frame), 0, 1);
   const finish = finishFrame(slice);
   for (const span of (slice.projection.spans[carStatusSpans.machine] ?? []) as readonly DeepReadonly<Span>[]) {
-    if (span.kind !== 'retired' || !span.confirmed || span.carId === undefined) continue;
+    if (rowOf(carStatusSpans.machine, span.kind).retirement !== true || !span.confirmed || span.carId === undefined) continue;
     if (finish !== undefined && span.startFrame >= finish) continue;
     add(roleOf(span.carId, span.startFrame), 1, 1);
   }
