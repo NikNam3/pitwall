@@ -35,6 +35,7 @@ import { pruneEndedAcknowledgements } from '../ui-state/ack-pruning.ts';
 import { DEFAULT_WORKBOOKS_DIR, seedDefaultWorkbooks } from '../ui-state/default-workbooks.ts';
 import { UiState } from '../ui-state/ui-state.ts';
 import { StartupError } from '../startup-error.ts';
+import { holdBridgeLock } from '../profiles/data-lock.ts';
 import type { Db, SessionKey, StoredSessionRow } from '../storage/db.ts';
 import { isStale, WeekendRepository } from '../storage/weekend-repository.ts';
 import { WsServer, type ActionOutcome, type ChooseAction, type EndSessionAction } from '../ws/server.ts';
@@ -170,6 +171,15 @@ export async function serve(opts: ServeOptions): Promise<number> {
       undo.push(() => {
         storage.db.close();
       });
+    }
+    // A run that stores holds its data dir (`<data dir>/bridge.lock`, beside the drivers store's `drivers/.lock`): a
+    // second bridge on it refuses to start, and the diagnostic CLIs rebuild nothing beside it (C61; handoff Q6 b).
+    if (storage !== undefined && (storage.mode ?? 'append') === 'append' && opts.uiDir !== undefined) {
+      try {
+        undo.push(holdBridgeLock(dirname(opts.uiDir)));
+      } catch (error) {
+        throw new StartupError(error instanceof Error ? error.message : String(error));
+      }
     }
     // The hub's one callback tells a feed's pipeline which calculators its subscribers need. A change before the pipeline
     // exists has none to reach; the pipeline reads the demand itself when a session starts.

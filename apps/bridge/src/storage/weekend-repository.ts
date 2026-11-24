@@ -117,6 +117,7 @@ export class WeekendRepository {
         `SELECT ${sessionColumns} ${sessionsFrom} WHERE s.complete = 1 AND s.kind IN ('practice', 'qualifying') ORDER BY s.started_at, s.session_uid, s.player_car`,
       ),
       incompleteSessions: db.prepare(`SELECT ${sessionColumns} ${sessionsFrom} WHERE s.complete = 0 ORDER BY s.started_at, s.session_uid, s.player_car`),
+      weekendIds: db.prepare(`SELECT DISTINCT weekend_id FROM sessions ORDER BY weekend_id`).pluck(),
       newestWeekend: db.prepare(`SELECT weekend_id FROM sessions ORDER BY started_at DESC, session_uid DESC, player_car DESC LIMIT 1`).pluck(),
       session: db.prepare(
         `SELECT ${sessionColumns} ${sessionsFrom} WHERE s.session_uid = @sessionUid AND s.weekend_id = @weekendId AND s.player_car = @playerCar`,
@@ -162,7 +163,7 @@ export class WeekendRepository {
 
   /** Every stored weekend id, each once, in id order. */
   weekendIds(): string[] {
-    throw new Error('M12 implement phase');
+    return this.#statements.weekendIds.all() as string[];
   }
 
   /** The weekend's rows in start order, each with its cars by car id, its rules version and whether it is complete. */

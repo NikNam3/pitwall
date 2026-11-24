@@ -1,12 +1,13 @@
 // The held-out check (race model Plan 1 Task M11; design §13, math §8.1; C62a, C86): for each held-out session (or
 // round) the estimator's statistic of every other training session (the total less the held-out ones, `subtract`,
 // exact on per-session statistics) is estimated and compared, per profile and entry the held-out session concerns,
-// with that session's own `estimate(measure(session))`; `coverage80` = the share of held-out values inside the 80 %
-// predictive interval (τ checked by leaving one out). A session of an open round is never learned from (C62a) but may
-// be predicted; one session listed by two feeds counts once (by session uid + weekend id). Pure: no I/O (C2).
-import { known, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength, type SessionRef } from '@pitwall/domain';
+// with that session's own value, its `observe(measure(session))` (contract change 5); `coverage80` = the share of
+// held-out values inside the 80 % predictive interval (τ checked by leaving one out). A session of an open round is
+// never learned from (C62a) but may be predicted; one session listed by two feeds counts once (by session uid +
+// weekend id). The rows are summed up as a whole, by role and by race-length setting (R50, R56). Pure: no I/O (C2).
+import { known, RACE_LENGTHS, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { Neutral } from '@pitwall/analysis';
-import type { DeepReadonly, Estimator, EstimatorCtx, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import type { ResolvedValue } from '../resolve.ts';
 
 /** The two-sided 80 % normal quantile: a held-out value is inside its 80 % interval when |z| ≤ this. */
@@ -17,8 +18,8 @@ export type HeldOutSession = { ref: SessionRef; slice: DeepReadonly<SessionSlice
 
 /**
  * One held-out value: `held` = the held-out unit (a session as `<sessionUid>/<weekendId>`, or a round's id);
- * `predicted` = the estimate from every other training session; `measured` = the held-out session's own estimate;
- * `z` = (measured − predicted) / √(predicted.total² + the measured value's total²).
+ * `predicted` = the estimate from every other training session; `measured` = the held-out session's own value
+ * (`observe`); `z` = (measured − predicted) / √(predicted.total² + the observation's variance); `role` = the profile's driver role.
  */
 export type HeldOutRow = { held: string; profile: ProfileId; key: EntryKey; role: HeldOutRole; predicted: ProfileValue; measured: Known<number>; z: Known<number> };
 
@@ -51,12 +52,12 @@ export type HeldOutResult = {
 /** A held-out session's name in `HeldOutRow.held`: `<sessionUid>/<weekendId>`. */
 export const heldName = (ref: SessionRef): string => `${ref.sessionUid}/${ref.weekendId}`;
 
-/** `x` less `y` over their spreads, unknown when either value is unknown or both spreads are 0. */
-function zOf(measured: ProfileValue, predicted: ProfileValue): Known<number> {
-  if (!measured.value.known || !predicted.value.known) return unknown('insufficientData');
-  const spread = Math.sqrt(predicted.total ** 2 + measured.total ** 2);
+/** The observed value less the predicted one over √(predicted.total² + the observation's variance); unknown with an unknown prediction or no spread. */
+function zOf(observed: number, variance: number, predicted: ProfileValue): Known<number> {
+  if (!predicted.value.known || !Number.isFinite(observed)) return unknown('insufficientData');
+  const spread = Math.sqrt(predicted.total ** 2 + variance);
   if (!(spread > 0)) return unknown('insufficientData');
-  return known((measured.value.value - predicted.value.value) / spread, 0);
+  return known((observed - predicted.value.value) / spread, 0);
 }
 
 /** The held-out check of `estimator` over `sessions`, leaving out one session or one round at a time; `read` gives both its prior and the values it fixes. */
@@ -90,43 +91,65 @@ export function heldOut(
 
   const own = new Set<EntryKey>(estimator.entries);
   const perHeldOut: HeldOutRow[] = [];
+  /** Each row's held-out session's race-length setting, by row (a round's rows come from several sessions). */
+  const settingOfRow: (RaceLength | 'unknown')[] = [];
   let skipped = 0;
   for (const [held, members] of units) {
     const training = members.filter((m) => !m.session.open);
     const rest = training.length === 0 ? total : estimator.subtract(total, combineAll(training));
     const predictedValues = training.length === 0 ? fitted : estimator.estimate(rest, read, read, ctx);
     for (const m of members) {
-      const ownEstimate = estimator.estimate(m.stat, read, read, ctx);
-      for (const [profile, values] of Object.entries(ownEstimate)) {
-        for (const [key, value] of Object.entries(values)) {
-          if (!own.has(key)) continue;
-          const predicted = predictedValues[profile]?.[key];
-          if (predicted === undefined) {
-            skipped += 1;
-            continue;
-          }
-          // M12 implement phase: the role, and measured = observe(measure(session)) (contract change 5)
-          perHeldOut.push({ held, profile, key, role: undefined as never, predicted, measured: value.value, z: zOf(value, predicted) });
+      for (const { profile, key, observation } of observedValues(estimator.observe(m.stat, read, ctx))) {
+        if (!own.has(key)) continue;
+        const predicted = predictedValues[profile]?.[key];
+        // A profile with no data outside the held-out unit has no prediction; a count observation has its rate
+        // estimator's own check (Q2 a): neither gives a row.
+        if (predicted === undefined || observation.kind !== 'normal') {
+          skipped += 1;
+          continue;
         }
+        perHeldOut.push({ held, profile, key, role: roleOf(profile), predicted, measured: known(observation.value, 0), z: zOf(observation.value, observation.variance, predicted) });
+        settingOfRow.push(m.session.slice.settings.raceLength);
       }
     }
   }
 
-  const scored = perHeldOut.filter((r) => r.z.known && r.measured.known && r.predicted.value.known);
+  const all = summaryOf(perHeldOut);
+  const byRole = Object.fromEntries(ROLES.map((role) => [role, summaryOf(perHeldOut.filter((r) => r.role === role))])) as Record<HeldOutRole, HeldOutSummary>;
+  const byRaceLength = Object.fromEntries(
+    [...RACE_LENGTHS, 'unknown' as const].map((setting) => [setting, summaryOf(perHeldOut.filter((_, i) => settingOfRow[i] === setting))]),
+  ) as Record<RaceLength | 'unknown', HeldOutSummary>;
+  return { perHeldOut, ...all, fitted, skipped, byRole, byRaceLength };
+}
+
+const ROLES: readonly HeldOutRole[] = ['ai', 'human', 'none'];
+
+/** A profile's driver role: an AI driver's (`driver:ai:<id>`), a person's (`driver:person:<slug>`), else none. */
+const roleOf = (profile: ProfileId): HeldOutRole => (profile.startsWith('driver:ai:') ? 'ai' : profile.startsWith('driver:person:') ? 'human' : 'none');
+
+/** Every value an observation holds, by profile and entry: each single value, and each value of a block with its own variance (its covariance's diagonal). */
+function observedValues(o: ReturnType<Estimator<unknown>['observe']>): { profile: ProfileId; key: EntryKey; observation: Observation }[] {
+  const split = (ref: ValueRef): { profile: ProfileId; key: EntryKey } => {
+    const at = ref.indexOf('|');
+    return { profile: ref.slice(0, at), key: ref.slice(at + 1) };
+  };
+  const out = Object.entries(o.values).map(([ref, observation]) => ({ ...split(ref as ValueRef), observation }));
+  for (const block of o.blocks) {
+    block.refs.forEach((ref, i) => {
+      out.push({ ...split(ref), observation: { kind: 'normal', value: block.values[i] as number, variance: block.covariance[i]?.[i] as number, df: block.df, sensitivities: block.sensitivities[ref] ?? {} } });
+    });
+  }
+  return out;
+}
+
+/** The held-out numbers of `rows`: n with a known z, their mean |measured − predicted|, the share with |z| ≤ Z80; unknown with none (C3). */
+function summaryOf(rows: readonly HeldOutRow[]): HeldOutSummary {
+  const scored = rows.filter((r) => r.z.known && r.measured.known && r.predicted.value.known);
   const n = scored.length;
+  if (n === 0) return { meanAbs: unknown('insufficientData'), coverage80: unknown('insufficientData'), n };
   const abs = scored.map((r) => Math.abs((r.measured as { value: number }).value - (r.predicted.value as { value: number }).value));
   const inside = scored.filter((r) => Math.abs((r.z as { value: number }).value) <= Z80).length;
-  return {
-    perHeldOut,
-    meanAbs: n === 0 ? unknown('insufficientData') : known(abs.reduce((a, b) => a + b, 0) / n, 0),
-    coverage80: n === 0 ? unknown('insufficientData') : known(inside / n, 0),
-    n,
-    fitted,
-    skipped,
-    // M12 implement phase
-    byRole: undefined as never,
-    byRaceLength: undefined as never,
-  };
+  return { meanAbs: known(abs.reduce((a, b) => a + b, 0) / n, 0), coverage80: known(inside / n, 0), n };
 }
 
 /** A resolved value without what it came from. */
