@@ -54,6 +54,8 @@ describe('plan-board gallery', () => {
       'race', 'threeSlots', 'sameAsSlot', 'coldStart', 'computing', 'notApplicable',
       'gridPrefill', 'planningRound', 'planningComputing', 'planningNoLaps', 'planningNotApplicable',
       'planningConditions', 'planningConditionsEdited', 'planningNoConditions', 'planningSaved',
+      // race model Plan 2, U1 (contract change 10, R73): the round with the race-length setting not set
+      'planningNoLength',
     ]);
     const race = cases.race.plan.value;
     expect(race.known && race.value.rows.filter((r) => r.slot !== null).map((r) => r.slot).sort()).toEqual([...PLAN_SLOTS].sort());
@@ -86,6 +88,7 @@ describe('plan-board gallery', () => {
       planningConditionsEdited: { source: 'planning' },
       planningNoConditions: { source: 'planning' },
       planningSaved: { source: 'planning' },
+      planningNoLength: { source: 'planning' },
     });
     const r = cases.planningRound;
     expect(r.prepared.open).toBe(true);

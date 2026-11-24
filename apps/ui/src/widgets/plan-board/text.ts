@@ -1,6 +1,6 @@
 // Wording of the plan board (mockup docs/design/2026-11-16-sp4.3d/plan-board.html, gen.mjs `TEXT.board`); text shared
 // with the kit lives in kit/text.ts. No sentence in the panel; hovers may be phrases.
-import type { McRow, Slot, Weather } from '@pitwall/domain';
+import type { McRow, RaceLength, Slot, Weather } from '@pitwall/domain';
 
 /** Column headers: the slot column has none, `START` (the planning round), `STOPS`, `E[POS]`, `ΔPOS`, `ΔTIME`. */
 export const headers = { start: 'START', stops: 'STOPS', ePos: 'E[POS]', dPos: 'ΔPOS', dTime: 'ΔTIME' } as const;
@@ -31,7 +31,21 @@ export const cancel = 'cancel';
 /** Hovers of the buttons: the uiAction they send. */
 export const hover = { save: 'plan.save', activate: 'plan.activate', remove: 'plan.remove' } as const;
 /** SP4.3d2 Task 12, the planning round (mockup plan-board.html "Planning round"): the race inputs line's labels. */
-export const inputs = { grid: 'GRID', laps: 'LAPS', sets: 'SETS', rain: 'RAIN', n: 'N' } as const;
+export const inputs = { grid: 'GRID', laps: 'LAPS', length: 'LENGTH', sets: 'SETS', rain: 'RAIN', n: 'N' } as const;
+/**
+ * Race model Plan 2, U1 (contract change 10, R73; mockup plan-board.html "Planning round: the race-length setting"): the
+ * race-length select's options, its mark while the round has none, and the board's line in place of the plan meanwhile.
+ */
+export const raceLength = {
+  veryShort: 'very short',
+  short: 'short',
+  medium: 'medium',
+  mediumLong: 'medium long',
+  long: 'long',
+  full: 'full',
+} as const satisfies Record<RaceLength, string>;
+export const notSet = 'not set';
+export const noPlan = `no plan · ${inputs.length}`;
 /** SP4.3e Task 7c-2: the sets field's options (the race's tyre sets carried from the qualifying, or a fresh allocation). */
 export const sets = { carried: 'carried', fresh: 'fresh' } as const;
 /** A prefilled slot's hover, and its button (`accept` keeps the prefill as the slot's plan). */

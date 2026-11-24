@@ -94,7 +94,7 @@ describe('plan board: saving the round (the user\'s layout, mockup round 2)', ()
   });
 
   it('save is on the last row in every planning case at full size', () => {
-    for (const data of [cases.planningComputing, cases.planningNoLaps, cases.planningConditions, cases.planningNoConditions]) {
+    for (const data of [cases.planningComputing, cases.planningNoLaps, cases.planningConditions, cases.planningNoConditions, cases.planningNoLength]) {
       const { container: c } = mount(data);
       expect(find(lastRow(c), 'save')).not.toBeNull();
       expect(find(get(c, 'inputs'), 'save')).toBeNull();
