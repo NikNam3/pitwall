@@ -8,9 +8,9 @@ import { mkdirSync } from 'node:fs';
 import type { ProfileAction } from '@pitwall/contracts';
 import { profileKindOf, type EntryDeclaration, type EntryKey, type Profile, type ProfileId, type ProfileValue, type RatingsFile, type ZeroPoint } from '@pitwall/domain';
 import type { Logger } from '../log.ts';
-import { ACTUAL_COMPOUNDS, declaredValue, defaultName, F1_TEAM_IDS, holds, POPULATION_IDS, type TrackFiles } from './defaults.ts';
+import { ACTUAL_COMPOUNDS, declaredValue, defaultName, F1_TEAM_IDS, POPULATION_IDS, type TrackFiles } from './defaults.ts';
 import { findProfileFiles, profilesDir, typeOfId, writeProfileFile } from './files.ts';
-import { isStaleValue, resolveValue, type ResolvedValue } from './resolve.ts';
+import { isStaleValue, resolveProfile, type ResolvedValue } from './resolve.ts';
 import { SqliteStatsCache, type StatsCache } from './stats-cache.ts';
 import { actionProblem, slugOf, validateProfileFile } from './validate.ts';
 
@@ -36,7 +36,7 @@ const NOT_YET = { ok: false, reason: 'notYet' } as const;
 const PLAN_2 = new Set<ProfileAction['kind']>(['profiles.learn.preview', 'profiles.learn.save', 'profiles.association.set', 'profiles.association.correct']);
 
 const emptyProfile = (id: ProfileId, name: string, createdBy: Profile['createdBy']): Profile => ({
-  id, type: typeOfId(id) as Profile['type'], name, createdBy, drift: 0, values: {}, overrides: {}, excluded: [],
+  id, type: typeOfId(id) as Profile['type'], name, createdBy, values: {}, overrides: {}, excluded: [],
 });
 
 const sameSession = (a: { sessionUid: string; weekendId: string }, b: { sessionUid: string; weekendId: string }): boolean =>
@@ -99,13 +99,8 @@ export class ProfileStore {
 
   /** Every value of every entry profile `id` holds, resolved (C62a); throws for an id no profile has. */
   resolved(id: ProfileId): Record<EntryKey, ResolvedValue> {
-    const profile = this.#profile(id);
-    const resolved: Record<EntryKey, ResolvedValue> = {};
-    for (const entry of this.#deps.entries) {
-      if (!holds(entry, id)) continue;
-      resolved[entry.key] = resolveValue(entry, profile, declaredValue(entry, id, this.#deps), this.#deps.zeroPoints);
-    }
-    return resolved;
+    this.#profile(id);
+    return resolveProfile(id, { entries: this.#deps.entries, zeroPoints: this.#deps.zeroPoints, declared: (entry, of) => declaredValue(entry, of, this.#deps), profile: (of) => this.#profile(of) });
   }
 
   /** Every profile's resolved values, without what they came from: what a run snapshot is built from. */
@@ -182,7 +177,7 @@ export class ProfileStore {
     this.#write(next);
   }
 
-  /** Flags every learned value whose read fingerprints include a changed one stale (math §9.3); never drops it. Returns how many it flagged. */
+  /** Flags every learned value whose used-value fingerprints include a changed one stale (math §9.3); never drops it. Returns how many it flagged. */
   markStale(changedFingerprints: ReadonlySet<string>): number {
     let flagged = 0;
     const changed: ProfileId[] = [];
@@ -191,7 +186,7 @@ export class ProfileStore {
       const values = { ...profile.values };
       let any = false;
       for (const [key, value] of Object.entries(values)) {
-        if (value.stale || value.source.kind !== 'learned' || !Object.values(value.source.reads).some((fp) => changedFingerprints.has(fp))) continue;
+        if (value.stale || value.source.kind !== 'learned' || !Object.values(value.source.used).some((fp) => changedFingerprints.has(fp))) continue;
         values[key] = { ...value, stale: true };
         any = true;
         flagged++;

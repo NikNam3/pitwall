@@ -64,6 +64,8 @@ describe('change tags', () => {
       'laps', 'stints', 'pitStops', 'events', 'miniSectors', 'penalties',
       // `decisions`: the decisions the user committed (SP4.1a, C40, C76)
       'decisions',
+      // `weather`: the weather records' list (race model Plan 2 P0, W1's recorder; C40)
+      'weather',
       'clock', 'spans:clock',
       'spans:car-activity-practice', 'spans:car-activity-qualifying', 'spans:car-activity-race', 'spans:car-driver', 'spans:car-flags', 'spans:car-location',
       'spans:car-status', 'spans:compound-rule', 'spans:lap-validity', 'spans:penalties',

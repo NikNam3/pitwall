@@ -5,16 +5,17 @@ import { basisKey, carId, type GivenDecision, type SessionBasis, type SessionUid
 import { SessionRunner, type BasisContext, type Frame } from '../../src/index.ts';
 import { applyWith } from './decisions.ts';
 import { initFor } from './run.ts';
+import { storedBasisFields } from '../../../../test-support/builders/index.ts';
 
 export const player = { teamId: 0, raceNumber: 1 };
-const EMPTY = { laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], spans: {}, appendedAt: {} };
+const EMPTY = { laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], spans: {}, appendedAt: {} };
 const ref = (sessionUid: string) => ({ sessionUid, weekendId: 'w' });
 export const BASIS_A: SessionBasis = { practice: [ref('1')], qualifying: null };
 export const BASIS_B: SessionBasis = { practice: [ref('2')], qualifying: ref('3') };
 const contextOf = (basis: SessionBasis): BasisContext => ({
   basis,
   player,
-  sessions: basis.practice.map((r) => ({ sessionUid: r.sessionUid as SessionUid, weekendId: r.weekendId, playerCar: carId(0), cars: [{ carId: carId(0), carKey: player }], projection: EMPTY })),
+  sessions: basis.practice.map((r) => ({ sessionUid: r.sessionUid as SessionUid, weekendId: r.weekendId, playerCar: carId(0), cars: [{ carId: carId(0), carKey: player }], projection: EMPTY, ...storedBasisFields() })),
 });
 export const A = contextOf(BASIS_A);
 export const B = contextOf(BASIS_B);

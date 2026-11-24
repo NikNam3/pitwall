@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { carId, known, unknown, type BasisSidecar, type EntryKey, type Known, type ProfileId, type ProfileValue, type SessionBasis, type SessionKind, type SessionRef } from '@pitwall/domain';
+import { carId, known, LEARN_HYPER_DEFAULTS, unknown, type BasisSidecar, type EntryKey, type Known, type ProfileId, type ProfileValue, type SessionBasis, type SessionKind, type SessionRef } from '@pitwall/domain';
 import type { Neutral } from '@pitwall/analysis';
 import { createRng, type DeepReadonly, type EstimatorCtx, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -26,7 +26,8 @@ import { car, history, session as sessionRow, stored } from '../storage/records.
 // --- the toy estimator and its values -------------------------------------------------------------------------------
 
 const KEY: EntryKey = 'toy.pace';
-const TAU_AI: EntryKey = `${KEY}.tauBetween.ai`;
+/** The between spread of the toy's pace, held by the AI driver population and driver defaults (R61). */
+const TAU: EntryKey = `${KEY}.tauBetween`;
 const AI_POP: ProfileId = 'driver:ai-population';
 const AI: readonly ProfileId[] = ['driver:ai:1', 'driver:ai:2', 'driver:ai:3'];
 
@@ -36,12 +37,12 @@ const estimator = (sigma = 0.3) => toyDriver(KEY, PARENTS, { sigma });
 
 /** The values the toy reads: the AI population's pace 3.0 ± 0.2 and a wide between spread τ (the shrinkage is then small). */
 const valuesWith = (tau: number, parent = 3.0): ProfileValues => ({
-  [AI_POP]: { [KEY]: pv(parent, 0.2), [TAU_AI]: pv(tau, 0) },
-  'driver:defaults': { [KEY]: pv(2.5, 0.3), [`${KEY}.tauBetween.human`]: pv(0.4, 0) },
+  [AI_POP]: { [KEY]: pv(parent, 0.2), [TAU]: pv(tau, 0) },
+  'driver:defaults': { [KEY]: pv(2.5, 0.3), [TAU]: pv(0.4, 0) },
 });
 const readOf = (values: ProfileValues): ReadValue => (p, k) => values[p]?.[k];
 const READ = readOf(valuesWith(2));
-const CTX: EstimatorCtx = { config: {} };
+const CTX: EstimatorCtx = { config: {}, hyper: LEARN_HYPER_DEFAULTS };
 
 const num = (v: Known<number>): number => {
   if (!v.known) throw new Error(`expected a known number, got unknown(${v.reason})`);
@@ -357,14 +358,13 @@ describe('--from-neutral and the report', () => {
   const resolvedValue = (value: number, total: number, resolvedFrom: ResolvedValue['resolvedFrom']): ResolvedValue => ({ ...pv(value, total), resolvedFrom });
   /** The store's resolved values: the AI population's pace declared at 50 ± 1, its τ declared at 0.5; a rating as the ratings file states it. */
   const RESOLVED: Record<ProfileId, Record<EntryKey, ResolvedValue>> = {
-    [AI_POP]: { [KEY]: resolvedValue(50, 1, 'declared'), [TAU_AI]: resolvedValue(0.5, 0, 'declared') },
-    'driver:defaults': { [KEY]: resolvedValue(40, 1, 'declared'), [`${KEY}.tauBetween.human`]: resolvedValue(0.4, 0, 'declared') },
+    [AI_POP]: { [KEY]: resolvedValue(50, 1, 'declared'), [TAU]: resolvedValue(0.5, 0, 'declared') },
+    'driver:defaults': { [KEY]: resolvedValue(40, 1, 'declared'), [TAU]: resolvedValue(0.4, 0, 'declared') },
     'driver:ai:1': { 'ratings.pace': resolvedValue(85, 0, 'declared') },
   };
   const NEUTRAL: Record<EntryKey, Neutral> = {
     [KEY]: { value: 0, spread: 2.5, note: 'offsets 0' },
-    [TAU_AI]: { value: 1, spread: 1, note: 'a wide prior' },
-    [`${KEY}.tauBetween.human`]: { value: 2, spread: 2, note: 'a wide prior' },
+    [TAU]: { value: 1, spread: 1, note: 'a wide prior' },
     'ratings.pace': { gameStated: true, note: 'the game states it' },
   };
   const neutralOf = (key: EntryKey): Neutral | undefined => NEUTRAL[key];
@@ -376,7 +376,7 @@ describe('--from-neutral and the report', () => {
     const pace = read(AI_POP, KEY)!;
     expect(pace.value).toEqual(known(0, 0));
     expect(pace.total).toBe(2.5);
-    expect(read(AI_POP, TAU_AI)!.value).toEqual(known(1, 0));
+    expect(read(AI_POP, TAU)!.value).toEqual(known(1, 0));
     expect(read('driver:defaults', KEY)!.value).toEqual(known(0, 0));
     expect(read('driver:ai:1', 'ratings.pace')!.value).toEqual(known(85, 0));
     expect(read('driver:ai:9', KEY)).toBeUndefined();
@@ -385,7 +385,7 @@ describe('--from-neutral and the report', () => {
   it('without --from-neutral the check starts from the store\'s resolved values', () => {
     const read = startValues(RESOLVED, { fromNeutral: false, neutralOf });
     expect(read(AI_POP, KEY)!.value).toEqual(known(50, 0));
-    expect(read(AI_POP, TAU_AI)!.value).toEqual(known(0.5, 0));
+    expect(read(AI_POP, TAU)!.value).toEqual(known(0.5, 0));
   });
 
   it('--from-neutral learns from the neutral start, and the report compares each learned value with its entry\'s expected value', () => {

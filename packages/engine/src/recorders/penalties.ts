@@ -3,7 +3,10 @@
 // penalties span opens with more unserved drive-throughs or stop-gos than the span it closed, or a higher total of time
 // penalties: one record per added penalty, describing the frame its span opened on (C26). A span opened on joining the
 // session gives none (the penalty was not seen given); serving a penalty or a falling total gives none.
-import { unknown, type CarId, type Known, type PendingPenaltyDetail, type PenaltyRecord, type TimePenaltyDetail } from '@pitwall/domain';
+import type { CarId } from '@pitwall/domain/ids';
+import { unknown, type Known } from '@pitwall/domain/known';
+import type { PenaltyRecord } from '@pitwall/domain/records';
+import type { PendingPenaltyDetail, TimePenaltyDetail } from '@pitwall/domain/situations/penalties';
 import type { Recorder } from '../step/types.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';
 import type { SituationSpan } from './spans.ts';

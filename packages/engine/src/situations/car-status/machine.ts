@@ -15,7 +15,11 @@
 // - A disqualification opens unconfirmed and is confirmed by a PENA of type 6 or by 2 s unchanged; a status that changes
 //   first closes it `confirmed: false` (C18). The pending confirmation is the span's own open state.
 // The facts behind each rule: docs/research/09-situations-inventory.md §2.9, §2.11, §2.12.
-import { carId as toCarId, carStatusSpans, known, unknown, type Known, type OpenSpan, type ResultStatus, type RetiredDetail, type SessionTime } from '@pitwall/domain';
+import type { ResultStatus } from '@pitwall/domain/car';
+import type { OpenSpan } from '@pitwall/domain/facts';
+import { carId as toCarId, type SessionTime } from '@pitwall/domain/ids';
+import { known, unknown, type Known } from '@pitwall/domain/known';
+import { spans as carStatusSpans, type RetiredDetail } from '@pitwall/domain/situations/car-status';
 import type { RetirementReason, SituationEvent } from '../../signals/types.ts';
 import type { DeepReadonly } from '../../util/deep-readonly.ts';
 import type { MachineStep, SubMachine } from '../machine.ts';

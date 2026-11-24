@@ -1,4 +1,5 @@
-import { carId, type CarId, type FrameEvent } from '@pitwall/domain';
+import { carId, type CarId } from '@pitwall/domain/ids';
+import type { FrameEvent } from '@pitwall/domain/records';
 import type { EventDetails } from '@pitwall/protocol';
 import type { StateUpdate } from './types.ts';
 

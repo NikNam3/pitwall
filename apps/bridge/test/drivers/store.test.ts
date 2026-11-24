@@ -68,7 +68,7 @@ function driverSession(uid: string, o: { startedAt: string; slots: SlotSpec[]; w
   const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
   const projection: ProjectionState = {
     laps: o.slots.flatMap((s) => range(s.laps ?? 5).map((n) => lap(s.car, n, { lapTimeMs: 90_000 + n, frame: frameOf(n) }))),
-    stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [],
+    stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [],
     spans: {
       [CAR_DRIVER]: o.slots.flatMap(driverSpans),
       'weekend-phase': [span('weekend-phase', phaseKind, { detail: phaseDetail, startFrame: 0, endFrame: frameOf(99) })],

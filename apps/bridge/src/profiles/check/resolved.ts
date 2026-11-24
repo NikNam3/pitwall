@@ -1,17 +1,18 @@
 // The profile values the held-out check starts from (race model Plan 1 Task M11; C47, C62a): every value resolved as
-// the profile store resolves it (`resolveValue`: override, else learned, else the declared default, `declaredValue`),
+// the profile store resolves it (`resolveProfile`: override, else learned, else the declared default, `declaredValue`;
+// an absent per-setting value by R76's rule),
 // read from the profile files without opening the store, which creates default profiles and the statistics cache: the
 // diagnostic command writes nothing (C47). A profile without a file, or with a broken one, resolves to its declared
 // defaults, as in the store.
 import type { EntryDeclaration, EntryKey, Profile, ProfileId, ZeroPoint } from '@pitwall/domain';
-import { declaredValue, holds, type DefaultSources } from '../defaults.ts';
+import { declaredValue, type DefaultSources } from '../defaults.ts';
 import { findProfileFiles, typeOfId } from '../files.ts';
-import { resolveValue, type ResolvedValue } from '../resolve.ts';
+import { resolveProfile, type ProfileResolution, type ResolvedValue } from '../resolve.ts';
 import { validateProfileFile } from '../validate.ts';
 
 export type ResolveDeps = DefaultSources & { entries: readonly EntryDeclaration[]; zeroPoints?: readonly ZeroPoint[] };
 
-const emptyProfile = (id: ProfileId): Profile => ({ id, type: typeOfId(id) as Profile['type'], name: id, createdBy: 'pitwall', drift: 0, values: {}, overrides: {}, excluded: [] });
+const emptyProfile = (id: ProfileId): Profile => ({ id, type: typeOfId(id) as Profile['type'], name: id, createdBy: 'pitwall', values: {}, overrides: {}, excluded: [] });
 
 /** Every profile file of the data dir that validates, by id; a broken one is reported through `warn` and left out. */
 export function readProfiles(dataDirRoot: string, entries: readonly EntryDeclaration[], warn?: (text: string) => void): Map<ProfileId, Profile> {
@@ -35,13 +36,12 @@ export function resolvedOf(
   deps: ResolveDeps,
 ): Record<ProfileId, Record<EntryKey, ResolvedValue>> {
   const out: Record<ProfileId, Record<EntryKey, ResolvedValue>> = {};
-  for (const id of new Set(ids)) {
-    const profile = profiles.get(id) ?? emptyProfile(id);
-    const values: Record<EntryKey, ResolvedValue> = {};
-    for (const entry of deps.entries) {
-      if (holds(entry, id)) values[entry.key] = resolveValue(entry, profile, declaredValue(entry, id, deps), deps.zeroPoints);
-    }
-    out[id] = values;
-  }
+  const resolution: ProfileResolution = {
+    entries: deps.entries,
+    zeroPoints: deps.zeroPoints,
+    declared: (entry, id) => declaredValue(entry, id, deps),
+    profile: (id) => profiles.get(id) ?? emptyProfile(id),
+  };
+  for (const id of new Set(ids)) out[id] = resolveProfile(id, resolution);
   return out;
 }

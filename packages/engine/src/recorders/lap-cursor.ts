@@ -1,4 +1,8 @@
-import type { ActualCompound, Kg, Known, LapRecord, Metres, Ms, SessionTime, VisualCompound } from '@pitwall/domain';
+import type { ActualCompound, VisualCompound } from '@pitwall/domain/compounds';
+import type { SessionTime } from '@pitwall/domain/ids';
+import type { Known } from '@pitwall/domain/known';
+import type { LapRecord } from '@pitwall/domain/records';
+import type { Kg, Metres, Ms } from '@pitwall/domain/units';
 import type { LapMark } from './lap-boundary.ts';
 
 /** The lap a car is on, collected until the lap completes and becomes a `LapRecord`. */

@@ -30,7 +30,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Computed, PlanningRoundState, ServerMessage, TopicName } from '@pitwall/contracts';
-import { carId, feedId, IMPORTED, type BasisSidecar, type RaceAssumptions, type SessionRef, type StrategyCar, type StrategyOutput } from '@pitwall/domain';
+import { carId, feedId, IMPORTED, type BasisSidecar, type RoundRace, type SessionRef, type StrategyCar, type StrategyOutput } from '@pitwall/domain';
 import type { StrategyInput } from '@pitwall/analysis';
 import type { Job } from '@pitwall/engine/readers';
 import { processRecording } from '../../src/cli/process-recording.ts';
@@ -176,7 +176,7 @@ function runnerOf(place: { dirs: DataDir; db: Db }, o: { planningJob?: Job<Strat
   return { runner, calls, replays, prepared, preview, advance };
 }
 
-const FRESH_56: RaceAssumptions = { laps: 56, sets: 'fresh', conditions: IMPORTED };
+const FRESH_56: RoundRace = { laps: 56, sets: 'fresh', conditions: IMPORTED, raceLength: 'full' };
 
 describe('the planning runner (Task 7b rows a, b; C51, C54, C62d)', { timeout: 180_000 }, () => {
   it('(a) open on a qualifying segment with race { laps: 56, sets: fresh } publishes plans.preview for both our cars; the replay ran through replayToEnd with priority planning', async () => {
@@ -187,7 +187,7 @@ describe('the planning runner (Task 7b rows a, b; C51, C54, C62d)', { timeout: 1
 
     // one replay, in the rebuild service's worker, of the qualifying's recording of the team, with the race assumptions
     // and the round's profile snapshot (none here)
-    expect(r.replays()).toEqual([{ kind: 'replayToEnd', job: { pwrecPath: qualifying.file, basisOverride: [], laps: 56, sets: 'fresh', conditions: IMPORTED, profiles: null }, priority: 'planning' }]);
+    expect(r.replays()).toEqual([{ kind: 'replayToEnd', job: { pwrecPath: qualifying.file, basisOverride: [], laps: 56, raceLength: 'full', sets: 'fresh', conditions: IMPORTED, profiles: null }, priority: 'planning' }]);
     // the planning job's result per our car
     for (const car of OUR_CARS) {
       await vi.waitFor(() => expect(r.preview(car).length, `car ${car}`).toBeGreaterThan(0), { timeout: 60_000 });
@@ -247,13 +247,13 @@ describe('the planning runner (Task 7b rows a, b; C51, C54, C62d)', { timeout: 1
     const place = newPlace();
     const qualifying = await storeQualifying(place);
     const r = runnerOf(place);
-    await r.runner.open({ feedId: F, qualifying: QUALIFYING, team: TEAM, practice: [], race: { laps: 56, sets: 'carried', conditions: IMPORTED } });
+    await r.runner.open({ feedId: F, qualifying: QUALIFYING, team: TEAM, practice: [], race: { laps: 56, sets: 'carried', conditions: IMPORTED, raceLength: 'full' } });
     await vi.waitFor(() => expect(r.preview(1).length).toBeGreaterThan(0), { timeout: 60_000 });
     const before = r.preview(1).length;
 
     r.runner.setRace(F, FRESH_56);
     await vi.waitFor(() => expect(r.prepared().at(-1)).toMatchObject({ open: true, race: FRESH_56 }));
-    await vi.waitFor(() => expect(r.replays().at(-1)?.job).toEqual({ pwrecPath: qualifying.file, basisOverride: [], laps: 56, sets: 'fresh', conditions: IMPORTED, profiles: null }), { timeout: 60_000 });
+    await vi.waitFor(() => expect(r.replays().at(-1)?.job).toEqual({ pwrecPath: qualifying.file, basisOverride: [], laps: 56, raceLength: 'full', sets: 'fresh', conditions: IMPORTED, profiles: null }), { timeout: 60_000 });
     expect(r.replays().at(-1)?.priority).toBe('planning');
     // past the preview's throttle interval (maxHz 1): the newest preview goes out on the hub's tick
     await vi.waitFor(

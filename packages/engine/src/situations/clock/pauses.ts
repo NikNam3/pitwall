@@ -4,7 +4,9 @@
 // session time advanced is a paused span opened and closed on the frame after the gap (it covers no frame), between the
 // `running` span that closes there and the one that opens there. Online: the Session packet's `gamePaused`, a span open
 // while it lasts. Garage acceleration is none.
-import type { FrameNumber, PausedDetail, SessionTime } from '@pitwall/domain';
+import type { FrameNumber } from '@pitwall/domain/facts';
+import type { SessionTime } from '@pitwall/domain/ids';
+import type { PausedDetail } from '@pitwall/domain/situations/clock';
 import { CLOCK_MACHINE, type ClockOpen, type ClockSpan, type OpenClock, type OpenClockSpan, type PausedSpan } from './types.ts';
 
 /**

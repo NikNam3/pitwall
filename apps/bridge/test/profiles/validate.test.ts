@@ -4,12 +4,15 @@
 // Plan 2. Every test owns a fresh temporary data dir (C84).
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ProfileAction } from '@pitwall/contracts';
-import { carId, known, type FeedId, type Profile } from '@pitwall/domain';
+import { carId, known, LEARN_HYPER_DEFAULTS, type FeedId, type Profile, type ProfileValue, type ValueRef } from '@pitwall/domain';
 import { validateProfileFile } from '../../src/profiles/validate.ts';
 import {
-  CAR_OFFSET, ENTRIES, LANE, LANE_TAU, SESSION_A, STOP, STOP_TAU_AI,
+  CAR_OFFSET, ENTRIES, LANE, LANE_TAU, SESSION_A, STOP, STOP_TAU,
   learned, opener, profileFiles, profileJson, tempDataDir,
 } from './support.ts';
+
+/** `value` with its learned source's fields replaced (a malformed source as a file may hold one). */
+const withSource = (value: ProfileValue, over: Record<string, unknown>): ProfileValue => ({ ...value, source: { ...value.source, ...over } as ProfileValue['source'] });
 
 const stores = opener();
 afterEach(() => stores.closeAll());
@@ -38,6 +41,12 @@ describe('validateProfileFile', () => {
     ['an override outside its range', { ...profileJson('track:26'), overrides: { [LANE.key]: { value: -5, note: 'n' } } }, 'track:26'],
     ['an override of an unknown key', { ...profileJson('track:26'), overrides: { 'no-such.entry': { value: 1, note: 'n' } } }, 'track:26'],
     ['an excluded session without a weekend id', { ...profileJson('track:26'), excluded: [{ sessionUid: '1' }] }, 'track:26'],
+    // math §8.1, §9.2: sensitivities, covariances and used values by `ValueRef` (`<profile>|<key>`); the pipeline's hyperparameters (R25a)
+    ['sensitivities by a bare key', profileJson('track:26', { [LANE.key]: { ...learned(18_000, 400), sensitivities: { [CAR_OFFSET.key]: 0.3 } } }), 'track:26'],
+    ['a block covariance by a bare key', profileJson('track:26', { [LANE.key]: { ...learned(18_000, 400), block: { id: 'b', covariance: { [CAR_OFFSET.key]: 0.1 } } } }), 'track:26'],
+    ['used values by a bare key', profileJson('track:26', { [LANE.key]: learned(18_000, 400, { used: { [CAR_OFFSET.key]: 'fp' } as Record<ValueRef, string> }) }), 'track:26'],
+    ['a learned source without its hyperparameters', profileJson('track:26', { [LANE.key]: withSource(learned(18_000, 400), { hyper: undefined }) }), 'track:26'],
+    ['a learned session without its statistic', profileJson('track:26', { [LANE.key]: withSource(learned(18_000, 400), { sessions: [SESSION_A] }) }), 'track:26'],
   ];
   it.each(rejected)('rejects %s', (_case, json, id) => {
     const result = validateProfileFile(json, id, ENTRIES);
@@ -45,8 +54,18 @@ describe('validateProfileFile', () => {
     if (!result.ok) expect(result.errors.length).toBeGreaterThan(0);
   });
 
+  it('accepts a learned value with sensitivities, a block and used values by ValueRef, and one with no data of its own (R63)', () => {
+    const value: ProfileValue = {
+      ...learned(18_000, 400, { used: { 'car:0|car-pace.offset': 'fp' } }),
+      sensitivities: { 'car:0|car-pace.offset': 0.3 },
+      block: { id: 'b', covariance: { 'track:26|pit-loss.laneMs.green': 160_000 } },
+    };
+    expect(validateProfileFile(profileJson('track:26', { [LANE.key]: value }), 'track:26', ENTRIES).ok).toBe(true);
+    expect(validateProfileFile(profileJson('track:26', { [LANE.key]: withSource(value, { noData: true }) }), 'track:26', ENTRIES).ok).toBe(true);
+  });
+
   it('accepts a learned value that is unknown with a reason (C3)', () => {
-    const json = profileJson('driver:ai-population', { [STOP_TAU_AI.key]: { ...learned(0, 0), value: { known: false, reason: 'insufficientData' } } });
+    const json = profileJson('driver:ai-population', { [STOP_TAU.key]: { ...learned(0, 0), value: { known: false, reason: 'insufficientData' } } });
     expect(validateProfileFile(json, 'driver:ai-population', ENTRIES).ok).toBe(true);
   });
 });
@@ -112,8 +131,8 @@ describe('apply validates every action (C73)', () => {
     expect(store.apply({ kind: 'profiles.person.create', name: 'DR' })).toEqual({ ok: true });
     const before = profileFiles(dir);
     const valid: ProfileAction[] = [
-      { kind: 'profiles.learn.preview', profiles: 'all', sessions: [SESSION_A] },
-      { kind: 'profiles.learn.preview', profiles: ['track:26', 'driver:person:dr'], sessions: [SESSION_A] },
+      { kind: 'profiles.learn.preview', sessions: [SESSION_A], hyper: LEARN_HYPER_DEFAULTS },
+      { kind: 'profiles.learn.preview', sessions: [SESSION_A, { sessionUid: '1', weekendId: '548397152' }], hyper: { halfLifeAiDays: 200, halfLifeHumanDays: 60, nu: 5 } },
       { kind: 'profiles.learn.save', preview: 'abc' },
       { kind: 'profiles.association.set', feedId: FEED, role: { kind: 'humanDriver', car: carId(0) }, profile: 'driver:person:dr' },
       { kind: 'profiles.association.set', feedId: FEED, role: { kind: 'humanDriver', car: carId(0) }, profile: null },
@@ -143,9 +162,9 @@ describe('apply validates every action (C73)', () => {
     rejects({ kind: 'profiles.association.set', feedId: FEED, role: { kind: 'aiDriver', car: carId(0) }, profile: 'driver:ai-population' });
   });
 
-  it('a learning preview of an unknown profile or a malformed session is rejected', () => {
-    rejects({ kind: 'profiles.learn.preview', profiles: ['track:12345'], sessions: [SESSION_A] });
-    rejects({ kind: 'profiles.learn.preview', profiles: 'all', sessions: [{ sessionUid: '1' } as unknown as typeof SESSION_A] });
+  it('a learning preview without sessions or with a malformed session is rejected (one run fits every profile, R33)', () => {
+    rejects({ kind: 'profiles.learn.preview', sessions: [], hyper: LEARN_HYPER_DEFAULTS });
+    rejects({ kind: 'profiles.learn.preview', sessions: [{ sessionUid: '1' } as unknown as typeof SESSION_A], hyper: LEARN_HYPER_DEFAULTS });
     rejects({ kind: 'profiles.learn.save', preview: '' });
   });
 

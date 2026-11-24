@@ -19,7 +19,9 @@
 // - notCompeting while car-status is retired, disqualified or absent; back to the current activity when it competes.
 // Stop-gos, a pit-lane start and the returns from notCompeting are not yet seen (C19). The facts:
 // docs/research/09-situations-inventory.md §2.1-2.5, §2.7, §2.10.
-import { carActivityRaceSpans, type OpenSpan, type ServingPenaltyDetail, type SessionTime } from '@pitwall/domain';
+import type { OpenSpan } from '@pitwall/domain/facts';
+import type { SessionTime } from '@pitwall/domain/ids';
+import { spans as carActivityRaceSpans, type ServingPenaltyDetail } from '@pitwall/domain/situations/car-activity-race';
 import type { DeepReadonly } from '../../util/deep-readonly.ts';
 import type { MachineInput, MachineStep, SubMachine } from '../machine.ts';
 import { carView, currentKind, entryKind, lightsOutKind, SESSION_PHASE, type CarView, type Kind, type Location } from './car-view.ts';

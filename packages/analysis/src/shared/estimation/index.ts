@@ -15,5 +15,4 @@ export { pooled, type PooledEstimate, type PooledFamily, type PooledStat } from 
 export { robust, type RobustEstimate, type RobustFamily, type RobustStat, type RobustValue } from './robust.ts';
 export { tauPosterior, type TauGroup, type TauPosterior } from './tau.ts';
 export { shrink, type Shrunk } from './shrink.ts';
-export { driftWeight, levelsShift, sumToZero } from './levels.ts';
-export { rubin, type Imputed, type Refit } from './impute.ts';
+export { levelsShift, sumToZero } from './levels.ts';

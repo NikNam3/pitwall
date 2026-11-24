@@ -13,7 +13,7 @@
 import { carId, known, unknown, type CarId, type CarKey, type FactRef, type LapRecord, type Span, type WeekendPhase } from '@pitwall/domain';
 import type { AsOfView, Projection, StoredSession, BasisContext } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
-import { history, lap } from '../../../../test-support/builders/index.ts';
+import { history, lap, storedBasisFields } from '../../../../test-support/builders/index.ts';
 import { gridOf } from '../../src/shared/grid.ts';
 import { openSpan } from '../situated.ts';
 
@@ -75,7 +75,7 @@ function stored(uid: string, phase: WeekendPhase, times: readonly Timed[], slotO
   const laps = lapsOf(times.map((t) => ({ ...t, car: slotOf(t.car) })));
   const projection: Projection = history({ laps, spans: { 'weekend-phase': [phaseSpan(phase)] } });
   const cars = Array.from({ length: CARS }, (_, k) => ({ carId: carId(slotOf(k)), carKey: keyOf(k) }));
-  return { sessionUid: uid as StoredSession['sessionUid'], weekendId: 'w1', playerCar: carId(slotOf(0)), cars, projection };
+  return { sessionUid: uid as StoredSession['sessionUid'], weekendId: 'w1', playerCar: carId(slotOf(0)), cars, projection, ...storedBasisFields() };
 }
 
 /** The weekend context with `sessions` (oldest first), our car slot 0's key. */
@@ -107,6 +107,7 @@ function sessionView(phase: WeekendPhase, times: readonly Timed[], weekend?: Bas
       teammateCar: known(carId(1), 0),
       aiDifficulty: known(90, 0),
       safetyCar: unknown('notReceived'),
+      raceLength: 'unknown',
       carKeys: known(keys, 0),
       setsNow: null,
       weatherNow: null,

@@ -6,6 +6,7 @@
 // import the guarded view: `../../../engine/test/support/estimator-properties.ts`.
 import fc from 'fast-check';
 import {
+  LEARN_HYPER_DEFAULTS,
   profileKindOf,
   type EntryDeclaration,
   type EntryKey,
@@ -14,6 +15,7 @@ import {
   type ProfileKind,
   type ProfileType,
   type ProfileValue,
+  type ValueRef,
   type ZeroPoint,
 } from '@pitwall/domain';
 import type { Estimator, EstimatorCtx, ProfileValues, ReadValue, SessionSlice } from '../../src/calc/estimator-types.ts';
@@ -58,7 +60,7 @@ export type RatingParent = {
   ref: number;
   /** The spread of the ratings file's pace ratings: what an unrated AI driver's parent widens by (× the slope). */
   sd: number;
-  /** The key of the session kind's rating slope `β_kind`, held by `driver:ai-population` (`rating-slope.race`). */
+  /** The key of the rating guess `β_guess`, held by `driver:ai-population` (`driver-pace.ratingGuess`, R60). */
   slope: EntryKey;
 };
 
@@ -70,7 +72,7 @@ export type RatingParent = {
  * - `noData(profile)`: a statistic that concerns `profile` and holds no data of it, so `estimate` returns its value
  *   (a session whose association names it for a role it drove no frames in);
  * - `values`: the resolved values `estimate` reads as `prior` and `read`, as a run snapshot holds them: every parent's
- *   value, every between spread `<key>.tauBetween[.ai|.human]` in its holder, the ratings, the values it reads;
+ *   value, every between spread `<key>.tauBetween` in its holders, the ratings, the values it reads;
  * - `entries`: every declared entry (analysis's `ALL_ENTRIES`, or a test's own): which profile can hold which key, the
  *   declared defaults of root parents;
  * - `zeroPoints`: every zero point (analysis's `ZERO_POINTS`, or a test's own);
@@ -79,7 +81,7 @@ export type RatingParent = {
  *   recording uses, the population itself for a population kind, `tyre:7` and `tyre:8` for inter and wet); a rated and
  *   an unrated AI driver for a rating parent;
  * - `equal`: whether two statistics are equal up to rounding (default: deep equality, numbers to 1e-9 relative);
- * - `ctx`: the estimator's context (default: empty config); `draws` (200), `runs` (fast-check runs, 100), `seed` (1).
+ * - `ctx`: the estimator's context (default: empty config, `hyper: LEARN_HYPER_DEFAULTS`, review H8); `draws` (200), `runs` (fast-check runs, 100), `seed` (1).
  */
 export type EstimatorCheck<S> = {
   gen: fc.Arbitrary<S>;
@@ -122,27 +124,31 @@ const POPULATION_OF: Readonly<Partial<Record<ProfileKind, ProfileId>>> = {
   driverDefaults: 'driver:defaults',
 };
 
-/** Where a kind's between spread lives (F8): drivers `.ai` in the AI driver population, `.human` in driver defaults; the rest in their type's population. */
-const TAU_OF: Readonly<Record<ProfileKind, { holder: ProfileId; suffix: string }>> = {
-  track: { holder: 'track:population', suffix: '' },
-  trackPopulation: { holder: 'track:population', suffix: '' },
-  car: { holder: 'car:population', suffix: '' },
-  carPopulation: { holder: 'car:population', suffix: '' },
-  slick: { holder: 'tyre:population', suffix: '' },
-  inter: { holder: 'tyre:population', suffix: '' },
-  wet: { holder: 'tyre:population', suffix: '' },
-  tyrePopulation: { holder: 'tyre:population', suffix: '' },
-  aiDriver: { holder: 'driver:ai-population', suffix: '.ai' },
-  aiPopulation: { holder: 'driver:ai-population', suffix: '.ai' },
-  person: { holder: 'driver:defaults', suffix: '.human' },
-  driverDefaults: { holder: 'driver:defaults', suffix: '.human' },
+/**
+ * Where a kind's between spread lives (R61; review K9): a driver's in the population its parent lies in (an AI driver's
+ * and the AI population's in the AI driver population, a person's and driver defaults' in driver defaults: one key held
+ * by both); the rest in their type's population.
+ */
+const TAU_OF: Readonly<Record<ProfileKind, ProfileId>> = {
+  track: 'track:population',
+  trackPopulation: 'track:population',
+  car: 'car:population',
+  carPopulation: 'car:population',
+  slick: 'tyre:population',
+  inter: 'tyre:population',
+  wet: 'tyre:population',
+  tyrePopulation: 'tyre:population',
+  aiDriver: 'driver:ai-population',
+  aiPopulation: 'driver:ai-population',
+  person: 'driver:defaults',
+  driverDefaults: 'driver:defaults',
 };
 
-/** The between spread of `key` for profiles of `kind`: its holder and key (`<key>.tauBetween[.ai|.human]`, F8). */
-export const tauBetweenOf = (key: EntryKey, kind: ProfileKind): { holder: ProfileId; key: EntryKey } => ({
-  holder: TAU_OF[kind].holder,
-  key: `${key}.tauBetween${TAU_OF[kind].suffix}`,
-});
+/** The between spread of `key` for profiles of `kind`: its holder and key (`<key>.tauBetween`, R61). */
+export const tauBetweenOf = (key: EntryKey, kind: ProfileKind): { holder: ProfileId; key: EntryKey } => ({ holder: TAU_OF[kind], key: `${key}.tauBetween` });
+
+/** `profile`'s value `key` as a sensitivity names it (math §8.1). */
+const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key}`;
 
 /** The profiles the no-data check estimates without data, by kind, unless the options name others. */
 export const NEW_PROFILES: Readonly<Record<ProfileKind, readonly ProfileId[]>> = {
@@ -198,7 +204,7 @@ const kindOf = (id: ProfileId): ProfileKind | undefined => {
 };
 
 /** What a value with no data of its own must be (C86, math §4.3): `own`, `sensitivities` and `spreadKind` only where the parent fixes them. */
-export type Expected = { value: number; total: number; own?: number; sensitivities?: Record<EntryKey, number>; spreadKind?: 'parameter' };
+export type Expected = { value: number; total: number; own?: number; sensitivities?: Record<ValueRef, number>; spreadKind?: 'parameter' };
 
 /** What `parentExpectation` reads besides the values. */
 export type ParentContext = { zeroPoints: readonly ZeroPoint[]; entries: readonly EntryDeclaration[]; rating?: RatingParent };
@@ -207,9 +213,9 @@ export type ParentContext = { zeroPoints: readonly ZeroPoint[]; entries: readonl
  * The value of `at.key` in `at.profile` (of `at.kind`) with no data of its own, from its declared parent `ref` (math §4.3,
  * Plan 1 M1): τ_b = the kind's between spread of the key (`tauBetweenOf`), read through `read`, as is the parent:
  * - a key in a profile (`self`: the same one), the parent's resolved value `P`: `P.value ± √(τ_b² + P.total²)`, own τ_b,
- *   sensitivities `{ [P's key]: 1 }`, a parameter spread;
+ *   sensitivities `{ [P's ref]: 1 }`, a parameter spread;
  * - `{ rating: true }`, with the AI driver's `ratings.pace` r and the slope β: `β.value · (r − r_ref) ±
- *   √(τ_b² + ((r − r_ref) · β.total)²)`, own τ_b, sensitivities `{ [β's key]: r − r_ref }`, a parameter spread; unrated:
+ *   √(τ_b² + ((r − r_ref) · β.total)²)`, own τ_b, sensitivities `{ [β's ref]: r − r_ref }`, a parameter spread; unrated:
  *   the AI driver population's value of the key `A`, `A.value ± √(τ_b² + (sd · β.value)² + A.total²)`, own τ_b;
  * - `{ zeroPoint }`: its value `± τ_b`, own τ_b (never 0 for τ_b > 0);
  * - `null`, a root: the declared default and its spread (from a file: the value `read` gives, as the snapshot resolved it).
@@ -222,7 +228,8 @@ export function parentExpectation(ref: ParentRef, at: { profile: ProfileId; key:
     if ('value' in decl.declared) return decl.declared.value.known ? { value: decl.declared.value.value, total: decl.declared.spread } : `${at.key}'s declared default is unknown`;
     const v = read(at.profile, at.key);
     const value = numberOf(v);
-    return value === undefined || v === undefined ? `${at.profile} has no ${at.key} from its ${decl.declared.file} file` : { value, total: v.total };
+    const file = 'file' in decl.declared ? decl.declared.file : 'ratings';
+    return value === undefined || v === undefined ? `${at.profile} has no ${at.key} from its ${file} file` : { value, total: v.total };
   }
   const tau = tauBetweenOf(at.key, at.kind);
   const tb = numberOf(read(tau.holder, tau.key));
@@ -240,7 +247,7 @@ export function parentExpectation(ref: ParentRef, at: { profile: ProfileId; key:
     const r = numberOf(read(at.profile, 'ratings.pace'));
     if (r !== undefined) {
       const d = r - rRef;
-      return { value: b * d, total: Math.hypot(tb, d * beta.total), own: tb, sensitivities: { [slope]: d }, spreadKind: 'parameter' };
+      return { value: b * d, total: Math.hypot(tb, d * beta.total), own: tb, sensitivities: { [refOf('driver:ai-population', slope)]: d }, spreadKind: 'parameter' };
     }
     const pop = read('driver:ai-population', at.key);
     const a = numberOf(pop);
@@ -251,7 +258,7 @@ export function parentExpectation(ref: ParentRef, at: { profile: ProfileId; key:
   const parent = read(profile, ref.key);
   const p = numberOf(parent);
   if (parent === undefined || p === undefined) return `no parent value ${ref.key} in ${profile}`;
-  return { value: p, total: Math.hypot(tb, parent.total), own: tb, sensitivities: { [ref.key]: 1 }, spreadKind: 'parameter' };
+  return { value: p, total: Math.hypot(tb, parent.total), own: tb, sensitivities: { [refOf(profile, ref.key)]: 1 }, spreadKind: 'parameter' };
 }
 
 /** What differs between `v` and `e`, or `undefined` when nothing does (to 1e-9 relative). */
@@ -271,7 +278,7 @@ const isRef = (ref: ParentRef | undefined, profile: ProfileId, key?: EntryKey): 
 
 /** Whether a profile of `kind` (`profile`: the one named; `undefined`: any of the kind, `self`) can hold `key` (C62a). */
 const canHold = (entries: readonly EntryDeclaration[], kind: ProfileKind, profile: ProfileId | undefined, key: EntryKey): boolean =>
-  entries.some((d) => d.key === key && d.type === TYPE_OF[kind] && (d.scope === 'each' || (d.holder !== undefined && d.holder === (profile ?? POPULATION_OF[kind]))));
+  entries.some((d) => d.key === key && d.type === TYPE_OF[kind] && (d.scope === 'each' || (d.holders ?? (d.holder === undefined ? [] : [d.holder])).some((h) => h === (profile ?? POPULATION_OF[kind]))));
 
 /** The static checks: every parent names what can exist (`parents`), and the driver entries' parents are fair (`fairness`). */
 function checkParents(e: Estimator<unknown>, opts: EstimatorCheck<unknown>, fail: (p: CheckProperty, d: string) => never): void {
@@ -386,7 +393,7 @@ export function checkEstimator<S>(e: Estimator<S>, opts: EstimatorCheck<S>): voi
   };
   const { draws = 200, runs = 100, seed = 1 } = opts;
   const equal = opts.equal ?? ((a: S, b: S) => closeTo(a, b));
-  const ctx: EstimatorCtx = opts.ctx ?? { config: {} };
+  const ctx: EstimatorCtx = opts.ctx ?? { config: {}, hyper: LEARN_HYPER_DEFAULTS };
 
   checkParents(e as Estimator<unknown>, opts as EstimatorCheck<unknown>, fail);
 

@@ -1,4 +1,4 @@
-import type { Corners } from '@pitwall/domain';
+import type { Corners } from '@pitwall/domain/corners';
 
 export const CORNER_NAMES = ['fl', 'fr', 'rl', 'rr'] as const;
 export type CornerName = (typeof CORNER_NAMES)[number];

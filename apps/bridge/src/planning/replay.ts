@@ -61,7 +61,7 @@ function basisOf(repo: WeekendRepository, keys: readonly SessionKey[], player: C
 export async function replayForPlanning(job: ReplayJob, o: { dbPath: string | undefined; config: FeatureConfig; rulesVersion: string; log: Logger }): Promise<PlanningReplay | null> {
   const path = job.pwrecPath;
   const { laps } = job;
-  const race: RaceAssumptions | undefined = laps === null ? undefined : { laps, sets: job.sets, conditions: job.conditions };
+  const race: RaceAssumptions | undefined = laps === null ? undefined : { laps, raceLength: job.raceLength, sets: job.sets, conditions: job.conditions };
   const stored: Db | undefined = o.dbPath === undefined || job.basisOverride.length === 0 ? undefined : openDatabase(o.dbPath);
   // The run's own storage, in memory: the engine stores nothing of a planning replay.
   const scratch = openDatabase(':memory:');
@@ -96,7 +96,7 @@ export async function replayForPlanning(job: ReplayJob, o: { dbPath: string | un
           return;
         }
         const nextForecast = effectiveForecast(job.conditions, imported, atEnd);
-        const input = planningInputFrom(asOfEnded(view, { laps: race.laps, nextForecast }), { laps: race.laps, race, prepared: {} });
+        const input = planningInputFrom(asOfEnded(view, { laps: race.laps, raceLength: race.raceLength, nextForecast }), { laps: race.laps, race, prepared: {} });
         result = { input, imported, atEnd };
       },
     });

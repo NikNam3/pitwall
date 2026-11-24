@@ -1,4 +1,7 @@
-import { MAX_CARS, MINI_SECTORS, type CarId, type FactRef, type FrameNumber, type Metres, type MiniSectorCrossing, type SessionTime } from '@pitwall/domain';
+import type { FactRef, FrameNumber } from '@pitwall/domain/facts';
+import { MAX_CARS, type CarId, type SessionTime } from '@pitwall/domain/ids';
+import { MINI_SECTORS, type MiniSectorCrossing } from '@pitwall/domain/records';
+import type { Metres } from '@pitwall/domain/units';
 import type { LogWriter } from '../log/types.ts';
 import type { Recorder } from '../step/types.ts';
 import { carsWithLapData } from './cars.ts';

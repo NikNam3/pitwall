@@ -16,7 +16,7 @@
 // team: its newest round's in this run, or its running session's seat (`publishClosed` with a team); else none.
 import { randomUUID } from 'node:crypto';
 import type { ActionOutcome, Computed, PlanningRoundState, RoundRace, SavedPlanEntry, UiAction } from '@pitwall/contracts';
-import { IMPORTED, raceFormatOf, unknown, type CarId, type FeedId, type ForecastSample, type Policy, type PreparedCar, type ProfileSnapshot, type RaceFormat, type SavedPlan, type SessionRef, type Slot, type StoredSessionRef, type StrategyCar, type StrategyOutput, type TeamId, type TrackId } from '@pitwall/domain';
+import { IMPORTED, raceFormatOf, unknown, type CarId, type FeedId, type ForecastSample, type Policy, type PreparedCar, type ProfileSnapshot, type RaceFormat, type RaceLength, type SavedPlan, type SessionRef, type Slot, type StoredSessionRef, type StrategyCar, type StrategyOutput, type TeamId, type TrackId } from '@pitwall/domain';
 import type { StrategyInput } from '@pitwall/analysis';
 import type { Job } from '@pitwall/engine/readers';
 import type { SlotIdentity } from '../drivers/store.ts';
@@ -135,7 +135,7 @@ const PLANNING_SEED = 0;
 const COMPUTED_FOR: ComputedFor = { lap: 0, frameId: 0 };
 
 /** A round's race while it waits for its defaults (its qualifying being rebuilt): laps unknown (C3). */
-const PENDING_RACE: RoundRace = { laps: null, sets: 'carried', conditions: IMPORTED };
+const PENDING_RACE: RoundRace = { laps: null, sets: 'carried', conditions: IMPORTED, raceLength: null };
 
 const NOT_SUPPORTED: ActionOutcome = { ok: false, reason: 'notSupported' };
 const invalid = (message: string): { ok: false; reason: 'invalid'; message: string } => ({ ok: false, reason: 'invalid', message });
@@ -294,13 +294,15 @@ export function createPlanningRunner(o: PlanningRunnerOptions): PlanningRunner {
         lastRaces.set(round.feedId, { qualifying: round.qualifying, team: round.team, race: copyRace(round.race) });
       }
       const { laps, sets, conditions } = round.race;
+      // M5 (R73): no planning job while the race-length setting is null; until then the replay runs on 'unknown' (pooled values)
+      const raceLength: RaceLength | 'unknown' = round.race.raceLength ?? 'unknown';
       if (laps === null && round.imported !== undefined) {
         round.replaying = false;
         publish(round);
         return;
       }
       publish(round);
-      const job = { pwrecPath: round.pwrecPath, basisOverride: round.practiceKeys, laps, sets, conditions, profiles: round.profiles };
+      const job = { pwrecPath: round.pwrecPath, basisOverride: round.practiceKeys, laps, raceLength, sets, conditions, profiles: round.profiles };
       result = await o.rebuild.replayToEnd<PlanningReplay | null>(job, 'planning');
     } catch (error) {
       result = null;
@@ -490,7 +492,8 @@ export function createPlanningRunner(o: PlanningRunnerOptions): PlanningRunner {
         // for display only (C62d): the race assumptions as computed, the samples planned on, the profile snapshot's fingerprint
         computedOn: {
           basis: { practice: round.practice, qualifying: round.qualifying },
-          race: structuredClone({ laps, sets, conditions }),
+          // M5 (R73; review N6): no save without a race-length setting; until then a null setting is saved as 'unknown'
+          race: structuredClone({ laps, raceLength: round.race.raceLength ?? 'unknown', sets, conditions }),
           forecast: forecastOf(round),
           profiles: round.profiles?.fingerprint ?? null,
         },

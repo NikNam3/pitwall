@@ -47,9 +47,10 @@ function input(laps: LapRecord[] = []): SliceInput {
         'car-driver': [driverSpan(CAR0, 0, 'ai', 0, HANDOVER), driverSpan(CAR1, 0, 'ai', 0, END), driverSpan(CAR0, 1, 'human', HANDOVER, END)],
       },
     }),
-    settings: { aiDifficulty: unknown('notReceived'), equalCars: unknown('notReceived'), totalLaps: unknown('notReceived') },
+    settings: { aiDifficulty: unknown('notReceived'), equalCars: unknown('notReceived'), totalLaps: unknown('notReceived'), raceLength: 'unknown' },
     track: unknown('notApplicable'),
     association: ASSOCIATION,
+    gameVersion: null,
   };
 }
 

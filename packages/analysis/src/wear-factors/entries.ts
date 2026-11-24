@@ -16,7 +16,8 @@ const correction = (compound: number | null): EntryDeclaration => ({
   key: compound === null ? 'wear-factors.trackCorrection' : `wear-factors.trackCorrection.${compound}`,
   type: 'track',
   owner: 'wear-factors',
-  estimator: compound === null ? 'wear-factors.track-correction' : 'wear-factors.track-correction-compound',
+  // one estimator per compound (C62a: a measurement isolates each); 7 and 8 are deferred (R31; review F3), so no estimator is ever defined for them
+  estimator: compound === null ? 'wear-factors.track-correction' : `wear-factors.track-correction-${compound}`,
   unit: 'factor',
   range: RANGE,
   scope: 'each',
@@ -25,9 +26,12 @@ const correction = (compound: number | null): EntryDeclaration => ({
     spread: 0.725,
     from: { kind: 'neutral', note: compound === null ? 'a factor: 1× (the zero point track-wear-1 as its parent)' : `a factor: 1× (compound ${compound}, its parent the track's overall correction)` },
   },
-  levels: { round: false, session: false, between: true },
+  // the overall correction lies inside the field's wear level per compound (kind 2, the compound's key at use); each
+  // compound's correction is that level's term (kind 1, in logs; math §3.2)
+  ...(compound === null ? { kind: 2 as const, in: 'wear-factors.trackCorrection.<compound>' } : { kind: 1 as const, levelUnit: 'dimensionless' as const }),
+  between: true,
   teaches: ['practice', 'race'],
-  conditions: [],
+  conditions: ['raceLength'],
 });
 
 export const WEAR_FACTORS_ENTRIES: readonly EntryDeclaration[] = withTau([
@@ -48,9 +52,12 @@ export const WEAR_FACTORS_ENTRIES: readonly EntryDeclaration[] = withTau([
       },
     },
     expected: { value: 0.64, spread: 0.04, source: 'research 26 §2 (0.56–0.69, mean of four corners); research 22 §1.2 worst corner 0.86' },
-    levels: { round: false, session: true, between: true },
+    // kind 2: inside the field's wear level per compound, the track's correction of the compound at use (math §3.2)
+    kind: 2,
+    in: 'wear-factors.trackCorrection.<compound>',
+    between: true,
     teaches: ['practice', 'race'],
-    conditions: [],
+    conditions: ['raceLength'],
   },
   correction(null),
   ...ACTUAL_COMPOUND_IDS.map(correction),
@@ -65,9 +72,11 @@ export const WEAR_FACTORS_ENTRIES: readonly EntryDeclaration[] = withTau([
     frames: 'both',
     declared: { value: known(1, 0), spread: 0.725, from: { kind: 'neutral', note: 'a factor: 1× (the AI field; the zero point ai-wear-1 as an AI driver’s parent)' } },
     expected: { value: 1, spread: 0.024, source: 'AI drivers: persistent effect ≈ 2.4 % (research 26 §2); humans 1.19 (DR) and 1.42 (Asym) × the game rate in the worst corner (research 22 §1.3)' },
-    levels: { round: false, session: true, between: true },
+    kind: 1,
+    levelUnit: 'dimensionless',
+    between: true,
     teaches: ['practice', 'race'],
-    conditions: [],
+    conditions: ['raceLength'],
   },
 ]);
 

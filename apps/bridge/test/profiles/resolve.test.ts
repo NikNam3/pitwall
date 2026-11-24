@@ -99,7 +99,7 @@ describe('override, learned, declared: per value and spread', () => {
 
   it('a learned value resolves as saved, spreads, sensitivities and provenance included', () => {
     const store = stores.open(tempDataDir());
-    const value = { ...learned(18_000, 400, { reads: { [CAR_OFFSET.key]: 'fp' } }), sensitivities: { 'pit-loss.laneMs.green.tauBetween': 0.3 } };
+    const value = { ...learned(18_000, 400, { used: { [`car:0|${CAR_OFFSET.key}`]: 'fp' } }), sensitivities: { 'track:population|pit-loss.laneMs.green.tauBetween': 0.3 } };
     store.saveLearned('track:26', { [LANE.key]: value });
     expect(store.resolved('track:26')[LANE.key]).toEqual({ ...value, resolvedFrom: 'learned' });
   });

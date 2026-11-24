@@ -6,7 +6,7 @@ import { decodeUiAction } from '../../src/ui/decode.ts';
 const PRACTICE = { sessionUid: '4011121896695002375', weekendId: '548397152' };
 const QUALIFYING = { sessionUid: '1234567890123456789', weekendId: '548397152' };
 const SAMPLE = { offsetMs: 0, weather: 'clear', rainPct: 12 };
-const setWith = (conditions: unknown) => ({ kind: 'plans.race.set', feedId: 'f1', race: { laps: 28, sets: 'fresh', conditions } });
+const setWith = (conditions: unknown) => ({ kind: 'plans.race.set', feedId: 'f1', race: { laps: 28, sets: 'fresh', conditions, raceLength: null } });
 
 describe('decodeUiAction plans.round.open', () => {
   it('decodes team 0 and no race to itself', () => {

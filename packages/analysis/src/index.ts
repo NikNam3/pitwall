@@ -127,7 +127,6 @@ export * from './driver-pace/index.ts';
 export * from './imperfection/index.ts';
 export * from './incident-rates/index.ts';
 export * from './pit-stop/index.ts';
-export * from './rating-slope/index.ts';
 export * from './ratings/index.ts';
 export * from './session-levels/index.ts';
 export * from './track-evolution/index.ts';

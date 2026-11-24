@@ -7,7 +7,9 @@
 // restores its span count with it (C26). A sub-machine's open spans are built once per open state (`spansOf`), and a
 // span that did not change is the same object as on the frame before, so the `spans:<id>` tag compares identities first
 // (C40).
-import type { ClockFact, FrameNumber, MachineId, OpenSpan, SessionTime, Span, WeekendPhase } from '@pitwall/domain';
+import type { ClockFact, FrameNumber, MachineId, OpenSpan, Span } from '@pitwall/domain/facts';
+import type { SessionTime } from '@pitwall/domain/ids';
+import type { WeekendPhase } from '@pitwall/domain/weekend-phase';
 import type { Frame } from '../frame/frame.ts';
 import { logWriter } from '../log/log.ts';
 import type { EngineState } from '../state/engine-state.ts';

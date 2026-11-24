@@ -1,4 +1,9 @@
-import type { CarKey, DecisionRecord, FrameNumber, GivenDecision, Ms, ParticipantsValues, SessionBasis, SessionTime } from '@pitwall/domain';
+import type { SessionBasis } from '@pitwall/domain/basis';
+import type { ParticipantsValues } from '@pitwall/domain/car';
+import type { FrameNumber } from '@pitwall/domain/facts';
+import type { CarKey, SessionTime } from '@pitwall/domain/ids';
+import type { DecisionRecord, GivenDecision } from '@pitwall/domain/records';
+import type { Ms } from '@pitwall/domain/units';
 import type { Frame } from '../frame/frame.ts';
 import { logWriter, voidFactOf } from '../log/log.ts';
 import { projectionLengths } from '../log/projection.ts';

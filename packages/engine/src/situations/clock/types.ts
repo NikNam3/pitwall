@@ -1,7 +1,10 @@
 // The clock's open state and its spans (contract C7, C20, C36, C85): plain data, so snapshots carry it. Imports only
 // domain, so the engine state and the view's calculators can hold and read it. Its span declaration (scope, kinds) and
 // the paused detail live in domain (C15).
-import { clockSpans, type Ms, type OpenSpan, type PausedDetail, type SessionTime, type Span } from '@pitwall/domain';
+import type { OpenSpan, Span } from '@pitwall/domain/facts';
+import type { SessionTime } from '@pitwall/domain/ids';
+import { spans as clockSpans, type PausedDetail } from '@pitwall/domain/situations/clock';
+import type { Ms } from '@pitwall/domain/units';
 import type { DeepReadonly } from '../../util/deep-readonly.ts';
 
 /** The clock's id, its spans' `machine` (`spans:clock`, `situation.byMachine.clock`): its declaration's (C15). */

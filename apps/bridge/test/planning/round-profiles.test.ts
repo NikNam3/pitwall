@@ -81,7 +81,7 @@ describe('the round\'s profiles (SP4.3f Task 3; C62c, C62d)', { timeout: 180_000
 
     // entered conditions: the entered samples
     const entered = [imported[0]!, { ...imported[1]!, rainPct: 80 }];
-    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', conditions: { kind: 'entered', samples: entered } })).toEqual({ ok: true });
+    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', raceLength: null, conditions: { kind: 'entered', samples: entered } })).toEqual({ ok: true });
     await vi.waitFor(() => expect(p.replays()).toHaveLength(2), { timeout: 60_000 });
     await p.settled(2);
     expect(p.apply({ kind: 'plans.save', feedId: F, name: 'entered' })).toEqual({ ok: true });

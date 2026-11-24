@@ -5,6 +5,7 @@ import type { DeepReadonly, Projection, ProjectionState, BasisContext, StoredSes
 import { createLogger, type Logger } from '../log.ts';
 import type { Db, SessionKey, StoredSessionKind, SessionRow, StoredSessionRow } from './db.ts';
 import { logOfRows, type StoredFact } from './log-rows.ts';
+import { slotAssociation, storedSettings } from './stored-session-fields.ts';
 
 type SessionDbRow = {
   session_uid: string;
@@ -312,11 +313,27 @@ export class WeekendRepository {
     return { basis, player: { teamId: player.teamId, raceNumber: player.raceNumber }, sessions };
   }
 
-  /** A stored session as the view carries it (C39, C62): only the slots' team and race number, and its projection. */
+  /**
+   * A stored session as the view carries it (C39, C62): the slots' team and race number, its projection, and (contract
+   * change 8) its start time, settings and association.
+   */
   #storedSession(key: SessionKey): StoredSession {
     // The driver name is the calibration panel's, never the view's.
-    const cars = this.#carsOf(key).map(({ carId, carKey }) => ({ carId, carKey }));
-    return { sessionUid: key.sessionUid as SessionUid, weekendId: key.weekendId, playerCar: key.playerCar, cars, projection: this.#projectionOfStored(key) };
+    const row = this.#row(key);
+    if (row === undefined) throw new Error(`no stored session ${key.sessionUid}/${key.weekendId}/${key.playerCar}`);
+    const cars = row.cars.map(({ carId, carKey }) => ({ carId, carKey }));
+    const projection = this.#projectionOfStored(key);
+    return {
+      sessionUid: key.sessionUid as SessionUid,
+      weekendId: key.weekendId,
+      playerCar: key.playerCar,
+      cars,
+      projection,
+      startedAt: row.startedAt,
+      settings: storedSettings(row),
+      // the slots' association; M5 puts in the recorded one (review H1)
+      association: slotAssociation(row, projection),
+    };
   }
 
   /**

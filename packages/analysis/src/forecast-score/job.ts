@@ -90,7 +90,7 @@ export function prepareScore(view: EngineView): ScoreInput {
     if (frames !== undefined) appendedAt[list] = [...(frames as readonly FrameNumber[])];
   }
   const lists = Object.fromEntries(SCORE_LISTS.map((list) => [list, [...(h[list] as readonly unknown[])]]));
-  const history = { ...lists, penalties: [], clock: [], spans, appendedAt } as unknown as Projection;
+  const history = { ...lists, penalties: [], clock: [], weather: [], spans, appendedAt } as unknown as Projection;
   const fixed = asOfNow(view).fixed;
   return {
     history,
@@ -101,7 +101,7 @@ export function prepareScore(view: EngineView): ScoreInput {
     track: view.track,
     basis: view.basis,
     names: namesOf(view),
-    fixed: { totalLaps: fixed.totalLaps, playerCar: fixed.playerCar, teammateCar: fixed.teammateCar, aiDifficulty: fixed.aiDifficulty, safetyCar: fixed.safetyCar, carKeys: fixed.carKeys, setsNow: null, weatherNow: null },
+    fixed: { totalLaps: fixed.totalLaps, playerCar: fixed.playerCar, teammateCar: fixed.teammateCar, aiDifficulty: fixed.aiDifficulty, safetyCar: fixed.safetyCar, raceLength: fixed.raceLength, carKeys: fixed.carKeys, setsNow: null, weatherNow: null },
   };
 }
 

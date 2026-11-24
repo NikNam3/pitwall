@@ -5,7 +5,10 @@
 // with `joinedAt`, on the first frame its Participants data is in the live state (`updatedAt.participants`, the identity
 // area): before it nobody knows whether the slot holds a car (C3). The facts behind each rule:
 // docs/research/09-situations-inventory.md §2.1-2.5.
-import { carId as toCarId, carLocationSpans, type DriverStatus, type FrameNumber, type OpenSpan, type PitStatus, type SessionTime } from '@pitwall/domain';
+import type { DriverStatus, PitStatus } from '@pitwall/domain/car';
+import type { FrameNumber, OpenSpan } from '@pitwall/domain/facts';
+import { carId as toCarId, type SessionTime } from '@pitwall/domain/ids';
+import { spans as carLocationSpans } from '@pitwall/domain/situations/car-location';
 import type { MachineStep, SubMachine } from '../machine.ts';
 import { sameEntries } from '../same-entries.ts';
 

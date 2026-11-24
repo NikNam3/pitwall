@@ -16,8 +16,11 @@ export const CAR_PACE_ENTRIES: readonly EntryDeclaration[] = withTau([
     scope: 'each',
     declared: { value: known(0, 0), spread: 0.015, from: { kind: 'neutral', note: 'an offset: 0 (the cars average 0 by car-sum-0)' } },
     expected: { value: 0, spread: 0.005, source: 'car-sum-0 (mean 0); the AI field spans 0.4–0.7 % of lap (research 25)' },
-    levels: { round: true, session: true, between: true },
-    teaches: ['practice', 'qualifying', 'race'],
+    // kind 2: inside the driver role's pace term (math §3.2, R45); push sessions only (R58)
+    kind: 2,
+    in: 'driver-pace.offset',
+    between: true,
+    teaches: ['practice', 'qualifying'],
     conditions: ['equalCars'],
   },
 ]);

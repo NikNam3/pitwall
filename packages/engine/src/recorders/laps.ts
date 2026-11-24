@@ -1,4 +1,9 @@
-import { known, MAX_CARS, unknown, type ConfirmedLap, type FactRef, type Kg, type Known, type LapRecord, type FrameNumber, type Metres, type SessionTime } from '@pitwall/domain';
+import type { ConfirmedLap } from '@pitwall/domain/car';
+import type { FactRef, FrameNumber } from '@pitwall/domain/facts';
+import { MAX_CARS, type SessionTime } from '@pitwall/domain/ids';
+import { known, unknown, type Known } from '@pitwall/domain/known';
+import type { LapRecord } from '@pitwall/domain/records';
+import type { Kg, Metres } from '@pitwall/domain/units';
 import type { LogWriter } from '../log/types.ts';
 import type { LapCorrection, Recorder, RecorderInput, StepOutput } from '../step/types.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';

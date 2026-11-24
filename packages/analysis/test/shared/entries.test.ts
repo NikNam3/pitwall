@@ -1,7 +1,9 @@
-// The race model's entry catalogue (Plan 1 F8; C62a, C62b, C81): every entry declared once by its owner unit, with its
-// τ entries, its declared default by the amended default rule, its neutral start and the zero points; and the entry-keys
-// document (`docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`), which Plan 2's estimators build against, in
-// step with it both ways. Committed reference files only (C84): the track files and the ratings files.
+// The race model's entry catalogue (Plan 1 F8, Plan 2 P0; C62a, C62b, C81): every entry declared once by its owner
+// unit, with its generated entries (τs, per-setting values), its declared default by the amended default rule, its
+// neutral start and the zero points; and the entry-keys document (`docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`),
+// which Plan 2's estimators build against, in step with it both ways (its tables list every key but the per-setting
+// `<key>#<rl>` ones, which its rules describe). The generator's own rules are P1's tests. Committed reference files only
+// (C84): the track files and the ratings files.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,9 +46,18 @@ const DEFAULTS = byKey(2);
 const PARENTS_ROWS = byKey(3);
 const RESEARCH_ROWS = byKey(4);
 
-const TAU = /^(.*)\.(tauRound|tauSession|tauBetween)(?:\.(ai|human))?$/;
-const isTau = (key: EntryKey): boolean => TAU.test(key);
-const LEVEL_SUFFIX = { round: 'tauRound', session: 'tauSession', between: 'tauBetween' } as const;
+/** A generated spread's key and the key it belongs to. */
+const SPREAD = /^(.*)\.(tauRound|tauSession|tauBetween|raceLengthBetween)$/;
+/** The key a generated spread belongs to, through every level (`x.tauRound.tauBetween` → `x`), or the key itself. */
+const ownKey = (key: EntryKey): EntryKey => {
+  let own = key;
+  for (let m = SPREAD.exec(own); m !== null; m = SPREAD.exec(own)) own = m[1] ?? own;
+  return own;
+};
+/** A per-setting key (R68): the document's rules describe them, its tables do not list them. */
+const isPerSetting = (key: EntryKey): boolean => key.includes('#');
+/** The entries the document's tables list. */
+const LISTED = ALL_ENTRIES.filter((e) => !isPerSetting(e.key));
 
 /** The kinds of profile that hold an entry: every kind of its type for an each-entry, its holder's for a population entry. */
 const KINDS_OF_TYPE: Readonly<Record<EntryDeclaration['type'], readonly ProfileKind[]>> = {
@@ -56,7 +67,8 @@ const KINDS_OF_TYPE: Readonly<Record<EntryDeclaration['type'], readonly ProfileK
   driver: ['aiDriver', 'person', 'aiPopulation', 'driverDefaults'],
 };
 const POPULATIONS = ['track:population', 'car:population', 'tyre:population', 'driver:ai-population', 'driver:defaults'];
-const kindsHolding = (e: EntryDeclaration): readonly ProfileKind[] => (e.scope === 'each' ? KINDS_OF_TYPE[e.type] : [profileKindOf(e.holder ?? '')]);
+const holdersOf = (e: EntryDeclaration): readonly string[] => e.holders ?? (e.holder === undefined ? [] : [e.holder]);
+const kindsHolding = (e: EntryDeclaration): readonly ProfileKind[] => (e.scope === 'each' ? KINDS_OF_TYPE[e.type] : holdersOf(e).map(profileKindOf));
 
 /** One parent of the document's syntax: `null`, `rating`, `zeroPoint <id>`, `<profile> · <key>` (`same`: the entry's own key). */
 function parseRef(text: string, key: EntryKey): ParentRef {
@@ -143,7 +155,8 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
       for (const e of entries) {
         expect(e.owner, e.key).toBe(unit);
         expect(e.key.startsWith(`${e.owner}.`), e.key).toBe(true);
-        expect(e.key, e.key).toMatch(/^[a-z][a-z-]*(\.[A-Za-z0-9]+)+$/);
+        // `<owner>.<name>[.<qualifier>]`, a per-setting key `#<raceLength>` before any spread suffix (R68)
+        expect(e.key, e.key).toMatch(/^[a-z][a-z-]*(\.[A-Za-z0-9]+)+(#[A-Za-z]+(\.[A-Za-z0-9]+)*)?$/);
         expect(entryOf(e.key)).toBe(e);
       }
     }
@@ -158,6 +171,13 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
       if ('value' in d) {
         if (d.value.known) expect(d.value.value >= lo && d.value.value <= hi, `${e.key}: ${d.value.value} in [${lo}, ${hi}]`).toBe(true);
         else expect(d.value.reason.length > 0, e.key).toBe(true);
+      } else if (!('file' in d)) {
+        // the grid's mean of a ratings-file field (R70)
+        for (const file of RATINGS_FILES) {
+          const values = Object.values(file.drivers).map((driver) => driver[d.ratingsMean]).filter((v): v is number => typeof v === 'number');
+          const mean = values.reduce((a, b) => a + b, 0) / values.length;
+          expect(values.length > 0 && mean >= lo && mean <= hi, `${e.key}: mean ${mean} in [${lo}, ${hi}]`).toBe(true);
+        }
       } else if (d.file === 'track') {
         for (const file of TRACK_FILES) {
           const v = trackField(file, d.field);
@@ -193,7 +213,7 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
 
   it('the entry-keys document lists, per entry, the parents its estimator must declare (math §4.2)', () => {
     const zeroIds = new Set(ZERO_POINTS.map((z) => z.id));
-    for (const e of ALL_ENTRIES) {
+    for (const e of LISTED) {
       const parents = parentsOf(e.key);
       expect(parents, `${e.key}: no parents row`).toBeDefined();
       if (parents === undefined) continue;
@@ -217,7 +237,8 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     expect(parentsOf('pit-stop.stopMs')?.get('aiDriver')).toEqual({ profile: 'driver:ai-population', key: 'pit-stop.stopMs' });
     expect(parentsOf('driver-pace.difficultySlope')?.get('aiDriver')).toEqual({ profile: 'driver:ai-population', key: 'session-levels.difficultySlope' });
     expect(parentsOf('wear-factors.trackCorrection.18')?.get('track')).toEqual({ profile: 'self', key: 'wear-factors.trackCorrection' });
-    expect(parentsOf('rating-slope.race')?.get('aiPopulation')).toEqual({ profile: 'self', key: 'rating-slope.family' });
+    expect(parentsOf('driver-pace.ratingGuess')?.get('aiPopulation')).toBeNull();
+    expect(parentsOf('pit-stop.repairMs')?.get('person')).toEqual({ profile: 'driver:defaults', key: 'pit-stop.repairMs' });
     expect(parentsOf('tyre-pace.lossPerPct')?.get('slick')).toEqual({ profile: 'tyre:population', key: 'tyre-pace.lossPerPct' });
     expect(parentsOf('tyre-pace.lossPerPct')?.get('inter')).toBeNull();
     expect(parentsOf('wet-pace.slope')?.get('slick')).toBeNull();
@@ -226,73 +247,33 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     }
   });
 
-  it('frames ai only on the game-input list (ratings.*, driver-pace.difficultySlope, rating-slope.*, session-levels.difficultySlope)', () => {
+  it('frames ai only on the game-input list (ratings.*, driver-pace.difficultySlope, driver-pace.ratingGuess, session-levels.difficultySlope) and their spreads', () => {
     const onList = (key: EntryKey): boolean => {
-      const own = isTau(key) && !key.endsWith('.ai') ? (TAU.exec(key)?.[1] ?? key) : key;
-      return own.startsWith('ratings.') || own.startsWith('rating-slope.') || own === 'driver-pace.difficultySlope' || own === 'session-levels.difficultySlope';
+      const own = ownKey(key);
+      return own.startsWith('ratings.') || own === 'driver-pace.difficultySlope' || own === 'driver-pace.ratingGuess' || own === 'session-levels.difficultySlope';
     };
-    for (const e of ALL_ENTRIES.filter((x) => x.frames === 'ai')) {
-      // an `.ai` τ is the AI half of a pair (its `.human` counterpart: the next test)
-      expect(onList(e.key) || (isTau(e.key) && e.key.endsWith('.ai')), e.key).toBe(true);
-    }
+    for (const e of ALL_ENTRIES.filter((x) => x.frames === 'ai')) expect(onList(e.key), e.key).toBe(true);
   });
 
-  it("every driver τ learned from one kind's frames has its counterpart for the other kind", () => {
-    const keys = new Set(ALL_ENTRIES.map((e) => e.key));
-    for (const e of ALL_ENTRIES.filter((x) => x.type === 'driver' && isTau(x.key))) {
-      const own = entryOf(TAU.exec(e.key)?.[1] ?? '');
-      if (own?.frames === 'both') expect(/\.(ai|human)$/.test(e.key), `${e.key}: the τ of a both-frames entry names its kind`).toBe(true);
-      if (e.key.endsWith('.ai')) {
-        expect(keys.has(e.key.replace(/\.ai$/, '.human')), e.key).toBe(true);
-        expect([e.frames, e.holder], e.key).toEqual(['ai', 'driver:ai-population']);
-      }
-      if (e.key.endsWith('.human')) {
-        expect(keys.has(e.key.replace(/\.human$/, '.ai')), e.key).toBe(true);
-        expect([e.frames, e.holder], e.key).toEqual(['human', 'driver:defaults']);
-      }
-    }
-  });
-
-  it('every population entry names a holder, every each-entry no holder', () => {
+  it('every population entry names a holder (its first holder where several hold it), every each-entry none', () => {
     for (const e of ALL_ENTRIES) {
       if (e.scope === 'population') {
         expect(POPULATIONS, e.key).toContain(e.holder);
-        // the holder is a population of the entry's own type
-        expect(e.holder?.startsWith(`${e.type}:`), e.key).toBe(true);
-      } else expect(e.holder, e.key).toBeUndefined();
-    }
-  });
-
-  it('every entry with a level or a between spread has exactly its τ entries (driver entries: .ai and .human, in their two holders), and no τ entry without its entry', () => {
-    const expected = new Map<EntryKey, { holder: string; frames: string | undefined }>();
-    for (const e of ALL_ENTRIES.filter((x) => !isTau(x.key))) {
-      for (const level of ['round', 'session', 'between'] as const) {
-        if (!e.levels[level]) continue;
-        const key = `${e.key}.${LEVEL_SUFFIX[level]}`;
-        if (e.type !== 'driver') expect.soft(e.scope, `${e.key}: a non-driver population entry has no level rule`).toBe('each');
-        if (e.type !== 'driver') expected.set(key, { holder: `${e.type}:population`, frames: undefined });
-        else if (e.frames === 'both') {
-          expected.set(`${key}.ai`, { holder: 'driver:ai-population', frames: 'ai' });
-          expected.set(`${key}.human`, { holder: 'driver:defaults', frames: 'human' });
-        } else expected.set(key, { holder: 'driver:ai-population', frames: 'ai' });
+        if (e.holders !== undefined) expect(e.holders[0], e.key).toBe(e.holder);
+        // every holder is a population of the entry's own type
+        for (const h of holdersOf(e)) expect(POPULATIONS.includes(h) && h.startsWith(`${e.type}:`), `${e.key}: ${h}`).toBe(true);
+      } else {
+        expect(e.holder, e.key).toBeUndefined();
+        expect(e.holders, e.key).toBeUndefined();
       }
     }
-    const taus = ALL_ENTRIES.filter((e) => isTau(e.key));
-    expect(taus.map((e) => e.key).sort()).toEqual([...expected.keys()].sort());
-    for (const t of taus) {
-      const own = entryOf(TAU.exec(t.key)?.[1] ?? '');
-      expect(own, t.key).toBeDefined();
-      expect({ holder: t.holder, frames: t.frames, scope: t.scope }, t.key).toEqual({ ...expected.get(t.key), scope: 'population' });
-      expect([t.owner, t.estimator, t.unit, t.type], `${t.key}: its entry's owner, estimator, unit, type`).toEqual([own?.owner, own?.estimator, own?.unit, own?.type]);
-      expect(t.levels, `${t.key}: a τ has no τ`).toEqual({ round: false, session: false, between: false });
-    }
   });
 
-  it('every entry the entry-keys document gives a parent other than a root has levels.between, and an entry with only root parents has none', () => {
-    for (const e of ALL_ENTRIES) {
+  it('every entry the entry-keys document gives a parent other than a root has between, and an entry with only root parents has none', () => {
+    for (const e of LISTED) {
       const parents = [...(parentsOf(e.key)?.values() ?? [])];
       const hasNonRoot = parents.some((ref) => ref !== null);
-      expect(e.levels.between, e.key).toBe(hasNonRoot);
+      expect(e.between, e.key).toBe(hasNonRoot);
     }
   });
 
@@ -307,19 +288,22 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
   it("every declared default's from is file, game, literature, research or neutral, with its reference", () => {
     for (const e of ALL_ENTRIES) {
       const d = e.declared;
-      expect(['file', 'game', 'literature', 'research', 'neutral'], e.key).toContain(d.from.kind);
+      expect(['file', 'ratingsMean', 'game', 'literature', 'research', 'neutral'], e.key).toContain(d.from.kind);
       expect(d.from.note.trim().length > 10, `${e.key}: a reference`).toBe(true);
       if (d.from.kind === 'research') expect(d.from.note, e.key).toMatch(/research \d+/);
       if (d.from.kind === 'literature') expect(d.from.note, e.key).toMatch(/\d{4}|F1/);
       if ('file' in d) {
         expect(d.from.kind, e.key).toBe('file');
         expect(d.from.note.includes(d.field), `${e.key}: the note names its field`).toBe(true);
-      } else expect(d.from.kind, e.key).not.toBe('file');
+      } else if ('ratingsMean' in d) {
+        expect(d.from.kind, e.key).toBe('ratingsMean');
+        expect(d.from.note.includes(d.ratingsMean), `${e.key}: the note names its field`).toBe(true);
+      } else expect(['file', 'ratingsMean'], e.key).not.toContain(d.from.kind);
     }
   });
 
   it("every research default's spread is at least its entry's between-profile and between-session variation as the entry-keys document records it, and an AI-only research default on a driver entry is at least the AI–human gap where one is known (stop time: ≥ 0.8 s)", () => {
-    const research = ALL_ENTRIES.filter((e) => e.declared.from.kind === 'research');
+    const research = LISTED.filter((e) => e.declared.from.kind === 'research');
     expect([...RESEARCH_ROWS.keys()].sort()).toEqual(research.map((e) => e.key).sort());
     for (const e of research) {
       const [, spreadCell, betweenProfiles, betweenSessions, gap] = RESEARCH_ROWS.get(e.key) ?? [];
@@ -340,7 +324,7 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
       expect(n, e.key).toBeDefined();
       if (n === undefined) continue;
       if ('gameStated' in n) {
-        expect('file' in e.declared && e.declared.file === 'ratings', `${e.key}: only the ratings stay game-stated`).toBe(true);
+        expect(('file' in e.declared && e.declared.file === 'ratings') || 'ratingsMean' in e.declared, `${e.key}: only the ratings stay game-stated`).toBe(true);
         continue;
       }
       const [lo, hi] = e.range;
@@ -353,9 +337,9 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     for (const { neutral } of UNIT_ENTRIES) for (const key of Object.keys(neutral)) expect(keys.has(key), `${key}: a neutral start of no entry`).toBe(true);
   });
 
-  it('a spread of 0 only on ratings-file defaults', () => {
+  it('a spread of 0 only on ratings-file defaults (the ratings and their grid mean)', () => {
     for (const e of ALL_ENTRIES) {
-      const ratings = 'file' in e.declared && e.declared.file === 'ratings';
+      const ratings = ('file' in e.declared && e.declared.file === 'ratings') || 'ratingsMean' in e.declared;
       if (ratings) expect(e.declared.spread, e.key).toBe(0);
       else expect(e.declared.spread > 0, e.key).toBe(true);
     }
@@ -438,21 +422,8 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     }
   });
 
-  it("every human τ has its own prior, not the AI's", () => {
-    const humans = ALL_ENTRIES.filter((e) => isTau(e.key) && e.key.endsWith('.human'));
-    expect(humans.length).toBeGreaterThan(0);
-    for (const h of humans) {
-      const ai = entryOf(h.key.replace(/\.human$/, '.ai'));
-      expect(ai, h.key).toBeDefined();
-      if (ai === undefined || !('value' in h.declared) || !('value' in ai.declared)) continue;
-      expect(h.declared, h.key).not.toEqual(ai.declared);
-      expect(h.declared.from.note, h.key).not.toBe(ai.declared.from.note);
-      expect(h.declared.spread > ai.declared.spread, `${h.key}: wider than the AI's`).toBe(true);
-    }
-  });
-
   it('every entry has an expected value with its source in the entry-keys document, or the note that none is known yet', () => {
-    for (const e of ALL_ENTRIES) {
+    for (const e of LISTED) {
       const cell = DEFAULTS.get(e.key)?.[5];
       expect(cell, `${e.key}: no expected cell`).toBeDefined();
       if (cell === undefined) continue;
@@ -491,12 +462,13 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     }
   });
 
-  it('every key in the entry-keys document exists in the catalogue and the other way round', () => {
-    const catalogue = ALL_ENTRIES.map((e) => e.key).sort();
+  it('every key in the entry-keys document exists in the catalogue and the other way round (per-setting keys by rule only)', () => {
+    const catalogue = LISTED.map((e) => e.key).sort();
     for (const table of [KEYS, DEFAULTS, PARENTS_ROWS]) expect([...table.keys()].sort()).toEqual(catalogue);
-    for (const e of ALL_ENTRIES) {
-      const [, , owner, type, scope, holder, frames, estimator] = KEYS.get(e.key) ?? [];
-      expect([unquote(owner ?? ''), type, scope, unquote(holder ?? ''), frames, unquote(estimator ?? '')], e.key).toEqual([e.owner, e.type, e.scope, e.holder ?? '–', e.frames ?? '–', e.estimator]);
+    for (const e of LISTED) {
+      const [, , owner, type, scope, holder, frames, kind, estimator] = KEYS.get(e.key) ?? [];
+      const holderCell = holdersOf(e).map((h) => `\`${h}\``).join(', ') || '–';
+      expect([unquote(owner ?? ''), type, scope, holder, frames, kind, unquote(estimator ?? '')], e.key).toEqual([e.owner, e.type, e.scope, holderCell, e.frames ?? '–', String(e.kind), e.estimator]);
       const [, unit, range] = DEFAULTS.get(e.key) ?? [];
       expect([unit, range], e.key).toEqual([e.unit, `[${e.range[0]}, ${e.range[1]}]`]);
     }

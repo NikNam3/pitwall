@@ -24,7 +24,7 @@ const OPEN: PlanningRoundState = {
   open: true,
   qualifying: { sessionUid: '1', weekendId: 'w1' },
   practice: [],
-  race: { laps: null, sets: 'carried', conditions: { kind: 'imported' } },
+  race: { laps: null, sets: 'carried', conditions: { kind: 'imported' }, raceLength: null },
   team: 0,
   trackId: 0,
   playerCar: carId(0),

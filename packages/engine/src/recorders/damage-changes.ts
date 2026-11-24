@@ -1,4 +1,4 @@
-import type { DamageChangeParams } from '@pitwall/domain';
+import type { DamageChangeParams } from '@pitwall/domain/records';
 import type { LogWriter } from '../log/types.ts';
 import type { RecorderInput } from '../step/types.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';

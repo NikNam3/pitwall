@@ -6,7 +6,9 @@
 // `slotsInUse`, from the signals `resultStatus` and `numActiveCars`): the game's empty slots read `aiControlled` 0. A
 // takeover (`ai -> human`, `human -> ai`) is known only from the game's spec (C19). The facts behind the rule:
 // docs/research/10-situations-catalogue.md, "car-driver".
-import { carDriverSpans, carId as toCarId, type FrameNumber, type OpenSpan, type SessionTime } from '@pitwall/domain';
+import type { FrameNumber, OpenSpan } from '@pitwall/domain/facts';
+import { carId as toCarId, type SessionTime } from '@pitwall/domain/ids';
+import { spans as carDriverSpans } from '@pitwall/domain/situations/car-driver';
 import type { MachineStep, SubMachine } from '../machine.ts';
 import { sameEntries } from '../same-entries.ts';
 import { slotsInUse } from '../car-status/slots.ts';

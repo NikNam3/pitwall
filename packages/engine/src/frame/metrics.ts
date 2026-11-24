@@ -1,4 +1,4 @@
-import type { SessionTime } from '@pitwall/domain';
+import type { SessionTime } from '@pitwall/domain/ids';
 
 /** Feed health counters; consumers: session tracker, scheduler feed view, bridge monitor. */
 export type FrameMetrics = {

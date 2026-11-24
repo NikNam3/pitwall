@@ -1,81 +1,154 @@
-// The τ entries (Plan 1 F8; design §6, math §3.1, §4.2–4.3): each level an entry declares (`levels`) is its own
-// population entry, never stored inside a value: `<key>.tauRound`, `<key>.tauSession`, `<key>.tauBetween`, held by the
-// type's population profile. A driver entry acting on both kinds of frames has two of each: `.ai` (held by the AI driver
-// population, learned from AI frames) and `.human` (held by driver defaults, learned from human frames), the human one
-// with a wider prior of its own (2–3 persons cannot pin it), never the AI's. A driver entry the game makes AI-only
-// (`frames: 'ai'`) has one, unsuffixed, in the AI driver population. Each τ belongs to its entry's estimator (the
-// pooled-sessions family returns the value and its τ together, design §8). Declared neutral: a wide prior, learned.
-import { known, type EntryDeclaration, type EntryKey, type ProfileId } from '@pitwall/domain';
+// The generated entries (race model Plan 2 P0, P1; math §3.2, §4.2–4.3; R61, R68, R74, R77). From each declared
+// entry's `kind`, `between` and conditions it declares:
+// - kind 1 (a term with its own level): `<key>.tauRound` and `<key>.tauSession` on every profile of the entry's type
+//   (scope `each`, populations included), each parented by its population's same key, so each with a `.tauBetween` on
+//   the population (the spread of log τ between profiles; R61);
+// - `between` (a parent other than a root): `<key>.tauBetween` on the population;
+// - the race-length setting among its conditions (R68): `<key>#<rl>` for the six settings, each a copy of the pooled
+//   entry whose parent is the pooled key, with, for kind 1, its own round and session τ (R74); and one
+//   `<key>.raceLengthBetween` on the population. The pooled key keeps its own τs (R77).
+// A driver population entry is held by the AI driver population and driver defaults (`holders`; review K9, N3) when the
+// entry acts on both kinds of frames, by the AI driver population alone when the game makes it AI-only. No `.ai` or
+// `.human` suffix: the holding population says which. The generator makes no entry the unit already declares by name
+// (`session-levels.base.tauRound`, `.tauSession`; review J6). Every generated value is declared neutral (ruling F8 Q6),
+// a wide prior, learned; a generated spread is kind 3, a deferred entry's 'deferred' (R31, R57).
+import { isPerRaceLength, known, RACE_LENGTHS, type EntryDeclaration, type EntryKey, type ProfileId } from '@pitwall/domain';
 import type { Neutral, NeutralValues } from './neutral.ts';
 
-/** A level of `levels` and the suffix of its τ entry. */
+/** A level's τ suffix, and the between-profiles spread's. */
 export const TAU_SUFFIXES = { round: 'tauRound', session: 'tauSession', between: 'tauBetween' } as const;
+/** The suffix of a per-setting key's spread around its pooled value (R68). */
+export const RACE_LENGTH_BETWEEN = 'raceLengthBetween';
 
-/** What a τ describes, for its note. */
-const WHAT = { round: 'between rounds', session: 'between sessions', between: 'between profiles of one kind around their parent' } as const;
+/** A generated spread's key: a τ, a τ's between spread or a race-length spread. */
+const GENERATED = /\.(tauRound|tauSession|tauBetween|raceLengthBetween)$/;
 
-/** The population profile holding a non-driver type's τ entries. */
+/** The population profile holding a non-driver type's population entries. */
 const POPULATION_OF: Readonly<Record<'track' | 'car' | 'tyre', ProfileId>> = { track: 'track:population', car: 'car:population', tyre: 'tyre:population' };
 
 /** A number without float noise (`0.00125` rather than `0.0012500000000000002`). */
 const tidy = (x: number): number => Number(x.toPrecision(6));
 
-type Kind = 'ai' | 'human' | 'none';
+/** Where a population entry generated from `entry` lives: its type's population; a driver entry's by its frames. */
+function holding(entry: EntryDeclaration): Pick<EntryDeclaration, 'holder' | 'holders' | 'frames'> {
+  if (entry.type !== 'driver') return { holder: POPULATION_OF[entry.type] };
+  if (entry.frames === 'both') return { holder: 'driver:ai-population', holders: ['driver:ai-population', 'driver:defaults'], frames: 'both' };
+  if (entry.frames === 'ai') return { holder: 'driver:ai-population', frames: 'ai' };
+  throw new Error(`${entry.key}: a driver entry on human frames only has no rule for its population entries`);
+}
 
-function tauEntry(entry: EntryDeclaration, level: keyof typeof TAU_SUFFIXES, kind: Kind): EntryDeclaration {
+/** An each-entry's frames: its entry's (driver entries only). */
+const framesOf = (entry: EntryDeclaration): Pick<EntryDeclaration, 'frames'> => (entry.frames === undefined ? {} : { frames: entry.frames });
+
+type Prior = { range: readonly [number, number]; value: number };
+
+/** A spread in the entry's own unit: [0, half its range], a quarter of that ± itself. */
+const ownUnitPrior = (entry: EntryDeclaration): Prior => {
   const half = tidy((entry.range[1] - entry.range[0]) / 2);
-  // human: its own, wider prior (persons vary more than AI drivers, and 2–3 persons cannot pin it); else range / 4 of the τ's own range
-  const value = tidy(kind === 'human' ? half / 2 : half / 4);
-  const holder: ProfileId = entry.type === 'driver' ? (kind === 'human' ? 'driver:defaults' : 'driver:ai-population') : POPULATION_OF[entry.type];
-  const who = kind === 'human' ? 'persons' : kind === 'ai' || entry.type === 'driver' ? 'AI drivers' : `${entry.type}s`;
-  const key = `${entry.key}.${TAU_SUFFIXES[level]}${kind === 'none' ? '' : `.${kind}`}`;
+  return { range: [0, half], value: tidy(half / 4) };
+};
+/** A spread in logs (a level's τ of an entry fitted in logs, or of a positive value): up to 1, 0.25 ± 0.25. */
+const LOG_PRIOR: Prior = { range: [0, 1], value: 0.25 };
+/** The spread of log τ between profiles: up to 2, 0.5 ± 0.5. */
+const LOG_TAU_PRIOR: Prior = { range: [0, 2], value: 0.5 };
+
+type SpreadOptions = { unit: EntryDeclaration['unit']; prior: Prior; scope: 'each' | 'population'; between: boolean; what: string };
+
+/** One generated spread entry of `entry`. */
+function spreadEntry(entry: EntryDeclaration, key: EntryKey, o: SpreadOptions): EntryDeclaration {
   return {
     key,
     type: entry.type,
     owner: entry.owner,
     estimator: entry.estimator,
-    unit: entry.unit,
-    range: [0, half],
-    scope: 'population',
-    holder,
-    ...(entry.type === 'driver' && { frames: kind === 'human' ? 'human' : 'ai' }),
+    unit: o.unit,
+    range: o.prior.range,
+    scope: o.scope,
+    ...(o.scope === 'each' ? framesOf(entry) : holding(entry)),
     declared: {
-      value: known(value, 0),
-      spread: value,
-      from: { kind: 'neutral', note: `a wide prior of its own (math §4.3): how ${who}' ${entry.key} varies ${WHAT[level]}; learned by ${entry.estimator}${kind === 'human' ? ', never the AI drivers’ τ' : ''}` },
+      value: known(o.prior.value, 0),
+      spread: o.prior.value,
+      from: { kind: 'neutral', note: `a wide prior of its own (math §4.3): ${o.what} of ${entry.key}; learned by ${entry.estimator}` },
     },
-    levels: { round: false, session: false, between: false },
+    // a deferred value's spreads keep their declared defaults too (R31, R57; ruling on P1's Q2)
+    kind: entry.kind === 'deferred' ? 'deferred' : 3,
+    between: o.between,
     teaches: entry.teaches,
     conditions: [],
   };
 }
 
-/** The kinds of τ a driver entry gets: two for `frames: 'both'`, one unsuffixed for an AI-only entry. */
-function kindsOf(entry: EntryDeclaration): Kind[] {
-  if (entry.type !== 'driver') return ['none'];
-  if (entry.frames === 'both') return ['ai', 'human'];
-  if (entry.frames === 'ai') return ['none'];
-  throw new Error(`${entry.key}: a driver entry on human frames only has no τ rule`);
+/** `<key>.tauBetween` of `entry`: how profiles of one kind differ around their parent; for a τ, in logs. */
+const tauBetweenOf = (entry: EntryDeclaration, ofTau: boolean): EntryDeclaration =>
+  spreadEntry(entry, `${entry.key}.${TAU_SUFFIXES.between}`, {
+    unit: ofTau ? 'dimensionless' : entry.unit,
+    prior: ofTau ? LOG_TAU_PRIOR : ownUnitPrior(entry),
+    scope: 'population',
+    between: false,
+    what: ofTau ? 'the spread of log τ between profiles' : 'how profiles of one kind differ around their parent',
+  });
+
+/** A kind-1 entry's round and session τ on every profile of its type, each followed by its between spread (R61). */
+function levelTaus(entry: EntryDeclaration, declared: ReadonlySet<EntryKey>): EntryDeclaration[] {
+  if (entry.kind !== 1) return [];
+  const unit = entry.levelUnit ?? entry.unit;
+  const prior = entry.levelUnit === 'dimensionless' ? LOG_PRIOR : ownUnitPrior(entry);
+  return (['round', 'session'] as const).flatMap((level) => {
+    const key = `${entry.key}.${TAU_SUFFIXES[level]}`;
+    if (declared.has(key)) return [];
+    const tau = spreadEntry(entry, key, { unit, prior, scope: 'each', between: true, what: `the spread of its ${level} level (τ, a Student-t scale)` });
+    return [tau, tauBetweenOf(tau, true)];
+  });
 }
 
-/** The τ entries of `entry`'s levels, in the order round, session, between; per level the AI one before the human one. */
-export function tauEntriesOf(entry: EntryDeclaration): EntryDeclaration[] {
-  const levels = (Object.keys(TAU_SUFFIXES) as (keyof typeof TAU_SUFFIXES)[]).filter((level) => entry.levels[level]);
-  return levels.flatMap((level) => kindsOf(entry).map((kind) => tauEntry(entry, level, kind)));
+/** The per-setting values of `entry` (R68, R74) and its race-length spread. */
+function perSetting(entry: EntryDeclaration, declared: ReadonlySet<EntryKey>): EntryDeclaration[] {
+  if (!isPerRaceLength(entry)) return [];
+  const { expected: _expected, ...pooled } = entry;
+  const copies = RACE_LENGTHS.flatMap((rl): EntryDeclaration[] => {
+    const copy: EntryDeclaration = { ...pooled, key: `${entry.key}#${rl}`, between: false, conditions: entry.conditions.filter((c) => c !== 'raceLength') };
+    return [copy, ...levelTaus(copy, declared)];
+  });
+  const spread = spreadEntry(entry, `${entry.key}.${RACE_LENGTH_BETWEEN}`, {
+    unit: entry.unit,
+    prior: ownUnitPrior(entry),
+    scope: 'population',
+    between: false,
+    what: 'how a race-length setting’s value differs around the pooled value',
+  });
+  return [...copies, spread];
 }
 
-/** `entries` each followed by its τ entries: what a unit declares (C62a). */
-export const withTau = (entries: readonly EntryDeclaration[]): readonly EntryDeclaration[] => entries.flatMap((entry) => [entry, ...tauEntriesOf(entry)]);
+/** The entries generated from `entry`; `declared`: the keys its unit declares by name, never generated. */
+export function generatedOf(entry: EntryDeclaration, declared: ReadonlySet<EntryKey> = new Set()): EntryDeclaration[] {
+  const between = entry.between && !declared.has(`${entry.key}.${TAU_SUFFIXES.between}`) ? [tauBetweenOf(entry, false)] : [];
+  return [...levelTaus(entry, declared), ...between, ...perSetting(entry, declared)];
+}
 
-/** The neutral start of every τ entry among `entries`: its declared prior, already neutral. */
-export function tauNeutralOf(entries: readonly EntryDeclaration[]): Record<EntryKey, Neutral> {
+/** `entries` each followed by its generated entries: what a unit declares (C62a). */
+export const withTau = (entries: readonly EntryDeclaration[]): readonly EntryDeclaration[] => {
+  const declared = new Set(entries.map((e) => e.key));
+  return entries.flatMap((entry) => [entry, ...generatedOf(entry, declared)]);
+};
+
+/** Whether `key` is a generated spread's (a τ, a τ's between spread or a race-length spread). */
+export const isGeneratedSpread = (key: EntryKey): boolean => GENERATED.test(key);
+
+/**
+ * A unit's neutral starts: its own entries' as given; every generated spread's from its declared prior (already
+ * neutral); a per-setting value's the pooled key's.
+ */
+export function neutralWithTau(entries: readonly EntryDeclaration[], own: NeutralValues): NeutralValues {
   const out: Record<EntryKey, Neutral> = {};
   for (const e of entries) {
-    if (!/\.tau(Round|Session|Between)(\.(ai|human))?$/.test(e.key) || !('value' in e.declared) || !e.declared.value.known) continue;
-    out[e.key] = { value: e.declared.value.value, spread: e.declared.spread, note: 'its declared prior (neutral)' };
+    if (Object.hasOwn(own, e.key)) continue;
+    if (isGeneratedSpread(e.key)) {
+      if ('value' in e.declared && e.declared.value.known) out[e.key] = { value: e.declared.value.value, spread: e.declared.spread, note: 'its declared prior (neutral)' };
+      continue;
+    }
+    const hash = e.key.indexOf('#');
+    const pooled = hash === -1 ? undefined : own[e.key.slice(0, hash)];
+    if (pooled !== undefined) out[e.key] = pooled;
   }
-  return out;
+  return { ...out, ...own };
 }
-
-/** A unit's neutral starts: its own entries' as given, its τ entries' from their declared priors. */
-export const neutralWithTau = (entries: readonly EntryDeclaration[], own: NeutralValues): NeutralValues => ({ ...tauNeutralOf(entries), ...own });

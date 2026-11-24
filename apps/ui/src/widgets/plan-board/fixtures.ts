@@ -6,7 +6,7 @@
 // `bestPerStops` are written as `strategy` fills them (Task 5). The display computes none of it (C65).
 import type { Computed, MachineSpans, PlanningRoundState } from '@pitwall/contracts';
 import { carId, IMPORTED, known, toSessionTime, unknown } from '@pitwall/domain';
-import type { ForecastSample, McRow, McSource, NoiseCompound, Policy, RaceConditions, SessionRef, Slot, StrategyCar } from '@pitwall/domain';
+import type { ForecastSample, McRow, McSource, NoiseCompound, Policy, RaceConditions, RaceLength, SessionRef, Slot, StrategyCar } from '@pitwall/domain';
 import type { GalleryEntry } from '../../kit/gallery-types.ts';
 import type { widget } from './widget.ts';
 
@@ -253,6 +253,8 @@ export type RoundSpec = {
   forecast?: RoundForecast;
   /** The race's conditions as the round holds them. Default imported. */
   conditions?: RaceConditions;
+  /** The race-length setting (contract change 10); `full` by default, `null` while not entered (R73). */
+  raceLength?: RaceLength | null;
   /** The saved plan the round was last saved as (SP4.3f Task 10); omitted (absent) by default. */
   lastSaved?: SavedPlanEntry | null;
 };
@@ -271,13 +273,14 @@ export function round(spec: RoundSpec = {}): PlanningRoundState {
     active = null,
     forecast = forecastOf(DEFAULT_SAMPLES),
     conditions = IMPORTED,
+    raceLength = 'full',
     lastSaved,
   } = spec;
   return {
     open: true,
     qualifying: QUALIFYING,
     practice: [],
-    race: { laps: entered, sets: 'carried', conditions },
+    race: { laps: entered, sets: 'carried', conditions, raceLength },
     team: TEAM,
     trackId: 0,
     playerCar: KUH,
@@ -319,7 +322,7 @@ export const cases = {
   // The planning job running, no result yet: the inputs line and the computing mark.
   planningComputing: { prepared: round({ running: true }) },
   // No race laps known yet (no suggestion, none entered; ruling R16): no job runs; the laps field empty.
-  planningNoLaps: { prepared: round({ entered: null }) },
+  planningNoLaps: { prepared: round({ entered: null, raceLength: null }) },
   // `source: planning` outside the planning round: the kit's notApplicable mark.
   planningNotApplicable: { plan: plan(), prepared: CLOSED },
   // SP4.3f Task 7 (mockup plan-board-conditions.html): the qualifying's race samples imported, RAIN 45 % with

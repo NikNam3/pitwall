@@ -2,7 +2,8 @@
 // and closes, the session's end and the cars in the session (car-status's, their declared upstream, C43). No `machine.ts` here, so the generator registers nothing of
 // this folder (C15). Ported from the legacy tracker (`history/situations/session-phase.ts`, Task 9); the facts behind
 // each rule: docs/research/09-situations-inventory.md §1, §7.
-import type { CarId, MachineId, OpenSpan, SessionTime, Span } from '@pitwall/domain';
+import type { MachineId, OpenSpan, Span } from '@pitwall/domain/facts';
+import type { CarId, SessionTime } from '@pitwall/domain/ids';
 import { CAR_STATUS, carsInSessionOf } from '../car-status/in-session.ts';
 import type { DeepReadonly } from '../../util/deep-readonly.ts';
 import type { MachineInput, MachineStep } from '../machine.ts';

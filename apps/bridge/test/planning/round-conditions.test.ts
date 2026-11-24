@@ -31,7 +31,7 @@ describe('the round\'s conditions (SP4.3f Task 3; C3, C62d, C73)', { timeout: 18
     const { place, qualifying, p, round } = await opened();
     const [row] = rowsOf(place, qualifying.ref);
 
-    expect(round.race).toEqual({ laps: SUGGESTED, sets: 'carried', conditions: IMPORTED });
+    expect(round.race).toEqual({ laps: SUGGESTED, sets: 'carried', conditions: IMPORTED, raceLength: null });
     expect(round.forecast.source).toEqual({ ref: qualifying.ref, startedAt: row!.startedAt });
     expect(round.forecast.rows).toMatchObject({
       known: true,
@@ -51,7 +51,7 @@ describe('the round\'s conditions (SP4.3f Task 3; C3, C62d, C73)', { timeout: 18
     const imported = samplesOf(round);
     const entered = row2At(imported, 80);
 
-    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', conditions: entered })).toEqual({ ok: true });
+    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', raceLength: null, conditions: entered })).toEqual({ ok: true });
     await vi.waitFor(() => expect(p.replays()).toHaveLength(2), { timeout: 60_000 });
     expect(p.replays()[1]!.job.conditions).toEqual(entered);
     const after = await p.settled(2);
@@ -72,11 +72,11 @@ describe('the round\'s conditions (SP4.3f Task 3; C3, C62d, C73)', { timeout: 18
   it('conditions: IMPORTED: back to 45, nothing overridden', async () => {
     const { p, round } = await opened();
     const imported = samplesOf(round);
-    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', conditions: row2At(imported, 80) })).toEqual({ ok: true });
+    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', raceLength: null, conditions: row2At(imported, 80) })).toEqual({ ok: true });
     await p.settled(2);
     await vi.waitFor(() => expect(p.round().race.conditions.kind).toBe('entered'));
 
-    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', conditions: IMPORTED })).toEqual({ ok: true });
+    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', raceLength: null, conditions: IMPORTED })).toEqual({ ok: true });
     await vi.waitFor(() => expect(p.replays()).toHaveLength(3), { timeout: 60_000 });
     expect(p.replays()[2]!.job.conditions).toEqual(IMPORTED);
     const after = await p.settled(3);
@@ -99,7 +99,7 @@ describe('the round\'s conditions (SP4.3f Task 3; C3, C62d, C73)', { timeout: 18
       kind: 'entered',
       samples: [{ offsetMs: 0, weather: 'lightRain', trackTempC: 30, trackTempTrend: 'flat', airTempC: 22, airTempTrend: 'flat', rainPct: 60 }] as ForecastSample[],
     };
-    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', conditions: entered })).toEqual({ ok: true });
+    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', raceLength: null, conditions: entered })).toEqual({ ok: true });
     const after = await p.settled(2);
     expect(after.forecast.rows).toMatchObject({ known: true, value: [{ sample: entered.samples[0] }] });
     expect(p.jobInputs().at(-1)!.planning!.rainPct).toMatchObject({ known: true, value: 60 });
@@ -110,10 +110,10 @@ describe('the round\'s conditions (SP4.3f Task 3; C3, C62d, C73)', { timeout: 18
     const imported = samplesOf(round);
     const before = p.round();
 
-    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', conditions: row2At(imported, 101) })).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', raceLength: null, conditions: row2At(imported, 101) })).toMatchObject({ ok: false, reason: 'invalid' });
     // offsets not rising, and a weather the game does not know: invalid too
-    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', conditions: { kind: 'entered', samples: [imported[1]!, imported[0]!] } })).toMatchObject({ ok: false, reason: 'invalid' });
-    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', conditions: { kind: 'entered', samples: [{ ...imported[0]!, weather: 'fog' as ForecastSample['weather'] }] } })).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', raceLength: null, conditions: { kind: 'entered', samples: [imported[1]!, imported[0]!] } })).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', raceLength: null, conditions: { kind: 'entered', samples: [{ ...imported[0]!, weather: 'fog' as ForecastSample['weather'] }] } })).toMatchObject({ ok: false, reason: 'invalid' });
     // nothing changed, nothing replayed
     await new Promise((r) => setTimeout(r, 300));
     expect(p.replays()).toHaveLength(1);

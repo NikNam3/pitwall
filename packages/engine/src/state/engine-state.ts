@@ -1,14 +1,8 @@
-import type {
-  CarId,
-  CarState,
-  FeedId,
-  FrameEvent,
-  FrameNumber,
-  MachineId,
-  SessionState,
-  SessionTime,
-  SessionUid,
-} from '@pitwall/domain';
+import type { CarState } from '@pitwall/domain/car';
+import type { FrameNumber, MachineId } from '@pitwall/domain/facts';
+import type { CarId, FeedId, SessionTime, SessionUid } from '@pitwall/domain/ids';
+import type { FrameEvent } from '@pitwall/domain/records';
+import type { SessionState } from '@pitwall/domain/session';
 import type { Log, ProjectionBook, ProjectionState } from '../log/types.ts';
 import type { Signals } from '../signals/types.ts';
 import type { ClockOpen } from '../situations/clock/types.ts';

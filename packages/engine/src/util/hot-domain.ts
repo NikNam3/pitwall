@@ -2,13 +2,9 @@
 // re-exports them with `export *`; under the test runner's module loader (vite) every read of such a re-export is a
 // generic keyed lookup, which the per-frame loops would pay a few hundred times a frame. Reading them through this
 // module costs that once. The same functions and values as `@pitwall/domain`'s.
-import {
-  actualCompoundFromCode as domainActualCompoundFromCode,
-  known as domainKnown,
-  OUT_OF_RACE_STATUSES as DOMAIN_OUT_OF_RACE_STATUSES,
-  unknown as domainUnknown,
-  visualCompoundFromCode as domainVisualCompoundFromCode,
-} from '@pitwall/domain';
+import { OUT_OF_RACE_STATUSES as DOMAIN_OUT_OF_RACE_STATUSES } from '@pitwall/domain/car';
+import { actualCompoundFromCode as domainActualCompoundFromCode, visualCompoundFromCode as domainVisualCompoundFromCode } from '@pitwall/domain/compounds';
+import { known as domainKnown, unknown as domainUnknown } from '@pitwall/domain/known';
 
 export const known = domainKnown;
 export const unknown = domainUnknown;

@@ -46,8 +46,8 @@ export const runSnapshot = (fingerprint: string, base: number, start: Associatio
 export const SNAP_A = runSnapshot('A', 100);
 export const SNAP_B = runSnapshot('B', 200);
 
-/** The run's snapshots (C62a): the session started on `start`; A and B by fingerprint. */
-export const runSnapshots = (start: string): RunSnapshots => ({ start, snapshots: { A: SNAP_A, B: SNAP_B } });
+/** The run's snapshots (C62a): the session started on `start` (no record index: `startAt` null, contract change 5); A and B by fingerprint. */
+export const runSnapshots = (start: string): RunSnapshots => ({ start, startAt: null, snapshots: { A: SNAP_A, B: SNAP_B } });
 
 /** `snapshotChosen` of `fingerprint` (C62a, C76). */
 export const chooseSnapshot = (fingerprint: string): GivenDecision => ({ kind: 'snapshotChosen', snapshot: fingerprint });

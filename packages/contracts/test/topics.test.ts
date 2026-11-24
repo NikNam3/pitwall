@@ -68,14 +68,14 @@ describe('TOPICS', () => {
     expect(table).toHaveLength(20);
   });
   it('gives every core topic outside dev, ui, the calibration store\'s, the driver-profile module\'s and the profile store\'s scope feed', () => {
-    const core = Object.entries(TOPICS).filter(([name, d]) => d.owner === 'core' && !/^(dev|ui)\./.test(name) && !['calibration.sets', 'calibration.values', 'calibration.candidates', 'drivers.profiles', 'drivers.links', 'plans.sessions', 'profiles.list', 'profiles.values', 'profiles.preview'].includes(name));
+    const core = Object.entries(TOPICS).filter(([name, d]) => d.owner === 'core' && !/^(dev|ui)\./.test(name) && !['calibration.sets', 'calibration.values', 'calibration.candidates', 'drivers.profiles', 'drivers.links', 'plans.sessions', 'profiles.list', 'profiles.values', 'profiles.preview', 'profiles.sessions'].includes(name));
     expect(core).toHaveLength(18 + 20);
     for (const [, d] of core) expect(d.scope).toBe('feed');
   });
   it('has the global topic plans.sessions (C54, C62d): owner core, state', () => {
     expect(TOPICS['plans.sessions']).toMatchObject({ name: 'plans.sessions', owner: 'core', scope: 'global', mode: 'state', maxHz: Infinity });
   });
-  it.each(['profiles.list', 'profiles.values', 'profiles.preview'] as const)('has the global topic %s of the profile store (C54, C62a): owner core, state', (name) => {
+  it.each(['profiles.list', 'profiles.values', 'profiles.preview', 'profiles.sessions'] as const)('has the global topic %s of the profile store (C54, C62a): owner core, state', (name) => {
     expect(TOPICS[name]).toMatchObject({ name, owner: 'core', scope: 'global', mode: 'state', maxHz: Infinity });
   });
   it.each(['profiles.active', 'profiles.association'] as const)('has the feed topic %s of the feed\'s run inputs (C54, C62a, C62c): owner core, state', (name) => {
@@ -140,7 +140,7 @@ describe('TOPICS', () => {
   });
   // M7-R: cars.overview lost `stops`, pitStopCount.byCar is new
   // SP4.3e Task 7b: plans.prepared publishes PlanningRoundState, plans.prepare.laps gives way to plans.race.set
-  it('exports the contract version', () => { expect(CONTRACT_VERSION).toBe(16); });
+  it('exports the contract version', () => { expect(CONTRACT_VERSION).toBe(17); });
 });
 
 describe('defineTopic', () => {
@@ -188,7 +188,7 @@ describe('topic types', () => {
       | 'calibration.sets' | 'calibration.values' | 'calibration.candidates' | 'calibration.active'
       | 'drivers.profiles' | 'drivers.links' | 'forecastScore.report' | 'config.effective' | 'strategy.plans' | 'strategyOverview.car' | 'circle.car'
       | 'strategy.car' | 'undercut.car' | 'pitSweep.car' | 'plans.prepared' | 'plans.preview' | 'plans.sessions' | 'basis.active'
-      | 'profiles.list' | 'profiles.values' | 'profiles.preview' | 'profiles.active' | 'profiles.association'
+      | 'profiles.list' | 'profiles.values' | 'profiles.preview' | 'profiles.sessions' | 'profiles.active' | 'profiles.association'
       | 'situation.carActivityPractice' | 'situation.carActivityQualifying' | 'situation.carActivityRace' | 'situation.carFlags'
       | 'situation.carDriver' | 'situation.carLocation' | 'situation.carStatus' | 'situation.clock' | 'situation.compoundRule' | 'situation.lapValidity'
       | 'situation.penalties' | 'situation.raceControlPractice' | 'situation.raceControlQualifying' | 'situation.raceControlRace'

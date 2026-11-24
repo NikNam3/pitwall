@@ -74,10 +74,13 @@ export function defaultName(id: ProfileId, sources: DefaultSources): string {
   }
 }
 
-/** Whether profile `id` holds `entry`: an each-entry every profile of its type (the populations included), a population entry only its holder (C62a). */
+/**
+ * Whether profile `id` holds `entry`: an each-entry every profile of its type (the populations included), a population
+ * entry only its holders (C62a; a driver entry's τ between and race-length spreads both driver populations, R61, review K9).
+ */
 export function holds(entry: EntryDeclaration, id: ProfileId): boolean {
   if (typeOfId(id) !== entry.type) return false;
-  return entry.scope === 'each' || entry.holder === id;
+  return entry.scope === 'each' || (entry.holders ?? [entry.holder]).includes(id);
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -130,9 +133,13 @@ function fileValue(declared: { file: 'track' | 'ratings'; field: string }, id: P
  */
 export function declaredValue(entry: EntryDeclaration, id: ProfileId, sources: DefaultSources): ProfileValue {
   const { declared } = entry;
-  const value: Known<number> = 'file' in declared
-    ? ((v) => (v === undefined ? unknown('notApplicable') : known(v, 0)))(fileValue(declared, id, sources))
-    : declared.value;
+  const value: Known<number> =
+    'file' in declared
+      ? ((v) => (v === undefined ? unknown('notApplicable') : known(v, 0)))(fileValue(declared, id, sources))
+      : 'value' in declared
+        ? declared.value
+        : // M5: the grid's mean of the ratings file's pace (R70)
+          unknown('notApplicable');
   const spread = value.known ? declared.spread : 0;
   return {
     value, total: spread, own: spread, df: 0, spreadKind: 'parameter', sensitivities: {},

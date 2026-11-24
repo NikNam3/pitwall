@@ -16,6 +16,7 @@ import {
   type ProfileKind,
   type ProfileType,
   type ProfileValue,
+  type ValueRef,
   type ZeroPoint,
 } from '@pitwall/domain';
 import type { Estimator, ProfileValues, ReadValue, SessionSlice } from '../../src/calc/estimator-types.ts';
@@ -41,9 +42,10 @@ export const toySlice = (cars: readonly ToyCar[], i = 0): DeepReadonly<SessionSl
     kind: 'race',
     startedAt: '2026-11-22T00:00:00Z',
     projection: { laps } as unknown as Projection,
-    settings: { aiDifficulty: unknown('notApplicable'), equalCars: unknown('notApplicable'), totalLaps: unknown('notApplicable') },
+    settings: { aiDifficulty: unknown('notApplicable'), equalCars: unknown('notApplicable'), totalLaps: unknown('notApplicable'), raceLength: 'unknown' },
     track: unknown('notApplicable'),
     association,
+    gameVersion: null,
     roleFrames: cars.map((c, slot) => ({ car: carId(slot), ai: c.ai === undefined ? [] : [{ from: 0 as FrameNumber }], human: c.human === undefined ? [] : [{ from: 0 as FrameNumber }] })),
   };
 };
@@ -73,17 +75,20 @@ export const decl = (key: EntryKey, type: ProfileType, o: { holder?: ProfileId; 
   declared: o.file
     ? { file: 'ratings', field: 'pace', spread: 0, from: { kind: 'file', note: 'toy' } }
     : { value: { known: true, value: o.value ?? 0, at: 0 }, spread: o.spread ?? 1, from: { kind: 'neutral', note: 'toy' } },
-  levels: { round: false, session: false, between: o.holder === undefined },
+  kind: o.holder === undefined ? 1 : 3,
+  between: o.holder === undefined,
   teaches: ['race'],
   conditions: [],
 });
 
-/** A driver entry `key` (each) with its two between spreads and its value in the AI driver population and in driver defaults. */
+/** A driver entry `key` (each) with its between spread, held by the AI driver population and by driver defaults (R61). */
 const driverDecls = (key: EntryKey): EntryDeclaration[] => [
   decl(key, 'driver'),
-  decl(`${key}.tauBetween.ai`, 'driver', { holder: 'driver:ai-population' }),
-  decl(`${key}.tauBetween.human`, 'driver', { holder: 'driver:defaults' }),
+  { ...decl(`${key}.tauBetween`, 'driver', { holder: 'driver:ai-population' }), holders: ['driver:ai-population', 'driver:defaults'] },
 ];
+
+/** The toys observe nothing until `checkEstimator` has an observe property (contract change 5; Plan 2). */
+const observeNothing = (): ReturnType<Estimator<unknown>['observe']> => ({ values: {}, blocks: [] });
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The normal mean per profile
@@ -122,7 +127,7 @@ export const normalStats = (profiles: readonly ProfileId[]): fc.Arbitrary<Normal
 const num = (v: DeepReadonly<ProfileValue> | undefined): number => (v !== undefined && v.value.known ? v.value.value : 0);
 
 /** A posterior value: the prior `μ ± √V` (sensitivities `dmu` of μ), τ the between spread, then `n` samples summing `sum` with noise σ. */
-const posterior = (mu: number, V: number, tau: number, dmu: Record<EntryKey, number>, n: number, sum: number, sigma: number): ProfileValue => {
+const posterior = (mu: number, V: number, tau: number, dmu: Record<ValueRef, number>, n: number, sum: number, sigma: number): ProfileValue => {
   const data = n / sigma ** 2;
   const precision = data + 1 / V;
   const w = 1 / V / precision;
@@ -140,7 +145,7 @@ export type NormalBreak = 'wrongParent' | 'nonAssociative';
  */
 export const toyDriver = (key: EntryKey, parents: Partial<Record<ProfileKind, ParentRef>>, o: { sigma?: number; zeroPoints?: readonly ZeroPoint[]; rating?: RatingParent; breaks?: NormalBreak } = {}): Estimator<NormalStat> => {
   const sigma = o.sigma ?? 0.3;
-  const prior = (p: ProfileId, read: ReadValue): { mu: number; V: number; tau: number; dmu: Record<EntryKey, number> } => {
+  const prior = (p: ProfileId, read: ReadValue): { mu: number; V: number; tau: number; dmu: Record<ValueRef, number> } => {
     const kind = profileKindOf(p);
     const tau = tauBetweenOf(key, kind);
     const tb = num(read(tau.holder, tau.key));
@@ -154,13 +159,14 @@ export const toyDriver = (key: EntryKey, parents: Partial<Record<ProfileKind, Pa
       const r = read(p, 'ratings.pace');
       if (r !== undefined && r.value.known) {
         const d = r.value.value - rRef;
-        return { mu: num(beta) * d, V: tb ** 2 + (d * (beta?.total ?? 0)) ** 2, tau: tb, dmu: { [slope]: d } };
+        return { mu: num(beta) * d, V: tb ** 2 + (d * (beta?.total ?? 0)) ** 2, tau: tb, dmu: { [`driver:ai-population|${slope}`]: d } };
       }
       const pop = read('driver:ai-population', key);
       return { mu: num(pop), V: tb ** 2 + (sd * num(beta)) ** 2 + (pop?.total ?? 0) ** 2, tau: tb, dmu: {} };
     }
-    const parent = read(ref.profile === 'self' ? p : ref.profile, ref.key);
-    return { mu: num(parent), V: tb ** 2 + (parent?.total ?? 0) ** 2, tau: tb, dmu: { [ref.key]: 1 } };
+    const holder = ref.profile === 'self' ? p : ref.profile;
+    const parent = read(holder, ref.key);
+    return { mu: num(parent), V: tb ** 2 + (parent?.total ?? 0) ** 2, tau: tb, dmu: { [`${holder}|${ref.key}`]: 1 } };
   };
   return {
     id: `toy.${key}`,
@@ -187,6 +193,7 @@ export const toyDriver = (key: EntryKey, parents: Partial<Record<ProfileKind, Pa
         }),
       ),
     fromValue: () => ({}),
+    observe: observeNothing,
   };
 };
 
@@ -195,8 +202,8 @@ export const TOY_AI = ['driver:ai:1', 'driver:ai:2', 'driver:ai:3', 'driver:ai:4
 export const TOY_PERSON = 'driver:person:p1';
 const RATINGS: Readonly<Record<string, number>> = { 'driver:ai:1': 78, 'driver:ai:2': 83, 'driver:ai:3': 88, 'driver:ai:4': 92, 'driver:ai:9999': 90 };
 
-/** The rating parent of the toys: r_ref 85, the ratings' spread 4, the race slope. */
-export const TOY_RATING: RatingParent = { ref: 85, sd: 4, slope: 'toy.ratingSlope.race' };
+/** The rating parent of the toys: r_ref 85, the ratings' spread 4, the rating guess β_guess (R60). */
+export const TOY_RATING: RatingParent = { ref: 85, sd: 4, slope: 'toy.ratingGuess' };
 
 /** Everything `checkEstimator` needs for a toy driver estimator of `key` whose parents are `parents` (AI driver population at `aiPop`, driver defaults at `defaults`). */
 export const toyDriverCheck = (
@@ -206,8 +213,8 @@ export const toyDriverCheck = (
 ): EstimatorCheck<NormalStat> => {
   const { aiPop = 3.0, defaults = 2.5, tauAi = 0.15, tauHuman = 0.4, zeroPoints = [] } = o;
   const values: ProfileValues = {
-    'driver:ai-population': { [key]: pv(aiPop, 0.2), [`${key}.tauBetween.ai`]: pv(tauAi, 0), [TOY_RATING.slope]: pv(0.04, 0.01) },
-    'driver:defaults': { [key]: pv(defaults, 0.3), [`${key}.tauBetween.human`]: pv(tauHuman, 0) },
+    'driver:ai-population': { [key]: pv(aiPop, 0.2), [`${key}.tauBetween`]: pv(tauAi, 0), [TOY_RATING.slope]: pv(0.04, 0.01) },
+    'driver:defaults': { [key]: pv(defaults, 0.3), [`${key}.tauBetween`]: pv(tauHuman, 0) },
     ...Object.fromEntries(Object.entries(RATINGS).map(([p, r]) => [p, { 'ratings.pace': pv(r, 0) }])),
   };
   /** A truth near the parent each profile's kind declares (as the toy shrinks toward it). */
@@ -287,6 +294,7 @@ export const toyCarBlock = (o: { breaks?: 'noRecentring' } = {}): Estimator<Norm
       );
     },
     fromValue: () => ({}),
+    observe: observeNothing,
   };
 };
 
@@ -364,6 +372,7 @@ export const toyBlock = (): Estimator<BlockStat> => {
       return out;
     },
     fromValue: () => ({}),
+    observe: observeNothing,
   };
 };
 

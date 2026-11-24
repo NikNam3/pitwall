@@ -1,7 +1,9 @@
 // The zone-flags sub-machine (contract C9, C15, C17, C18, C26): per marshal zone the Session packet lists, the zone's flag
 // (signal `marshalZones`), one span per flag: a new span on every change. A zone is a scope from the first frame that
 // lists it. A zone a later packet no longer lists has an unknown flag from then on (C3; not yet seen, C19). Shared.
-import { zoneFlagsSpans, type OpenSpan, type Ratio, type ZoneFlagDetail } from '@pitwall/domain';
+import type { OpenSpan } from '@pitwall/domain/facts';
+import { spans as zoneFlagsSpans, type ZoneFlagDetail } from '@pitwall/domain/situations/zone-flags';
+import type { Ratio } from '@pitwall/domain/units';
 import { FLAG_TRANSITIONS, flagKind } from '../flag-kind.ts';
 import type { MachineStep, SubMachine } from '../machine.ts';
 

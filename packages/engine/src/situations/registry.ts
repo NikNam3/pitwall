@@ -1,7 +1,7 @@
 // The machine registry (contract C15, C63): the sub-machines the generated index collects, in the order their declared
 // upstream inputs give. A cycle or an upstream that is not registered is an error, not an order; `pnpm gen` loads this
 // module, so either fails generation.
-import type { MachineId } from '@pitwall/domain';
+import type { MachineId } from '@pitwall/domain/facts';
 import { MACHINES } from './index.generated.ts';
 import type { SubMachine } from './machine.ts';
 

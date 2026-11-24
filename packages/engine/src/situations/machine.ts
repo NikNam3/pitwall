@@ -1,5 +1,8 @@
 // The machine's interfaces (contract C9, C14-C20): sub-machines turn signals and values into open and closed spans.
-import type { FrameNumber, MachineId, Ms, OpenSpan, SessionTime, Span, SpanDeclaration, WeekendPhase, WeekendPhaseKind } from '@pitwall/domain';
+import type { FrameNumber, MachineId, OpenSpan, Span, SpanDeclaration } from '@pitwall/domain/facts';
+import type { SessionTime } from '@pitwall/domain/ids';
+import type { Ms } from '@pitwall/domain/units';
+import type { WeekendPhase, WeekendPhaseKind } from '@pitwall/domain/weekend-phase';
 import type { SignalKey, Signals } from '../signals/types.ts';
 import type { LiveArea, LiveState } from '../state/live-state.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';

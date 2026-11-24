@@ -3,7 +3,10 @@
 // this and the previous) gives the `reason` and the `scope`; it arrives on the frame the flag rises or a frame before, so
 // it waits in the open state until the flag takes it (used once). A flag with no such PENA opens `invalid` with the
 // detail unknown(notReceived) (C3); a PENA after the flag never changes the open span (C18).
-import { known, lapValiditySpans, unknown, type CarId, type FrameNumber, type InvalidLapDetail, type OpenSpan, type SessionTime } from '@pitwall/domain';
+import type { FrameNumber, OpenSpan } from '@pitwall/domain/facts';
+import type { CarId, SessionTime } from '@pitwall/domain/ids';
+import { known, unknown } from '@pitwall/domain/known';
+import { spans as lapValiditySpans, type InvalidLapDetail } from '@pitwall/domain/situations/lap-validity';
 import type { MachineStep, SubMachine } from '../machine.ts';
 import { sameEntries } from '../same-entries.ts';
 

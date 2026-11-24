@@ -12,7 +12,7 @@ import type { ValueFor } from '../../src/hub/topic-hub.ts';
 import { createLogger } from '../../src/log.ts';
 import { publishProfiles } from '../../src/profiles/publish.ts';
 import {
-  CAR_OFFSET, ENTRIES, EXPECTED_IDS, LANE, LANE_TAU, NO_FILE_TRACK, STOP, STOP_TAU_AI, STOP_TAU_HUMAN, ZANDVOORT_LANE_MS,
+  CAR_OFFSET, DEFAULTS_ONLY, ENTRIES, EXPECTED_IDS, LANE, LANE_TAU, NO_FILE_TRACK, STOP, STOP_TAU, ZANDVOORT_LANE_MS,
   learned, opener, profileFiles, profileJson, profilePath, readProfileFile, tempDataDir,
 } from './support.ts';
 
@@ -93,8 +93,10 @@ describe('where a value is saved', () => {
     const store = stores.open(dir);
     expect(store.resolved('track:population')[LANE_TAU.key]).toBeDefined();
     for (const id of ['track:26', 'track:10', 'track:99']) expect(store.resolved(id)[LANE_TAU.key], id).toBeUndefined();
-    expect(store.resolved('driver:ai-population')[STOP_TAU_AI.key]).toBeDefined();
-    for (const id of ['driver:ai:0', 'driver:defaults']) expect(store.resolved(id)[STOP_TAU_AI.key], id).toBeUndefined();
+    expect(store.resolved('driver:ai-population')[STOP_TAU.key]).toBeDefined();
+    // driver:defaults holds it too: holds() reads `holders` (R61, review K9; race model Plan 2 P1); no driver below does
+    expect(store.resolved('driver:defaults')[STOP_TAU.key]).toBeDefined();
+    for (const id of ['driver:ai:0', 'driver:ai:3']) expect(store.resolved(id)[STOP_TAU.key], id).toBeUndefined();
 
     const tau = learned(1200, 300);
     store.saveLearned('track:population', { [LANE_TAU.key]: tau });
@@ -105,22 +107,22 @@ describe('where a value is saved', () => {
     expect(readProfileFile(dir, 'track:26').values[LANE_TAU.key]).toBeUndefined();
   });
 
-  it('a human τ (holder driver:defaults) and the AI τ of the same value kind (holder driver:ai-population) are saved separately, and saving one leaves the other unchanged', () => {
+  it('a population entry of driver defaults and one of the AI driver population are saved separately, and saving one leaves the other unchanged', () => {
     const dir = tempDataDir();
     const store = stores.open(dir);
-    const aiBefore = store.resolved('driver:ai-population')[STOP_TAU_AI.key];
+    const aiBefore = store.resolved('driver:ai-population')[STOP_TAU.key];
     const human = learned(700, 400);
-    store.saveLearned('driver:defaults', { [STOP_TAU_HUMAN.key]: human });
-    expect(store.resolved('driver:defaults')[STOP_TAU_HUMAN.key]).toEqual({ ...human, resolvedFrom: 'learned' });
-    expect(store.resolved('driver:ai-population')[STOP_TAU_AI.key]).toEqual(aiBefore);
+    store.saveLearned('driver:defaults', { [DEFAULTS_ONLY.key]: human });
+    expect(store.resolved('driver:defaults')[DEFAULTS_ONLY.key]).toEqual({ ...human, resolvedFrom: 'learned' });
+    expect(store.resolved('driver:ai-population')[STOP_TAU.key]).toEqual(aiBefore);
     expect(readProfileFile(dir, 'driver:ai-population').values).toEqual({});
 
     const ai = learned(150, 60);
-    store.saveLearned('driver:ai-population', { [STOP_TAU_AI.key]: ai });
-    expect(store.resolved('driver:ai-population')[STOP_TAU_AI.key]).toEqual({ ...ai, resolvedFrom: 'learned' });
-    expect(store.resolved('driver:defaults')[STOP_TAU_HUMAN.key]).toEqual({ ...human, resolvedFrom: 'learned' });
-    expect(readProfileFile(dir, 'driver:defaults').values).toEqual({ [STOP_TAU_HUMAN.key]: human });
-    expect(readProfileFile(dir, 'driver:ai-population').values).toEqual({ [STOP_TAU_AI.key]: ai });
+    store.saveLearned('driver:ai-population', { [STOP_TAU.key]: ai });
+    expect(store.resolved('driver:ai-population')[STOP_TAU.key]).toEqual({ ...ai, resolvedFrom: 'learned' });
+    expect(store.resolved('driver:defaults')[DEFAULTS_ONLY.key]).toEqual({ ...human, resolvedFrom: 'learned' });
+    expect(readProfileFile(dir, 'driver:defaults').values).toEqual({ [DEFAULTS_ONLY.key]: human });
+    expect(readProfileFile(dir, 'driver:ai-population').values).toEqual({ [STOP_TAU.key]: ai });
   });
 
   it('an each-entry is saved in its own profile only', () => {
@@ -202,8 +204,8 @@ describe('stale values (math §9.3)', () => {
   it('markStale flags only values whose read fingerprints changed', () => {
     const dir = tempDataDir();
     const store = stores.open(dir);
-    const a = learned(18_000, 400, { reads: { [LANE_TAU.key]: 'fp-a' } });
-    const b = learned(19_000, 400, { reads: { [LANE_TAU.key]: 'fp-b' } });
+    const a = learned(18_000, 400, { used: { [`track:population|${LANE_TAU.key}`]: 'fp-a' } });
+    const b = learned(19_000, 400, { used: { [`track:population|${LANE_TAU.key}`]: 'fp-b' } });
     store.saveLearned('track:26', { [LANE.key]: a });
     store.saveLearned('track:10', { [LANE.key]: b });
     const changed = vi.fn();
@@ -274,7 +276,7 @@ describe('publishing (C54, C55)', () => {
     expect(store.apply({ kind: 'profiles.override.set', profile: 'track:26', key: LANE.key, value: 18_500, note: 'measured' })).toEqual({ ok: true });
     expect(latest<ProfilesValues>('profiles.values').byProfile['track:26']?.[LANE.key]).toMatchObject({ value: known(18_500, 0), resolvedFrom: 'override' });
 
-    store.saveLearned('track:10', { [LANE.key]: learned(19_000, 400, { reads: { x: 'fp' } }) });
+    store.saveLearned('track:10', { [LANE.key]: learned(19_000, 400, { used: { 'track:10|x': 'fp' } }) });
     store.markStale(new Set(['fp']));
     expect(latest<ProfilesList>('profiles.list').profiles.find((p) => p.id === 'track:10')?.stale).toBe(1);
 

@@ -1,7 +1,8 @@
 // Step 1's reading of the signals (contract C8, C12): every field and event of the closed list, from the frame's
 // packets into domain units. The machine reads what it returns (C9, C13); step 1 may read the signals it writes, to
 // shape the values it writes; it decides no situation (C8).
-import { carId, MAX_CARS, toSessionTime, type CarId, type NeutralisedStage } from '@pitwall/domain';
+import { carId, MAX_CARS, toSessionTime, type CarId } from '@pitwall/domain/ids';
+import type { NeutralisedStage } from '@pitwall/domain/situations/session-phase-race';
 import type { EventDetails, SessionPacket } from '@pitwall/protocol';
 import type { Frame } from '../frame/frame.ts';
 import { pick } from '../step/pick.ts';

@@ -15,7 +15,7 @@
 import { carId, SPAN_DECLARATIONS, unknown, type CarId, type CarKey, type FrameNumber, type Known, type LapRecord, type Span, type WeekendPace, type WeekendPhase } from '@pitwall/domain';
 import { asOfNow, type AsOfView, type EngineView, type Projection, type QuickCalculator, type StoredSession, type BasisContext } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
-import { carState, history, lap } from '../../../../test-support/builders/index.ts';
+import { carState, history, lap, storedBasisFields } from '../../../../test-support/builders/index.ts';
 import { degradationCalculator, DEGRADATION, PENDING_ROW, WEEKEND_PACE, WEEKEND_PACE_BEHAVIOUR, WEEKEND_PACE_CONFIG, weekendPaceAsOf, weekendPaceCalculator } from '../../src/index.ts';
 import { GAMMA,priorsSnapshot, stintLaps, stintRecord, viewPriors } from '../degradation/support.ts';
 import { guardedQuick, NONE, PRACTICE, QUALIFYING, RACE, situatedView } from '../situated.ts';
@@ -105,6 +105,7 @@ function stored(uid: string, phase: WeekendPhase, seats: Record<number, CarKey>,
     playerCar: carId(0),
     cars: slots.map((s) => ({ carId: carId(s), carKey: seats[s]! })),
     projection: history({ ...lists, spans: { ...lists.spans, ...spans } }),
+    ...storedBasisFields(),
   };
 }
 
