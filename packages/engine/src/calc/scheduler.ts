@@ -152,6 +152,8 @@ const hasChange = (trigger: ChangeTrigger, slot: Slot, pending: Pending, input: 
   if (trigger === 'sessionSettings') {
     return pending.changed.has('session') && (slot.settingsAtRun === undefined || settingsDiffer(slot.settingsAtRun, input.live.session.settings));
   }
+  // M8 (test phase stub): the `basis` and `profiles` triggers are the implement phase's.
+  if (trigger === 'basis' || trigger === 'profiles') return false;
   return pending.changed.has(trigger);
 };
 
@@ -324,8 +326,10 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
   /**
    * One pass over the needed calculators, in dependency order. With `only`, the other calculators are left untouched:
    * they neither run nor note what they missed (for a pass that adds nothing, like a demand change between frames).
+   * With `force` (R78's planning pass; race model M8, review O1, P1), exactly the given calculators run, in dependency
+   * order, whether needed, due or affected or not; one that reads a calculator that failed is still skipped (C48).
    */
-  run(input: SchedulerInput, opts: { only?: ReadonlySet<CalculatorId> } = {}): SchedulerResult {
+  run(input: SchedulerInput, opts: { only?: ReadonlySet<CalculatorId>; force?: Iterable<CalculatorId> } = {}): SchedulerResult {
     const now = input.live.sessionTime;
     const ran = new Set<CalculatorId>();
     const errors: SchedulerResult['errors'] = [];
