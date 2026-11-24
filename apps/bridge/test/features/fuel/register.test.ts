@@ -48,7 +48,7 @@ describe("fuel feature", () => {
   it("each refined:<id> runs on the live tag laps and on profiles (M8)", () => {
     for (const id of ESTIMATOR_IDS) {
       const calc = fuel.calculators.find((c) => c.id === `refined:${id}`);
-      expect(calc?.cadence).toEqual({ onChange: ["laps", "profiles"] });
+      expect(calc?.cadence).toEqual({ onChange: ["laps", "weather", "profiles"] });
     }
   });
 

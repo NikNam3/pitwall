@@ -154,7 +154,7 @@ describe('declared reads (C41; batch-5 lesson 2: the guarded view run WITH profi
       const e = byId(id);
       const view = fuelView({ ...RACE, sc: { laps: [3, 4], factor: 0.6 }, vsc: { laps: [6], factor: 0.65 } }, { basis: [basisOf({ ...RACE, uid: 'fp1', kind: 'practice' })] });
       const roundOut = roundCalculator(e).compute(view);
-      const calc = refinedCalculator(e, { live: ['laps'] });
+      const calc = refinedCalculator(e, { live: ['laps', 'weather'] });
       const guarded = guardedView({ ...view, outputs: new Map([...view.outputs, [roundId(id), roundOut]]) }, calc.reads, { unit: calc.id });
       expect(calc.compute(guarded).known).toBe(true);
     });
