@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { RACE_HAZARD_ESTIMATORS } from '../../src/race-hazard/estimators.ts';
 import { RACE_HAZARD_REFINED, raceHazardRefinedCalculator, type RaceHazardRefined } from '../../src/race-hazard/refined.ts';
 import { learned, merged, refineView } from '../shared/refine/support.ts';
-import { IDS, SC, SC_LAPS, VSC, VSC_LAPS, declaredValues, framesOf, lapsWith, periodSpan } from './estimator-support.ts';
+import { IDS, SC, SC_LAPS, SC_NOISE, VSC, VSC_LAPS, VSC_NOISE, declaredValues, framesOf, lapsWith, periodSpan } from './estimator-support.ts';
 
 const NU = 1000;
 const tFactor = NU / (NU - 2);
@@ -20,6 +20,9 @@ const LEARNED = {
   [`${VSC}#full`]: { value: 0.01, total: 0.005, tauRound: 0.2, tauSession: 0.35 },
   [SC_LAPS]: { value: 3.2, total: 0.6, tauRound: 0.15, tauSession: 0.2 },
   [VSC_LAPS]: { value: 1.8, total: 0.4, tauRound: 0.1, tauSession: 0.25 },
+  // Q4 A: the scatters, kind 1 in logs
+  [SC_NOISE]: { value: 0.8, total: 0.2, tauRound: 0.1, tauSession: 0.2 },
+  [VSC_NOISE]: { value: 0.6, total: 0.15, tauRound: 0.12, tauSession: 0.18 },
 } as const;
 
 const VALUES: ProfileValues = merged(declaredValues(['track:3']), {

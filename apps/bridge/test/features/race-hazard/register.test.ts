@@ -5,10 +5,11 @@ import { RACE_HAZARD, RACE_HAZARD_REFINED, refinedId, roundId } from '@pitwall/a
 import { describe, expect, it } from 'vitest';
 import feature from '../../../src/features/race-hazard/register.ts';
 
-const IDS = ['race-hazard.sc', 'race-hazard.vsc', 'race-hazard.sc-duration', 'race-hazard.vsc-duration'];
+// the row's four and Q4 A's two scatters (user, 2026-11-24)
+const IDS = ['race-hazard.sc', 'race-hazard.vsc', 'race-hazard.sc-duration', 'race-hazard.vsc-duration', 'race-hazard.sc-duration-noise', 'race-hazard.vsc-duration-noise'];
 
 describe('race-hazard feature (E15)', () => {
-  it('registers the four estimators', () => {
+  it('registers the six estimators', () => {
     expect((feature.estimators ?? []).map((e) => e.id).sort()).toEqual([...IDS].sort());
   });
 

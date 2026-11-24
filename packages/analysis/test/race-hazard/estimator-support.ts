@@ -37,9 +37,19 @@ export const SC = 'race-hazard.sc';
 export const VSC = 'race-hazard.vsc';
 export const SC_LAPS = 'race-hazard.scLaps';
 export const VSC_LAPS = 'race-hazard.vscLaps';
+/** Q4 A (user, 2026-11-24): one period's scatter around its session's typical duration, the duration's noise scale. */
+export const SC_NOISE = 'race-hazard.scLaps.noise';
+export const VSC_NOISE = 'race-hazard.vscLaps.noise';
 
 /** The estimator ids (entry-keys §1, last column). */
-export const IDS = { sc: 'race-hazard.sc', vsc: 'race-hazard.vsc', scLaps: 'race-hazard.sc-duration', vscLaps: 'race-hazard.vsc-duration' } as const;
+export const IDS = {
+  sc: 'race-hazard.sc',
+  vsc: 'race-hazard.vsc',
+  scLaps: 'race-hazard.sc-duration',
+  vscLaps: 'race-hazard.vsc-duration',
+  scNoise: 'race-hazard.sc-duration-noise',
+  vscNoise: 'race-hazard.vsc-duration-noise',
+} as const;
 
 export const CTX: EstimatorCtx = { config: {}, hyper: LEARN_HYPER_DEFAULTS };
 
@@ -194,25 +204,70 @@ export const simulateRate =
     return { truth, sessions, sessionTruth };
   };
 
+/** A track's scatter: offsets −k, 0, +k laps with chances p/2, 1 − p, p/2 (k 1 or 2, p in [0.4, 0.9]); its sd k·√p. */
+const scatterOf = (rng: Rng): { k: number; p: number; sd: number } => {
+  const k = rng.int(1, 2);
+  const p = 0.4 + 0.5 * rng.next();
+  return { k, p, sd: k * Math.sqrt(p) };
+};
+
+/** One period's duration: `d` moved by `s`'s offsets. */
+const drawAround = (rng: Rng, d: number, s: { k: number; p: number }): number => {
+  const u = rng.next();
+  return u < s.p / 2 ? d - s.k : u < s.p ? d + s.k : d;
+};
+
+/** `values` with each track's `key` replaced by a known value (spread `spread`): what a draw's run snapshot holds. */
+export const withValues = (values: ProfileValues, key: EntryKey, byTrack: Readonly<Record<ProfileId, number>>, spread = 0.05): ProfileValues => {
+  const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = { ...values };
+  for (const [track, x] of Object.entries(byTrack)) out[track] = { ...out[track], [key]: pv(x, spread) };
+  return out;
+};
+
 /**
- * A duration draw (R62): per track a whole duration `d_t` (SC 2–4 laps, VSC 2–3); per race (each its own round) two
- * periods of `kind`, each `d_t − 1`, `d_t` or `d_t + 1` laps with chances ¼, ½, ¼ (its mean and median `d_t`). Plants `d_t`.
+ * A duration draw (R62, Q4 A): per track a whole duration `d_t` (SC 3–5 laps, VSC 3–4) and a scatter (`scatterOf`);
+ * per race (each its own round) four periods of `kind`, each `d_t` moved by the scatter's offsets (their mean and
+ * median `d_t`). Plants `d_t`; the draw's values hold each track's scatter as its learned `noise`, the noise scale the
+ * duration estimator reads (Q4 A).
  */
 export const simulateDuration =
-  (key: EntryKey, kind: 'SC' | 'VSC') =>
+  (key: EntryKey, noise: EntryKey, kind: 'SC' | 'VSC') =>
+  (rng: Rng): Simulated => {
+    const truth: Record<ProfileId, Record<EntryKey, number>> = {};
+    const sessions: DeepReadonly<SessionSlice>[] = [];
+    const scatter: Record<ProfileId, number> = {};
+    let uid = 0;
+    for (const track of SIM_TRACKS) {
+      const d = kind === 'SC' ? rng.int(3, 5) : rng.int(3, 4);
+      const s = scatterOf(rng);
+      truth[track] = { [key]: d };
+      scatter[track] = s.sd;
+      for (let r = 0; r < RACES; r++) {
+        const durations = Array.from({ length: 4 }, () => drawAround(rng, d, s));
+        sessions.push(raceSlice({ uid: `${track}-r${uid++}`, track, laps: RACE_LAPS, periods: spreadPeriods(kind, RACE_LAPS, durations) }));
+      }
+    }
+    return { truth, sessions, values: withValues(declaredValues(SIM_TRACKS), noise, scatter) };
+  };
+
+/**
+ * A scatter draw (Q4 A; the pattern of σ_stop, math §8.3, R62): per track a whole duration `d_t` (SC 4–6 laps, VSC
+ * 3–4) and a scatter (`scatterOf`), its sd planted as `noise`; per race (each its own round) five periods of `kind`,
+ * each `d_t` moved by the scatter's offsets.
+ */
+export const simulateScatter =
+  (noise: EntryKey, kind: 'SC' | 'VSC') =>
   (rng: Rng): Simulated => {
     const truth: Record<ProfileId, Record<EntryKey, number>> = {};
     const sessions: DeepReadonly<SessionSlice>[] = [];
     let uid = 0;
     for (const track of SIM_TRACKS) {
-      const d = kind === 'SC' ? rng.int(2, 4) : rng.int(2, 3);
-      truth[track] = { [key]: d };
+      const d = kind === 'SC' ? rng.int(4, 6) : rng.int(3, 4);
+      const s = scatterOf(rng);
+      truth[track] = { [noise]: s.sd };
       for (let r = 0; r < RACES; r++) {
-        const draw = (): number => {
-          const u = rng.next();
-          return u < 0.25 ? d - 1 : u < 0.75 ? d : d + 1;
-        };
-        sessions.push(raceSlice({ uid: `${track}-r${uid++}`, track, laps: RACE_LAPS, periods: spreadPeriods(kind, RACE_LAPS, [draw(), draw()]) }));
+        const durations = Array.from({ length: 5 }, () => drawAround(rng, d, s));
+        sessions.push(raceSlice({ uid: `${track}-r${uid++}`, track, laps: RACE_LAPS, periods: spreadPeriods(kind, RACE_LAPS, durations) }));
       }
     }
     return { truth, sessions };
