@@ -2,73 +2,14 @@
 // profile tree in the mockup's order, an entry's value and spreads in its unit, the learning run's summary by filter
 // and type, the stored sessions' labels. Numbers become text through kit `fixed` (C68).
 import type { ProfilesList, ProfilesPreviewRun, ProfilesSession } from '@pitwall/contracts';
-import { profileAbove, type EntryUnit, type ProfileId, type ProfileType, type SessionRef } from '@pitwall/domain';
+import { profileAbove, type ProfileId, type ProfileType, type SessionRef } from '@pitwall/domain';
 import { fixed } from '../../kit/values/format.ts';
 import { formatDay, formatTrack } from '../../kit/values/format.ts';
 import * as text from './text.ts';
 
-// ---------------------------------------------------------------- an entry's unit as shown
+// ---------------------------------------------------------------- an entry's unit as shown (kit, C68)
 
-/** How a unit shows: the factor from the stored unit to the shown one, its mark, whether a positive value carries `+`, whole numbers. */
-type UnitShown = { scale: number; mark: string; signed: boolean; whole?: true };
-
-/** Every entry unit as the mockups show it: fractions of the lap and shares in %, times in s. */
-const UNITS = {
-  ms: { scale: 0.001, mark: 's', signed: false },
-  pctLap: { scale: 100, mark: '%', signed: true },
-  share: { scale: 100, mark: '%', signed: false },
-  factor: { scale: 1, mark: '×', signed: false },
-  logFactor: { scale: 1, mark: '', signed: true },
-  msPerPct: { scale: 1, mark: 'ms/%', signed: false },
-  msPerMs: { scale: 1, mark: '×', signed: false },
-  kgPerLap: { scale: 1, mark: 'kg/lap', signed: false },
-  perLap: { scale: 1, mark: '/lap', signed: false },
-  perPoint: { scale: 100, mark: '%/pt', signed: true },
-  count: { scale: 1, mark: '', signed: false },
-  pctLapPerLap: { scale: 100, mark: '%/lap', signed: true },
-  msPerKg: { scale: 1, mark: 'ms/kg', signed: false },
-  msPerLap: { scale: 1, mark: 'ms/lap', signed: false },
-  perS: { scale: 1, mark: '/s', signed: false },
-  pctPerLapPerC: { scale: 1, mark: 'pp/°C', signed: true },
-  logOdds: { scale: 1, mark: '', signed: true },
-  laps: { scale: 1, mark: 'laps', signed: false },
-  points: { scale: 1, mark: '', signed: false, whole: true },
-  dimensionless: { scale: 1, mark: '', signed: false },
-} as const satisfies Record<EntryUnit, UnitShown>;
-
-const shownOf = (unit: EntryUnit | undefined): UnitShown => (unit === undefined ? UNITS.dimensionless : UNITS[unit]);
-
-/** The unit's mark (`%`, `s`, `×`, …). */
-export const unitMark = (unit: EntryUnit | undefined): string => shownOf(unit).mark;
-
-/** The decimals of a shown value: two significant digits of its spread, else three of the value; 0 to 4. */
-function decimalsOf(shownValue: number, shownSpread: number, u: UnitShown): number {
-  if (u.whole === true) return 0;
-  const ref = shownSpread > 0 ? shownSpread : Math.abs(shownValue);
-  if (!Number.isFinite(ref) || ref <= 0) return 2;
-  const digits = (shownSpread > 0 ? 1 : 2) - Math.floor(Math.log10(ref));
-  return Math.max(0, Math.min(4, digits));
-}
-
-/** A value and its spread in the entry's shown unit, with the same decimals: `{ value: '−0.41', spread: '0.12' }`. */
-export function shownValue(value: number, spread: number, unit: EntryUnit | undefined): { value: string; spread: string } {
-  const u = shownOf(unit);
-  const v = value * u.scale;
-  const s = spread * u.scale;
-  const d = decimalsOf(v, s, u);
-  const t = fixed(v, d);
-  return { value: u.signed && v > 0 && t !== fixed(0, d) ? `+${t}` : t, spread: s > 0 ? fixed(s, d) : '' };
-}
-
-/** A spread alone in the entry's shown unit (the provenance's `own`). */
-export const shownSpread = (spread: number, unit: EntryUnit | undefined): string => shownValue(0, spread, unit).spread;
-
-/** A typed number in the entry's shown unit as the stored value; `undefined` for an empty field. */
-export function typedValue(typed: string, unit: EntryUnit | undefined): number | undefined {
-  const t = typed.trim();
-  if (t === '') return undefined;
-  return Number(t.replace('−', '-')) / shownOf(unit).scale;
-}
+export { entryUnitMark as unitMark, formatEntryValue as shownValue, formatEntrySpread as shownSpread, parseEntryValue as typedValue } from '../../kit/values/format.ts';
 
 /** A sensitivity's factor: `+7.00`, `−1.00`. */
 export const factorText = (f: number): string => (f > 0 ? `+${fixed(f, 2)}` : fixed(f, 2));
