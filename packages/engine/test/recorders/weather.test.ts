@@ -16,7 +16,7 @@ import { RECORDERS } from '../../src/step/step.ts';
 import { segmentPackets } from '../../../../test-support/segments.ts';
 import { ScenarioBuilder } from '../builders/index.ts';
 import type { DeepPartial } from '../builders/packet.ts';
-import { beats, LGOT, run, script, status, stlg } from '../situations/script.ts';
+import { beats, LGOT, script, status, stlg } from '../situations/script.ts';
 import { inOrder } from '../support/module-order.ts';
 import { initFor } from '../support/run.ts';
 import { after, drive, runAll, STEP } from '../support/runner.ts';
@@ -55,10 +55,17 @@ const session = (frames: number, changes: Readonly<Record<number, DeepPartial<Se
 /** Runs `frames` through a `SessionRunner`; `realism` as the session's setting. */
 const runWith = (frames: Frame[], realism = false) => {
   const runner = new SessionRunner({ ...initFor(frames), realism });
-  return { runner, results: runAll(runner, frames) };
+  return { runner, results: runCapturing(runner, frames) };
+};
+/** A result's change tags with the frame number as it was when the result arrived (`StepResult.state` is the runner's live state). */
+type Captured = { changed: ReadonlySet<string>; frameNumber: number };
+const runCapturing = (runner: SessionRunner, frames: Frame[]): Captured[] => {
+  const out: Captured[] = [];
+  for (const f of frames) runner.apply(f, (r: StepResult) => out.push({ changed: new Set(r.changed), frameNumber: r.state.frameNumber }));
+  return out;
 };
 /** The frame numbers of the applied frames whose step changed `weather`. */
-const changedOn = (results: readonly StepResult[]) => results.flatMap((r) => (r.changed.has('weather') ? [r.state.frameNumber] : []));
+const changedOn = (results: readonly Captured[]) => results.flatMap((r) => (r.changed.has('weather') ? [r.frameNumber] : []));
 
 describe('the weather recorder (W1)', () => {
   it('is a registered step-3 recorder with the id `weather` (C10)', () => {
@@ -117,13 +124,18 @@ describe('the weather recorder (W1)', () => {
   });
 });
 
+const runScripted = (frames: Frame[]) => {
+  const runner = new SessionRunner(initFor(frames));
+  return { runner, results: runCapturing(runner, frames) };
+};
+
 describe('the weather recorder and the formation lap (C29; review C4)', () => {
   /**
    * A race whose formation lap runs from the first frame: the first start light (beat 65, frame 66) closes the formation
    * span, lights out at beat 100; the clock holds at 0 from beat 60 on. `change`: Session fields from that beat on.
    */
   const formationRace = (change?: { at: number; fields: DeepPartial<SessionPacket> }) =>
-    run(
+    runScripted(
       script(
         beats(120, (k) => ({
           at: k < 60 ? k * STEP : 0,
