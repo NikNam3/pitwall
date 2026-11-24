@@ -52,15 +52,24 @@ const folders = await loadUnitFolders();
 const REFINED = /^(round|refined):/;
 const UNITS: readonly Calculator[] = [...CALCULATORS, ...JOB_UNITS].filter((c) => !REFINED.test(c.id));
 const REFINE_CALCS: readonly Calculator[] = CALCULATORS.filter((c) => REFINED.test(c.id));
+/** The unit a round or refined calculator belongs to: its estimator id's unit (`refined:pit-stop.stop-time` → `pit-stop`). */
+const unitOf = (c: Calculator): string => c.id.replace(REFINED, '').split('.')[0] ?? '';
 
 describe('behaviour tables (C44)', () => {
   it('every exported table covers every kind of every sub-machine its unit reads, and nothing else', () => {
-    const problems = folders.flatMap(({ unit, table }) => (table === undefined ? [] : tableProblems(unit, table, UNITS.find((c) => c.id === unit))));
+    const problems = folders.flatMap(({ unit, table }) =>
+      table === undefined ? [] : UNITS.some((c) => c.id === unit) || !REFINE_CALCS.some((c) => unitOf(c) === unit) ? tableProblems(unit, table, UNITS.find((c) => c.id === unit)) : [],
+    );
     expect(problems).toEqual([]);
   });
 
   it("M8's round and refined calculators are covered by shared/refine's one table (C44)", () => {
-    const problems = REFINE_CALCS.flatMap((calc) => tableProblems(calc.id, REFINE_BEHAVIOUR as BehaviourTable<unknown>, calc).filter((p) => !p.includes('which it does not read')));
+    // the refine path's own machines from REFINE_BEHAVIOUR; every machine the estimator's own measure reads (its live tags) from its unit's table
+    const problems = REFINE_CALCS.flatMap((calc) => {
+      const own = folders.find((f) => f.unit === unitOf(calc))?.table ?? {};
+      const table = { ...own, ...REFINE_BEHAVIOUR } as BehaviourTable<unknown>;
+      return tableProblems(calc.id, table, calc).filter((p) => !p.includes('which it does not read'));
+    });
     expect(problems).toEqual([]);
   });
 
