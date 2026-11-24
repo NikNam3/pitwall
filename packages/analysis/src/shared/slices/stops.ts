@@ -12,7 +12,7 @@ export type StopBox = { startFrame: number; endFrame: number; start: Ms; end: Ms
 
 /** A session's stops by class. */
 export type StopClasses = {
-  /** Each stop's box (every class), by the stop record in the lists; a stop without a boxStop span of its own has none (E2 round 2: stub, implement phase). */
+  /** Each stop's box (every class), by the stop record in the lists; a stop without a boxStop span of its own has none. */
   boxes: ReadonlyMap<DeepReadonly<PitStopRecord>, StopBox>;
   routine: PitStopRecord[];
   penalty: PitStopRecord[];
@@ -25,8 +25,7 @@ export type StopClasses = {
 const ACTIVITY = carActivityRaceSpans.machine;
 const BOX = 'boxStop';
 
-/** A closed boxStop span as a stop's box: frames `[startFrame, endFrame)`, times on the race clock. */
-type Box = { startFrame: number; endFrame: number; start: Ms; end: Ms };
+type Box = StopBox;
 
 /** The front wing's damage of a known damage record: either side damaged. */
 const frontWing = (d: DeepReadonly<DamageParts>): number => d.frontLeftWingPct + d.frontRightWingPct;
@@ -98,7 +97,7 @@ export function stopClasses(source: MembershipSource, teamOf: (car: CarId) => nu
     }
   }
 
-  const classes: StopClasses = { boxes: new Map(), routine: [], penalty: [], repair: [], doubleStacks: [], unclassified: [] };
+  const classes: StopClasses = { boxes: boxOf, routine: [], penalty: [], repair: [], doubleStacks: [], unclassified: [] };
   for (const stop of stops) {
     if (stop.penaltyServed) {
       classes.penalty.push(stop);

@@ -1,7 +1,7 @@
 // `pit-loss`'s refinement (race model Plan 1 F8, Plan 2 E2 on M8; C41, C43, C62a): per estimator M8's round calculator
 // (`round:<id>`, the basis) and refined calculator (`refined:<id>`, this session; live tags the estimator table's row:
 // the stops and the crossings), and `pit-loss-refined`, the one owner of the unit's refined values: the union of the
-// four `refined:<id>` outputs (M8's `unitRefinedCalculator`); `unknown` without profiles (C3).
+// five `refined:<id>` outputs (M8's `unitRefinedCalculator`); `unknown` without profiles (C3).
 import type { EntryKey, Known, ProfileId, ProfileValue } from '@pitwall/domain';
 import type { ChangeTag, ChangeTrigger, DeepReadonly, Estimator, QuickCalculator } from '@pitwall/engine/readers';
 import { refinedCalculator, roundCalculator, unitRefinedCalculator, type LiveOutput, type RoundOutput } from '../shared/refine/index.ts';
@@ -39,6 +39,8 @@ export const pitLossLaneVscRoundCalculator = round('pit-loss.lane-loss-vsc');
 export const pitLossLaneVscRefinedCalculator = refined('pit-loss.lane-loss-vsc');
 export const pitLossLaneScRoundCalculator = round('pit-loss.lane-loss-sc');
 export const pitLossLaneScRefinedCalculator = refined('pit-loss.lane-loss-sc');
+export const pitLossInLapShareNoiseRoundCalculator = round('pit-loss.in-lap-share-noise');
+export const pitLossInLapShareNoiseRefinedCalculator = refined('pit-loss.in-lap-share-noise');
 export const pitLossInLapShareRoundCalculator = round('pit-loss.in-lap-share');
 export const pitLossInLapShareRefinedCalculator = refined('pit-loss.in-lap-share');
 
@@ -50,6 +52,8 @@ export const PIT_LOSS_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [
   pitLossLaneVscRefinedCalculator,
   pitLossLaneScRoundCalculator,
   pitLossLaneScRefinedCalculator,
+  pitLossInLapShareNoiseRoundCalculator,
+  pitLossInLapShareNoiseRefinedCalculator,
   pitLossInLapShareRoundCalculator,
   pitLossInLapShareRefinedCalculator,
 ];

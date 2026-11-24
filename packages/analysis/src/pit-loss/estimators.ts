@@ -1,11 +1,16 @@
 // `pit-loss`'s estimators (race model Plan 2 Task E2; design §8, math §2.4, §3.2, §4.3, §8.1; R35, R41, R41a, R44, R52,
 // R61–R65, R71; C31, C62a): `lane-loss-green|vsc|sc` (a track's lane loss per condition: F7's stretch against the field
-// over routine stops only, per M3's `stopCondition`) and `in-lap-share` (the stretch's part before the timing line over
-// the lane loss). Each a track's term with its own level (kind 1, the field's; R62 for the share).
+// over routine stops only, per M3's `stopCondition`), `in-lap-share-noise` (one stop's scatter of its in-lap share around
+// its session's share, round 2 ruling Q1 A) and `in-lap-share` (the stretch's part before the timing line over the lane
+// loss). Each a track's term with its own level (kind 1, the field's; R62 for the share and its noise).
 //
-// One statistic for all four (`measure`, quick: per race its track and its routine stops' raw stretch values with the
-// stopping driver, no read value, C31). `estimate`, per estimator:
-// 1. per track and session its own observation (`observe`'s θ_s), pooled across sessions through `perSessionPooled`
+// The chain: the lane losses (reading the stopping drivers' σ_stop), then the share noise (reading the lane losses: a
+// stop's share divides by its condition's), then the share (reading both).
+//
+// One statistic for all five (`measure`, quick: per race its track and its routine stops' raw stretch values with the
+// stopping driver, no read value, C31; each stop's box from `stopClasses`, C43). `estimate`, per estimator:
+// 1. per track and session its own observation (`observe`'s θ_s, on the level's scale: the entry's unit for the lane
+//    losses and the share, logs for the share noise, `levelUnit`), pooled across sessions through `perSessionPooled`
 //    with each track's round and session τ from `profileTaus`, pulled toward the track population's (R61);
 // 2. the track population's value from its tracks' data-only values (a normal–normal mean with the learned between
 //    spread `<key>.tauBetween`), shrunk toward its declared default (the population is a root);
@@ -13,25 +18,26 @@
 //    without data of its own is exactly its parent ± its between spread (C86), its τs the population's (R61).
 //
 // The observations: the lane loss is the robust centre of the session's routine stops of its condition, each stop's
-// Huber cutoff k · σ_stop from its stopping driver's learned σ_stop (R71), with its sensitivity to each σ_stop; the
-// in-lap share is the mean of each routine stop's part before the line (less its stationary time when its box lies
-// before the line, ruling Q2) over the track's learned lane loss of the stop's condition (R44), its spread the stops'
-// own (the normal family's sample σ: no estimator gives the share's per-stop noise; open question in E2's report).
+// Huber cutoff k · σ_stop from its stopping driver's learned σ_stop (R71), with its sensitivity to each σ_stop. A stop's
+// share is its part before the line (less its stationary time when its box lies before the line, ruling Q2) over the
+// track's learned lane loss of its condition (R44); the share noise is the robust spread of a session's shares around
+// their own centre (a session with one stop gives none); the in-lap share is the Huber centre of a session's shares,
+// its cutoff k · σ_share and its variance σ_share² / n_eff from the track's learned share noise (never the session's own
+// scatter), with its sensitivities to σ_share and to the lane losses.
 import {
   carActivityRaceSpans,
   known,
   type CarId,
   type EntryDeclaration,
   type EntryKey,
-  type PitStopRecord,
   type ProfileId,
   type ProfileValue,
   type SessionRef,
   type ValueRef,
 } from '@pitwall/domain';
-import { spansOverlapping, type DeepReadonly, type Estimator, type EstimatorCtx, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import { normal, perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { stopStretches } from '../shared/pit-stretch/index.ts';
 import { stopClasses, stopCondition, type StopCondition } from '../shared/slices/index.ts';
 import { PIT_LOSS_BEHAVIOUR } from './behaviour.ts';
@@ -44,9 +50,10 @@ const laneKey = (c: StopCondition): EntryKey => `pit-loss.laneMs.${c}`;
 const laneId = (c: StopCondition): string => `pit-loss.lane-loss-${c}`;
 const SHARE_KEY = 'pit-loss.inLapShare';
 const SHARE_ID = 'pit-loss.in-lap-share';
+const SHARE_NOISE_KEY = 'pit-loss.inLapShare.noise';
+const SHARE_NOISE_ID = 'pit-loss.in-lap-share-noise';
 
 const NOISE_MS = 'pit-stop.noiseMs';
-const STOP_TIME = 'pit-stop.stop-time';
 const STOP_NOISE = 'pit-stop.stop-noise';
 
 const TRACK_POPULATION = 'track:population';
@@ -86,26 +93,6 @@ function stopperOf(slice: DeepReadonly<SessionSlice>, car: CarId, frame: number)
 }
 
 /**
- * Each stop's box (`stopClasses`' rule: the car's last box-stop span after its previous stop up to its own frame, from
- * the projection module's span coverage, C26): the frame it closed on, by stop key `carId/lap`.
- */
-function boxEndsOf(source: Parameters<typeof spansOverlapping>[0], stops: readonly DeepReadonly<PitStopRecord>[]): Map<string, number> {
-  const out = new Map<string, number>();
-  const previous = new Map<CarId, number>();
-  for (const stop of [...stops].sort((a, b) => a.frame - b.frame)) {
-    const from = (previous.get(stop.carId) ?? -1) + 1;
-    previous.set(stop.carId, stop.frame);
-    let best: { startFrame: number; endFrame: number } | undefined;
-    for (const s of spansOverlapping(source, from, stop.frame + 1, ACTIVITY, stop.carId)) {
-      if (!isBoxStop(s.kind) || s.startFrame < from || !('endFrame' in s) || typeof s.endFrame !== 'number') continue;
-      if (best === undefined || s.startFrame > best.startFrame) best = { startFrame: s.startFrame, endFrame: s.endFrame };
-    }
-    if (best !== undefined) out.set(`${stop.carId}/${stop.lap}`, best.endFrame);
-  }
-  return out;
-}
-
-/**
  * One race's routine stops (R41, R41a, R52; L1's `stopClasses`: no penalty served, no repair, not a double stack's
  * second car, realism-hidden damage routine, unknown damage never), each with F7's stretch over the field, its condition
  * from its in-lap and out-lap (M3's `stopCondition`) and its stopping driver. A stop F7 cannot measure, or with no role
@@ -125,24 +112,56 @@ function measureStops(slice: DeepReadonly<SessionSlice>): PitLossStat {
   };
   // `stopClasses` and `stopCondition` read of the laps only each stop's in-lap and out-lap, of the spans only the
   // box-stop spans: they get those alone (every version of each lap, so `currentLaps` resolves them as over the whole list)
-  const stopLaps = new Set<number>();
+  // (a typed table by car and lap number: one cheap look per lap of a long race)
+  let maxCar = 0;
+  let maxLap = 0;
   for (const s of projection.pitStops) {
-    stopLaps.add(s.carId * 100_000 + s.lap);
-    stopLaps.add(s.carId * 100_000 + s.lap + 1);
+    maxCar = Math.max(maxCar, s.carId);
+    maxLap = Math.max(maxLap, s.lap + 1);
   }
-  const ownLaps = projection.laps.filter((l) => stopLaps.has(l.carId * 100_000 + l.lapNumber));
+  const stride = maxLap + 1;
+  const stopLaps = new Uint8Array((maxCar + 1) * stride);
+  for (const s of projection.pitStops) {
+    stopLaps[s.carId * stride + s.lap] = 1;
+    stopLaps[s.carId * stride + s.lap + 1] = 1;
+  }
+  // one pass over the laps: each stop's in-lap and out-lap; and the laps F7's pace ratios can ask for (those before the
+  // last in-lap: it reads no other, so the stretches are those over every lap)
+  const ownLaps: (typeof projection.laps)[number][] = [];
+  const earlyLaps: (typeof projection.laps)[number][] = [];
+  const lastInLap = maxLap - 1;
+  for (const l of projection.laps) {
+    if (l.lapNumber < lastInLap) earlyLaps.push(l);
+    if (l.carId <= maxCar && l.lapNumber <= maxLap && stopLaps[l.carId * stride + l.lapNumber] === 1) ownLaps.push(l);
+  }
   const boxes = (projection.spans[ACTIVITY] ?? []).filter((s) => isBoxStop(s.kind));
   const source = { history: { ...projection, laps: ownLaps, spans: { [ACTIVITY]: boxes } } };
-  const routine = stopClasses(source, teamOf).routine;
+  const classes = stopClasses(source, teamOf);
+  const routine = classes.routine;
+  // each stop's box from `stopClasses` (its one owner, C43): the frame it closed on, by stop key `carId/lap`
+  const boxEnds = new Map<string, number>();
+  for (const stop of routine) {
+    const box = classes.boxes.get(stop);
+    if (box !== undefined) boxEnds.set(`${stop.carId}/${stop.lap}`, box.endFrame);
+  }
   // F7 takes each lap number's current laps itself, only those its pace ratios read (C25)
-  const stretches = routine.length === 0 ? new Map<string, never>() : stopStretches(routine, projection.crossings, projection.laps, boxEndsOf(source, routine));
+  const stretches = routine.length === 0 ? new Map<string, never>() : stopStretches(routine, projection.crossings, earlyLaps, boxEnds);
+  // `stopCondition` reads of the laps only the stop's own in-lap and out-lap: each stop gets every version of those two
+  // (in log order, so `currentLaps` resolves them as over the whole list)
+  const lapsOfCar = new Map<CarId, (typeof ownLaps)[number][]>();
+  for (const l of ownLaps) {
+    const list = lapsOfCar.get(l.carId);
+    if (list === undefined) lapsOfCar.set(l.carId, [l]);
+    else list.push(l);
+  }
   const stops: StopValues[] = [];
   for (const stop of routine) {
     const s = stretches.get(`${stop.carId}/${stop.lap}`);
     const driver = stopperOf(slice, stop.carId, stop.frame);
     if (s === undefined || driver === null) continue;
     const inLapMs = s.inLapMs === undefined ? null : s.boxBeforeLine === true ? s.inLapMs - stop.stationaryTimeMs : s.inLapMs;
-    stops.push({ condition: stopCondition(stop, ownLaps), laneMs: s.laneMs, inLapMs, driver });
+    const own = (lapsOfCar.get(stop.carId) ?? []).filter((l) => l.lapNumber === stop.lap || l.lapNumber === stop.lap + 1);
+    stops.push({ condition: stopCondition(stop, own), laneMs: s.laneMs, inLapMs, driver });
   }
   return [{ ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.ref.weekendId, weight: 1, track: a.track, stops }];
 }
@@ -276,22 +295,129 @@ const laneOwn = (c: StopCondition) => (s: SessionStops, read: ReadValue): Own | 
   return { value: r.value, variance: r.variance, df: Math.min(...noise.map((x) => x.df)), sensitivities };
 };
 
-/** The in-lap share's session observation: each routine stop's part before the line over the track's learned lane loss of its condition, averaged (R44); its spread the stops' own. */
-const shareOwn = (s: SessionStops, read: ReadValue): Own | null => {
+/** A session's routine stops with a part before the line, each with its share: that part over the track's learned lane loss of its condition (R44). */
+type Shares = { stops: readonly StopValues[]; lanes: ReadonlyMap<StopCondition, number>; shares: readonly number[] };
+
+const sharesOf = (s: SessionStops, read: ReadValue): Shares => {
   const stops = s.stops.filter((x) => x.inLapMs !== null);
   const lanes = new Map<StopCondition, number>();
   for (const x of stops) if (!lanes.has(x.condition)) lanes.set(x.condition, readNumber(s.track, laneKey(x.condition), read).x);
-  const shares = stops.map((x) => (x.inLapMs as number) / (lanes.get(x.condition) as number));
-  const stat = normal.of(shares);
-  const sigma = normal.sigma(stat);
-  if (!sigma.known) return null;
-  const n = shares.length;
+  return { stops, lanes, shares: stops.map((x) => (x.inLapMs as number) / (lanes.get(x.condition) as number)) };
+};
+
+/**
+ * The in-lap share's session observation (ruling Q1 A): the Huber centre of the session's shares, each stop's cutoff
+ * k · σ_share from the track's learned share noise; its variance σ_share² / n_eff (σ_share² / n with every stop inside
+ * its cutoff), never the session's own scatter; its sensitivity to σ_share from the estimating equation (none while no
+ * stop lies beyond its cutoff) and to each lane loss through the stops inside their cutoffs (dμ/dL = Σ_in dx_i/dL / n_in).
+ */
+const shareOwn = (s: SessionStops, read: ReadValue): Own | null => {
+  const { stops, lanes, shares } = sharesOf(s, read);
+  if (shares.length === 0) return null;
+  const noise = readNumber(s.track, SHARE_NOISE_KEY, read);
+  const r = centreOf(
+    shares,
+    shares.map(() => noise.x),
+  );
+  const c = HUBER_K * noise.x;
+  const inside = shares.map((x) => Math.abs(x - r.value) <= c);
+  const nIn = inside.filter(Boolean).length;
   const sensitivities: Record<ValueRef, number> = {};
-  stops.forEach((x, i) => {
-    const ref = refOf(s.track, laneKey(x.condition));
-    sensitivities[ref] = (sensitivities[ref] ?? 0) - (shares[i] as number) / (lanes.get(x.condition) as number) / n;
-  });
-  return { value: stat.mean, variance: (sigma.value.value * sigma.value.value) / n, df: sigma.value.df, sensitivities };
+  const dSigma = r.dSigma.reduce((sum, d) => sum + d, 0);
+  if (dSigma !== 0) sensitivities[refOf(s.track, SHARE_NOISE_KEY)] = dSigma;
+  if (nIn > 0) {
+    stops.forEach((x, i) => {
+      if (inside[i] !== true) return;
+      const ref = refOf(s.track, laneKey(x.condition));
+      sensitivities[ref] = (sensitivities[ref] ?? 0) - (shares[i] as number) / (lanes.get(x.condition) as number) / nIn;
+    });
+  }
+  return { value: r.value, variance: r.variance, df: noise.df, sensitivities };
+};
+
+/**
+ * Huber's proposal 2 at the normal, χ(z) = min(z², k²) − β: `beta` = E[min(Z², k²)] (its consistency factor) and
+ * `variance` = E[χ²] / E[Z χ′(Z)]², the asymptotic variance of σ̂ / σ times n (as `pit-stop`'s σ_stop).
+ */
+const HUBER_SCALE = (() => {
+  const k = HUBER_K;
+  const phi = Math.exp(-0.5 * k * k) / Math.sqrt(2 * Math.PI);
+  const cdf = 0.5 * (1 + erf(k / Math.SQRT2));
+  const inside = 2 * cdf - 1;
+  const tail = 2 * (1 - cdf);
+  const m2 = inside - 2 * k * phi;
+  const m4 = 3 * inside - 2 * phi * (k ** 3 + 3 * k);
+  const beta = m2 + k * k * tail;
+  const chi2 = m4 + k ** 4 * tail - beta * beta;
+  return { beta, variance: chi2 / (2 * m2) ** 2 };
+})();
+
+function erf(x: number): number {
+  let sum = x;
+  let term = x;
+  for (let n = 1; n < 200; n++) {
+    term *= (-x * x) / n;
+    const add = term / (2 * n + 1);
+    sum += add;
+    if (Math.abs(add) < 1e-17) break;
+  }
+  return (2 / Math.sqrt(Math.PI)) * sum;
+}
+
+/** MAD → σ at the normal. */
+const MAD_SD = 1.482602218505602;
+
+/**
+ * The spread of `xs` around their own robust centre: Huber's proposal 2 (location and scale together, ψ clipped at k),
+ * started from the median and the MAD; 0 when they show no spread (fewer than two, or all equal).
+ */
+function spreadOf(xs: readonly number[]): number {
+  const n = xs.length;
+  if (n < 2) return 0;
+  let centre = median(xs);
+  let scale = MAD_SD * median(xs.map((x) => Math.abs(x - centre)));
+  if (!(scale > 0)) return 0;
+  for (let it = 0; it < MAX_ITERATIONS; it++) {
+    const c = HUBER_K * scale;
+    let sw = 0;
+    let swx = 0;
+    let ss = 0;
+    for (const x of xs) {
+      const r = x - centre;
+      const a = Math.abs(r);
+      const w = a <= c ? 1 : c / a;
+      sw += w;
+      swx += w * x;
+      ss += Math.min(r * r, c * c);
+    }
+    const nextCentre = swx / sw;
+    const nextScale = Math.sqrt(ss / ((n - 1) * HUBER_SCALE.beta));
+    const moved = Math.abs(nextCentre - centre) + Math.abs(nextScale - scale);
+    centre = nextCentre;
+    scale = nextScale;
+    if (moved <= 1e-12 * (1 + Math.abs(centre))) break;
+  }
+  return scale;
+}
+
+/**
+ * The share noise's session observation (ruling Q1 A): the spread of the session's shares around their own robust centre
+ * (so around the session's own share, never another's); a session with one stop gives none. Its variance proposal 2's
+ * sampling variance, n − 1 for the centre it is taken around; its sensitivity to each lane loss a central secant (the
+ * spread scales as 1 / L with the shares of one condition).
+ */
+const shareNoiseOwn = (s: SessionStops, read: ReadValue): Own | null => {
+  const { stops, lanes, shares } = sharesOf(s, read);
+  const n = shares.length;
+  const spread = spreadOf(shares);
+  if (!(spread > 0)) return null;
+  const sensitivities: Record<ValueRef, number> = {};
+  for (const [c, lane] of lanes) {
+    const h = 1e-6 * lane;
+    const at = (by: number): number => spreadOf(stops.map((x, i) => (x.condition === c ? ((x.inLapMs as number) / (lane + by)) : (shares[i] as number))));
+    sensitivities[refOf(s.track, laneKey(c))] = (at(h) - at(-h)) / (2 * h);
+  }
+  return { value: spread, variance: (HUBER_SCALE.variance * spread * spread) / (n - 1), df: n - 1, sensitivities };
 };
 
 const SPECS: readonly Spec[] = [
@@ -300,18 +426,26 @@ const SPECS: readonly Spec[] = [
       id: laneId(c),
       key: laneKey(c),
       isolatedBy: `F7's stretch against the field (the stopping car's time between the mini-sector boundaries around its pit lane less the field's over them, scaled by its pace ratio, less its stationary time) over a race's routine stops of condition ${c} (by the in-lap and out-lap; no penalty served, no repair, not a double stack's second car; realism-hidden damage routine, R41, R41a, R52), its robust centre per session with each stop's cutoff from its driver's learned σ_stop (R71)`,
-      reads: [STOP_NOISE, STOP_TIME],
+      reads: [STOP_NOISE],
       own: laneOwn(c),
       readRefs: (s) => [...new Set(s.stops.filter((x) => x.condition === c).map((x) => refOf(x.driver, NOISE_MS)))],
     }),
   ),
   {
+    id: SHARE_NOISE_ID,
+    key: SHARE_NOISE_KEY,
+    isolatedBy: "one routine stop's in-lap share (the part of F7's stretch before the timing line, less the stationary time where the box lies before the line, over the track's learned lane loss of its condition) around its session's own share: the robust spread of a race's shares (Huber's proposal 2); a session with one stop gives none",
+    reads: CONDITIONS.map(laneId),
+    own: shareNoiseOwn,
+    readRefs: (s) => [...new Set(s.stops.filter((x) => x.inLapMs !== null).map((x) => refOf(s.track, laneKey(x.condition))))],
+  },
+  {
     id: SHARE_ID,
     key: SHARE_KEY,
-    isolatedBy: "the part of F7's stretch before the timing line (less the stationary time where the box lies before the line) over the track's learned lane loss of the stop's condition, over a race's routine stops, its mean per session",
-    reads: CONDITIONS.map(laneId),
+    isolatedBy: "the part of F7's stretch before the timing line (less the stationary time where the box lies before the line) over the track's learned lane loss of the stop's condition, over a race's routine stops, its robust centre per session with its cutoff from the track's learned share noise",
+    reads: [...CONDITIONS.map(laneId), SHARE_NOISE_ID],
     own: shareOwn,
-    readRefs: (s) => [...new Set(s.stops.filter((x) => x.inLapMs !== null).map((x) => refOf(s.track, laneKey(x.condition))))],
+    readRefs: (s) => [...new Set([...s.stops.filter((x) => x.inLapMs !== null).map((x) => refOf(s.track, laneKey(x.condition))), refOf(s.track, SHARE_NOISE_KEY)])],
   },
 ];
 
@@ -428,12 +562,14 @@ function trackData(spec: Spec, s: PitLossStat, read: ReadValue): { named: Profil
     named.add(session.track);
     const own = spec.own(session, read);
     if (own === null || !(own.variance > 0) || !(session.weight > 0)) continue;
+    const at = onScale(spec.key, own);
+    if (at === null) continue;
     let d = data.get(session.track);
     if (d === undefined) {
       d = { groups: [], sessions: [], reads: new Set() };
       data.set(session.track, d);
     }
-    d.groups.push({ y: own.value, v: own.variance, a: session.weight, round: session.round });
+    d.groups.push({ y: at.y, v: at.v, a: session.weight, round: session.round });
     d.sessions.push(session.ref);
     // every value it reads, also one its value does not move with: the sessions' weights do
     for (const ref of spec.readRefs(session)) d.reads.add(ref);
@@ -441,8 +577,26 @@ function trackData(spec: Spec, s: PitLossStat, read: ReadValue): { named: Profil
   return { named: [...named].sort(), data };
 }
 
-/** One track's data-only value from its sessions, its τs given (`perSessionPooled`, design §6). */
-const ownValue = (groups: readonly Group[], taus: { round: TauPosterior; session: TauPosterior }, nu: number): { value: number; se: number } => {
+// The level's scale (P0's levelUnit; M8's levelScale): the entry's unit for the lane losses and the share, logs for the
+// share noise (`levelUnit: 'dimensionless'`)
+
+const isLog = (key: EntryKey): boolean => entryOf(key)?.levelUnit === 'dimensionless';
+
+/** A session's observation on the level's scale, or none (a log level of a value ≤ 0). */
+const onScale = (key: EntryKey, o: Own): { y: number; v: number } | null => {
+  if (!isLog(key)) return { y: o.value, v: o.variance };
+  return o.value > 0 ? { y: Math.log(o.value), v: o.variance / (o.value * o.value) } : null;
+};
+
+/** A level-scale mean and sd back in the entry's unit (logs: linearised at the value). */
+const offScale = (key: EntryKey, m: number, sd: number): { value: number; se: number } => {
+  if (!isLog(key)) return { value: m, se: sd };
+  const value = Math.exp(m);
+  return { value, se: value * sd };
+};
+
+/** One track's data-only value in the entry's unit from its sessions on the level's scale, its τs given (`perSessionPooled`, design §6). */
+const ownValue = (key: EntryKey, groups: readonly Group[], taus: { round: TauPosterior; session: TauPosterior }, nu: number): { value: number; se: number } => {
   const est = perSessionPooled(
     { estimate: (g: Group) => ({ value: g.y, se: Math.sqrt(g.v) }) },
     groups.map((g) => ({ s: g, weight: g.a, round: g.round })),
@@ -450,7 +604,7 @@ const ownValue = (groups: readonly Group[], taus: { round: TauPosterior; session
     { session: fromPosterior(taus.session), round: fromPosterior(taus.round) },
     nu,
   );
-  return { value: est.value, se: est.spread };
+  return offScale(key, est.value, est.spread);
 };
 
 /** The estimate of `spec`: the track population and every track the statistic names. */
@@ -477,7 +631,7 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
 
   // 2. each track's data-only value; the between spread and the population's value from them (the population a root)
   const own = new Map<ProfileId, { value: number; se: number }>();
-  for (const id of withData) own.set(id, ownValue((data.get(id) as TrackData).groups, tausOf(id), nu));
+  for (const id of withData) own.set(id, ownValue(key, (data.get(id) as TrackData).groups, tausOf(id), nu));
   const groups = withData.map((id) => ({ y: (own.get(id) as { value: number }).value, v: (own.get(id) as { se: number }).se ** 2 }));
   const root = rootOf(key, prior);
   const popValues: Record<EntryKey, ProfileValue> = {};
@@ -549,7 +703,7 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
         const moved: ReadValue = (pp, kk) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : read(pp, kk));
         const groupsAt = trackData(spec, sessionsOf, moved).data.get(id);
         if (groupsAt === undefined) return p.value;
-        return pulled(ownValue(groupsAt.groups, t, nu), population.value).value;
+        return pulled(ownValue(key, groupsAt.groups, t, nu), population.value).value;
       };
       const sens = (shifted(step) - shifted(-step)) / (2 * step);
       sensitivities[ref] = sens;
