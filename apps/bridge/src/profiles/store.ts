@@ -8,9 +8,9 @@ import { mkdirSync } from 'node:fs';
 import type { ProfileAction } from '@pitwall/contracts';
 import { profileKindOf, type EntryDeclaration, type EntryKey, type Profile, type ProfileId, type ProfileValue, type RatingsFile, type ZeroPoint } from '@pitwall/domain';
 import type { Logger } from '../log.ts';
-import { ACTUAL_COMPOUNDS, declaredValue, defaultName, F1_TEAM_IDS, holds, POPULATION_IDS, type TrackFiles } from './defaults.ts';
+import { ACTUAL_COMPOUNDS, declaredValue, defaultName, F1_TEAM_IDS, POPULATION_IDS, type TrackFiles } from './defaults.ts';
 import { findProfileFiles, profilesDir, typeOfId, writeProfileFile } from './files.ts';
-import { isStaleValue, resolveValue, type ResolvedValue } from './resolve.ts';
+import { isStaleValue, resolveProfile, type ResolvedValue } from './resolve.ts';
 import { SqliteStatsCache, type StatsCache } from './stats-cache.ts';
 import { actionProblem, slugOf, validateProfileFile } from './validate.ts';
 
@@ -99,13 +99,8 @@ export class ProfileStore {
 
   /** Every value of every entry profile `id` holds, resolved (C62a); throws for an id no profile has. */
   resolved(id: ProfileId): Record<EntryKey, ResolvedValue> {
-    const profile = this.#profile(id);
-    const resolved: Record<EntryKey, ResolvedValue> = {};
-    for (const entry of this.#deps.entries) {
-      if (!holds(entry, id)) continue;
-      resolved[entry.key] = resolveValue(entry, profile, declaredValue(entry, id, this.#deps), this.#deps.zeroPoints);
-    }
-    return resolved;
+    this.#profile(id);
+    return resolveProfile(id, { entries: this.#deps.entries, zeroPoints: this.#deps.zeroPoints, declared: (entry, of) => declaredValue(entry, of, this.#deps), profile: (of) => this.#profile(of) });
   }
 
   /** Every profile's resolved values, without what they came from: what a run snapshot is built from. */
