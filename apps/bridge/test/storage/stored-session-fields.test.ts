@@ -1,13 +1,13 @@
 // Race model Plan 2 P1 (contract change 8; C38, C39, C62, C62c; R56, R69; review H1, M4): a stored session as
 // `view.basis` carries it holds its start time and settings from its own stored row and, until M5 puts in the recorded
 // one, the association from its slots alone: the track's profile, each slot's team's, each actual compound's the
-// session ran, each AI driver's (by the game's driver id); human frames none. The settings: AI difficulty, equal car
-// performance and the race's laps as the row stores them; the race-length setting the row's own, so a practice or
-// qualifying row reads 'unknown' (R69: it takes a setting only from a linked race, which is not the row's) and
-// `view.basis` never depends on what is stored later (C38). A row stored before P1 has no setting: 'unknown'.
+// session ran, each AI driver's (by the game's driver id); human frames none. The settings: exactly AI difficulty, equal
+// car performance and the race's laps as the row stores them (C62; P1 review fix 2): no race-length setting, which a
+// run takes from the live state (R72) and learning from M12's slice (`SessionSlice.settings.raceLength`).
 // In-memory database (C84).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { ActualCompound, carKeyOf, known, type SessionBasis } from '@pitwall/domain';
+import type { StoredSession } from '@pitwall/engine/readers';
 import { openDatabase, type SessionRow } from '../../src/storage/db.ts';
 import { StorageWriter } from '../../src/storage/storage-writer.ts';
 import { WeekendRepository } from '../../src/storage/weekend-repository.ts';
@@ -49,8 +49,13 @@ const RACE_LOG = log({ laps: [lap(0, 1), lap(1, 1)], stints: [stint(2, 1, { actu
 describe('#storedSession: start time and settings from the row (contract change 8, review H1)', () => {
   it('startedAt is the row\'s', () => expect(storedOf(RACE, RACE_LOG).startedAt).toBe('2026-10-27T22:00:00.000Z'));
 
-  it('a race row\'s settings: AI difficulty, equal cars, laps and its own race-length setting', () => {
-    expect(storedOf(RACE, RACE_LOG).settings).toEqual({ aiDifficulty: known(95, 0), equalCars: known(false, 0), totalLaps: known(28, 0), raceLength: 'short' });
+  it('a race row\'s settings: AI difficulty, equal cars and laps, nothing else, even with a race-length setting stored (C62, C39; P1 review fix 2)', () => {
+    expect(storedOf(RACE, RACE_LOG).settings).toEqual({ aiDifficulty: known(95, 0), equalCars: known(false, 0), totalLaps: known(28, 0) });
+  });
+
+  it('view.basis\' StoredSession.settings has exactly AI difficulty, equal cars, race laps (C62)', () => {
+    expectTypeOf<keyof StoredSession['settings']>().toEqualTypeOf<'aiDifficulty' | 'equalCars' | 'totalLaps'>();
+    expect(Object.keys(storedOf(RACE, RACE_LOG).settings).sort()).toEqual(['aiDifficulty', 'equalCars', 'totalLaps']);
   });
 
   it('equal car performance on reads true', () => {
@@ -58,24 +63,14 @@ describe('#storedSession: start time and settings from the row (contract change 
     expect(storedOf(row, RACE_LOG).settings.equalCars).toEqual(known(true, 0));
   });
 
-  it('a row stored without a race-length setting (before P1) reads \'unknown\'', () => {
-    const { raceLength: _rl, ...settings } = RACE.settings;
-    expect(storedOf({ ...RACE, settings }, RACE_LOG).settings.raceLength).toBe('unknown');
-  });
-
   it('a row stored without AI difficulty, equal cars or laps reads each unknown, never 0 (C3)', () => {
     const s = storedOf(session('R', { kind: 'race', settings: { tyreTemperature: 1 } }), RACE_LOG).settings;
     expect([s.aiDifficulty.known, s.equalCars.known, s.totalLaps.known]).toEqual([false, false, false]);
   });
 
-  it.each(['practice', 'qualifying'] as const)('a %s row reads \'unknown\' whatever its stored setting, so view.basis never depends on what is stored later (C38; R69; review M4)', (kind) => {
-    const row = session('P', { kind, settings: { ...RACE.settings, raceLength: 'full' }, cars: RACE.cars });
-    expect(storedOf(row, RACE_LOG).settings.raceLength).toBe('unknown');
-  });
-
-  it('a practice row\'s other settings are still its own', () => {
+  it('a practice row\'s settings are its own three', () => {
     const row = session('P', { kind: 'practice', settings: { aiDifficulty: 80, equalCarPerformance: true, totalLaps: 0, raceLength: 'full' }, cars: RACE.cars });
-    expect(storedOf(row, RACE_LOG).settings).toEqual({ aiDifficulty: known(80, 0), equalCars: known(true, 0), totalLaps: known(0, 0), raceLength: 'unknown' });
+    expect(storedOf(row, RACE_LOG).settings).toEqual({ aiDifficulty: known(80, 0), equalCars: known(true, 0), totalLaps: known(0, 0) });
   });
 });
 

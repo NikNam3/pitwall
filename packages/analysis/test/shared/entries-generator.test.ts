@@ -144,6 +144,31 @@ describe('per-setting entries (R68, R74, R77; review K1, M2, N2)', () => {
     }
   });
 
+  it("a generated <key>#<rl>'s declared default is R76's: the pooled declared value ± √(spread² + declared raceLengthBetween²), from naming the pooled key (C62a; math §4.3; P1 review fix 1)", () => {
+    const fromFile = entry('pit-loss.laneMs', {
+      conditions: ['raceLength'],
+      declared: { file: 'track', field: 'pitLossMs', spread: 2_000, from: { kind: 'file', note: 'the track file' } },
+    });
+    for (const source of [kind1, kind2, fromFile]) {
+      const g = byKey(generatedOf(source));
+      const rlb = g.get(`${source.key}.raceLengthBetween`)?.declared;
+      if (rlb === undefined || !('value' in rlb) || !rlb.value.known) throw new Error(`${source.key}: no declared raceLengthBetween`);
+      const want = Math.hypot(source.declared.spread, rlb.value.value);
+      for (const rl of RACE_LENGTHS) {
+        const d = g.get(`${source.key}#${rl}`)?.declared;
+        if (d === undefined) throw new Error(`${source.key}#${rl}: not generated`);
+        const { spread: _s, from: _f, ...value } = source.declared;
+        const { spread, from, ...got } = d;
+        // the pooled declared value (or the same file field), untouched
+        expect(got, `${source.key}#${rl}`).toEqual(value);
+        expect(Math.abs(spread - want) / want, `${source.key}#${rl} spread ${spread}, want ${want}`).toBeLessThan(1e-5);
+        expect(spread, `${source.key}#${rl}`).toBeGreaterThan(source.declared.spread);
+        expect(from.kind, `${source.key}#${rl}`).toBe(source.declared.from.kind);
+        expect(from.note, `${source.key}#${rl}`).toContain(source.key);
+      }
+    }
+  });
+
   it('a setting has no tauBetween of its own: its spread around the pooled value is raceLengthBetween', () => {
     for (const g of generatedOf(kind1)) expect(g.key, g.key).not.toMatch(/#[a-zA-Z]+\.tauBetween$/);
   });
@@ -238,6 +263,19 @@ describe('the catalogue as generated (R61, R68, R74; review K1, K9, N2, N3)', ()
         expect(ALL.get(k)?.kind, k).toBe(e.kind);
         expect(ALL.has(`${k}.tauRound`) && ALL.has(`${k}.tauSession`), k).toBe(e.kind === 1);
         expect(ALL.has(`${k}.tauRound.tauBetween`), k).toBe(e.kind === 1);
+      }
+    }
+  });
+
+  it("every catalogue <key>#<rl> declares R76's default: the pooled spread widened by the declared raceLengthBetween, from naming the pooled key (C62a; P1 review fix 1)", () => {
+    for (const e of DECLARED.filter((x) => isPerRaceLength(x))) {
+      const rlb = ALL.get(`${e.key}.raceLengthBetween`)?.declared;
+      if (rlb === undefined || !('value' in rlb) || !rlb.value.known) throw new Error(`${e.key}: no declared raceLengthBetween`);
+      const want = Math.hypot(e.declared.spread, rlb.value.value);
+      for (const rl of RACE_LENGTHS) {
+        const d = ALL.get(`${e.key}#${rl}`)?.declared;
+        expect(d === undefined ? NaN : Math.abs(d.spread - want) / want, `${e.key}#${rl}`).toBeLessThan(1e-5);
+        expect(d?.from.note, `${e.key}#${rl}`).toContain(e.key);
       }
     }
   });

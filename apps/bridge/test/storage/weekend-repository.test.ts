@@ -146,7 +146,7 @@ describe('WeekendRepository.weekendContext (C39, C62)', () => {
     sessionUid: row.sessionUid, weekendId: row.weekendId, playerCar: row.playerCar,
     cars: [...row.cars].sort((a, b) => a.carId - b.carId).map(({ carId, carKey }) => ({ carId, carKey })), projection: projected(l),
     startedAt: row.startedAt,
-    settings: { aiDifficulty: notStored, equalCars: notStored, totalLaps: notStored, raceLength: 'unknown' },
+    settings: { aiDifficulty: notStored, equalCars: notStored, totalLaps: notStored },
     association: associationOf(row),
   });
 

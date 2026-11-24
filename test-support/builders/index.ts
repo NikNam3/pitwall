@@ -396,13 +396,13 @@ export const NO_PROFILES: RunSnapshots | null = null;
 
 /**
  * A stored basis session's start time, settings and association (C39, C62; contract change 8) for a test that does not
- * read them: every setting unknown, the race-length setting 'unknown', the track's profile alone (human frames none).
+ * read them: every setting (AI difficulty, equal cars, race laps) unknown, the track's profile alone (human frames none).
  */
 export function storedBasisFields(o: { trackId?: number; startedAt?: string } = {}): Pick<StoredSession, 'association' | 'startedAt' | 'settings'> {
   return {
     association: { track: `track:${o.trackId ?? 0}`, car: [], tyre: {}, aiDriver: [], humanDriver: [] },
     startedAt: o.startedAt ?? '2026-01-01T00:00:00.000Z',
-    settings: { aiDifficulty: unknown('notApplicable'), equalCars: unknown('notApplicable'), totalLaps: unknown('notApplicable'), raceLength: 'unknown' },
+    settings: { aiDifficulty: unknown('notApplicable'), equalCars: unknown('notApplicable'), totalLaps: unknown('notApplicable') },
   };
 }
 
