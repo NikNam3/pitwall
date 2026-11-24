@@ -5,7 +5,7 @@
 // red flag counts as a period but has no duration. A practice, a qualifying and an equal-car race teach nothing (the
 // entries teach races only; design §4).
 import { currentLaps, sessionPhaseRaceSpans, type LapRecord, type ProfileId, type Span } from '@pitwall/domain';
-import type { DeepReadonly, SessionSlice } from '@pitwall/engine/readers';
+import { spansOverlapping, type DeepReadonly, type SessionSlice } from '@pitwall/engine/readers';
 import { lapNeutralisationKind } from '../lap-classes/index.ts';
 import { isNeutralisation, neutralisationKind } from '../shared/neutralised.ts';
 
@@ -39,11 +39,12 @@ const leaderLaps = (laps: readonly DeepReadonly<LapRecord>[]): DeepReadonly<LapR
  * progress where the span ends after the leader's last crossing.
  */
 const lapsTouched = (span: DeepReadonly<Span>, leader: readonly DeepReadonly<LapRecord>[]): number => {
+  const only = { history: { spans: { [MACHINE]: [span] } } }; // the projection's range query over this span (C26)
   let n = 0;
   let from = Number.NEGATIVE_INFINITY;
   for (const lap of leader) {
     const to = lap.frame as number;
-    if (from < span.endFrame && to > span.startFrame && lapNeutralisationKind(lap) !== null) n += 1;
+    if (spansOverlapping(only, from, to, MACHINE).length > 0 && lapNeutralisationKind(lap) !== null) n += 1;
     from = to;
   }
   if (span.endFrame > from) n += 1;
