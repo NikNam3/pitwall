@@ -32,8 +32,13 @@ export type StoredSliceSet = { sessions: StoredSlice[]; skipped: { ref: SessionR
 export type ReadStoredSlicesOptions = ReadCheckOptions & {
   /** The rules version this process computes (C61): a row of another one is stale. */
   rulesVersion: string;
-  /** The association a stored session is read with; default `associationOf` (M5 replaces it with `storedAssociation`). */
-  association?: (ref: SessionRef, slots: StoredSlots) => Association;
+  /**
+   * The association a stored session is read with, given its recording (`null`: none stored); default `associationOf`
+   * (M5 replaces it with `storedAssociation`: TEST-PHASE STUB, the third argument and `dataDir` are types only).
+   */
+  association?: (ref: SessionRef, slots: StoredSlots, recording: string | null) => Association;
+  /** The data dir the default association reads correction files from (M5; TEST-PHASE STUB, type only). */
+  dataDir?: string;
   /** Stale sessions: `'skip'` (a diagnostic CLI beside a bridge: nothing rebuilt), or handed to `wait` (the bridge's one rebuild service) and read once current. */
   stale: 'skip' | { wait: (refs: SessionRef[]) => Promise<void> };
 };
@@ -276,7 +281,7 @@ export async function readStoredSlices(o: ReadStoredSlicesOptions): Promise<Stor
         raceLength: setting.raceLength,
       },
       track: o.track(row) as Known<DeepReadonly<TrackData>>,
-      association: association(plan.ref, slotsOf(row, projection)),
+      association: association(plan.ref, slotsOf(row, projection), row.pwrecPath),
       gameVersion,
     }) as DeepReadonly<SessionSlice>;
     out.push({ ref: plan.ref, slice, round: plan.round, open: plan.open, gameVersion });

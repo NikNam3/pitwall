@@ -26,6 +26,8 @@ import { JobRunner, type ComputedFor, type JobResult } from '../jobs/job-runner.
 import type { WorkerLimit } from '../jobs/worker-limit.ts';
 import type { Logger } from '../log.ts';
 import type { LastChoiceStore } from '../pipeline/last-choice-types.ts';
+import type { StoredAssociationOf } from '../profiles/basis/stored-association.ts';
+import type { ProfileStore as ProfilesStore } from '../profiles/store.ts';
 import type { SessionKey, StoredSessionRow } from '../storage/db.ts';
 import type { RebuildService } from '../storage/rebuild-service-types.ts';
 import type { WeekendRepository } from '../storage/weekend-repository.ts';
@@ -50,6 +52,12 @@ export type PlanningRunnerOptions = {
   sessions: Pick<WeekendRepository, 'sessionsOf' | 'staleSessionsOf' | 'sessionsOnTrack'>;
   /** The profile store (C62c): the current snapshot of a session's car slots; unset (no store): none. */
   profiles: { snapshotFor(slots: readonly SlotIdentity[], session: StoredSessionRef): ProfileSnapshot | null } | undefined;
+  /**
+   * M5 (C62d, contract change 9; review I2; TEST-PHASE STUB, type only): when a round opens, each practice session's
+   * final association (`association`: `storedAssociation(dataDir)`) and the current run snapshot of `store` with the
+   * qualifying's final association as its start, both carried by the `ReplayJob`; unset: neither.
+   */
+  runSnapshot?: { store: Pick<ProfilesStore, 'resolvedAll'>; association: StoredAssociationOf };
   log: Pick<Logger, 'info' | 'warn' | 'error'>;
   /** The time a plan is saved at (ISO). Default: now. */
   now?: () => string;

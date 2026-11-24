@@ -101,7 +101,11 @@ export class StreamHash {
  * messages out. `features` replaces the registered features (default `FEATURES`). The recording's config, track, priors,
  * decisions and profiles sidecars apply, as in a replay.
  */
-export async function topicStreamHash(recordingPath: string, { features = FEATURES }: { features?: readonly Feature[] } = {}): Promise<string> {
+export async function topicStreamHash(
+  recordingPath: string,
+  // M5 (TEST-PHASE STUB, type only): `leaveOut`, feed topics whose messages stay out of the hash (the run inputs `profiles.*`)
+  { features = FEATURES }: { features?: readonly Feature[]; leaveOut?: readonly TopicName[] } = {},
+): Promise<string> {
   const id = feedId('hash');
   let nowMs = 0;
   const hub = new TopicHub({ now: () => nowMs });

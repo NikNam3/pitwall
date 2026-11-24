@@ -1,7 +1,7 @@
 // The rebuild service's interface (C61, SP4.3e spec §4.3 item 3a; Task 0c, built in a later task): it brings stored
 // sessions to the current rules version before they are used, one session at a time, off the thread that applies
 // frames, by priority; the planning round's replay (C62d) runs in the same worker and queue.
-import type { ProfileSnapshot, RaceConditions, RaceLength } from '@pitwall/domain';
+import type { Association, ProfileSnapshot, RaceConditions, RaceLength, RunSnapshot, SessionRef } from '@pitwall/domain';
 import type { SessionKey } from './db.ts';
 
 /** Who waits, highest first: a confirmed basis of a running session, a planning replay, any other first read. */
@@ -14,7 +14,22 @@ export type RebuildPriority = 'runningBasis' | 'planning' | 'firstRead';
  * current one of the qualifying's linked drivers, C62c) in place of the recording's profiles sidecar. `laps` `null`
  * (not known yet, C3): the replay reads the qualifying's race samples only and builds no job input.
  */
-export type ReplayJob = { pwrecPath: string; basisOverride: SessionKey[]; laps: number | null; raceLength: RaceLength | 'unknown'; sets: 'carried' | 'fresh'; conditions: RaceConditions; profiles: ProfileSnapshot | null };
+export type ReplayJob = {
+  pwrecPath: string;
+  basisOverride: SessionKey[];
+  laps: number | null;
+  raceLength: RaceLength | 'unknown';
+  sets: 'carried' | 'fresh';
+  conditions: RaceConditions;
+  profiles: ProfileSnapshot | null;
+  /**
+   * M5 (C62d, contract change 9; review I2; TEST-PHASE STUB, type only): the current resolved run snapshot with the
+   * qualifying's final association as its start, in place of the qualifying's `.snapshot.json`; and each practice
+   * session's final association as of when the round opened, which `basisOf` only applies (the worker has no data dir).
+   */
+  snapshot?: RunSnapshot | null;
+  associations?: { session: SessionRef; association: Association }[];
+};
 
 export type RebuildService = {
   /**

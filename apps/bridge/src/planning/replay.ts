@@ -9,8 +9,9 @@
 // which the main thread shows the round's forecast rows. The basis's sessions are read from the bridge's database, read only.
 import { planningInputFrom, type StrategyInput } from '@pitwall/analysis';
 import type { CarKey, ForecastSample, RaceAssumptions } from '@pitwall/domain';
-import { asOfEnded, type BasisContext } from '@pitwall/engine/readers';
+import { asOfEnded, type BasisContext, type CalculatorId } from '@pitwall/engine/readers';
 import type { FeatureConfig } from '../feature-config.ts';
+import type { Feature } from '../features/feature.ts';
 import { FEATURES } from '../features/index.generated.ts';
 import { PwrecSource } from '../input/pwrec-source.ts';
 import type { Logger } from '../log.ts';
@@ -28,7 +29,16 @@ import { effectiveForecast, type TempsAtEnd } from './round.ts';
  * the qualifying's race samples at its end (`[]` without any) and its own temperatures then. `input` is `undefined`
  * while the race laps are not known (C3): such a replay reads the forecast only.
  */
-export type PlanningReplay = { input: StrategyInput | undefined; imported: ForecastSample[]; atEnd: TempsAtEnd };
+export type PlanningReplay = {
+  input: StrategyInput | undefined;
+  imported: ForecastSample[];
+  atEnd: TempsAtEnd;
+  /** M5 (R78; review N1, O1; TEST-PHASE STUB, type only): the outputs of the final forced scheduler pass. */
+  outputs?: ReadonlyMap<CalculatorId, unknown>;
+};
+
+/** M5 (TEST-PHASE STUB, type only): the features the replay runs (default `FEATURES`). */
+export type PlanningReplayOptions = { dbPath: string | undefined; config: FeatureConfig; rulesVersion: string; log: Logger; features?: readonly Feature[] };
 
 /** An ISO time past every stored session's start: `weekendContext` then gives every session of a weekend. */
 const AFTER_ALL = '￿';
@@ -58,7 +68,7 @@ function basisOf(repo: WeekendRepository, keys: readonly SessionKey[], player: C
  * Replays `job.pwrecPath` to its end (see the header) and builds the planning job's input on its last session as of its
  * end; `null` when the recording holds no session. `dbPath`: the bridge's database, where the basis is read.
  */
-export async function replayForPlanning(job: ReplayJob, o: { dbPath: string | undefined; config: FeatureConfig; rulesVersion: string; log: Logger }): Promise<PlanningReplay | null> {
+export async function replayForPlanning(job: ReplayJob, o: PlanningReplayOptions): Promise<PlanningReplay | null> {
   const path = job.pwrecPath;
   const { laps } = job;
   const race: RaceAssumptions | undefined = laps === null ? undefined : { laps, raceLength: job.raceLength, sets: job.sets, conditions: job.conditions };

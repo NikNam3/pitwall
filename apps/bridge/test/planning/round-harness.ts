@@ -32,7 +32,7 @@ import { WorkerLimit } from '../../src/jobs/worker-limit.ts';
 import { createLogger } from '../../src/log.ts';
 import { createLastChoiceStore } from '../../src/pipeline/last-choice.ts';
 import { Planning, type PlanningAction } from '../../src/planning/planning.ts';
-import { createPlanningRunner } from '../../src/planning/runner.ts';
+import { createPlanningRunner, type PlanningRunnerOptions } from '../../src/planning/runner.ts';
 import { SavedPlanStore } from '../../src/planning/saved-plans.ts';
 import { dataDir, type DataDir } from '../../src/storage/data-dir.ts';
 import { openDatabase, type Db, type SessionKey } from '../../src/storage/db.ts';
@@ -158,7 +158,7 @@ const PREVIEW_CARS = [18, 19] as const;
  * runs (a stale pick's rebuild seen while it runs). `profiles`: the profile store; default one with nobody linked
  * (`null`, as without a store).
  */
-export function planningOf(place: Place, o: { hold?: Promise<void>; profiles?: ProfilesFake } = {}) {
+export function planningOf(place: Place, o: { hold?: Promise<void>; profiles?: ProfilesFake; runSnapshot?: PlanningRunnerOptions['runSnapshot'] } = {}) {
   const real = createRebuildService({ db: place.db, dataDir: place.dirs, rulesVersion: RULES, log: silent });
   cleanup.push(() => real.close());
   const calls: Call[] = [];
@@ -195,6 +195,8 @@ export function planningOf(place: Place, o: { hold?: Promise<void>; profiles?: P
     lastChoice,
     sessions: new WeekendRepository(place.db, { rulesVersion: RULES }),
     profiles: o.profiles ?? { snapshotFor: () => null },
+    // race model M5 (C62d, contract change 9): the run snapshot and the stored associations the round carries
+    ...(o.runSnapshot !== undefined && { runSnapshot: o.runSnapshot }),
     log: silent,
   });
   const planning = new Planning({

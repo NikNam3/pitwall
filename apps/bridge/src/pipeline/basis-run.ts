@@ -21,6 +21,7 @@ import { NO_BASIS, type BasisSidecar, type CarKey, type FeedId, type SessionBasi
 import type { BasisContext, DeepReadonly } from '@pitwall/engine/readers';
 import type { TopicHub } from '../hub/topic-hub.ts';
 import type { Logger } from '../log.ts';
+import type { StoredAssociationOf } from '../profiles/basis/stored-association.ts';
 import type { SessionKey, SessionRow, StoredSessionRow } from '../storage/db.ts';
 import type { RebuildService } from '../storage/rebuild-service-types.ts';
 import { basisSidecarPath, type PlanEntry, type RecordedBasis, type ShownPlan } from './basis-sidecar.ts';
@@ -29,7 +30,16 @@ import { preselect, type PreselectInput } from './session-basis.ts';
 import type { SessionStorage } from './session-storage.ts';
 
 /** The live preselection's inputs (C61, C62): the rebuild service and the team's last confirmed choices. */
-export type BasisInputs = { rebuild: Pick<RebuildService, 'ensureCurrent'>; lastChoice: Pick<LastChoiceStore, 'read'> };
+export type BasisInputs = {
+  rebuild: Pick<RebuildService, 'ensureCurrent'>;
+  lastChoice: Pick<LastChoiceStore, 'read'>;
+  /**
+   * Contract change 8 (race model Plan 2 Task M5; TEST-PHASE STUB, type only): a basis session's final association as
+   * the bridge reads it when the session enters the basis (`storedAssociation(dataDir)`), appended to the basis sidecar's
+   * `associations` with the record index; unset: every basis session's association from its slots alone.
+   */
+  association?: StoredAssociationOf;
+};
 
 /** A rebuild's progress as `basis.active` shows it: sessions done of the total; `null` while nothing is rebuilt. */
 export type BasisProgress = { done: number; total: number } | null;

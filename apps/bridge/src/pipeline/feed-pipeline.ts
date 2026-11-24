@@ -41,6 +41,7 @@ import type { PlanDecision, TeamFeeds } from './team-feeds.ts';
 import { TopicPublisher } from './topic-publisher.ts';
 import { finalAssociation, namingsBefore, startAssociation, type SeatNaming, type StartSlots } from '../profiles/association/association.ts';
 import type { SessionDecision, SessionFeeds } from '../profiles/association/session-feeds.ts';
+import type { LiveSnapshot, RecordedSnapshot } from '../profiles/snapshot/index.ts';
 
 /** The game's driver id of a human driver's slot (Participants): it names no AI driver (C62c). */
 const HUMAN_DRIVER_ID = 255;
@@ -174,6 +175,22 @@ export type FeedPipelineOptions = {
    * at the session's end.
    */
   association?: { feeds: SessionFeeds; namings: () => readonly SeatNaming[] };
+  /**
+   * Live: the run snapshot (C62a as changed by contract changes 5 and 7, C76; race model Plan 2 Task M5). TEST-PHASE
+   * STUB (type only). Once the session's slots are known: `store.ensureFor` (track, teams, AI driver ids only,
+   * compounds), `ratingsFor(gameVersion)`, the start association and the start snapshot of `store.resolvedAll()`,
+   * reading no stored session; the sidecar `<file>.snapshot.json` with `startAt` the record index of the next record;
+   * `SchedulerInput.profiles` from that record on. On a store change whose resolved values' fingerprint differs from the
+   * snapshot in force: a snapshot appended to the sidecar and `snapshotChosen` committed on every feed of the session
+   * through `feeds`. A continued recording keeps its sidecar's `start` and `startAt`.
+   */
+  runSnapshot?: LiveSnapshot;
+  /**
+   * A replay, reprocess or rebuild: the recording's snapshot sidecar and its decoding (C38). TEST-PHASE STUB (type only).
+   * The start snapshot enters at its `startAt`; a recording without one runs on declared defaults from the record its
+   * slots are known. Nothing is written beside the recording and the store is never touched (C59).
+   */
+  recordedSnapshot?: RecordedSnapshot;
   /**
    * Live: the run's sweep of stale stored sessions (C59, C1a), shared by every feed of the run: the pipeline tells it its
    * first Session packet and asks it to sweep when a session starts that continues nothing. Unset, a pipeline that
