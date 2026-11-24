@@ -1,6 +1,6 @@
 // Each profile's round and session τ of a kind-1 entry, pulled toward its population's (race-model math §4.3, R61).
 import type { ProfileId } from '@pitwall/domain';
-import { penalisedMarginal } from './penalised.ts';
+import { penalisedMarginal, penalisedMarginalWith } from './penalised.ts';
 import { gridQuantiles, type TauPosterior } from './tau.ts';
 import type { TauPrior } from './types.ts';
 
@@ -90,24 +90,160 @@ const spreadOnGrid = (nodes: Nodes, out: Float64Array): number => {
 const wr = new Float64Array(AXIS);
 const ws = new Float64Array(AXIS);
 
+/** One axis's node weights spread onto its grid points (`w`, scaled by `exp(−scale)`), with their derivatives. */
+type AxisWeights = { w: Float64Array; dMean: Float64Array; dLogSd: Float64Array; scale: number };
+
+const axisOf = (): AxisWeights => ({
+  w: new Float64Array(AXIS),
+  dMean: new Float64Array(AXIS),
+  dLogSd: new Float64Array(AXIS),
+  scale: 0,
+});
+
 /**
- * `log ∫∫ L(r, s) N(r; μR, sdR²) N(s; μS, sdS²)` over a profile's grid, L interpolated bilinearly between grid points:
- * with every node's weight spread onto the grid, `Σ_ij L_ij W_R[i] W_S[j]`.
+ * `nodesOf` then `spreadOnGrid`, without allocation, with the weights' derivatives in the normal's mean and log sd
+ * (`derivatives`): where the nodes are the grid points (or the one edge node) each weight is the normal's density,
+ * `∂ log w / ∂ mean = z / sd`, `∂ log w / ∂ log sd = z² − 1`; where they move with the normal (sd < step) each weight is
+ * fixed and its position `mean + k sd / 2` moves, so only its split between two grid points changes.
  */
-const integrate = (g: Grid, nodesR: Nodes, nodesS: Nodes): number => {
-  const lr = spreadOnGrid(nodesR, wr);
-  const ls = spreadOnGrid(nodesS, ws);
-  const L = g.lik;
-  let total = 0;
-  for (let i = 0; i < AXIS; i++) {
-    const a = wr[i] as number;
-    if (a === 0) continue;
-    let row = 0;
-    const off = i * AXIS;
-    for (let j = 0; j < AXIS; j++) row += (L[off + j] as number) * (ws[j] as number);
-    total += a * row;
+const axisWeights = (from: number, step: number, mean: number, sd: number, out: AxisWeights, derivatives: boolean): void => {
+  const { w, dMean, dLogSd } = out;
+  w.fill(0);
+  if (derivatives) {
+    dMean.fill(0);
+    dLogSd.fill(0);
   }
-  return Math.log(total) + lr + ls;
+  const end = from + (AXIS - 1) * step;
+  if (sd >= step) {
+    // the grid points themselves; log weight −log sd − ½ z² (+ constants that cancel in the scale)
+    let max = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < AXIS; i++) {
+      const z = (from + i * step - mean) / sd;
+      const lw = -0.5 * z * z;
+      if (lw > max) max = lw;
+    }
+    const logNorm = -Math.log(sd) - 0.5 * Math.log(2 * Math.PI) + Math.log(step);
+    for (let i = 0; i < AXIS; i++) {
+      const z = (from + i * step - mean) / sd;
+      const v = Math.exp(-0.5 * z * z - max);
+      w[i] = v;
+      if (derivatives) {
+        dMean[i] = (v * z) / sd;
+        dLogSd[i] = v * (z * z - 1);
+      }
+    }
+    out.scale = max + logNorm;
+    return;
+  }
+  const dx = sd / 2;
+  const half = 2 * WINDOW_SDS;
+  const kLo = Math.max(-half, Math.ceil((from - mean) / dx));
+  const kHi = Math.min(half, Math.floor((end - mean) / dx));
+  if (kHi < kLo) {
+    // the normal lies outside the grid: its nearest edge stands for it, weighted by the density there
+    const atEnd = mean >= from;
+    const z = ((atEnd ? end : from) - mean) / sd;
+    const i = atEnd ? AXIS - 1 : 0;
+    w[i] = 1;
+    if (derivatives) {
+      dMean[i] = z / sd;
+      dLogSd[i] = z * z - 1;
+    }
+    out.scale = -Math.log(sd) - 0.5 * Math.log(2 * Math.PI) + Math.log(step) - 0.5 * z * z;
+    return;
+  }
+  // node k's log weight is −½ (k / 2)² + log(dx / sd) − ½ log 2π: fixed; its largest at the k nearest 0
+  const kNear = Math.min(kHi, Math.max(kLo, 0));
+  const max = -0.5 * (kNear / 2) ** 2;
+  for (let k = kLo; k <= kHi; k++) {
+    const x = mean + k * dx;
+    const t = Math.min(AXIS - 1, Math.max(0, (x - from) / step));
+    const c = Math.min(AXIS - 2, Math.floor(t));
+    const f = t - c;
+    const v = Math.exp(-0.5 * (k / 2) ** 2 - max);
+    w[c] = (w[c] as number) + v * (1 - f);
+    w[c + 1] = (w[c + 1] as number) + v * f;
+    if (derivatives) {
+      // ∂f / ∂mean = 1 / step, ∂f / ∂log sd = k dx / step
+      const dm = v / step;
+      const ds = (v * k * dx) / step;
+      dMean[c] = (dMean[c] as number) - dm;
+      dMean[c + 1] = (dMean[c + 1] as number) + dm;
+      dLogSd[c] = (dLogSd[c] as number) - ds;
+      dLogSd[c + 1] = (dLogSd[c + 1] as number) + ds;
+    }
+  }
+  out.scale = max + Math.log(dx / sd) - 0.5 * Math.log(2 * Math.PI);
+};
+
+const axisR = axisOf();
+const axisS = axisOf();
+const rowProducts = new Float64Array(AXIS);
+const columnProducts = new Float64Array(AXIS);
+
+/**
+ * The population objective over every grid, `Σ_g log ∫∫ L_g(r, s) N(r; μR, σ²) N(s; μS, σ²)` with L interpolated
+ * bilinearly between grid points (every node's weight spread onto the grid: `Σ_ij L_ij W_R[i] W_S[j]`), and, with
+ * `gradient`, its gradient in
+ * (mean log τ_round, mean log τ_session, log spread): with `v = L W_S` and `u = Lᵀ W_R` from one pass over `L`, the value
+ * is `W_R · v`, the round mean's derivative `∂W_R · v`, the session mean's `u · ∂W_S`, the spread's both.
+ */
+const populationLogLik = (grids: readonly Grid[], x: Float64Array, gradient: Float64Array | null): number => {
+  const muR = x[0] as number;
+  const muS = x[1] as number;
+  const sigma = Math.exp(x[2] as number);
+  const derivatives = gradient !== null;
+  if (gradient !== null) gradient.fill(0);
+  let total = 0;
+  for (const g of grids) {
+    axisWeights(g.r0, g.rStep, muR, sigma, axisR, derivatives);
+    axisWeights(g.s0, g.sStep, muS, sigma, axisS, derivatives);
+    const L = g.lik;
+    const wR = axisR.w;
+    const wS = axisS.w;
+    if (gradient === null) {
+      let sum = 0;
+      for (let i = 0; i < AXIS; i++) {
+        const a = wR[i] as number;
+        if (a === 0) continue;
+        const off = i * AXIS;
+        let row = 0;
+        for (let j = 0; j < AXIS; j++) row += (L[off + j] as number) * (wS[j] as number);
+        sum += a * row;
+      }
+      total += Math.log(sum) + axisR.scale + axisS.scale;
+      continue;
+    }
+    columnProducts.fill(0);
+    for (let i = 0; i < AXIS; i++) {
+      const a = wR[i] as number;
+      const off = i * AXIS;
+      let row = 0;
+      for (let j = 0; j < AXIS; j++) {
+        const l = L[off + j] as number;
+        row += l * (wS[j] as number);
+        columnProducts[j] = (columnProducts[j] as number) + l * a;
+      }
+      rowProducts[i] = row;
+    }
+    let sum = 0;
+    let dR = 0;
+    let dS = 0;
+    let dSigma = 0;
+    for (let i = 0; i < AXIS; i++) {
+      const v = rowProducts[i] as number;
+      const u = columnProducts[i] as number;
+      sum += (wR[i] as number) * v;
+      dR += (axisR.dMean[i] as number) * v;
+      dS += u * (axisS.dMean[i] as number);
+      dSigma += (axisR.dLogSd[i] as number) * v + u * (axisS.dLogSd[i] as number);
+    }
+    total += Math.log(sum) + axisR.scale + axisS.scale;
+    gradient[0] = (gradient[0] as number) + dR / sum;
+    gradient[1] = (gradient[1] as number) + dS / sum;
+    gradient[2] = (gradient[2] as number) + dSigma / sum;
+  }
+  return total;
 };
 
 /** Each axis's marginal mass on its nodes: `r_k = w_k Σ_j L̃(x_k, s_j) …`, by the same interpolation. */
@@ -174,16 +310,24 @@ export const profileTaus = (
     for (let k = 0; k < lik.length; k++) lik[k] = Number.isFinite(max) ? Math.exp((lik[k] as number) - max) : 1;
     return { r0, rStep, s0, sStep, lik };
   });
-  const population = penalisedMarginal(
-    (x) => {
-      const sigma = Math.exp(x[2] as number);
-      let total = 0;
-      for (const g of grids) {
-        total += integrate(g, nodesOf(g.r0, g.rStep, x[0] as number, sigma), nodesOf(g.s0, g.sStep, x[1] as number, sigma));
-      }
-      return total;
-    },
+  // the search starts from the profiles' own posteriors' mean (each grid's centre); the MAP does not depend on it
+  let startR = 0;
+  let startS = 0;
+  for (const g of grids) {
+    startR += g.r0 + ((AXIS - 1) / 2) * g.rStep;
+    startS += g.s0 + ((AXIS - 1) / 2) * g.sStep;
+  }
+  const start = grids.length > 0 ? [startR / grids.length, startS / grids.length, spread.logMean] : undefined;
+  const population = penalisedMarginalWith(
+    (x) => populationLogLik(grids, x, null),
     [parent.round, parent.session, spread],
+    {
+      withGradient: (x) => {
+        const gradient = new Float64Array(3);
+        return { value: populationLogLik(grids, x, gradient), gradient };
+      },
+      ...(start === undefined ? {} : { start }),
+    },
   );
   const muR = Math.log(population.median[0] as number);
   const muS = Math.log(population.median[1] as number);

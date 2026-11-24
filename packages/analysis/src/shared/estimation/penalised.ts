@@ -82,11 +82,19 @@ const positiveDefinite = (m: readonly (readonly number[])[]): boolean => {
  * The maximum of a smooth `f` from `x0` (BFGS with a backtracking line search, numerical gradients); returns the
  * maximiser. `f` may return −∞ where it is not defined: the line search steps back from it.
  */
-export const maximise = (f: (x: Float64Array) => number, x0: readonly number[]): Float64Array => {
+export const maximise = (
+  f: (x: Float64Array) => number,
+  x0: readonly number[],
+  withGradient?: (x: Float64Array) => { value: number; gradient: Float64Array },
+): Float64Array => {
   const n = x0.length;
   let x = Float64Array.from(x0);
-  let fx = f(x);
-  let g = gradient(f, x);
+  /** `f` and its gradient at `y`: `withGradient`'s where given, else central differences. */
+  const at = (y: Float64Array): { value: number; gradient: Float64Array | null } =>
+    withGradient === undefined ? { value: f(y), gradient: null } : withGradient(y);
+  const first = at(x);
+  let fx = first.value;
+  let g = first.gradient ?? gradient(f, x);
   // B ≈ the inverse of −Hessian
   let b = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
   for (let it = 0; it < MAX_ITERATIONS; it++) {
@@ -115,11 +123,14 @@ export const maximise = (f: (x: Float64Array) => number, x0: readonly number[]):
     let step = dmax > 2 ? 2 / dmax : 1;
     let xNew = x;
     let fNew = fx;
+    let gAt: Float64Array | null = null;
     let accepted = false;
     for (let k = 0; k < 40; k++) {
       xNew = new Float64Array(n);
       for (let j = 0; j < n; j++) xNew[j] = (x[j] as number) + step * (d[j] as number);
-      fNew = f(xNew);
+      const next = at(xNew);
+      fNew = next.value;
+      gAt = next.gradient;
       if (Number.isFinite(fNew) && fNew >= fx + 1e-4 * step * slope) {
         accepted = true;
         break;
@@ -127,7 +138,7 @@ export const maximise = (f: (x: Float64Array) => number, x0: readonly number[]):
       step /= 2;
     }
     if (!accepted) break;
-    const gNew = gradient(f, xNew);
+    const gNew = gAt ?? gradient(f, xNew);
     const s = new Float64Array(n);
     const yv = new Float64Array(n);
     let sy = 0;
@@ -185,20 +196,49 @@ export const laplaceCovariance = (f: (x: Float64Array) => number, x: Float64Arra
 export const penalisedMarginal = (
   logLik: (logTaus: Float64Array) => number,
   priors: readonly TauPrior[],
+): { median: number[]; lo: number[]; hi: number[]; cov: number[][] } => penalisedMarginalWith(logLik, priors, {});
+
+/**
+ * `penalisedMarginal` with, optionally, `logLik`'s analytic gradient (`withGradient`, the same log-likelihood and its
+ * gradient in the log τs) and the search's start (`start`, else the priors' means). The MAP and the spreads are the
+ * same; only the search is cheaper.
+ */
+export const penalisedMarginalWith = (
+  logLik: (logTaus: Float64Array) => number,
+  priors: readonly TauPrior[],
+  options: {
+    withGradient?: (logTaus: Float64Array) => { value: number; gradient: Float64Array };
+    start?: readonly number[];
+  },
 ): { median: number[]; lo: number[]; hi: number[]; cov: number[][] } => {
-  const objective = (x: Float64Array): number => {
-    let s = logLik(x);
+  const penalty = (x: Float64Array): number => {
+    let s = 0;
     for (let j = 0; j < priors.length; j++) {
       const p = priors[j] as TauPrior;
       const z = ((x[j] as number) - p.logMean) / p.logSd;
       s -= 0.5 * z * z;
     }
+    return s;
+  };
+  const objective = (x: Float64Array): number => {
+    const s = logLik(x) + penalty(x);
     return Number.isNaN(s) ? Number.NEGATIVE_INFINITY : s;
   };
-  const x = maximise(
-    objective,
-    priors.map((p) => p.logMean),
-  );
+  const withGradient = options.withGradient;
+  const objectiveWithGradient =
+    withGradient === undefined
+      ? undefined
+      : (x: Float64Array): { value: number; gradient: Float64Array } => {
+          const r = withGradient(x);
+          const s = r.value + penalty(x);
+          const gradient = Float64Array.from(r.gradient);
+          for (let j = 0; j < priors.length; j++) {
+            const p = priors[j] as TauPrior;
+            gradient[j] = (gradient[j] as number) - ((x[j] as number) - p.logMean) / (p.logSd * p.logSd);
+          }
+          return { value: Number.isNaN(s) ? Number.NEGATIVE_INFINITY : s, gradient };
+        };
+  const x = maximise(objective, options.start ?? priors.map((p) => p.logMean), objectiveWithGradient);
   const cov = laplaceCovariance(
     objective,
     x,
