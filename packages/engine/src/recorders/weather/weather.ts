@@ -5,7 +5,7 @@
 // would show none. One record per frame at most. The values are the live state's, which step 1 writes from the Session
 // packet (C8; weather is a value, C12); session-wide, so realism hides none of them. Its own open state is the last
 // recorded values; a flashback restores it with every open state (C27).
-import { known } from '@pitwall/domain';
+import { known } from '@pitwall/domain/known';
 import type { Weather } from '@pitwall/domain/session';
 import type { Recorder } from '../../step/types.ts';
 
