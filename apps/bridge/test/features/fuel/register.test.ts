@@ -14,7 +14,17 @@ const state = (kg: number) => ({
   mix: known("standard" as const, 1),
 });
 
-const ESTIMATOR_IDS = ["fuel.base", "fuel.sc-burn", "fuel.vsc-burn", "fuel.burn-factor"];
+// the row's four and their four scatters (E14 Q1 A)
+const ESTIMATOR_IDS = [
+  "fuel.base",
+  "fuel.sc-burn",
+  "fuel.vsc-burn",
+  "fuel.burn-factor",
+  "fuel.base-noise",
+  "fuel.sc-noise",
+  "fuel.vsc-noise",
+  "fuel.burn-factor-noise",
+];
 
 describe("fuel feature", () => {
   it("registers the calculator fuel, per estimator its round and refined calculators, the unit's fuel-refined, and binds fuel.car to fuel", () => {
@@ -30,7 +40,7 @@ describe("fuel feature", () => {
     });
   });
 
-  it("declares fuel's entries and its four estimators (race model E14; C62a)", () => {
+  it("declares fuel's entries and its eight estimators (race model E14; C62a)", () => {
     expect(fuel.entries).toBe(FUEL_ENTRIES);
     expect((fuel.estimators ?? []).map((e) => e.id).sort()).toEqual([...ESTIMATOR_IDS].sort());
   });

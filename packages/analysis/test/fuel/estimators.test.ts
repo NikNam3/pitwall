@@ -3,6 +3,12 @@
 // `perSessionPooled`), `fuel.sc-burn` and `fuel.vsc-burn` (the burn on neutralised laps, per session + `perSessionPooled`),
 // `fuel.burn-factor` (the driver against the leave-one-out field, pooled in logs). Every one through `checkEstimator`
 // (its `observe` properties included), then the row's own tests.
+//
+// The chain (E14 Q1 A, supervisor ruling 2026-11-24, by the user's Q4 A precedent): four scatters first, each reading
+// nothing (`fuel.base-noise`, `fuel.sc-noise`, `fuel.vsc-noise`, `fuel.burn-factor-noise`: a lap's log burn around its
+// own session's centre for that estimator's laps; a session with one such lap gives no observation of it); base, sc-burn,
+// vsc-burn and burn-factor each read their scatter: a session's observation has variance σ² / n (n laps), any robust
+// cutoff from σ; never the session's own spread, never insufficientData for want of a second lap.
 import { describe, expect, it } from 'vitest';
 import { type EntryKey, type ParentRef, type ProfileKind, type ProfileValue, type ValueRef } from '@pitwall/domain';
 import { chainOrder, defineEstimator, type DeepReadonly, type Estimator, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
@@ -13,6 +19,13 @@ import { ALL_ENTRIES, ZERO_POINTS } from '../../src/shared/entries/index.ts';
 import {
   baseValues,
   CTX,
+  driverNoiseDrawValues,
+  driverNoiseValues,
+  NOISE_KEY,
+  simulateDriverNoise,
+  simulateTrackNoise,
+  trackNoiseDrawValues,
+  trackNoiseValues,
   FACTOR_AI,
   FACTOR_PERSONS,
   factorDefaultValues,
@@ -33,6 +46,9 @@ import {
 } from './support.ts';
 
 const SLOW = 300_000;
+
+/** The four scatter estimators (E14 Q1 A): first in the chain, each reading nothing. */
+const NOISE_IDS = ['fuel.base-noise', 'fuel.sc-noise', 'fuel.vsc-noise', 'fuel.burn-factor-noise'] as const;
 
 const byId = (id: string): Estimator<unknown> => {
   const e = FUEL_ESTIMATORS.find((x) => x.id === id);
@@ -77,9 +93,18 @@ const session = (o: Partial<FuelSession> & Pick<FuelSession, 'uid'>): FuelSessio
 // ---------------------------------------------------------------------------------------------------------------------
 
 describe('the declarations (C62a; entry keys §3)', () => {
-  const KEYS: Record<string, EntryKey> = { 'fuel.base': 'fuel.base', 'fuel.sc-burn': 'fuel.sc', 'fuel.vsc-burn': 'fuel.vsc', 'fuel.burn-factor': 'fuel.burnFactor' };
+  const KEYS: Record<string, EntryKey> = {
+    'fuel.base': 'fuel.base',
+    'fuel.sc-burn': 'fuel.sc',
+    'fuel.vsc-burn': 'fuel.vsc',
+    'fuel.burn-factor': 'fuel.burnFactor',
+    'fuel.base-noise': 'fuel.base.noise',
+    'fuel.sc-noise': 'fuel.sc.noise',
+    'fuel.vsc-noise': 'fuel.vsc.noise',
+    'fuel.burn-factor-noise': 'fuel.burnFactor.noise',
+  };
 
-  it('four estimators, one entry each (no block): base, sc-burn, vsc-burn, burn-factor', () => {
+  it('eight estimators, one entry each (no block): base, sc-burn, vsc-burn, burn-factor and their four scatters (Q1 A)', () => {
     expect(FUEL_ESTIMATORS.map((e) => e.id).sort()).toEqual(Object.keys(KEYS).sort());
     for (const e of FUEL_ESTIMATORS) {
       expect(e.unit).toBe('fuel');
@@ -92,15 +117,33 @@ describe('the declarations (C62a; entry keys §3)', () => {
   });
 
   it('each entry names its estimator in the catalogue', () => {
-    expect(FUEL_ESTIMATORS).toHaveLength(4);
+    expect(FUEL_ESTIMATORS).toHaveLength(8);
     for (const e of FUEL_ESTIMATORS) expect(ALL_ENTRIES.find((d) => d.key === KEYS[e.id])?.estimator).toBe(e.id);
   });
 
-  it('reads: base nothing; sc-burn, vsc-burn and burn-factor the base (in chain order after it)', () => {
-    expect(byId('fuel.base').reads).toEqual([]);
-    for (const id of ['fuel.sc-burn', 'fuel.vsc-burn', 'fuel.burn-factor']) expect(byId(id).reads).toEqual(['fuel.base']);
+  it("reads (Q1 A): the four scatters nothing, first in the chain; base its scatter; sc-burn, vsc-burn and burn-factor the base and their own scatter", () => {
+    for (const id of NOISE_IDS) expect(byId(id).reads, id).toEqual([]);
+    expect(byId('fuel.base').reads).toEqual(['fuel.base-noise']);
+    expect([...byId('fuel.sc-burn').reads].sort()).toEqual(['fuel.base', 'fuel.sc-noise']);
+    expect([...byId('fuel.vsc-burn').reads].sort()).toEqual(['fuel.base', 'fuel.vsc-noise']);
+    expect([...byId('fuel.burn-factor').reads].sort()).toEqual(['fuel.base', 'fuel.burn-factor-noise']);
     const order = chainOrder(FUEL_ESTIMATORS).map((e) => e.id);
-    expect(order[0]).toBe('fuel.base');
+    expect([...order.slice(0, 4)].sort()).toEqual([...NOISE_IDS].sort());
+    expect(order[4]).toBe('fuel.base');
+  });
+
+  it('the scatters: parents exactly as entry keys §3 (a track toward the track population, an AI driver toward the AI population, a person toward driver defaults)', () => {
+    for (const [id, key] of [
+      ['fuel.base-noise', 'fuel.base.noise'],
+      ['fuel.sc-noise', 'fuel.sc.noise'],
+      ['fuel.vsc-noise', 'fuel.vsc.noise'],
+    ] as const) {
+      expect(byId(id).parents, id).toEqual({ [key]: { track: { profile: 'track:population', key }, trackPopulation: null } });
+    }
+    const key = 'fuel.burnFactor.noise';
+    expect(byId('fuel.burn-factor-noise').parents).toEqual({
+      [key]: { aiDriver: { profile: 'driver:ai-population', key }, person: { profile: 'driver:defaults', key }, aiPopulation: null, driverDefaults: null },
+    });
   });
 
   it("base, sc-burn and vsc-burn subtract the driver's learned burn factor (R44: every learned value the burn holds)", () => {
@@ -122,9 +165,8 @@ describe('the declarations (C62a; entry keys §3)', () => {
     });
   });
 
-  it('every entry is per race-length setting (R68), so every estimator has estimateGroup', () => {
-    expect(FUEL_ESTIMATORS).toHaveLength(4);
-    for (const e of FUEL_ESTIMATORS) expect(typeof e.estimateGroup).toBe('function');
+  it('every burn entry is per race-length setting (R68), so base, sc-burn, vsc-burn and burn-factor have estimateGroup', () => {
+    for (const id of ['fuel.base', 'fuel.sc-burn', 'fuel.vsc-burn', 'fuel.burn-factor']) expect(typeof byId(id).estimateGroup, id).toBe('function');
   });
 });
 
@@ -154,6 +196,31 @@ describe('checkEstimator (C86; M8 observe properties)', () => {
       SLOW,
     );
   }
+
+  for (const [id, key] of [
+    ['fuel.base-noise', 'fuel.base.noise'],
+    ['fuel.sc-noise', 'fuel.sc.noise'],
+    ['fuel.vsc-noise', 'fuel.vsc.noise'],
+  ] as const) {
+    it(
+      `${id}: recovers each track's planted scatter and each session's θ_s; no data → its parent ± spread`,
+      () => {
+        const e = byId(id);
+        const simulate = simulateTrackNoise(key);
+        expect(brokenProperty(() => checkEstimator(e, { gen: measuredGen(e, simulate), simulate, noData: noDataOf(e, 'track'), values: trackNoiseDrawValues(key), entries: ALL_ENTRIES, zeroPoints: ZERO_POINTS, draws: 100, runs: 30 }))).toBeUndefined();
+      },
+      SLOW,
+    );
+  }
+
+  it(
+    "fuel.burn-factor-noise: recovers every AI driver's and every person's planted scatter and each session's θ_s; no data → its parent ± spread",
+    () => {
+      const e = byId('fuel.burn-factor-noise');
+      expect(brokenProperty(() => checkEstimator(e, { gen: measuredGen(e, simulateDriverNoise), simulate: simulateDriverNoise, noData: noDataOf(e, 'driver'), values: driverNoiseDrawValues(), entries: ALL_ENTRIES, zeroPoints: ZERO_POINTS, draws: 100, runs: 30 }))).toBeUndefined();
+    },
+    SLOW,
+  );
 
   it(
     "fuel.burn-factor: recovers every AI driver's (≈ 1) and every person's planted factor and each session's θ_s",
@@ -355,5 +422,115 @@ describe('fuel.burn-factor: the driver against the leave-one-out field', () => {
     // the AI population learns from the AI drivers, driver defaults from the persons
     expect(Math.abs(ai - mean(FACTOR_AI))).toBeLessThan(Math.abs(ai - mean(FACTOR_PERSONS)));
     expect(Math.abs(defaults - mean(FACTOR_PERSONS))).toBeLessThan(Math.abs(defaults - mean(FACTOR_AI)));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('the scatters read nothing: a session with one such lap gives no observation (Q1 A)', () => {
+  const one = AI_SIX().slice(0, 1);
+  const values = (key: 'fuel.base.noise' | 'fuel.sc.noise' | 'fuel.vsc.noise'): ProfileValues => mergeValues(baseValues(), trackNoiseDrawValues(key));
+
+  it('fuel.base-noise: one green lap (the rest under the SC) gives none; two green laps give one', () => {
+    const e = byId('fuel.base-noise');
+    const R = ref('track:3', NOISE_KEY.base);
+    expect(observationOf(e, fuelSlice(session({ uid: 'one', cars: one, laps: 3, sc: { laps: [2, 3], factor: 0.57 } })), values(NOISE_KEY.base), R)).toBeUndefined();
+    expect(observationOf(e, fuelSlice(session({ uid: 'one-lap', cars: one, laps: 1 })), values(NOISE_KEY.base), R)).toBeUndefined();
+    expect(observationOf(e, fuelSlice(session({ uid: 'two', cars: one, laps: 3, sc: { laps: [3], factor: 0.57 } })), values(NOISE_KEY.base), R)).toBeDefined();
+  });
+
+  for (const [id, key, kind] of [
+    ['fuel.sc-noise', 'fuel.sc.noise', 'SC'],
+    ['fuel.vsc-noise', 'fuel.vsc.noise', 'VSC'],
+  ] as const) {
+    it(`${id}: one ${kind} lap gives none; two give one`, () => {
+      const e = byId(id);
+      const R = ref('track:3', key);
+      const neutral = (laps: number[]) => (kind === 'SC' ? { sc: { laps, factor: 0.6 } } : { vsc: { laps, factor: 0.6 } });
+      expect(observationOf(e, fuelSlice(session({ uid: 'one', cars: one, laps: 4, ...neutral([2]) })), values(key), R)).toBeUndefined();
+      expect(observationOf(e, fuelSlice(session({ uid: 'two', cars: one, laps: 4, ...neutral([2, 3]) })), values(key), R)).toBeDefined();
+    });
+  }
+
+  it('fuel.burn-factor-noise: a driver with one lap gives no observation of its scatter; with two, one', () => {
+    const e = byId('fuel.burn-factor-noise');
+    const v = mergeValues(driverNoiseDrawValues(), baseValues());
+    const oneLap = fuelSlice(session({ uid: 'one', kind: 'practice', laps: 1 }));
+    const twoLaps = fuelSlice(session({ uid: 'two', kind: 'practice', laps: 2 }));
+    for (const car of AI_SIX()) {
+      expect(observationOf(e, oneLap, v, ref(car.driver, NOISE_KEY.burnFactor)), car.driver).toBeUndefined();
+      expect(observationOf(e, twoLaps, v, ref(car.driver, NOISE_KEY.burnFactor)), car.driver).toBeDefined();
+    }
+  });
+
+  it("fuel.base-noise: a person's laps never move a track's learned scatter (the cut; R60)", () => {
+    const e = byId('fuel.base-noise');
+    const wild: FuelCar = { driver: 'driver:person:sam', role: 'human', factor: 1, noise: (n: number) => (n % 2 === 0 ? 1.2 : 1 / 1.2) };
+    const v = mergeValues(values(NOISE_KEY.base), { 'driver:person:sam': { 'fuel.burnFactor': learnedPv(1, 0.02) } });
+    const ai = [fuelSlice(session({ uid: 'r1' }))];
+    const withPerson = [fuelSlice(session({ uid: 'r1', cars: [...AI_SIX(), wild] }))];
+    expect(same(estimateOf(e, withPerson, v)['track:3']?.[NOISE_KEY.base], estimateOf(e, ai, v)['track:3']?.[NOISE_KEY.base], 1e-9)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("a session's observation reads the learned scatter (Q1 A: variance σ² / n; never the session's own spread)", () => {
+  const variance = (o: Observation | undefined): number => {
+    if (o === undefined || o.kind !== 'normal') throw new Error(`not a normal observation: ${JSON.stringify(o)}`);
+    return o.variance;
+  };
+
+  it("fuel.base: a wide vs narrow learned scatter changes the base burn's observation spread (variance ∝ σ²), not its centre", () => {
+    const e = byId('fuel.base');
+    const R = ref('track:3', 'fuel.base');
+    const slice = fuelSlice(session({ uid: 'spread' }));
+    const at = (sigma: number) => observationOf(e, slice, mergeValues(baseValues(), trackNoiseValues(sigma)), R);
+    expect(variance(at(0.04)) / variance(at(0.01))).toBeCloseTo(16, 3);
+    expect(normalValue(at(0.04))).toBeCloseTo(normalValue(at(0.01)), 6);
+  });
+
+  it('fuel.base: twice the green laps, half the variance (σ² / n)', () => {
+    const e = byId('fuel.base');
+    const R = ref('track:3', 'fuel.base');
+    const v = baseValues();
+    const four = variance(observationOf(e, fuelSlice(session({ uid: 'four', laps: 4 })), v, R));
+    const eight = variance(observationOf(e, fuelSlice(session({ uid: 'eight', laps: 8 })), v, R));
+    expect(four / eight).toBeCloseTo(2, 2);
+  });
+
+  it('fuel.base: one green lap still observes the base burn (never insufficientData for want of a second lap), its variance from the read scatter', () => {
+    const e = byId('fuel.base');
+    const R = ref('track:3', 'fuel.base');
+    const slice = fuelSlice(session({ uid: 'single', cars: AI_SIX().slice(0, 1), laps: 1 }));
+    const at = (sigma: number) => observationOf(e, slice, mergeValues(baseValues(), trackNoiseValues(sigma)), R);
+    expect(variance(at(0.03)) / variance(at(0.01))).toBeCloseTo(9, 3);
+  });
+
+  for (const [id, key, kind] of [
+    ['fuel.sc-burn', 'fuel.sc', 'SC'],
+    ['fuel.vsc-burn', 'fuel.vsc', 'VSC'],
+  ] as const) {
+    it(`${id}: a wide vs narrow learned ${kind} scatter changes the observation's spread (variance ∝ σ²), not its centre`, () => {
+      const e = byId(id);
+      const R = ref('track:3', key);
+      const neutral = { laps: [3, 4, 5], factor: 0.6 };
+      const slice = fuelSlice(session({ uid: 'spread', laps: 8, ...(kind === 'SC' ? { sc: neutral } : { vsc: neutral }) }));
+      const at = (sigma: number) => observationOf(e, slice, mergeValues(neutralisedValues(key), trackNoiseValues(sigma)), R);
+      expect(variance(at(0.04)) / variance(at(0.01))).toBeCloseTo(16, 3);
+      expect(normalValue(at(0.04))).toBeCloseTo(normalValue(at(0.01)), 6);
+    });
+  }
+
+  it("fuel.burn-factor: a wider learned scatter of the driver widens its own observation's spread, not its centre", () => {
+    const e = byId('fuel.burn-factor');
+    const drivers = Array.from({ length: 8 }, (_, i) => `driver:ai:${i + 11}`);
+    const factor = (i: number) => 0.97 + 0.01 * i;
+    const cars: FuelCar[] = drivers.map((d, i) => ({ driver: d, role: 'ai', factor: factor(i), noise: (k: number) => ((k + i) % 2 === 0 ? 1.003 : 1 / 1.003) }));
+    const slice = fuelSlice(session({ uid: 'f', kind: 'practice', laps: 10, cars }));
+    const R = ref('driver:ai:13', 'fuel.burnFactor');
+    const at = (sigma: number) => observationOf(e, slice, mergeValues(factorValues(Object.fromEntries(drivers.map((d, i) => [d, factor(i)]))), driverNoiseValues(['driver:ai:13'], sigma)), R);
+    expect(variance(at(0.04))).toBeGreaterThan(4 * variance(at(0.01)));
+    expect(normalValue(at(0.04))).toBeCloseTo(normalValue(at(0.01)), 6);
   });
 });

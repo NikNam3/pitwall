@@ -33,13 +33,19 @@ const BASIS = basisOf(
   }),
 );
 const taus = (key: string) => ({ [`${key}.tauRound`]: learned(0.02, 0), [`${key}.tauSession`]: learned(0.03, 0) });
+/** A learned scatter (Q1 A) with its τs. */
+const noise = (key: string, sigma: number) => ({ [key]: learned(sigma, sigma / 4), ...taus(key) });
+const trackNoise = (sigma: number) => ({ ...noise('fuel.base.noise', sigma), ...noise('fuel.sc.noise', sigma), ...noise('fuel.vsc.noise', sigma) });
 const VALUES: ProfileValues = {
-  'track:3': { 'fuel.base': learned(1.5, 0.05), ...taus('fuel.base'), 'fuel.sc': learned(0.57, 0.05), ...taus('fuel.sc'), 'fuel.vsc': learned(0.62, 0.05), ...taus('fuel.vsc') },
-  'track:population': { 'fuel.base': learned(1.8, 0.2), ...taus('fuel.base'), 'fuel.sc': learned(0.57, 0.1), ...taus('fuel.sc'), 'fuel.vsc': learned(0.62, 0.1), ...taus('fuel.vsc') },
-  ...Object.fromEntries(assoc.aiDriver.map((d) => [d, { 'fuel.burnFactor': learned(1, 0.02), ...taus('fuel.burnFactor') }])),
-  'driver:ai-population': { 'fuel.burnFactor': learned(1, 0.03), ...taus('fuel.burnFactor') },
-  'driver:defaults': { 'fuel.burnFactor': learned(1.04, 0.05), ...taus('fuel.burnFactor') },
+  'track:3': { 'fuel.base': learned(1.5, 0.05), ...taus('fuel.base'), 'fuel.sc': learned(0.57, 0.05), ...taus('fuel.sc'), 'fuel.vsc': learned(0.62, 0.05), ...taus('fuel.vsc'), ...trackNoise(0.01) },
+  'track:population': { 'fuel.base': learned(1.8, 0.2), ...taus('fuel.base'), 'fuel.sc': learned(0.57, 0.1), ...taus('fuel.sc'), 'fuel.vsc': learned(0.62, 0.1), ...taus('fuel.vsc'), ...trackNoise(0.02) },
+  ...Object.fromEntries(assoc.aiDriver.map((d) => [d, { 'fuel.burnFactor': learned(1, 0.02), ...taus('fuel.burnFactor'), ...noise('fuel.burnFactor.noise', 0.01) }])),
+  'driver:ai-population': { 'fuel.burnFactor': learned(1, 0.03), ...taus('fuel.burnFactor'), ...noise('fuel.burnFactor.noise', 0.02) },
+  'driver:defaults': { 'fuel.burnFactor': learned(1.04, 0.05), ...taus('fuel.burnFactor'), ...noise('fuel.burnFactor.noise', 0.03) },
 };
+
+/** The row's four and the four scatters (Q1 A). */
+const IDS = ['fuel.base', 'fuel.sc-burn', 'fuel.vsc-burn', 'fuel.burn-factor', 'fuel.base-noise', 'fuel.sc-noise', 'fuel.vsc-noise', 'fuel.burn-factor-noise'];
 
 /** The long race's view at `frame` with the weather, the profiles and the three basis sessions. */
 const viewAt = (frame: number, outputs?: ReadonlyMap<string, unknown>): EngineView => {
@@ -59,11 +65,11 @@ const best = (run: () => void): number => {
 };
 
 describe('fuel refinement budgets', () => {
-  it('declares its four estimators', () => {
-    expect(FUEL_ESTIMATORS.map((e) => e.id).sort()).toEqual(['fuel.base', 'fuel.burn-factor', 'fuel.sc-burn', 'fuel.vsc-burn']);
+  it('declares its eight estimators', () => {
+    expect(FUEL_ESTIMATORS.map((e) => e.id).sort()).toEqual([...IDS].sort());
   });
 
-  for (const id of ['fuel.base', 'fuel.sc-burn', 'fuel.vsc-burn', 'fuel.burn-factor']) {
+  for (const id of IDS) {
     const est = (): Estimator<unknown> => {
       const e = FUEL_ESTIMATORS.find((x) => x.id === id);
       if (e === undefined) throw new Error(`no estimator ${id} in FUEL_ESTIMATORS`);

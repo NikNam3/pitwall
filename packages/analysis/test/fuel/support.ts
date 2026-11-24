@@ -208,7 +208,8 @@ export const declaredPv = (key: EntryKey): ProfileValue => {
  * `driver:defaults`).
  */
 export const populationValues = (key: EntryKey, holders: readonly ProfileId[]): ProfileValues => {
-  const keys = [key, `${key}.tauRound`, `${key}.tauSession`, `${key}.tauRound.tauBetween`, `${key}.tauSession.tauBetween`, `${key}.tauBetween`, `${key}.raceLengthBetween`];
+  // a noise entry is not per setting (no race-length spread): only the keys the catalogue declares
+  const keys = [key, `${key}.tauRound`, `${key}.tauSession`, `${key}.tauRound.tauBetween`, `${key}.tauSession.tauBetween`, `${key}.tauBetween`, `${key}.raceLengthBetween`].filter((k) => ALL_ENTRIES.some((e) => e.key === k));
   return Object.fromEntries(holders.map((h) => [h, Object.fromEntries(keys.map((k) => [k, declaredPv(k)]))]));
 };
 
@@ -244,11 +245,28 @@ export const AI_FACTORS: Readonly<Record<ProfileId, number>> = Object.fromEntrie
 /** Rounds per track in a draw. */
 const ROUNDS = 3;
 
-/** Lap noise of 1 % (multiplicative), per car and lap. */
-const lapNoise = (rng: Rng): ((n: number) => number) => {
-  const draws = Array.from({ length: 64 }, () => Math.exp(gauss(rng, 0.01)));
+/** The lap noise of the base, SC, VSC and burn-factor draws: a log scatter of 1 % per car and lap. */
+export const LAP_NOISE = 0.01;
+
+/** Lap noise of log sd `sd` (multiplicative), per car and lap (default LAP_NOISE). */
+const lapNoise = (rng: Rng, sd: number = LAP_NOISE): ((n: number) => number) => {
+  const draws = Array.from({ length: 64 }, () => Math.exp(gauss(rng, sd)));
   return (n) => draws[n % draws.length] as number;
 };
+
+/** The noise entries (E14 Q1 A): each lap's learned log scatter around its session's value; their estimators read nothing. */
+export const NOISE_KEY = { base: 'fuel.base.noise', sc: 'fuel.sc.noise', vsc: 'fuel.vsc.noise', burnFactor: 'fuel.burnFactor.noise' } as const;
+
+/** Each track's learned scatters (`fuel.base.noise`, `.sc.noise`, `.vsc.noise`), as the run snapshot holds them (read by base, sc-burn, vsc-burn). */
+export const trackNoiseValues = (sigma: number = LAP_NOISE): ProfileValues =>
+  Object.fromEntries(TRACKS.map((t) => [t, { [NOISE_KEY.base]: learnedPv(sigma, sigma / 10), [NOISE_KEY.sc]: learnedPv(sigma, sigma / 10), [NOISE_KEY.vsc]: learnedPv(sigma, sigma / 10) }]));
+
+/** Each of `drivers`' learned scatter `fuel.burnFactor.noise` (read by burn-factor). */
+export const driverNoiseValues = (drivers: readonly ProfileId[], sigma: number | ((d: ProfileId) => number) = LAP_NOISE): ProfileValues =>
+  Object.fromEntries(drivers.map((d) => {
+    const s = typeof sigma === 'function' ? sigma(d) : sigma;
+    return [d, { [NOISE_KEY.burnFactor]: learnedPv(s, s / 10) }];
+  }));
 
 /** The AI cars of a base, SC or VSC draw: the six AI drivers at their learned factors, with lap noise. */
 const aiCars = (rng: Rng): FuelCar[] => AI_DRIVERS.map((d) => ({ driver: d, role: 'ai', factor: AI_FACTORS[d] as number, noise: lapNoise(rng) }));
@@ -256,8 +274,8 @@ const aiCars = (rng: Rng): FuelCar[] => AI_DRIVERS.map((d) => ({ driver: d, role
 /** The AI drivers' learned burn factors, as the run snapshot holds them. */
 export const aiFactorValues = (): ProfileValues => Object.fromEntries(AI_DRIVERS.map((d) => [d, { 'fuel.burnFactor': learnedPv(AI_FACTORS[d] as number, 0.01) }]));
 
-/** The values of the base draws: the track population's (declared), the AI drivers' burn factors (read, R44). */
-export const baseValues = (): ProfileValues => mergeValues(populationValues('fuel.base', ['track:population']), aiFactorValues());
+/** The values of the base draws: the track population's (declared), the AI drivers' burn factors (R44), each track's learned scatter (read, Q1 A). */
+export const baseValues = (): ProfileValues => mergeValues(populationValues('fuel.base', ['track:population']), aiFactorValues(), trackNoiseValues());
 
 /**
  * `fuel.base`: each track's base burn drawn around 1.8 kg (log sd 0.08); per round a round level (log sd 0.02) and per
@@ -289,8 +307,8 @@ export const TRACK_BASE: Readonly<Record<ProfileId, number>> = { 'track:3': 1.8,
 /** The tracks' learned base burns, as the run snapshot holds them. */
 export const trackBaseValues = (): ProfileValues => Object.fromEntries(TRACKS.map((t) => [t, { 'fuel.base': learnedPv(TRACK_BASE[t] as number, 0.02) }]));
 
-/** The values of the SC or VSC draws: the track population's of `key` (declared), the tracks' base burns, the AI drivers' factors. */
-export const neutralisedValues = (key: 'fuel.sc' | 'fuel.vsc'): ProfileValues => mergeValues(populationValues(key, ['track:population']), trackBaseValues(), aiFactorValues());
+/** The values of the SC or VSC draws: the track population's of `key` (declared), the tracks' base burns, the AI drivers' factors, each track's learned scatters (read, Q1 A). */
+export const neutralisedValues = (key: 'fuel.sc' | 'fuel.vsc'): ProfileValues => mergeValues(populationValues(key, ['track:population']), trackBaseValues(), aiFactorValues(), trackNoiseValues());
 
 /**
  * `fuel.sc` or `fuel.vsc`: each track's factor drawn around 0.57 (SC) or 0.62 (VSC) (log sd 0.05), a round level (log sd
@@ -330,6 +348,8 @@ export const factorValues = (learnedFactors: Readonly<Record<ProfileId, number>>
     populationValues('fuel.burnFactor', ['driver:ai-population', 'driver:defaults']),
     trackBaseValues(),
     Object.fromEntries(Object.entries(learnedFactors).map(([d, f]) => [d, { 'fuel.burnFactor': learnedPv(f, 0.02) }])),
+    // each driver's learned scatter (read, Q1 A)
+    driverNoiseValues(Object.keys(learnedFactors)),
   );
 
 /**
@@ -363,6 +383,94 @@ export const simulateFactor = (rng: Rng): Simulated => {
 
 /** The burn-factor draws' default values (draw 0's learned factors; the no-data check reads them). */
 export const factorDefaultValues = (): ProfileValues => simulateFactor(createRng(7919)).values as ProfileValues;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The noise draws (E14 Q1 A): each lap's log burn scatters around its session's centre with the session's planted
+// scatter θ_s = σ · round level · session level (log sd 0.05 each). Every car burns at factor 1 and every learned factor
+// is 1, so the centre is the same whether or not a noise estimator nets each driver's learned factor out.
+
+/** The AI drivers of the track-noise draws, each at factor 1. */
+export const NOISE_AI: readonly ProfileId[] = Array.from({ length: 6 }, (_, i) => `driver:ai:${i + 31}`);
+
+/** The values of a track-noise draw of `key`: the track population's (declared); learned factor 1 for every driver, each track's learned base burn (none read: a noise estimator reads nothing). */
+export const trackNoiseDrawValues = (key: 'fuel.base.noise' | 'fuel.sc.noise' | 'fuel.vsc.noise'): ProfileValues =>
+  mergeValues(populationValues(key, ['track:population']), trackBaseValues(), Object.fromEntries(NOISE_AI.map((d) => [d, { 'fuel.burnFactor': learnedPv(1, 0.01) }])));
+
+/**
+ * `fuel.base.noise`, `fuel.sc.noise` or `fuel.vsc.noise`: each track's scatter drawn around 3 % (base) or 5 % (SC, VSC)
+ * (log sd 0.15 between tracks), a round and a session level; base: a practice and a race per round, six cars of eight
+ * laps, the race with laps 4–5 under the SC (which base's scatter never counts); SC or VSC: one race per round, six cars
+ * of ten laps, laps 4–6 neutralised at the track's 0.57 or 0.62 ×, the green laps at the noise-free base burn (which a
+ * neutralised scatter never counts).
+ */
+export const simulateTrackNoise =
+  (key: 'fuel.base.noise' | 'fuel.sc.noise' | 'fuel.vsc.noise') =>
+  (rng: Rng): Simulated => {
+    const truth: Record<ProfileId, Record<EntryKey, number>> = {};
+    const sessions: DeepReadonly<SessionSlice>[] = [];
+    const sessionTruth: Record<ValueRef, number>[] = [];
+    for (const track of TRACKS) {
+      const sigma = (key === 'fuel.base.noise' ? 0.03 : 0.05) * Math.exp(gauss(rng, 0.15));
+      truth[track] = { [key]: sigma };
+      for (let r = 0; r < ROUNDS; r++) {
+        const round = Math.exp(gauss(rng, 0.05));
+        const kinds = key === 'fuel.base.noise' ? (['practice', 'race'] as const) : (['race'] as const);
+        for (const kind of kinds) {
+          const theta = sigma * round * Math.exp(gauss(rng, 0.05));
+          const base = TRACK_BASE[track] as number;
+          const s: FuelSession =
+            key === 'fuel.base.noise'
+              ? { uid: `${track}-${r}-${kind}`, round: `${track}-${r}`, kind, track, laps: 8, base, cars: NOISE_AI.map((d) => ({ driver: d, role: 'ai', factor: 1, noise: lapNoise(rng, theta) })), ...(kind === 'race' && { sc: { laps: [4, 5], factor: 0.57 } }) }
+              : (() => {
+                  const neutralLaps = [4, 5, 6];
+                  const neutral = { laps: neutralLaps, factor: key === 'fuel.sc.noise' ? 0.57 : 0.62 };
+                  const cars: FuelCar[] = NOISE_AI.map((d) => {
+                    const draws = lapNoise(rng, theta);
+                    return { driver: d, role: 'ai', factor: 1, noise: (n: number) => (neutralLaps.includes(n) ? draws(n) : 1) };
+                  });
+                  return { uid: `${track}-${r}-${kind}`, round: `${track}-${r}`, kind, track, laps: 10, base, cars, ...(key === 'fuel.sc.noise' ? { sc: neutral } : { vsc: neutral }) };
+                })();
+          sessions.push(fuelSlice(s));
+          sessionTruth.push({ [ref(track, key)]: theta });
+        }
+      }
+    }
+    return { truth, sessions, sessionTruth };
+  };
+
+/** The values of the driver-noise draws: both driver populations' (declared), the tracks' base burns, every driver's learned factor (none read). */
+export const driverNoiseDrawValues = (): ProfileValues =>
+  mergeValues(
+    populationValues(NOISE_KEY.burnFactor, ['driver:ai-population', 'driver:defaults']),
+    trackBaseValues(),
+    Object.fromEntries([...FACTOR_AI, ...FACTOR_PERSONS].map((d) => [d, { 'fuel.burnFactor': learnedPv(1, 0.01) }])),
+  );
+
+/**
+ * `fuel.burnFactor.noise`: each AI driver's scatter drawn around 2 %, each person's around 4 % (log sd 0.15), a round and
+ * a session level per driver; a practice and a race per round on each track, ten laps each, every car at factor 1 and
+ * the track's base burn, so a driver's laps scatter around its own session's centre with its planted θ_s.
+ */
+export const simulateDriverNoise = (rng: Rng): Simulated => {
+  const truth: Record<ProfileId, Record<EntryKey, number>> = {};
+  for (const d of FACTOR_AI) truth[d] = { [NOISE_KEY.burnFactor]: 0.02 * Math.exp(gauss(rng, 0.15)) };
+  for (const d of FACTOR_PERSONS) truth[d] = { [NOISE_KEY.burnFactor]: 0.04 * Math.exp(gauss(rng, 0.15)) };
+  const drivers = [...FACTOR_AI, ...FACTOR_PERSONS];
+  const sessions: DeepReadonly<SessionSlice>[] = [];
+  const sessionTruth: Record<ValueRef, number>[] = [];
+  for (const track of TRACKS) {
+    for (let r = 0; r < ROUNDS; r++) {
+      const round = Object.fromEntries(drivers.map((d) => [d, Math.exp(gauss(rng, 0.05))]));
+      for (const kind of ['practice', 'race'] as const) {
+        const theta = Object.fromEntries(drivers.map((d) => [d, (truth[d]?.[NOISE_KEY.burnFactor] as number) * (round[d] as number) * Math.exp(gauss(rng, 0.05))]));
+        const cars: FuelCar[] = drivers.map((d) => ({ driver: d, role: FACTOR_PERSONS.includes(d) ? 'human' : 'ai', factor: 1, noise: lapNoise(rng, theta[d] as number) }));
+        sessions.push(fuelSlice({ uid: `${track}-${r}-${kind}`, round: `${track}-${r}`, kind, track, cars, laps: 10, base: TRACK_BASE[track] as number }));
+        sessionTruth.push(Object.fromEntries(drivers.map((d) => [ref(d, NOISE_KEY.burnFactor), theta[d] as number])));
+      }
+    }
+  }
+  return { truth, sessions, sessionTruth };
+};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // `checkEstimator`'s `gen` and `noData`

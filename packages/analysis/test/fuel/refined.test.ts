@@ -37,13 +37,17 @@ const taus = (key: EntryKey): Record<EntryKey, ProfileValue> => ({ [`${key}.tauR
 const DRIVERS = Array.from({ length: 6 }, (_, i) => `driver:ai:${i + 1}`);
 const FACTOR = (i: number) => 0.97 + 0.012 * i;
 
-/** The run snapshot's fuel values: track 3's base 1.8 ± 0.05 kg, SC 0.57 ± 0.05, VSC 0.62 ± 0.05, each AI driver's factor ± 0.02, the populations. */
+/** A learned scatter (Q1 A) `σ ± σ / 4` with its τs. */
+const noise = (key: EntryKey, sigma: number): Record<EntryKey, ProfileValue> => ({ [key]: learned(sigma, sigma / 4), ...taus(key) });
+const trackNoise = (sigma: number) => ({ ...noise('fuel.base.noise', sigma), ...noise('fuel.sc.noise', sigma), ...noise('fuel.vsc.noise', sigma) });
+
+/** The run snapshot's fuel values: track 3's base 1.8 ± 0.05 kg, SC 0.57 ± 0.05, VSC 0.62 ± 0.05, each AI driver's factor ± 0.02, every scatter 1 % (Q1 A), the populations. */
 const VALUES: ProfileValues = {
-  'track:3': { 'fuel.base': learned(1.8, 0.05), ...taus('fuel.base'), 'fuel.sc': learned(0.57, 0.05), ...taus('fuel.sc'), 'fuel.vsc': learned(0.62, 0.05), ...taus('fuel.vsc') },
-  'track:population': { 'fuel.base': learned(1.8, 0.2), ...taus('fuel.base'), 'fuel.sc': learned(0.57, 0.1), ...taus('fuel.sc'), 'fuel.vsc': learned(0.62, 0.1), ...taus('fuel.vsc') },
-  ...Object.fromEntries(DRIVERS.map((d, i) => [d, { 'fuel.burnFactor': learned(FACTOR(i), 0.02), ...taus('fuel.burnFactor') }])),
-  'driver:ai-population': { 'fuel.burnFactor': learned(1, 0.03), ...taus('fuel.burnFactor') },
-  'driver:defaults': { 'fuel.burnFactor': learned(1.04, 0.05), ...taus('fuel.burnFactor') },
+  'track:3': { 'fuel.base': learned(1.8, 0.05), ...taus('fuel.base'), 'fuel.sc': learned(0.57, 0.05), ...taus('fuel.sc'), 'fuel.vsc': learned(0.62, 0.05), ...taus('fuel.vsc'), ...trackNoise(0.01) },
+  'track:population': { 'fuel.base': learned(1.8, 0.2), ...taus('fuel.base'), 'fuel.sc': learned(0.57, 0.1), ...taus('fuel.sc'), 'fuel.vsc': learned(0.62, 0.1), ...taus('fuel.vsc'), ...trackNoise(0.02) },
+  ...Object.fromEntries(DRIVERS.map((d, i) => [d, { 'fuel.burnFactor': learned(FACTOR(i), 0.02), ...taus('fuel.burnFactor'), ...noise('fuel.burnFactor.noise', 0.01) }])),
+  'driver:ai-population': { 'fuel.burnFactor': learned(1, 0.03), ...taus('fuel.burnFactor'), ...noise('fuel.burnFactor.noise', 0.02) },
+  'driver:defaults': { 'fuel.burnFactor': learned(1.04, 0.05), ...taus('fuel.burnFactor'), ...noise('fuel.burnFactor.noise', 0.03) },
 };
 
 const cars = (factor: (i: number) => number = FACTOR): FuelCar[] => DRIVERS.map((d, i) => ({ driver: d, role: 'ai', factor: factor(i) }));
@@ -77,13 +81,18 @@ const CASES = [
   ['fuel.sc-burn', 'fuel.sc', 'track:3'],
   ['fuel.vsc-burn', 'fuel.vsc', 'track:3'],
   ['fuel.burn-factor', 'fuel.burnFactor', 'driver:ai:2'],
+  // the four scatters (Q1 A): kind 1 too
+  ['fuel.base-noise', 'fuel.base.noise', 'track:3'],
+  ['fuel.sc-noise', 'fuel.sc.noise', 'track:3'],
+  ['fuel.vsc-noise', 'fuel.vsc.noise', 'track:3'],
+  ['fuel.burn-factor-noise', 'fuel.burnFactor.noise', 'driver:ai:2'],
 ] as const;
 
 describe('fuel-refined (M8: the union of its estimators\' live values)', () => {
   it("fuel-refined reads each estimator's refined:<id>", () => {
     expect(fuelRefinedCalculator.id).toBe(FUEL_REFINED);
     expect(FUEL_REFINED).toBe('fuel-refined');
-    expect(fuelRefinedCalculator.reads).toEqual(expect.arrayContaining(['fuel.base', 'fuel.sc-burn', 'fuel.vsc-burn', 'fuel.burn-factor'].map((id) => ({ calculator: refinedId(id) }))));
+    expect(fuelRefinedCalculator.reads).toEqual(expect.arrayContaining(CASES.map(([id]) => ({ calculator: refinedId(id) }))));
   });
 
   it("its output is each estimator's live value", () => {
