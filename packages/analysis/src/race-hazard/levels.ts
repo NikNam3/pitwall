@@ -9,10 +9,10 @@ import { tWeight } from '../shared/estimation/student.ts';
 
 /**
  * One session's observation of `θ + u_w + d_s`: counts over exposure (Poisson on the log-rate), a normal value, or a
- * scatter (`ss` the sum of squared deviations with `df` degrees of freedom, `ss ~ σ² χ²_df` on the log-scatter η = log σ;
- * Q4 A ruling Q1 a).
+ * scatter (`ss` the sum of squared deviations with `df` degrees of freedom, `ss ~ (σ² + rounding) χ²_df` on the
+ * log-scatter η = log σ, `rounding` each value's known resolution as a variance; Q4 A ruling Q1 a, Q5 C).
  */
-export type LevelObs = { kind: 'counts'; events: number; exposure: number } | { kind: 'normal'; y: number; v: number } | { kind: 'scatter'; ss: number; df: number };
+export type LevelObs = { kind: 'counts'; events: number; exposure: number } | { kind: 'normal'; y: number; v: number } | { kind: 'scatter'; ss: number; df: number; rounding: number };
 
 /** A track's sessions grouped by round. */
 export type LevelRounds = readonly (readonly LevelObs[])[];
@@ -38,8 +38,14 @@ const at = (o: LevelObs, eta: number): { ll: number; g: number; h: number } => {
     return { ll: o.events * eta - mu, g: o.events - mu, h: mu };
   }
   if (o.kind === 'scatter') {
-    const q = o.ss === 0 ? 0 : o.ss * Math.exp(-2 * eta);
-    return { ll: -o.df * eta - 0.5 * q, g: q - o.df, h: 2 * q };
+    // V = σ² + rounding; ll = −(df/2) log V − ss / (2V); a = σ² / V = ∂ log V / ∂(2η)
+    const s = Math.exp(2 * eta);
+    const v = s + o.rounding;
+    const a = s / v;
+    const q = o.ss / v;
+    const exact = 2 * a * ((1 - a) * o.df - (1 - 2 * a) * q);
+    // the exact curvature where positive, else the expected one (2 a² df)
+    return { ll: -0.5 * o.df * Math.log(v) - 0.5 * q, g: a * (q - o.df), h: exact > 0 ? exact : 2 * a * a * o.df };
   }
   const r = o.y - eta;
   return { ll: (-0.5 * r * r) / o.v, g: r / o.v, h: 1 / o.v };

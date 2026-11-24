@@ -470,6 +470,12 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC', noise:
 /** One session's scatter of one kind of period: the sum of squared deviations around their robust centre, with n − 1 degrees of freedom (0: teaches nothing). */
 export type ScatterRecord = { profile: ProfileId; ref: SessionRef; ss: number; df: number };
 
+/**
+ * A duration is known only to the lap: each period carries a rounding variance of 1/12 lap², so a session's SS has
+ * expectation df · (σ² + 1/12) (ruling Q5 C: the measurement's resolution, in the scatter's own likelihood only).
+ */
+const ROUNDING = 1 / 12;
+
 /** MAD → σ at the normal. */
 const MAD_SD = 1.482602218505602;
 
@@ -505,11 +511,13 @@ function scatterEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estima
     const tracks: TrackData<{ ss: number; df: number }>[] = profiles.flatMap((profile) => {
       const recs = dataOf(s, profile);
       if (recs.length === 0) return [];
-      return [{ profile, rounds: byRound(recs, (r) => ({ kind: 'scatter', ss: r.ss, df: r.df })), sessions: recs.map((r) => r.ref), data: pooledOf(recs) }];
+      return [{ profile, rounds: byRound(recs, (r) => ({ kind: 'scatter', ss: r.ss, df: r.df, rounding: ROUNDING })), sessions: recs.map((r) => r.ref), data: pooledOf(recs) }];
     });
+    // where the track's pooled σ² = ss / df − rounding lies; the parent's centre when its periods agree within the rounding
     const crude = (t: TrackData<unknown>): number | null => {
       const d = t.data as { ss: number; df: number };
-      return d.ss > 0 ? 0.5 * Math.log(d.ss / d.df) : null;
+      const s2 = d.ss / d.df - ROUNDING;
+      return s2 > 0 ? 0.5 * Math.log(s2) : null;
     };
     const fit = tracks.length === 0 ? null : gridFit(key, k, tracks, prior, ctx, crude);
     return assemble(k, profiles, tracks, ctx, fit);
