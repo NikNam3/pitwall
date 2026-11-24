@@ -1,6 +1,6 @@
-# Race model: R80, a learned scale on the game's tyre loss (draft for the user's approval)
+# Race model: R80, a learned scale on the game's tyre loss
 
-Status: **draft**, written 2026-11-24 after the user's answer to Plan 2 run question Q3 ("B: keep the game's `lapDeltaTime` curve, learn one scale factor on it per race-length setting"). Nothing below is applied until the user approves it; then math §3.2, the decisions table (R80) and Plan 2's E3/E4 rows change as listed in §4.
+Status: **approved by the user 2026-11-24** (Q3 B; open points (a) A and (b) A), applied to math §3.2, the decisions table (R80) and Plan 2's E3/E4 rows as listed in §4.
 
 ## 1. Why
 
@@ -13,7 +13,7 @@ S2 (`docs/research/27-item-23-lap-delta-time.md`) measured the real lap-time los
 - **Measurement** (its estimator, in E3): S2's within-race comparison: cars' dry, clean, AI laps outside warm-up windows, in the same laps, against the difference the game's curve states for their wear; a robust fixed-effects fit per race; learned across races with age weights like every other value. Human laps teach it in the human stage only if they ever suffice (they did not in S2).
 - **What does not change:** loss per % stays a game statement (kind 3, from `lapDeltaTime`); the evolution term, E4's block and the reads of E5–E10 are as planned (E4 subtracts the scaled wear part). No new condition (C12a): the race-length setting is already one.
 
-## 3. Open points for the approval (one line each)
+## 3. The two points, as the user decided them (2026-11-24: (a) A, (b) A)
 
 - **(a) One scale for every compound, or one per compound?** S2: C3 1.33, C4 1.27, C5 1.27 (C1, C2 not identified). Proposal: per compound (tyre profile), each pulled toward the tyre population's (R61), so thin compounds take the common value.
 - **(b) The curve's form.** Today E3 learns one straight loss per % from `lapDeltaTime`; the game's curve is S-shaped. Proposal: E3 keeps the game's stated curve as a piecewise-linear table per compound in wear % (knots at 0, 3, 6, 9, 12, 15, 20, 30 %, from `lapDeltaTime`), replacing the single slope; `lossScale` multiplies it.

@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-24T09:01+01:00",
+ "updated": "2026-11-24T10:13+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -169,8 +169,8 @@
     {
      "id": "S2",
      "name": "Item 23 spike",
-     "state": "test",
-     "updated": "2026-11-24T08:50+01:00"
+     "state": "review",
+     "updated": "2026-11-24T09:10+01:00"
     },
     {
      "id": "M12",
@@ -193,8 +193,8 @@
     {
      "id": "M8",
      "name": "Refinement through levels",
-     "state": "implement",
-     "updated": "2026-11-24T06:10+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T10:13+01:00"
     },
     {
      "id": "M7a",
@@ -212,7 +212,7 @@
      "id": "M6",
      "name": "Roles and association",
      "state": "merged",
-     "updated": "2026-11-24T09:01+01:00"
+     "updated": "2026-11-24T09:04+01:00"
     },
     {
      "id": "M13",
@@ -235,14 +235,14 @@
     {
      "id": "E1",
      "name": "pit-stop",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-24T09:35+01:00"
     },
     {
      "id": "E2",
      "name": "pit-loss",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-24T09:35+01:00"
     },
     {
      "id": "E3",
@@ -295,8 +295,8 @@
     {
      "id": "E12",
      "name": "wear-factors",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-24T09:35+01:00"
     },
     {
      "id": "E13",
@@ -307,20 +307,20 @@
     {
      "id": "E14",
      "name": "fuel",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-24T09:35+01:00"
     },
     {
      "id": "E15",
      "name": "race-hazard",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-24T09:35+01:00"
     },
     {
      "id": "E16",
      "name": "incident-rates",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-24T09:35+01:00"
     },
     {
      "id": "E17",
@@ -337,38 +337,38 @@
     {
      "id": "C1",
      "name": "lap-model",
-     "state": "review",
-     "updated": "2026-11-24T09:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T09:04+01:00"
     },
     {
      "id": "C2",
      "name": "stop-cost",
-     "state": "review",
-     "updated": "2026-11-24T09:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T10:09+01:00"
     },
     {
      "id": "C3",
      "name": "tyre-model",
-     "state": "review",
-     "updated": "2026-11-24T09:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T09:04+01:00"
     },
     {
      "id": "C4",
      "name": "race-hazard consumer",
-     "state": "review",
-     "updated": "2026-11-24T09:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T09:04+01:00"
     },
     {
      "id": "C5",
      "name": "race-interaction consumer",
-     "state": "review",
-     "updated": "2026-11-24T09:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T09:04+01:00"
     },
     {
      "id": "C6",
      "name": "driver-noise",
-     "state": "review",
-     "updated": "2026-11-24T09:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T09:04+01:00"
     },
     {
      "id": "C7",
