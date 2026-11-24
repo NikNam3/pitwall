@@ -285,7 +285,8 @@ const LAP: LapValues = {
   difficulty: -0.0009,
   raceMode: 0.036,
   freshOffset: 0.001,
-  lossPerPctMs: 45,
+  lossCurveMs: [135, 270, 405, 540, 675, 900, 1350], // a straight 45 ms per % (R80: scale × curve)
+  lossScale: 1.3,
   warmupMs: [-1200, -51],
   fuelEffectMsPerKg: 20,
 };

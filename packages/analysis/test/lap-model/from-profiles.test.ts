@@ -13,8 +13,11 @@
 //                never added to it (the sum would count δ_diff twice; supervisor ruling Q3);
 // - raceMode     `driver-pace.raceMode` of the driver role's profile, at the session's setting;
 // - freshOffset  `tyre-pace.freshOffset` of the fitted compound's tyre profile;
-// - lossPerPct   `tyre-pace.lossPerPct` of that profile, at the session's setting;
+// - lossCurveMs  `tyre-pace.lossCurve.<knot>` (3, 6, 9, 12, 15, 20, 30) of that profile, the pooled keys (no
+//                condition: entry keys §2 holds no per-setting copy; R80);
+// - lossScale    `tyre-pace.lossScale` of that profile, at the session's setting (R68, R80);
 // - warmupMs     `tyre-warmup.lap1`, `.lap2` of that profile.
+// `tyre-pace.lossPerPct` stays declared until Plan 3 but is never read (R80).
 // A race reads `<key>#<rl>` at its own setting; a live practice or qualifying ('unknown') reads the pooled key (R68,
 // supervisor ruling).
 import { ActualCompound, carId, known, unknown, type Association, type EntryKey, type ProfileId, type ProfileValue, type ProfilesView, type RaceLength } from '@pitwall/domain';
@@ -26,7 +29,7 @@ import { CAR_PACE_REFINED } from '../../src/car-pace/refined.ts';
 import { DRIVER_PACE_REFINED } from '../../src/driver-pace/refined.ts';
 import { lapTimeOnProfiles, lapValuesOf, outLapRemainderMs } from '../../src/lap-model/from-profiles.ts';
 import { SESSION_LEVELS_REFINED } from '../../src/session-levels/refined.ts';
-import { lapFormulaMs, type LapState, type LapValues } from '../../src/shared/lap-formula/index.ts';
+import { lapFormulaMs, lossCurveAtMs, type LapState, type LapValues, type LossCurveMs } from '../../src/shared/lap-formula/index.ts';
 import type { RefinedValues } from '../../src/shared/entries/refined.ts';
 import { TRACK_EVOLUTION_REFINED } from '../../src/track-evolution/refined.ts';
 import { TYRE_PACE_REFINED } from '../../src/tyre-pace/refined.ts';
@@ -60,6 +63,14 @@ type Values = Record<ProfileId, Record<EntryKey, ProfileValue>>;
 const values = (o: Record<ProfileId, Record<EntryKey, number>>): Values =>
   Object.fromEntries(Object.entries(o).map(([p, kv]) => [p, Object.fromEntries(Object.entries(kv).map(([k, v]) => [k, pv(v)]))]));
 
+/** The loss curve's knots (wear %), in `LossCurveMs` order. */
+const KNOTS = [3, 6, 9, 12, 15, 20, 30] as const;
+/** Each compound's planted curve (ms at the knots): C3 S-shaped, C4 another; the values are this test's inputs. */
+const C3_CURVE: LossCurveMs = [90, 180, 480, 810, 1005, 1330, 1990];
+const C4_CURVE: LossCurveMs = [60, 150, 390, 690, 900, 1200, 1800];
+/** A curve as its entries `tyre-pace.lossCurve.<knot>`. */
+const curveKeys = (curve: LossCurveMs): Record<EntryKey, number> => Object.fromEntries(KNOTS.map((k, i) => [`tyre-pace.lossCurve.${k}`, curve[i]!]));
+
 /**
  * The refined outputs by unit (each one's own entries, F8's `{ byProfile }`). Pooled and `#full` values differ, so a
  * test tells which one was read. T = 96 600 refined (the snapshot's learned T is 96 000: the levels are inside).
@@ -77,8 +88,8 @@ const REFINED: Record<string, Values> = {
     'driver:defaults': { 'driver-pace.offset': 0.02, 'driver-pace.difficultySlope': 0, 'driver-pace.raceMode': 0.01, 'driver-pace.raceMode#full': 0.015 },
   }),
   [TYRE_PACE_REFINED]: values({
-    'tyre:18': { 'tyre-pace.freshOffset': 0.001, 'tyre-pace.lossPerPct': 50, 'tyre-pace.lossPerPct#full': 45 },
-    'tyre:17': { 'tyre-pace.freshOffset': -0.006, 'tyre-pace.lossPerPct': 75, 'tyre-pace.lossPerPct#full': 70 },
+    'tyre:18': { 'tyre-pace.freshOffset': 0.001, ...curveKeys(C3_CURVE), 'tyre-pace.lossScale': 1.2, 'tyre-pace.lossScale#full': 1.3, 'tyre-pace.lossPerPct': 50, 'tyre-pace.lossPerPct#full': 45 },
+    'tyre:17': { 'tyre-pace.freshOffset': -0.006, ...curveKeys(C4_CURVE), 'tyre-pace.lossScale': 1.1, 'tyre-pace.lossScale#full': 1.25, 'tyre-pace.lossPerPct': 75, 'tyre-pace.lossPerPct#full': 70 },
   }),
   [TYRE_WARMUP_REFINED]: values({
     'tyre:18': { 'tyre-warmup.lap1': -1200, 'tyre-warmup.lap2': -51 },
@@ -140,7 +151,8 @@ const AI_FULL: LapValues = {
   difficulty: -0.0009, // the driver's own full slope; δ_diff (-0.0008) is not added
   raceMode: 0.036,
   freshOffset: 0.001,
-  lossPerPctMs: 45,
+  lossCurveMs: C3_CURVE,
+  lossScale: 1.3,
   warmupMs: [-1200, -51],
   fuelEffectMsPerKg: 20,
 };
@@ -152,10 +164,14 @@ const known$ = <T>(k: { known: boolean; value?: T }): T => {
 
 /** Every field within floating error. */
 function expectValues(actual: LapValues, expected: LapValues): void {
+  expect(Object.keys(actual).sort(), 'fields').toEqual(Object.keys(expected).sort());
   for (const key of Object.keys(expected) as (keyof LapValues)[]) {
     if (key === 'warmupMs') {
       expect(actual.warmupMs[0], 'warmupMs[0]').toBeCloseTo(expected.warmupMs[0], 9);
       expect(actual.warmupMs[1], 'warmupMs[1]').toBeCloseTo(expected.warmupMs[1], 9);
+    } else if (key === 'lossCurveMs') {
+      expect(actual.lossCurveMs.length, 'lossCurveMs knots').toBe(KNOTS.length);
+      expected.lossCurveMs.forEach((ms, i) => expect(actual.lossCurveMs[i], `lossCurveMs at ${KNOTS[i]} %`).toBeCloseTo(ms, 9));
     } else expect(actual[key], key).toBeCloseTo(expected[key], 12);
   }
 }
@@ -172,8 +188,9 @@ describe('lapValuesOf: the refined values per role', () => {
     expect(v.evolution).toBeCloseTo(-0.00004, 12);
     expect(v.fuelEffectMsPerKg).toBeCloseTo(25, 9);
     expect(v.raceMode).toBeCloseTo(0.03, 12);
-    expect(v.lossPerPctMs).toBeCloseTo(50, 9);
-    // the settings-free entries are the same
+    expect(v.lossScale).toBeCloseTo(1.2, 12);
+    // the settings-free entries are the same (the curve's knots included)
+    v.lossCurveMs.forEach((ms, i) => expect(ms, `${KNOTS[i]} %`).toBeCloseTo(C3_CURVE[i]!, 9));
     expect(v.baseMs).toBe(96_600);
     expect(v.car).toBeCloseTo(0.005, 12);
   });
@@ -190,7 +207,8 @@ describe('lapValuesOf: the refined values per role', () => {
   it('the tyre values are the fitted compound’s profile', () => {
     const other = known$<LapValues>(lapValuesOf(view(), OTHER, 'ai'));
     expect(other.freshOffset).toBeCloseTo(-0.006, 12);
-    expect(other.lossPerPctMs).toBeCloseTo(70, 9);
+    other.lossCurveMs.forEach((ms, i) => expect(ms, `${KNOTS[i]} %`).toBeCloseTo(C4_CURVE[i]!, 9));
+    expect(other.lossScale).toBeCloseTo(1.25, 12);
     expect(other.warmupMs[0]).toBeCloseTo(900, 9);
     expect(other.warmupMs[1]).toBeCloseTo(300, 9);
     expect(other.driver).toBeCloseTo(-0.002, 12);
@@ -211,6 +229,66 @@ describe('lapValuesOf: the refined values per role', () => {
   it('reads only what a caller declares (C41): the session, the tyres, the profiles and the six refined outputs', () => {
     const v = view();
     expectValues(known$(lapValuesOf(guardedView(v, READS, { unit: 'lap-model' }), CAR, 'ai')), AI_FULL);
+  });
+});
+
+describe('the wear values: the curve and the race-length setting’s scale (R80)', () => {
+  const tyres = REFINED[TYRE_PACE_REFINED]!;
+  /** The view with tyre:18's refined tyre-pace values changed by `edit`. */
+  const withC3 = (edit: (values: Record<EntryKey, ProfileValue>) => Record<EntryKey, ProfileValue>, raceLength: RaceLength | 'unknown' = 'full'): EngineView =>
+    view({ raceLength, out: outputs({ [TYRE_PACE_REFINED]: known({ byProfile: { ...tyres, 'tyre:18': edit({ ...tyres['tyre:18']! }) } }, 0) }) });
+  const unknownValue = { ...pv(0), value: unknown('insufficientData') };
+
+  it('reads each knot’s value of the fitted compound’s profile and the setting’s scale', () => {
+    const v = known$<LapValues>(lapValuesOf(view(), CAR, 'ai'));
+    expect(v.lossCurveMs.length).toBe(7);
+    v.lossCurveMs.forEach((ms, i) => expect(ms, `${KNOTS[i]} %`).toBeCloseTo(C3_CURVE[i]!, 9));
+    expect(v.lossScale).toBeCloseTo(1.3, 12); // #full, the pooled is 1.2
+  });
+
+  it('each knot is its own entry: moving one knot moves only that knot', () => {
+    KNOTS.forEach((k, i) => {
+      const v = known$<LapValues>(lapValuesOf(withC3((x) => ({ ...x, [`tyre-pace.lossCurve.${k}`]: pv(5000 + i) })), CAR, 'ai'));
+      v.lossCurveMs.forEach((ms, j) => expect(ms, `moved ${k} %, at ${KNOTS[j]} %`).toBeCloseTo(j === i ? 5000 + i : C3_CURVE[j]!, 9));
+    });
+  });
+
+  it('an unknown knot → unknown (C3)', () => {
+    for (const k of KNOTS) {
+      const v = withC3((x) => ({ ...x, [`tyre-pace.lossCurve.${k}`]: unknownValue }));
+      expect(lapValuesOf(v, CAR, 'ai').known, `${k} %`).toBe(false);
+      expect(lapTimeOnProfiles(v, CAR, 'ai', RACE_LAP).known, `${k} %`).toBe(false);
+      // the other compound's values are its own: still known
+      expect(lapValuesOf(v, OTHER, 'ai').known, `${k} % on C4`).toBe(true);
+    }
+  });
+
+  it('an unknown scale at the session’s setting → unknown; the other setting’s scale unknown does not matter', () => {
+    const fullUnknown = (rl: RaceLength | 'unknown'): EngineView => withC3((x) => ({ ...x, 'tyre-pace.lossScale#full': unknownValue }), rl);
+    expect(lapValuesOf(fullUnknown('full'), CAR, 'ai').known).toBe(false);
+    expect(lapTimeOnProfiles(fullUnknown('full'), CAR, 'ai', RACE_LAP).known).toBe(false);
+    expect(known$<LapValues>(lapValuesOf(fullUnknown('unknown'), CAR, 'ai')).lossScale).toBeCloseTo(1.2, 12);
+    const pooledUnknown = (rl: RaceLength | 'unknown'): EngineView => withC3((x) => ({ ...x, 'tyre-pace.lossScale': unknownValue }), rl);
+    expect(lapValuesOf(pooledUnknown('unknown'), CAR, 'ai').known).toBe(false);
+    expect(known$<LapValues>(lapValuesOf(pooledUnknown('full'), CAR, 'ai')).lossScale).toBeCloseTo(1.3, 12);
+  });
+
+  it('never reads tyre-pace.lossPerPct (R80: declared until Plan 3, the formula reads the curve)', () => {
+    const lap = known$<number>(lapTimeOnProfiles(view(), CAR, 'ai', RACE_LAP));
+    // the key removed (and its #full copy): the values and the lap as before
+    const without = withC3((x) => {
+      const { 'tyre-pace.lossPerPct': _pooled, 'tyre-pace.lossPerPct#full': _full, ...rest } = x;
+      return rest;
+    });
+    expectValues(known$(lapValuesOf(without, CAR, 'ai')), AI_FULL);
+    expect(known$<number>(lapTimeOnProfiles(without, CAR, 'ai', RACE_LAP))).toBeCloseTo(lap, 6);
+    // the key unknown, or another value: the same
+    const unknownLoss = withC3((x) => ({ ...x, 'tyre-pace.lossPerPct': unknownValue, 'tyre-pace.lossPerPct#full': unknownValue }));
+    expectValues(known$(lapValuesOf(unknownLoss, CAR, 'ai')), AI_FULL);
+    const moved = withC3((x) => ({ ...x, 'tyre-pace.lossPerPct': pv(190), 'tyre-pace.lossPerPct#full': pv(190) }));
+    expect(known$<number>(lapTimeOnProfiles(moved, CAR, 'ai', RACE_LAP))).toBeCloseTo(lap, 6);
+    // and LapValues has no loss-per-% field
+    expect(Object.hasOwn(known$<LapValues>(lapValuesOf(view(), CAR, 'ai')), 'lossPerPctMs')).toBe(false);
   });
 });
 
@@ -246,8 +324,18 @@ describe('lapTimeOnProfiles', () => {
   it('a hand-computed race lap of the AI role (to 1e-6 ms)', () => {
     const T = 96_600;
     const expected =
-      T * (1 + -0.00005 * 12 + 0.005 + 0.0037 + -0.0009 * (85 - 90) + 0.036 + 0.001) + 45 * 18 + 0 /* set age 7: no warm-up */ + 20 * 60;
+      // wear 18 %: the C3 curve between 15 % (1005) and 20 % (1330), 1005 + 3 × 65 = 1200; × the #full scale 1.3 = 1560
+      T * (1 + -0.00005 * 12 + 0.005 + 0.0037 + -0.0009 * (85 - 90) + 0.036 + 0.001) + 1.3 * 1200 + 0 /* set age 7: no warm-up */ + 20 * 60;
     expect(known$<number>(lapTimeOnProfiles(view(), CAR, 'ai', RACE_LAP))).toBeCloseTo(expected, 6);
+  });
+
+  it('the wear part is the race-length setting’s scale × the fitted compound’s curve (R80)', () => {
+    const atWear = (v: EngineView, car: typeof CAR, wearPct: number): number => known$<number>(lapTimeOnProfiles(v, car, 'ai', { ...RACE_LAP, wearPct }));
+    for (const w of [3, 7.5, 12, 18, 30, 35]) {
+      expect(atWear(view(), CAR, w) - atWear(view(), CAR, 0), `C3 full ${w} %`).toBeCloseTo(1.3 * lossCurveAtMs(C3_CURVE, w), 6);
+      expect(atWear(view({ raceLength: 'unknown' }), CAR, w) - atWear(view({ raceLength: 'unknown' }), CAR, 0), `C3 pooled ${w} %`).toBeCloseTo(1.2 * lossCurveAtMs(C3_CURVE, w), 6);
+      expect(atWear(view(), OTHER, w) - atWear(view(), OTHER, 0), `C4 full ${w} %`).toBeCloseTo(1.25 * lossCurveAtMs(C4_CURVE, w), 6);
+    }
   });
 
   it('warm-up on laps 1 and 2 of a set, none after', () => {

@@ -2,11 +2,30 @@
 // form; R42, R46), session progress (R48) and the one warm-up window (design §8, math §3.2; review F8).
 //
 // lapFormulaMs = T · (1 + fieldLevel + evolution · progressLaps + car + driver + difficulty · (D − 90)[AI frames]
-//                     + raceMode[race] + freshOffset) + lossPerPct · wear% + warmup(set age) + γ · fuel kg
+//                     + raceMode[race] + freshOffset) + lossScale · curve(wear%) + warmup(set age) + γ · fuel kg
+// The wear part (R80; math §3.2 "Wear within a stint"): the learned scale times the game's stated loss, a
+// piecewise-linear table per compound at knots 0, 3, 6, 9, 12, 15, 20, 30 % (0 at 0 %), above 30 % its last segment's
+// slope (user Q7 A).
 import { carId, type LapRecord, type StintRecord } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import { field, lap } from '../../../../test-support/builders/index.ts';
-import { fullResidualMs, lapFormulaMs, progressLapsAt, statePartMs, warmupWindow, type LapState, type LapValues } from '../../src/shared/lap-formula/index.ts';
+import {
+  fullResidualMs,
+  lapFormulaMs,
+  lossCurveAtMs,
+  progressLapsAt,
+  statePartMs,
+  warmupWindow,
+  type LapState,
+  type LapValues,
+  type LossCurveMs,
+} from '../../src/shared/lap-formula/index.ts';
+
+/** The knots (wear %) the curve's values stand at, in `LossCurveMs` order; 0 % is the curve's 0. */
+const KNOTS = [3, 6, 9, 12, 15, 20, 30] as const;
+
+/** A straight curve of `msPerPct` per % wear: each knot's value = slope × knot. */
+const straight = (msPerPct: number): LossCurveMs => KNOTS.map((k) => msPerPct * k) as unknown as LossCurveMs;
 
 /** Within 1 ms. */
 const within1Ms = (actual: number, expected: number): void => {
@@ -24,7 +43,8 @@ const within1Ms = (actual: number, expected: number): void => {
  * - difficulty −0.0008 per point (`session-levels.difficultySlope` expected, research 26 §4);
  * - raceMode 0.036 (the field's race pace +3.6 % gross, research 26 §5);
  * - freshOffset 118 / 96 000: the track file's soft offset against the medium, 118 ms (`compoundOffsetsMs.soft`);
- * - lossPerPct 45 ms per % (`tyre-pace.lossPerPct` expected, research 22 §6);
+ * - the wear part: scale 1 on a straight curve of 45 ms per % (the `tyre-pace.lossCurve.<knot>` declared defaults:
+ *   research 22 §6's slope × the knot), so the hand-computed laps keep the straight loss's results;
  * - warm-up lap 1 −1200 ms (Austin −0.6 to −1.9 s, research 26 §7c), lap 2 −51 ms (dry C3, research 21 §6);
  * - γ 20 ms/kg (`track-evolution.fuelEffect` expected, Texas, research 12 §3).
  */
@@ -38,7 +58,8 @@ const AUSTIN: LapValues = {
   difficulty: -0.0008,
   raceMode: 0.036,
   freshOffset: 118 / T,
-  lossPerPctMs: 45,
+  lossCurveMs: straight(45),
+  lossScale: 1,
   warmupMs: [-1200, -51],
   fuelEffectMsPerKg: 20,
 };
@@ -78,6 +99,102 @@ describe('lapFormulaMs (math §2.1 stored form)', () => {
     // 0.036 × 96 000 = 3 456 ms
     within1Ms(lapFormulaMs(AUSTIN, AI_RACE) - lapFormulaMs(AUSTIN, { ...AI_RACE, race: false }), 3_456);
     within1Ms(lapFormulaMs({ ...AUSTIN, raceMode: 0.5 }, HUMAN_PRACTICE), lapFormulaMs(AUSTIN, HUMAN_PRACTICE));
+  });
+});
+
+/**
+ * An S-shaped curve (planted; its shape follows research 27 §4's description, its values are this test's input):
+ * 30 ms/% to 6 %, 100 to 9, 110 to 12, 65 to 15, 65 to 20, 66 to 30 → 90, 180, 480, 810, 1005, 1330, 1990 ms.
+ */
+const S_CURVE: LossCurveMs = [90, 180, 480, 810, 1005, 1330, 1990];
+const S_AUSTIN: LapValues = { ...AUSTIN, lossCurveMs: S_CURVE, lossScale: 1.3 };
+
+/** The wear part of `v` at `wearPct`: the lap against the same lap at 0 % wear. */
+const wearPartMs = (v: LapValues, s: LapState, wearPct: number): number => lapFormulaMs(v, { ...s, wearPct }) - lapFormulaMs(v, { ...s, wearPct: 0 });
+
+describe('lossCurveAtMs: the game’s stated loss, piecewise linear (R80; math §3.2)', () => {
+  it('at a knot exactly the knot’s value; 0 at 0 %', () => {
+    expect(lossCurveAtMs(S_CURVE, 0)).toBe(0);
+    KNOTS.forEach((k, i) => expect(lossCurveAtMs(S_CURVE, k), `${k} %`).toBe(S_CURVE[i]));
+  });
+
+  it('between knots linear: 1 % → 30, 7.5 % → 330, 13 % → 875, 17.5 % → 1167.5, 25 % → 1660', () => {
+    expect(lossCurveAtMs(S_CURVE, 1)).toBeCloseTo(30, 9); // 0 → 90 over 0–3 %
+    expect(lossCurveAtMs(S_CURVE, 7.5)).toBeCloseTo(180 + 1.5 * 100, 9);
+    expect(lossCurveAtMs(S_CURVE, 13)).toBeCloseTo(810 + 1 * 65, 9);
+    expect(lossCurveAtMs(S_CURVE, 17.5)).toBeCloseTo(1005 + 2.5 * 65, 9);
+    expect(lossCurveAtMs(S_CURVE, 25)).toBeCloseTo(1330 + 5 * 66, 9);
+  });
+
+  it('each segment’s midpoint is its knots’ mean', () => {
+    const at = [0, ...KNOTS];
+    const value = [0, ...S_CURVE];
+    for (let i = 1; i < at.length; i++) {
+      const mid = (at[i - 1]! + at[i]!) / 2;
+      expect(lossCurveAtMs(S_CURVE, mid), `${mid} %`).toBeCloseTo((value[i - 1]! + value[i]!) / 2, 9);
+    }
+  });
+
+  it('above the last knot (30 %) the last segment’s slope (20 → 30 %) goes on (user Q7 A)', () => {
+    // slope (1990 − 1330) / 10 = 66 ms/%
+    expect(lossCurveAtMs(S_CURVE, 35)).toBeCloseTo(1990 + 5 * 66, 9);
+    expect(lossCurveAtMs(S_CURVE, 40)).toBeCloseTo(1990 + 10 * 66, 9);
+    expect(lossCurveAtMs(S_CURVE, 61.5)).toBeCloseTo(1990 + 31.5 * 66, 9);
+    // another last segment: 20 → 30 % flat, so above 30 % flat too
+    const flatEnd: LossCurveMs = [90, 180, 480, 810, 1005, 1330, 1330];
+    expect(lossCurveAtMs(flatEnd, 45)).toBeCloseTo(1330, 9);
+  });
+
+  it('continuous at every knot', () => {
+    for (const k of KNOTS) expect(lossCurveAtMs(S_CURVE, k - 1e-9) - lossCurveAtMs(S_CURVE, k + 1e-9), `${k} %`).toBeCloseTo(0, 5);
+  });
+});
+
+describe('the wear part = lossScale × curve(wear %) (R80)', () => {
+  it('the formula’s wear part is the scale times the curve between knots, at a knot exactly scale × the knot’s value', () => {
+    KNOTS.forEach((k, i) => expect(wearPartMs(S_AUSTIN, AI_RACE, k), `${k} %`).toBeCloseTo(1.3 * S_CURVE[i]!, 6));
+    for (const w of [0.5, 1, 4.5, 7.5, 13, 17.5, 25, 30, 35]) {
+      expect(wearPartMs(S_AUSTIN, AI_RACE, w), `${w} %`).toBeCloseTo(1.3 * lossCurveAtMs(S_CURVE, w), 6);
+      expect(wearPartMs(S_AUSTIN, HUMAN_PRACTICE, w), `${w} % practice`).toBeCloseTo(1.3 * lossCurveAtMs(S_CURVE, w), 6);
+    }
+  });
+
+  it('hand-computed: the AI race lap at 12 % on the S curve, scale 1.3', () => {
+    // 101 861.2 with the straight 45 × 12 = 540 → without wear 101 321.2; + 1.3 × 810 = 1 053 → 102 374.2
+    within1Ms(lapFormulaMs(S_AUSTIN, AI_RACE), 102_374.2);
+    // at 7.5 %: 101 321.2 + 1.3 × 330 = 101 750.2
+    within1Ms(lapFormulaMs(S_AUSTIN, { ...AI_RACE, wearPct: 7.5 }), 101_750.2);
+    // at 35 % (above the last knot): 101 321.2 + 1.3 × 2320 = 104 337.2
+    within1Ms(lapFormulaMs(S_AUSTIN, { ...AI_RACE, wearPct: 35 }), 104_337.2);
+  });
+
+  it('the scale multiplies the wear part only: doubling it doubles the wear part, the rest of the lap stays', () => {
+    const twice: LapValues = { ...S_AUSTIN, lossScale: 2.6 };
+    expect(wearPartMs(twice, AI_RACE, 12)).toBeCloseTo(2 * wearPartMs(S_AUSTIN, AI_RACE, 12), 6);
+    expect(lapFormulaMs(twice, { ...AI_RACE, wearPct: 0 })).toBeCloseTo(lapFormulaMs(S_AUSTIN, { ...AI_RACE, wearPct: 0 }), 6);
+    // scale 0: no wear part at all
+    expect(wearPartMs({ ...S_AUSTIN, lossScale: 0 }, AI_RACE, 20)).toBeCloseTo(0, 6);
+  });
+
+  it('the state part and the full residual carry the same scaled wear part', () => {
+    for (const w of [0, 3, 7.5, 13, 30, 35]) {
+      const s = { ...AI_RACE, wearPct: w };
+      expect(statePartMs(S_AUSTIN, s) - statePartMs(S_AUSTIN, { ...s, wearPct: 0 }), `${w} %`).toBeCloseTo(1.3 * lossCurveAtMs(S_CURVE, w), 6);
+      expect(fullResidualMs(100_000, S_AUSTIN, { ...s, wearPct: 0 }) - fullResidualMs(100_000, S_AUSTIN, s), `${w} %`).toBeCloseTo(1.3 * lossCurveAtMs(S_CURVE, w), 6);
+    }
+  });
+
+  it('scale 1 and a straight curve give the straight loss per % result (lossPerPct · wear%), above 30 % too', () => {
+    for (const slope of [17, 45, 84]) {
+      const v: LapValues = { ...AUSTIN, lossCurveMs: straight(slope), lossScale: 1 };
+      for (const w of [0, 1.5, 3, 7, 12, 18, 25, 30, 38]) {
+        const s = { ...AI_RACE, wearPct: w };
+        // the lap formula as it was before R80: the same lap at 0 % wear + lossPerPct · wear%
+        const before = lapFormulaMs(v, { ...s, wearPct: 0 }) + slope * w;
+        expect(lapFormulaMs(v, s), `${slope} ms/% at ${w} %`).toBeCloseTo(before, 6);
+        expect(lossCurveAtMs(straight(slope), w), `${slope} ms/% at ${w} %`).toBeCloseTo(slope * w, 9);
+      }
+    }
   });
 });
 
