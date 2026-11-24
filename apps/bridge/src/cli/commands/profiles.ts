@@ -74,9 +74,21 @@ export async function cliStoredSlices(
   o: Omit<ReadStoredSlicesOptions, 'stale'> & { dataDir: string; rebuild: (refs: SessionRef[]) => Promise<void>; err: (line: string) => void },
 ): Promise<StoredSliceSet> {
   const { dataDir, rebuild, err, ...read } = o;
-  const [{ bridgeHolds, bridgeLockPath }, { readStoredSlices }] = await Promise.all([import('../../profiles/data-lock.ts'), import('../../profiles/slices.ts')]);
+  const [{ bridgeHolds, bridgeLockPath, holdBridgeLock }, { readStoredSlices }] = await Promise.all([import('../../profiles/data-lock.ts'), import('../../profiles/slices.ts')]);
   const holder = bridgeHolds(dataDir);
-  const set = await readStoredSlices({ ...read, stale: holder === null ? { wait: rebuild } : 'skip' });
+  // Its own rebuild holds the data dir (C61 "one rebuild service"): the lock is taken at the first stale session it
+  // rebuilds (a read with nothing stale takes none) and released once the read is done, also when it fails.
+  let release: (() => void) | undefined;
+  const heldRebuild = async (refs: SessionRef[]): Promise<void> => {
+    release ??= holdBridgeLock(dataDir);
+    await rebuild(refs);
+  };
+  let set: StoredSliceSet;
+  try {
+    set = await readStoredSlices({ ...read, stale: holder === null ? { wait: heldRebuild } : 'skip' });
+  } finally {
+    release?.();
+  }
   if (holder !== null) {
     const stale = set.skipped.filter((s) => s.why === 'stale');
     if (stale.length > 0) err(`pitwall: a bridge holds the data dir (${bridgeLockPath(dataDir)}, pid ${holder.pid}): nothing rebuilt beside it; ${stale.length} stale stored sessions skipped:`);
