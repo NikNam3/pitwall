@@ -832,10 +832,11 @@ const chainSpread = (members: readonly Member[], m: Moving, draws: readonly Leve
 /** The refined part: this session's values, the next session's, the level draws (R35, R40, R44, R45). */
 export function refinedCalculator(
   e: Estimator<unknown>,
-  spec: { live: readonly ChangeTrigger[]; liveFrom?: { unit: CalculatorId; statistic: (output: unknown) => unknown } },
+  spec: { live: readonly ChangeTrigger[]; liveFrom?: { unit: CalculatorId; statistic: (output: unknown, slice: DeepReadonly<SessionSlice>) => unknown } },
 ): QuickCalculator<Known<DeepReadonly<LiveOutput>>> {
   const upstream = e.levelReads ?? [];
   const tags = spec.live.filter((t): t is ChangeTag => t !== 'leaderLap' && t !== 'ourLap' && t !== 'sessionSettings' && t !== 'basis' && t !== 'profiles');
+  // the live slice (its feed car, its role frames from the car-driver spans) is read with and without liveFrom
   const reads: Dependency[] = [
     { calculator: roundId(e.id) },
     ...upstream.map((id) => ({ calculator: refinedId(id) })),
@@ -843,7 +844,8 @@ export function refinedCalculator(
     ...(spec.liveFrom === undefined ? [] : [{ calculator: spec.liveFrom.unit }]),
     'decisions',
     'session',
-    ...(spec.liveFrom === undefined ? (['laps', `spans:${carDriverSpans.machine}`] as ChangeTag[]) : (['laps'] as ChangeTag[])),
+    'identity',
+    ...(['laps', `spans:${carDriverSpans.machine}`] as ChangeTag[]),
     ...tags,
   ];
   const unique = reads.filter((r, i) => reads.findIndex((x) => (typeof x === 'object' && typeof r === 'object' ? x.calculator === r.calculator : x === r)) === i);
@@ -876,7 +878,8 @@ export function refinedCalculator(
       }
       const run = runOf(view, true);
       const name = sessionName({ sessionUid: view.live.sessionUid, weekendId: String(view.live.session.link.weekend) });
-      const stat = spec.liveFrom === undefined ? e.measure(liveSlice(view), run.ctx) : spec.liveFrom.statistic(view.outputs.get(spec.liveFrom.unit));
+      const slice = liveSlice(view);
+      const stat = spec.liveFrom === undefined ? e.measure(slice, run.ctx) : spec.liveFrom.statistic(view.outputs.get(spec.liveFrom.unit), slice);
       const levelValues = raceOnly(e) ? upRounds.map((u) => u.round as Values) : ups.map((u) => u.live as Values);
       const { values: obs } = e.observe(stat, readWith(run, levelValues), run.ctx);
       const liveObs = new Map<ValueRef, RoundObservation[]>();
