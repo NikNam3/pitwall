@@ -3,7 +3,7 @@
 // started. A second bridge refuses to start; `reprocess`, a storage writer, refuses outright; `profiles check` (and the
 // other diagnostic readers) rebuild nothing, read the current sessions and list the stale ones; `profiles learn` never
 // saves.
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -14,6 +14,7 @@ import { run as runReprocess } from '../../src/cli/commands/reprocess.ts';
 import { serve } from '../../src/cli/serve.ts';
 import type { CliIo } from '../../src/cli/io.ts';
 import type { CheckRepository } from '../../src/profiles/check/stored-slices.ts';
+import { bridgeHolds } from '../../src/profiles/data-lock.ts';
 import { heldName } from '../../src/profiles/check/held-out.ts';
 import { openDatabase, type SessionKey, type StoredSessionRow } from '../../src/storage/db.ts';
 import { ManualSource } from '../helpers/manual-source.ts';
@@ -48,9 +49,8 @@ async function refusal(run: () => Promise<number>, errLines: readonly string[]):
   }
 }
 
-describe('a second bridge', () => {
-  it('a second bridge on the data dir refuses to start, naming the lock and its pid', { timeout: 20_000 }, async () => {
-    bridgeRuns();
+/** A bridge started on the data dir now: its refusal text (a rejection's message, or its error lines with a non-zero exit); fails when it starts listening. */
+async function bridgeStart(): Promise<string> {
     const lines = io();
     const abort = new AbortController();
     const db = openDatabase(join(dir, 'pitwall.db'));
@@ -75,6 +75,13 @@ describe('a second bridge', () => {
     expect(outcome).not.toBe('timeout');
     const text = typeof outcome === 'object' && 'error' in outcome ? String((outcome.error as Error).message ?? outcome.error) : lines.errLines.join('\n');
     if (typeof outcome === 'object' && 'code' in outcome) expect(outcome.code).not.toBe(0);
+    return text;
+}
+
+describe('a second bridge', () => {
+  it('a second bridge on the data dir refuses to start, naming the lock and its pid', { timeout: 20_000 }, async () => {
+    bridgeRuns();
+    const text = await bridgeStart();
     expect(text).toContain(LOCK);
     expect(text).toContain(String(process.pid));
   });
@@ -178,5 +185,65 @@ describe('profiles check beside a bridge (cliStoredSlices)', () => {
     expect(rebuilt.map(heldName)).toEqual([heldName(stale)]);
     expect(set.sessions.map((s) => heldName(s.ref)).sort()).toEqual([heldName(fresh), heldName(stale)].sort());
     expect(set.skipped).toEqual([]);
+  });
+
+  // M12 review fix (C61 "one rebuild service, one session at a time"): the CLI's own rebuild holds the data dir.
+  it('while profiles check rebuilds a stale session it holds bridge.lock, and a bridge start in that time refuses, naming the lock; after it the lock is free', { timeout: 30_000 }, async () => {
+    const fresh = row('11');
+    const stale = row('12', 'v-before');
+    const rows = [fresh, stale];
+    let held: { pid: number } | null = null;
+    let lockText: string | null = null;
+    let refusal: string | undefined;
+    const set = await cliStoredSlices(
+      options(rows, async () => {
+        held = bridgeHolds(dir);
+        lockText = existsSync(join(dir, LOCK)) ? readFileSync(join(dir, LOCK), 'utf8') : null;
+        refusal = await bridgeStart();
+        rows[1] = { ...stale, rulesVersion: CURRENT };
+      }, () => {}),
+    );
+    expect(held).toEqual({ pid: process.pid });
+    expect(lockText).toBe(`${process.pid}\n`);
+    expect(refusal).toContain(LOCK);
+    expect(set.skipped).toEqual([]);
+    expect(existsSync(join(dir, LOCK))).toBe(false);
+    expect(bridgeHolds(dir)).toBeNull();
+  });
+
+  it('profiles check releases bridge.lock also when its rebuild fails', async () => {
+    const stale = row('12', 'v-before');
+    let held: { pid: number } | null = null;
+    await expect(
+      cliStoredSlices(
+        options([stale], async () => {
+          held = bridgeHolds(dir);
+          throw new Error('rebuild failed');
+        }, () => {}),
+      ),
+    ).rejects.toThrow('rebuild failed');
+    expect(held).toEqual({ pid: process.pid });
+    expect(existsSync(join(dir, LOCK))).toBe(false);
+  });
+
+  it('a read-only check beside no bridge with nothing stale takes no lock', async () => {
+    const fresh = row('11');
+    const base = options([fresh], async () => {
+      throw new Error('nothing is stale: no rebuild');
+    }, () => {});
+    let lockSeen = false;
+    const set = await cliStoredSlices({
+      ...base,
+      repo: {
+        ...base.repo,
+        projectionOf: async (k) => {
+          lockSeen ||= existsSync(join(dir, LOCK));
+          return base.repo.projectionOf(k);
+        },
+      },
+    });
+    expect(set.sessions.map((s) => heldName(s.ref))).toEqual([heldName(fresh)]);
+    expect(lockSeen).toBe(false);
+    expect(existsSync(join(dir, LOCK))).toBe(false);
   });
 });

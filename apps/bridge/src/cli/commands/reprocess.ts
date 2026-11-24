@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { bridgeHolds, bridgeLockPath } from '../../profiles/data-lock.ts';
+import { bridgeHolds, bridgeLockPath, holdBridgeLock } from '../../profiles/data-lock.ts';
 import { StartupError } from '../../startup-error.ts';
 import { dataDir, type DataDir } from '../../storage/data-dir.ts';
 import { openDatabase, type Db } from '../../storage/db.ts';
@@ -34,6 +34,18 @@ export async function run(_positionals: string[], values: { weekend?: string | u
     io.err(`pitwall: a bridge holds the data dir ${root} (${bridgeLockPath(root)}, pid ${holder.pid}): stop it before reprocessing`);
     return 1;
   }
+  // For as long as it writes it holds the data dir (C61 "one rebuild service"): a bridge started meanwhile refuses,
+  // naming the lock; released also when it fails.
+  const release = holdBridgeLock(root);
+  try {
+    return await reprocess(values, io);
+  } finally {
+    release();
+  }
+}
+
+/** The reprocess itself, run while the data dir's lock is held. */
+async function reprocess(values: { weekend?: string | undefined }, io: CliIo): Promise<number> {
   const dirs = dataDir(io.env);
   const version = await rulesVersion(SOURCE_ROOT);
   if (values.weekend === undefined) {
