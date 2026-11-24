@@ -10,7 +10,8 @@ const normalLog = (y: number, se: number, tau: number): number => {
 };
 
 describe('tMarginal', () => {
-  it('tMarginal with ν = 1000 equals the normal marginal to 1e-4', () => {
+  // ported (round 2): the exact t(1000) differs from the normal by 2.5e-4 at the centre; ν 1e6 is the normal limit
+  it('tMarginal with ν = 1e6 equals the normal marginal to 1e-4', () => {
     for (const [y, se, tau] of [
       [0, 0.1, 0.4],
       [0.3, 0.1, 0.4],
@@ -18,7 +19,7 @@ describe('tMarginal', () => {
       [1.2, 0.05, 0.5],
       [0.01, 1, 0.1],
     ] as const) {
-      expect(Math.abs(tMarginal(y, se, tau, 1000) - normalLog(y, se, tau))).toBeLessThan(1e-4);
+      expect(Math.abs(tMarginal(y, se, tau, 1e6) - normalLog(y, se, tau))).toBeLessThan(1e-4);
     }
   });
 

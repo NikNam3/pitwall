@@ -2,7 +2,7 @@
 import type { ProfileId } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import { profileTaus } from '../../../src/shared/estimation/index.ts';
-import { nestedLogLik, seeded, simulateNested, type NestedRound } from './support.ts';
+import { nestedLogLik, nestedLogLikOf, seeded, simulateNested, type NestedRound } from './support.ts';
 
 const TAU_ROUND = 0.2;
 const TAU_SESSION = 0.4;
@@ -11,10 +11,12 @@ const PARENT = { round: { logMean: Math.log(0.2), logSd: 1 }, session: { logMean
 const SPREAD = { logMean: Math.log(0.2), logSd: 1 };
 
 type Profile = { id: ProfileId; logLik: (logTauRound: number, logTauSession: number) => number };
-const profileOf = (id: ProfileId, rounds: readonly NestedRound[]): Profile => ({
-  id,
-  logLik: (lr, ls) => nestedLogLik(rounds, Math.exp(lr), Math.exp(ls)),
-});
+// ported (round 2): the likelihood over precomputed sufficient statistics (`nestedLogLikOf`), so the 200 simulations
+// are not dominated by the test's own likelihood
+const profileOf = (id: ProfileId, rounds: readonly NestedRound[]): Profile => {
+  const ll = nestedLogLikOf(rounds);
+  return { id, logLik: (lr, ls) => ll(Math.exp(lr), Math.exp(ls)) };
+};
 /** `sessions` sessions in rounds of two (one of one when odd). */
 const sizes = (sessions: number): number[] => Array.from({ length: Math.ceil(sessions / 2) }, (_, r) => (2 * r + 1 < sessions ? 2 : 1));
 
@@ -67,16 +69,29 @@ describe('profileTaus', () => {
     expect(r.spread.median).toBeGreaterThan(0);
   });
 
-  it('every profile gets its posterior; the population recovers the planted pair', () => {
-    const rng = seeded(64);
-    const profiles: Profile[] = Array.from({ length: 20 }, (_, i) =>
-      profileOf(`track:${i}`, simulateNested(rng, sizes(20), 0, TAU_ROUND, TAU_SESSION, SE)),
-    );
-    const r = profileTaus(profiles, PARENT, SPREAD);
-    expect(Object.keys(r.byProfile).sort()).toEqual(profiles.map((p) => p.id).sort());
-    expect(r.population.session.lo).toBeLessThanOrEqual(TAU_SESSION);
-    expect(r.population.session.hi).toBeGreaterThanOrEqual(TAU_SESSION);
-    expect(r.population.round.lo).toBeLessThanOrEqual(TAU_ROUND);
-    expect(r.population.round.hi).toBeGreaterThanOrEqual(TAU_ROUND);
+  it('the test\'s sufficient-statistics likelihood equals its reference', () => {
+    const rounds = simulateNested(seeded(65), sizes(21), 0, TAU_ROUND, TAU_SESSION, SE);
+    const fast = nestedLogLikOf(rounds);
+    for (const [w, s] of [[0.01, 0.01], [0.2, 0.4], [1.5, 0.05], [3, 3]] as const) {
+      expect(fast(w, s)).toBeCloseTo(nestedLogLik(rounds, w, s), 8);
+    }
+  });
+
+  // ported (round 2): one seed can fall just outside the Hessian interval; coverage across 40 seeded runs instead
+  it('every profile gets its posterior; the population recovers the planted pair (coverage ≥ 85 % over 40 runs)', () => {
+    const runs = 40;
+    const covered = { round: 0, session: 0 };
+    for (let run = 0; run < runs; run++) {
+      const rng = seeded(6400 + run);
+      const profiles: Profile[] = Array.from({ length: 20 }, (_, i) =>
+        profileOf(`track:${i}`, simulateNested(rng, sizes(20), 0, TAU_ROUND, TAU_SESSION, SE)),
+      );
+      const r = profileTaus(profiles, PARENT, SPREAD);
+      expect(Object.keys(r.byProfile).sort()).toEqual(profiles.map((p) => p.id).sort());
+      if (r.population.session.lo <= TAU_SESSION && TAU_SESSION <= r.population.session.hi) covered.session++;
+      if (r.population.round.lo <= TAU_ROUND && TAU_ROUND <= r.population.round.hi) covered.round++;
+    }
+    expect(covered.session / runs).toBeGreaterThanOrEqual(0.85);
+    expect(covered.round / runs).toBeGreaterThanOrEqual(0.85);
   });
 });

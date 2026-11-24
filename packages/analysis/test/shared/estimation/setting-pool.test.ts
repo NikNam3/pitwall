@@ -3,7 +3,7 @@
 import type { RaceLength } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import { raceLengthBetween, settingPool, settingPoolBlock, settingPoolRate, shrink } from '../../../src/shared/estimation/index.ts';
-import { seeded } from './support.ts';
+import { seeded, tDeviate } from './support.ts';
 
 /** ν so large the deviations are normal. */
 const NORMAL = 1000;
@@ -125,10 +125,15 @@ describe('settingPoolRate', () => {
 describe('raceLengthBetween', () => {
   const SETTINGS: readonly RaceLength[] = ['short', 'medium', 'full'];
   /** 20 profiles, each a base value of its own and its three settings' data-only estimates around it. */
-  const profiles = (rng: ReturnType<typeof seeded>, between: number, n = 20): { rl: RaceLength; value: number; se: number }[][] =>
+  const profiles = (
+    rng: ReturnType<typeof seeded>,
+    between: number,
+    n = 20,
+    deviate: () => number = () => rng.gauss(),
+  ): { rl: RaceLength; value: number; se: number }[][] =>
     Array.from({ length: n }, () => {
       const base = 1 + 0.5 * rng.gauss();
-      return SETTINGS.map((rl) => ({ rl, value: base + between * rng.gauss() + 0.05 * rng.gauss(), se: 0.05 }));
+      return SETTINGS.map((rl) => ({ rl, value: base + between * deviate() + 0.05 * rng.gauss(), se: 0.05 }));
     });
   const PRIOR = { logMean: Math.log(0.1), logSd: 1.5 };
 
@@ -143,7 +148,8 @@ describe('raceLengthBetween', () => {
     const sims = 20;
     let covered = 0;
     for (let sim = 0; sim < sims; sim++) {
-      const r = raceLengthBetween(profiles(rng, 0.3), PRIOR, 4);
+      // ported (round 2): τ is the t's scale (math §3.2), so the deviations planted are Student-t, scale 0.3, ν 4
+      const r = raceLengthBetween(profiles(rng, 0.3, 20, () => tDeviate(rng, 4)), PRIOR, 4);
       if (r.lo <= 0.3 && 0.3 <= r.hi) covered++;
     }
     expect(covered / sims).toBeGreaterThanOrEqual(0.8);

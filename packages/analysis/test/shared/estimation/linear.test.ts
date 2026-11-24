@@ -143,7 +143,8 @@ describe('linear with Student-t penalties (review K6)', () => {
   const priors = [{ mean: 100, sd: 100 }, ...CARS.map(() => ({ mean: 0, sd: TAU_CAR }))];
   const sumOfCars = (beta: readonly number[]): number => beta.slice(1).reduce((s, b) => s + b, 0);
 
-  it('the linear solve with t penalties keeps Σ C_c = 0 and equals the normal solve with ν 1000 (review K6)', () => {
+  it('the linear solve with t penalties keeps Σ C_c = 0 and equals the normal solve with ν 1e6 (review K6)', () => {
+    // ported (round 2): ν 1000 is not the normal limit to 3 decimals; ν 1e6 is
     const s = linear.of(carRows(seeded(61)), 'r1');
     const t = linear.estimate(s, priors, { ...NO_LEVELS, sigma: 0.3, nu: 4 });
     const normal = linear.estimate(s, priors, { ...NO_LEVELS, sigma: 0.3 });
@@ -152,7 +153,7 @@ describe('linear with Student-t penalties (review K6)', () => {
     // the car 5 τ out escapes its parent's pull under the t penalty, not under the normal one
     expect(t.beta[6] as number).toBeGreaterThan((normal.beta[6] as number) + 0.1);
 
-    const nearNormal = linear.estimate(s, priors, { ...NO_LEVELS, sigma: 0.3, nu: 1000 });
+    const nearNormal = linear.estimate(s, priors, { ...NO_LEVELS, sigma: 0.3, nu: 1e6 });
     for (let j = 0; j < p; j++) {
       expect(nearNormal.beta[j] as number).toBeCloseTo(normal.beta[j] as number, 3);
       expect(nearNormal.spread[j] as number).toBeCloseTo(normal.spread[j] as number, 3);
