@@ -63,6 +63,24 @@ export const RACE_HAZARD_ENTRIES: readonly EntryDeclaration[] = withTau([
     },
     expected: { value: 1.5, source: 'research 23b (Miami laps 13–14, Singapore 42–43)' },
   }),
+  entry('race-hazard.scLaps.noise', 'race-hazard.sc-duration-noise', {
+    unit: 'laps',
+    range: [0, 5],
+    declared: {
+      value: known(1.25, 0),
+      spread: 1.25,
+      from: { kind: 'neutral', note: "Q4 A (user, 2026-11-24): one SC period's scatter around its session's typical duration, like σ_stop (math §8.3, R62); the middle of the range" },
+    },
+  }),
+  entry('race-hazard.vscLaps.noise', 'race-hazard.vsc-duration-noise', {
+    unit: 'laps',
+    range: [0, 5],
+    declared: {
+      value: known(1.25, 0),
+      spread: 1.25,
+      from: { kind: 'neutral', note: "Q4 A (user, 2026-11-24): one VSC period's scatter around its session's typical duration, like σ_stop (math §8.3, R62); the middle of the range" },
+    },
+  }),
 ]);
 
 export const RACE_HAZARD_NEUTRAL: NeutralValues = neutralWithTau(RACE_HAZARD_ENTRIES, {
@@ -70,4 +88,6 @@ export const RACE_HAZARD_NEUTRAL: NeutralValues = neutralWithTau(RACE_HAZARD_ENT
   'race-hazard.vsc': { value: 0, spread: 0.025, note: 'a rate: 0' },
   'race-hazard.scLaps': { value: 8, spread: 3.5, note: 'the middle of the range' },
   'race-hazard.vscLaps': { value: 8, spread: 3.5, note: 'the middle of the range' },
+  'race-hazard.scLaps.noise': { value: 1.25, spread: 1.25, note: 'the middle of the range' },
+  'race-hazard.vscLaps.noise': { value: 1.25, spread: 1.25, note: 'the middle of the range' },
 });
