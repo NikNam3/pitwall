@@ -286,9 +286,23 @@ Compound qualifiers are the game's actual compound ids, as in `tyre:<id>`: 16 C5
 | `tyre-pace.lossCurve.20.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.lossCurve.20` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-curve` |
 | `tyre-pace.lossCurve.30` | the game's stated loss at 30 % wear (R80) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.loss-curve` |
 | `tyre-pace.lossCurve.30.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.lossCurve.30` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-curve` |
-| `tyre-pace.lossScale` | the learned scale of the game's stated tyre loss (R80) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.loss-scale` |
+| `tyre-pace.lossScale` | the learned scale of the game's stated tyre loss (R80; kind 1 by Q10 B) | `tyre-pace` | tyre | each | – | – | 1 | `tyre-pace.loss-scale` |
+| `tyre-pace.lossScale.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `tyre-pace.lossScale` | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.loss-scale` |
+| `tyre-pace.lossScale.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `tyre-pace.lossScale` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-scale` |
+| `tyre-pace.lossScale.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `tyre-pace.lossScale` | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.loss-scale` |
+| `tyre-pace.lossScale.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `tyre-pace.lossScale` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-scale` |
 | `tyre-pace.lossScale.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.lossScale` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-scale` |
 | `tyre-pace.lossScale.raceLengthBetween` | how a race-length setting's value differs around the pooled `tyre-pace.lossScale` (R68) | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-scale` |
+| `tyre-pace.lapNoiseMs` | one clean lap's scatter around its state's prediction, loss-scale's fit noise (Q10 B, R62) | `tyre-pace` | driver | each | – | both | 1 | `tyre-pace.lap-noise` |
+| `tyre-pace.lapNoiseMs.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `tyre-pace.lapNoiseMs` | `tyre-pace` | driver | each | – | both | 3 | `tyre-pace.lap-noise` |
+| `tyre-pace.lapNoiseMs.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `tyre-pace.lapNoiseMs` | `tyre-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `tyre-pace.lap-noise` |
+| `tyre-pace.lapNoiseMs.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `tyre-pace.lapNoiseMs` | `tyre-pace` | driver | each | – | both | 3 | `tyre-pace.lap-noise` |
+| `tyre-pace.lapNoiseMs.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `tyre-pace.lapNoiseMs` | `tyre-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `tyre-pace.lap-noise` |
+| `tyre-pace.lapNoiseMs.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.lapNoiseMs` | `tyre-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `tyre-pace.lap-noise` |
+| `tyre-pace.freshOffset.spread` | how the game's stated fresh-set offset differs between sessions (Q9 A) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.fresh-offset` |
+| `tyre-pace.freshOffset.spread.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.freshOffset.spread` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.fresh-offset` |
+| `tyre-pace.lossCurve.spread` | how the game's stated loss curve differs between sessions, a log factor (Q9 A) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.loss-curve` |
+| `tyre-pace.lossCurve.spread.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.lossCurve.spread` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-curve` |
 | `tyre-warmup.lap1` | `warmup.lap1`, warm_k (math §7.1) | `tyre-warmup` | tyre | each | – | – | 1 | `tyre-warmup.lap-1` |
 | `tyre-warmup.lap1.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `tyre-warmup.lap1` | `tyre-warmup` | tyre | each | – | – | 3 | `tyre-warmup.lap-1` |
 | `tyre-warmup.lap1.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `tyre-warmup.lap1` | `tyre-warmup` | tyre | population | `tyre:population` | – | 3 | `tyre-warmup.lap-1` |
@@ -628,8 +642,22 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `tyre-pace.lossCurve.30` | ms | [0, 6000] | 1350 ± 1200 (research) | 0 ± 1500 | 1350 ± 750 (research 22 §6 slope × 30 %; research 27 §4 curve (about 30 ms/% below 6 %, 70–130 between 6 and 12 %, then 60–70)) |
 | `tyre-pace.lossCurve.30.tauBetween` | ms | [0, 3000] | 750 ± 750 (neutral) | 750 ± 750 | none known yet |
 | `tyre-pace.lossScale` | factor | [0.3, 3] | 1 ± 0.3 (research) | 1 ± 0.7 | 1.3 ± 0.1 (research 27 (full races 1.29 ± 0.08; mediumLong 0.74 ± 0.28)) |
+| `tyre-pace.lossScale.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `tyre-pace.lossScale.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `tyre-pace.lossScale.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `tyre-pace.lossScale.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `tyre-pace.lossScale.tauBetween` | factor | [0, 1.35] | 0.3375 ± 0.3375 (neutral) | 0.3375 ± 0.3375 | none known yet |
 | `tyre-pace.lossScale.raceLengthBetween` | factor | [0, 1.35] | 0.3375 ± 0.3375 (neutral) | 0.3375 ± 0.3375 | none known yet |
+| `tyre-pace.lapNoiseMs` | ms | [0, 1000] | 500 ± 250 (neutral) | 500 ± 250 | none known yet |
+| `tyre-pace.lapNoiseMs.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `tyre-pace.lapNoiseMs.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `tyre-pace.lapNoiseMs.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `tyre-pace.lapNoiseMs.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `tyre-pace.lapNoiseMs.tauBetween` | ms | [0, 500] | 125 ± 125 (neutral) | 125 ± 125 | none known yet |
+| `tyre-pace.freshOffset.spread` | pctLap | [0, 0.075] | 0.0375 ± 0.01875 (neutral) | 0.0375 ± 0.01875 | none known yet |
+| `tyre-pace.freshOffset.spread.tauBetween` | pctLap | [0, 0.0375] | 0.009375 ± 0.009375 (neutral) | 0.009375 ± 0.009375 | none known yet |
+| `tyre-pace.lossCurve.spread` | dimensionless | [0, 0.5] | 0.25 ± 0.125 (neutral) | 0.25 ± 0.125 | none known yet |
+| `tyre-pace.lossCurve.spread.tauBetween` | dimensionless | [0, 0.25] | 0.0625 ± 0.0625 (neutral) | 0.0625 ± 0.0625 | none known yet |
 | `tyre-warmup.lap1` | ms | [-3000, 5000] | 0 ± 2000 (neutral) | 0 ± 2000 | none known yet (the out-lap outside the stretch; raw check 9: Singapore +0.9 s, Austin −0.6 to −1.9 s, holding the fresh-set gain, research 26 §7c) |
 | `tyre-warmup.lap1.tauRound` | ms | [0, 4000] | 1000 ± 1000 (neutral) | 1000 ± 1000 | none known yet |
 | `tyre-warmup.lap1.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
@@ -969,8 +997,22 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `tyre-pace.lossCurve.30` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
 | `tyre-pace.lossCurve.30.tauBetween` | tyrePopulation = null |
 | `tyre-pace.lossScale` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
+| `tyre-pace.lossScale.tauRound` | slick = tyre:population · same; inter = tyre:population · same; wet = tyre:population · same; tyrePopulation = null |
+| `tyre-pace.lossScale.tauRound.tauBetween` | tyrePopulation = null |
+| `tyre-pace.lossScale.tauSession` | slick = tyre:population · same; inter = tyre:population · same; wet = tyre:population · same; tyrePopulation = null |
+| `tyre-pace.lossScale.tauSession.tauBetween` | tyrePopulation = null |
 | `tyre-pace.lossScale.tauBetween` | tyrePopulation = null |
 | `tyre-pace.lossScale.raceLengthBetween` | tyrePopulation = null |
+| `tyre-pace.lapNoiseMs` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `tyre-pace.lapNoiseMs.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `tyre-pace.lapNoiseMs.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `tyre-pace.lapNoiseMs.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `tyre-pace.lapNoiseMs.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `tyre-pace.lapNoiseMs.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `tyre-pace.freshOffset.spread` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
+| `tyre-pace.freshOffset.spread.tauBetween` | tyrePopulation = null |
+| `tyre-pace.lossCurve.spread` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
+| `tyre-pace.lossCurve.spread.tauBetween` | tyrePopulation = null |
 | `tyre-warmup.lap1` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
 | `tyre-warmup.lap1.tauRound` | slick = tyre:population · same; inter = tyre:population · same; wet = tyre:population · same; tyrePopulation = null |
 | `tyre-warmup.lap1.tauRound.tauBetween` | tyrePopulation = null |
