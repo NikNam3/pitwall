@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-24T16:20+01:00",
+ "updated": "2026-11-24T20:30+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -205,8 +205,8 @@
     {
      "id": "M5",
      "name": "Run snapshot",
-     "state": "implement",
-     "updated": "2026-11-24T14:31+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
     },
     {
      "id": "M6",
@@ -229,14 +229,14 @@
     {
      "id": "U1",
      "name": "Plan board race length",
-     "state": "review",
-     "updated": "2026-11-24T14:31+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
     },
     {
      "id": "E1",
      "name": "pit-stop",
-     "state": "implement",
-     "updated": "2026-11-24T14:31+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
     },
     {
      "id": "E2",
@@ -313,14 +313,14 @@
     {
      "id": "E15",
      "name": "race-hazard",
-     "state": "implement",
-     "updated": "2026-11-24T14:31+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
     },
     {
      "id": "E16",
      "name": "incident-rates",
-     "state": "implement",
-     "updated": "2026-11-24T14:31+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
     },
     {
      "id": "E17",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "next checkpoint (batch 5 merged, about 22 of 44 tasks) ~17:30 today (M5 slower than expected); Plan 2 done in roughly 12–16 h of run time at 4 workers (2–3 more sessions; usage limits add pauses)"
+ "eta": "checkpoint reached 20:30 (batch 5 merged, 22 of 44). Next: batch 6 (E2, E12, E14, M9b, E3) ~01:00 Nov 25; Plan 2 end ~evening Nov 25 if no usage-limit stops"
 }
