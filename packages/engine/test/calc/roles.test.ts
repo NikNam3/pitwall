@@ -3,7 +3,7 @@
 // gives the profile the view's association names for a role (`null`: none; a human role then reads driver defaults).
 import { describe, expect, it } from 'vitest';
 import { carId, type FrameNumber, type ProfilesView } from '@pitwall/domain';
-import { driverRoleAt, profileFor, roleFramesOf } from '../../src/calc/roles.ts';
+import { driverRoleAt, driverRoleNow, profileFor, roleFramesOf } from '../../src/calc/roles.ts';
 import type { FrameRange } from '../../src/calc/estimator-types.ts';
 import type { MembershipSource } from '../../src/log/projection.ts';
 import { START } from '../support/profile-values.ts';
@@ -70,6 +70,38 @@ describe('driverRoleAt and roleFramesOf (C17, C26, C39)', () => {
         expect([inRanges(frames.ai, frame), inRanges(frames.human, frame)], `car ${car}, frame ${frame}`).toEqual([role === 'ai', role === 'human']);
       }
     }
+  });
+});
+
+describe('driverRoleNow (C17, C20, C39)', () => {
+  /** A source with `closed` spans in the projection and `open` ones in the situation (an engine or as-of view's shape). */
+  const sourceOf = (closed: readonly ReturnType<typeof span>[], open: readonly ReturnType<typeof span>[]) =>
+    ({ history: { spans: { [CAR_DRIVER]: closed } }, situation: { weekendPhase: { kind: 'race', format: 'grandPrix' }, byMachine: { [CAR_DRIVER]: open } } }) as unknown as MembershipSource;
+
+  it('the open car-driver span\'s role', () => {
+    expect(driverRoleNow(SOURCE, carId(0))).toBe('ai');
+    expect(driverRoleNow(SOURCE, carId(1))).toBe('human');
+  });
+
+  it('null without an open span: no span at all, or only closed ones', () => {
+    expect(driverRoleNow(SOURCE, carId(2))).toBeNull();
+    expect(driverRoleNow(sourceOf([span(3, 0, 'human', 10, 100)], []), carId(3))).toBeNull();
+    expect(driverRoleNow({ history: { spans: {} } } as unknown as MembershipSource, carId(0))).toBeNull();
+  });
+
+  it('after a handover the new role', () => {
+    expect(driverRoleNow(sourceOf([span(0, 0, 'ai', 10, 100)], [span(0, 1, 'human', 100)]), carId(0))).toBe('human');
+    expect(driverRoleNow(sourceOf([span(0, 0, 'human', 10, 100)], [span(0, 1, 'ai', 100)]), carId(0))).toBe('ai');
+  });
+
+  it('another car\'s open span and another sub-machine\'s are not the car\'s role', () => {
+    const other = { ...span(0, 0, 'human', 0), machine: 'car-location', kind: 'garage' };
+    const source = {
+      history: { spans: {} },
+      situation: { weekendPhase: { kind: 'race', format: 'grandPrix' }, byMachine: { [CAR_DRIVER]: [span(1, 0, 'ai', 10)], 'car-location': [other] } },
+    } as unknown as MembershipSource;
+    expect(driverRoleNow(source, carId(0))).toBeNull();
+    expect(driverRoleNow(source, carId(1))).toBe('ai');
   });
 });
 

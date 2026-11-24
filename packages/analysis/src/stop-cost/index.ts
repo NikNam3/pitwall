@@ -11,7 +11,7 @@
 // - spreadMs      `pit-stop.noiseMs` of that profile (σ_stop, R71; supervisor ruling Q4).
 // `pit-stop.repairMs` enters no stop: none's policy says repair in Plan 2 (R41b).
 import { known, unknown, valueAt, type CarId, type EntryKey, type Known, type Ms, type ProfileId, type ProfilesView, type ProfileValue, type StopCost, type StopCosts } from '@pitwall/domain';
-import { profileFor, roleFramesOf, type CalculatorId, type DeepReadonly, type EngineView, type QuickCalculator } from '@pitwall/engine/readers';
+import { driverRoleNow, profileFor, type CalculatorId, type DeepReadonly, type EngineView, type QuickCalculator } from '@pitwall/engine/readers';
 import { outLapRemainderMs, type SetValues } from '../lap-model/from-profiles.ts';
 import { PIT_LOSS_REFINED } from '../pit-loss/refined.ts';
 import { PIT_STOP_REFINED } from '../pit-stop/refined.ts';
@@ -52,13 +52,12 @@ function valueOf(refined: Refined, profile: ProfileId | null, key: EntryKey): Kn
 }
 
 /**
- * The driver role of `car` at the frame: the kind of its open car-driver span (`roleFramesOf`'s open range, C20, C26),
- * mapped by the behaviour table (C44); `undefined` without one. An AI span wins as `driverRoleAt` decides.
+ * The driver role of `car` at the frame: the engine's one reader (`driverRoleNow`, C39), mapped by the behaviour table
+ * (C44); `undefined` without an open car-driver span.
  */
 function roleAt(view: DeepReadonly<EngineView>, car: CarId): StopCostEffect['role'] | undefined {
-  const frames = roleFramesOf(view as EngineView, car);
-  const open = (['ai', 'human'] as const).find((kind) => frames[kind].some((r) => r.to === undefined));
-  return open === undefined ? undefined : (STOP_COST_BEHAVIOUR['car-driver']?.[open] as StopCostEffect).role;
+  const role = driverRoleNow(view as EngineView, car);
+  return role === null ? undefined : (STOP_COST_BEHAVIOUR['car-driver']?.[role] as StopCostEffect).role;
 }
 
 /** The profile the role names (an unassigned human: `driver:defaults`, C62c); `null` without a role or a profile. */
@@ -112,8 +111,8 @@ export function doubleStackWaitMs(c: DeepReadonly<StopCost>, arrivalMs: Ms, othe
  * rest of it, the stationary time and the wait (the timing line lies in the pit lane before the box; ruling Q1), and the
  * new set's tyre part outside the pit-exit stretch from C1's lap path only (`outLapRemainderMs`: its lap-1 warm-up whole
  * + `(1 − f) · T · freshOffset`). The old set adds nothing over the stretch (ruling Q3). `stretchEndFraction` is the
- * stretch's end as a fraction of the lap from the timing line, the caller's (ruling Q2); without it no fresh offset is
- * counted outside the stretch.
+ * stretch's end as a fraction of the lap from the timing line, the caller's (ruling Q2); unknown → the out-lap and
+ * the total unknown (C3).
  */
 export function stopCostOverLaps(
   c: DeepReadonly<StopCost>,
@@ -121,15 +120,16 @@ export function stopCostOverLaps(
   _oldSet: SetValues,
   newSet: SetValues,
   wait: Ms,
-  stretchEndFraction = 1,
+  stretchEndFraction: Known<number>,
 ): Known<{ inLapMs: Ms; outLapMs: Ms; totalMs: Ms }> {
   if (!c.laneMs.known) return c.laneMs;
   if (!c.stationaryMs.known) return c.stationaryMs;
   if (!c.inLapShare.known) return c.inLapShare;
+  if (!stretchEndFraction.known) return stretchEndFraction;
   const lane = c.laneMs.value;
   const share = c.inLapShare.value;
   const inLapMs = share * lane;
-  const outLapMs = (1 - share) * lane + c.stationaryMs.value + wait + outLapRemainderMs(lap, newSet, stretchEndFraction);
-  const at = Math.max(c.laneMs.at, c.stationaryMs.at, c.inLapShare.at);
+  const outLapMs = (1 - share) * lane + c.stationaryMs.value + wait + outLapRemainderMs(lap, newSet, stretchEndFraction.value);
+  const at = Math.max(c.laneMs.at, c.stationaryMs.at, c.inLapShare.at, stretchEndFraction.at);
   return known({ inLapMs, outLapMs, totalMs: inLapMs + outLapMs }, at);
 }
