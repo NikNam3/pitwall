@@ -6,6 +6,7 @@ import type { CalibrationSource } from '@pitwall/domain/calibration';
 import type { StoredSessionRef } from '@pitwall/domain/drivers';
 import type { CarId, FeedId, SessionUid } from '@pitwall/domain/ids';
 import type { InsightCategory } from '@pitwall/domain/insight';
+import { RACE_LENGTHS, type RaceLength } from '@pitwall/domain/session';
 import { PLAN_SLOTS, type Slot } from '@pitwall/domain/plan-slots';
 import { NOISE_COMPOUNDS, type Policy } from '@pitwall/domain/policy';
 import type { LearnHyper, ProfileRole } from '@pitwall/domain/profile-refs';
@@ -230,8 +231,8 @@ export const decodeUiAction = (raw: unknown): UiAction | undefined => {
       return action;
     }
     case 'plans.race.set': {
-      // P1 (contract change 10): decodes a `RoundRace` with its race-length setting
-      const race = decodeRaceAssumptions(raw.race);
+      // contract change 10: a `RoundRace`, so laps and the setting may still be unentered (R73)
+      const race = decodeRoundRace(raw.race);
       return isString(raw.feedId) && race !== undefined ? { kind: raw.kind, feedId: raw.feedId as FeedId, race } : undefined;
     }
     case 'plans.save': {
@@ -358,25 +359,20 @@ const decodeRaceConditions = (raw: unknown): RaceConditions | undefined => {
 };
 
 /**
- * The race assumptions (C62d): laps a whole number of at least 1, sets `carried` or `fresh`, the conditions. The
- * race-length setting is P1's (contract change 10): until then `null`, not entered (R73).
- */
-const decodeRaceAssumptions = (raw: unknown): RoundRace | undefined => {
-  if (!isObject(raw) || !isInteger(raw.laps) || raw.laps < 1 || (raw.sets !== 'carried' && raw.sets !== 'fresh')) return undefined;
-  const conditions = decodeRaceConditions(raw.conditions);
-  return conditions === undefined ? undefined : { laps: raw.laps, sets: raw.sets, conditions, raceLength: null };
-};
-
-/**
  * A round's race (C62d): laps a whole number of at least 1 or `null` (none suggested, none entered), sets, the
- * conditions. The race-length setting is P1's (contract change 10): until then `null`, not entered (R73).
+ * conditions, and the race-length setting (contract change 10, R56): one of the six or `null`, not entered yet (R73);
+ * `'unknown'` belongs only to a live race's assumptions and is rejected.
  */
 const decodeRoundRace = (raw: unknown): RoundRace | undefined => {
   if (!isObject(raw) || (raw.sets !== 'carried' && raw.sets !== 'fresh')) return undefined;
   if (raw.laps !== null && !(isInteger(raw.laps) && raw.laps >= 1)) return undefined;
+  const raceLength = raw.raceLength;
+  if (raceLength !== null && !isRaceLength(raceLength)) return undefined;
   const conditions = decodeRaceConditions(raw.conditions);
-  return conditions === undefined ? undefined : { laps: raw.laps as number | null, sets: raw.sets, conditions, raceLength: null };
+  return conditions === undefined ? undefined : { laps: raw.laps as number | null, sets: raw.sets, conditions, raceLength };
 };
+
+const isRaceLength = (value: unknown): value is RaceLength => (RACE_LENGTHS as readonly unknown[]).includes(value);
 
 /** The learning pipeline's hyperparameters (R16, R25; C73): half-lives in days above 0, ν above 2 (a finite predictive variance). */
 const decodeLearnHyper = (raw: unknown): LearnHyper | undefined => {

@@ -5,7 +5,7 @@
 import type { SessionRef } from './basis.ts';
 import type { Known } from './known.ts';
 import type { Association, EntryKey, EntryKind, LearnHyper, ProfileId, ValueRef } from './profile-refs.ts';
-import type { RaceLength } from './session.ts';
+import { RACE_LENGTHS, type RaceLength } from './session.ts';
 
 export type { Association, EntryKey, EntryKind, LearnHyper, ProfileId, ProfileRole, ValueRef } from './profile-refs.ts';
 
@@ -171,23 +171,28 @@ export type RunSnapshots = { start: string; startAt: number | null; snapshots: R
  */
 export type RaceLengthKey = `${EntryKey}#${RaceLength}`;
 
-/** R68: whether the race-length setting acts on the entry, so it holds a value per setting. Body: P1. */
-export const isPerRaceLength = (_e: EntryDeclaration): boolean => {
-  throw new Error('P1');
-};
+/** R68: whether the race-length setting acts on the entry, so it holds a value per setting. */
+export const isPerRaceLength = (e: EntryDeclaration): boolean => e.conditions.includes('raceLength');
 
 /**
  * Review O3: a kind-1 entry's round and session τs at setting `rl`: `<key>#<rl>.tauRound|tauSession` for a known
  * setting (R74; absent → the population profile's same `<key>#<rl>` τ, its parent, R61; review P6), the pooled key's
- * for 'unknown' (R77). Body: P1.
+ * for 'unknown' (R77).
  */
 export const tausAt = (
-  _values: Readonly<Record<EntryKey, ProfileValue>>,
-  _key: EntryKey,
-  _rl: RaceLength | 'unknown',
-  _population: Readonly<Record<EntryKey, ProfileValue>>,
+  values: Readonly<Record<EntryKey, ProfileValue>>,
+  key: EntryKey,
+  rl: RaceLength | 'unknown',
+  population: Readonly<Record<EntryKey, ProfileValue>>,
 ): { round: number; session: number } => {
-  throw new Error('P1');
+  const at = rl === 'unknown' ? key : `${key}#${rl}`;
+  const tau = (suffix: 'tauRound' | 'tauSession'): number => {
+    const k = `${at}.${suffix}`;
+    const v = (Object.hasOwn(values, k) ? values[k] : undefined) ?? (Object.hasOwn(population, k) ? population[k] : undefined);
+    if (v === undefined || !v.value.known) throw new Error(`tausAt: no value for ${k} in the profile or its population`);
+    return v.value.value;
+  };
+  return { round: tau('tauRound'), session: tau('tauSession') };
 };
 
 /**
@@ -195,16 +200,27 @@ export const tausAt = (
  * pooled). Resolution: an absent per-setting value follows C86's rule for any value with no data of its own: its
  * parent, the pooled value, ± its `raceLengthBetween` (R76; review K1, L7, M10); the resolver, `valueAt` and
  * `decodeSnapshot` share this one rule. `between`: the role's own population's `raceLengthBetween` (R76; review N3,
- * N4). Body: P1.
+ * N4).
  */
 export const valueAt = (
-  _values: Readonly<Record<EntryKey, ProfileValue>>,
-  _key: EntryKey,
-  _rl: RaceLength | 'unknown',
-  _between: number,
+  values: Readonly<Record<EntryKey, ProfileValue>>,
+  key: EntryKey,
+  rl: RaceLength | 'unknown',
+  between: number,
 ): ProfileValue => {
-  throw new Error('P1');
+  const pooled = Object.hasOwn(values, key) ? values[key] : undefined;
+  if (pooled === undefined) throw new Error(`valueAt: no pooled value for ${key}`);
+  if (rl === 'unknown') return pooled;
+  const own = `${key}#${rl}`;
+  return (Object.hasOwn(values, own) ? values[own] : undefined) ?? widenedByBetween(pooled, between);
 };
+
+/**
+ * R76 (math §4.3): an absent per-setting value is a new group of its pooled value: the pooled value with its spreads
+ * widened by the setting's spread around it, √(spread² + between²). The one rule the resolver and `valueAt` share.
+ */
+const widenedByBetween =(pooled: ProfileValue, between: number): ProfileValue =>
+  pooled.value.known ? { ...pooled, total: Math.hypot(pooled.total, between), own: Math.hypot(pooled.own, between) } : pooled;
 
 /** Whether a run refines the entry through its levels: kind 1 only (population entries are never kind 1; design §10). */
 export const isRefined = (e: EntryDeclaration): boolean => e.kind === 1;
@@ -212,15 +228,23 @@ export const isRefined = (e: EntryDeclaration): boolean => e.kind === 1;
 /**
  * R31, R57 ("inter and wet tyre values … stay at their declared defaults"; never moved, in learning or in a run;
  * review F3): by key (kind 'deferred') and by profile: every value of `tyre:7` and `tyre:8`, and
- * `wear-factors.trackCorrection.7|8`. Body: P1.
+ * `wear-factors.trackCorrection.7|8`.
  */
-export const isDeferred = (_e: EntryDeclaration, _profile: ProfileId, _key: EntryKey): boolean => {
-  throw new Error('P1');
-};
+export const isDeferred = (e: EntryDeclaration, profile: ProfileId, key: EntryKey): boolean =>
+  e.kind === 'deferred' || profile === `tyre:${INTER_COMPOUND}` || profile === `tyre:${WET_COMPOUND}` || DEFERRED_KEY.test(key);
 
 /** The game's actual compound ids of the intermediate and the wet (F1 25 UDP spec); every other tyre id is a slick. */
 const INTER_COMPOUND = '7';
 const WET_COMPOUND = '8';
+
+/**
+ * The deferred track corrections (R31, R57: the inter's and the wet's), their per-setting values and every spread
+ * generated for them (supervisor ruling on P1's Q2: a deferred value's τs, their between spreads, its `#<rl>` copies
+ * and theirs keep their declared defaults too).
+ */
+const DEFERRED_KEY = new RegExp(
+  `^wear-factors\\.trackCorrection\\.(${INTER_COMPOUND}|${WET_COMPOUND})(#(${RACE_LENGTHS.join('|')}))?(\\.(tauRound|tauSession|tauBetween|raceLengthBetween))*$`,
+);
 
 /** A game id in a profile id: a whole number, written without sign or leading zeros (`0` itself allowed). */
 const isGameId = (part: string): boolean => /^(0|[1-9]\d*)$/.test(part);
