@@ -12,3 +12,4 @@ export { RACE_HAZARD } from './id.ts';
 export type RaceHazardOutput = RaceHazard;
 export * from './entries.ts';
 export * from './refined.ts';
+export { RACE_HAZARD_ESTIMATORS } from './estimators.ts';

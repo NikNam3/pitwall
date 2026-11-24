@@ -12,7 +12,8 @@ import { invert, invertSymmetric } from './matrix.ts';
  * value or level carries is to a fixed input and adds nothing.
  *
  * Layer 2 (math §12): a level's session value `u_round + u_session(target)` (`target` 'new' or a session without an
- * observation: its session level unobserved, `0 ± τ_session`), its prior 0 ± its round and session spread (their scales),
+ * observation: its session level unobserved, `0 ± τ_session`), its prior 0 ± its round and session spread (their scales;
+ * the target's session level at its Student-t predictive variance τ_session² · ν / (ν − 2), as `sessionValue`),
  * from its observations `value_k = u_round + u_session(session_k) + e_k` (e_k's variance `variance`), each shifted by
  * its sensitivities to the drawn values and to earlier levels (`value_k + Σ_j s_kj δ_j`): `δ_L = Σ_k g_k Σ_j s_kj δ_j + ε_L`,
  * `g` the posterior's gains, `ε_L` its posterior variance. A ref with both a value and a level is the term's session
@@ -103,6 +104,9 @@ export const chainCovariance = (values: readonly ChainedValue[], levels: readonl
   return cov;
 };
 
+/** The Student-t's predictive variance factor ν / (ν − 2) (math §3.2); 1 for ν ≤ 2 or ν = ∞. */
+const tFactor = (nu: number): number => (Number.isFinite(nu) && nu > 2 ? nu / (nu - 2) : 1);
+
 /**
  * A level's normal posterior of `u_round + u_session(target)` from its observations: the gains of each observation and
  * the posterior variance (the round and session spreads as variances, their scales squared).
@@ -110,12 +114,15 @@ export const chainCovariance = (values: readonly ChainedValue[], levels: readonl
 const levelPosterior = (l: LevelDraw): { gains: number[]; variance: number } => {
   const w2 = l.tauRound * l.tauRound;
   const s2 = l.tauSession * l.tauSession;
-  const prior = w2 + s2;
+  // the target's session level at its Student-t predictive variance τ_S² · ν / (ν − 2), as sessionValue widens it (math §3.2)
+  const t2 = s2 * tFactor(l.nu);
+  const prior = w2 + t2;
   const obs = l.observations;
   if (obs.length === 0) return { gains: [], variance: prior };
+  const isTarget = (session: string): boolean => l.target !== 'new' && session === l.target;
   // Cov(y) = τ_W² 11ᵀ + τ_S² [same session] + diag(variance); Cov(q, y_k) = τ_W² + τ_S² [session_k = target]
-  const cy = obs.map((a, i) => obs.map((c, j) => w2 + (a.session === c.session ? s2 : 0) + (i === j ? a.variance : 0)));
-  const cq = obs.map((o) => w2 + (l.target !== 'new' && o.session === l.target ? s2 : 0));
+  const cy = obs.map((a, i) => obs.map((c, j) => w2 + (a.session === c.session ? (isTarget(a.session) ? t2 : s2) : 0) + (i === j ? a.variance : 0)));
+  const cq = obs.map((o) => w2 + (isTarget(o.session) ? t2 : 0));
   const inv = invertSymmetric(cy);
   const gains = cq.map((_, k) => cq.reduce((s, c, m) => s + c * ((inv[m] as number[])[k] as number), 0));
   const explained = gains.reduce((s, g, k) => s + g * (cq[k] as number), 0);
