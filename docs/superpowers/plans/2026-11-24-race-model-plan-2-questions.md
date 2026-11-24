@@ -62,3 +62,9 @@ A scatter of 0 made the Student-t log-scatter level unbounded (NaN).
 - **A.** Kind 3, no levels. **B.** Normal levels for the scatter. **C.** Model the measurement: a duration known to the lap carries rounding 1/12 lap² per period, so E[SS] = df·(σ² + 1/12).
 
 **Answer:** C (user, 2026-11-24): the whole-lap resolution is the measurement's known property, not a thin-data stand-in.
+
+## Q6. Overrides and the race-length copies in the garage
+
+Each per-setting entry has a shared (pooled) value and six copies `<key>#<rl>` (R68); resolution never reads a parent (C62a, P1FIX), so an override on the shared value did not reach a race.
+
+**Answer:** A (user, 2026-11-24): the garage shows the shared value plus only the copies that have data of their own; an override on the shared value sets the shared value and all six copies at once, a single copy can still be overridden alone. Follow-up task M9b (garage view and the store's override action), after batch 5.
