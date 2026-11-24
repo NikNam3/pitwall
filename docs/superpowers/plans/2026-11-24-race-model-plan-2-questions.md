@@ -83,7 +83,7 @@ The plan says equal-car sessions contribute nothing to car, `T` or level entries
 - (b) Equal-car sessions count for every wear entry (the setting equalises performance, not wear).
 - (c) Equal-car sessions count for nothing in wear.
 
-**Answer:** _open_
+**Answer:** (c) (user, 2026-11-24): equal-car sessions teach no wear entry.
 
 ## Q9. Do the game's tyre statements vary between tracks? (E3, fresh-offset and loss-curve)
 
@@ -93,7 +93,7 @@ The plan says equal-car sessions contribute nothing to car, `T` or level entries
 - (B) Make them kind 1 (round and session levels, the usual τ machinery).
 - (C) Treat each statement as exact; any spread between tracks shows up only in the data check.
 
-**Answer:** _open_
+**Answer:** (A) (user, 2026-11-24): a learned spread entry per estimator and compound.
 
 ## Q10. loss-scale's lap noise and its spread between races (E3, R80)
 
@@ -103,4 +103,4 @@ R80 made `tyre-pace.lossScale` kind 3 (no level). Research 27 shows it differs b
 - (B) Make `lossScale` kind 1 with round and session levels (the race-to-race spread is its session level, learned τ); add the lap-noise entry only.
 - (C) Keep kind 3; the fit's own residual scale as noise, no between-race spread.
 
-**Answer:** _open_
+**Answer:** (B) (user, 2026-11-24): `lossScale` becomes kind 1 (its session level holds the race-to-race spread) plus a lap-noise entry; amends R80 on this point.
