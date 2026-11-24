@@ -24,11 +24,28 @@ export type LapValues = {
 /** The game's stated loss at the knots 3, 6, 9, 12, 15, 20, 30 % wear (ms; R80); the curve is 0 at 0 %. */
 export type LossCurveMs = readonly [number, number, number, number, number, number, number];
 
+/** The curve's knots in wear % (R80), in `LossCurveMs` order; the curve is 0 at 0 % with no entry (ruling Q1 a). */
+export const LOSS_CURVE_KNOTS_PCT = [3, 6, 9, 12, 15, 20, 30] as const;
+
 /**
  * The one piecewise-linear evaluation of the loss curve at `wearPct` (R80; C43: E3 and E4 read it): 0 at 0 %, linear
- * between knots, above the last knot its last segment's slope (20 → 30 %; user Q7 A). Type-only stub (test phase C1R80).
+ * between knots, above the last knot its last segment's slope (20 → 30 %; user Q7 A).
  */
-export declare function lossCurveAtMs(curve: LossCurveMs, wearPct: number): number;
+export function lossCurveAtMs(curve: LossCurveMs, wearPct: number): number {
+  const [x3, x6, x9, x12, x15, x20, x30] = LOSS_CURVE_KNOTS_PCT;
+  const [y3, y6, y9, y12, y15, y20, y30] = curve;
+  const knots: readonly (readonly [number, number])[] = [[x3, y3], [x6, y6], [x9, y9], [x12, y12], [x15, y15], [x20, y20], [x30, y30]];
+  // The segment holding `wearPct`: from the knot before it (0 at 0 %) to the first knot at or above it; past the
+  // last knot the loop ends on the last segment, which extends.
+  let a: readonly [number, number] = [0, 0];
+  let b = a;
+  for (const knot of knots) {
+    a = b;
+    b = knot;
+    if (wearPct <= knot[0]) break;
+  }
+  return a[1] + ((b[1] - a[1]) * (wearPct - a[0])) / (b[0] - a[0]);
+}
 
 /** A lap's state. `difficulty`: the lobby's AI difficulty D on AI frames only, else null. */
 export type LapState = { progressLaps: number; fuelKg: number; setAgeLaps: number; wearPct: number; difficulty: number | null; race: boolean };
@@ -47,7 +64,7 @@ const ownFraction = (v: LapValues, s: LapState): number =>
 
 /**
  * T · (1 + fieldLevel + evolution · progressLaps + car + driver + difficulty · (D − 90)[AI] + raceMode[race] + freshOffset)
- * + lossPerPct · wear% + warmup(setAge) + γ · fuel.
+ * + lossScale · lossCurve(wear%) + warmup(setAge) + γ · fuel.
  */
 export function lapFormulaMs(v: LapValues, s: LapState): number {
   return statePartMs(v, s) + v.baseMs * (v.fieldLevel + ownFraction(v, s));
@@ -55,7 +72,7 @@ export function lapFormulaMs(v: LapValues, s: LapState): number {
 
 /** The state part R42's residual subtracts: fuel, compound, set age and wear, evolution by session progress (no car, driver or level terms). */
 export function statePartMs(v: StateValues, s: LapState): number {
-  return v.baseMs * (1 + v.evolution * s.progressLaps + v.freshOffset) + v.lossPerPctMs * s.wearPct + warmupMsAt(v, s.setAgeLaps) + v.fuelEffectMsPerKg * s.fuelKg;
+  return v.baseMs * (1 + v.evolution * s.progressLaps + v.freshOffset) + v.lossScale * lossCurveAtMs(v.lossCurveMs, s.wearPct) + warmupMsAt(v, s.setAgeLaps) + v.fuelEffectMsPerKg * s.fuelKg;
 }
 
 /** R46: a lap's residual against its car's full learned prediction (state part, car, driver, difficulty, race mode), levels at 0. */
