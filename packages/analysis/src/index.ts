@@ -160,3 +160,5 @@ export { fullResidualMs, lapFormulaMs, progressLapsAt, statePartMs, warmupWindow
 // The statistic families, levels, age weights and the chain covariance every estimator builds on (race model Plan 2 M2b,
 // review B5).
 export * from './shared/estimation/index.ts';
+// Refinement through the levels: session values, the round and refined calculators (race model Plan 2 M8, review B5).
+export * from './shared/refine/index.ts';

@@ -7,6 +7,7 @@
 import fc from 'fast-check';
 import {
   LEARN_HYPER_DEFAULTS,
+  profileAbove,
   profileKindOf,
   type EntryDeclaration,
   type EntryKey,
@@ -18,7 +19,7 @@ import {
   type ValueRef,
   type ZeroPoint,
 } from '@pitwall/domain';
-import type { Estimator, EstimatorCtx, ProfileValues, ReadValue, SessionSlice } from '../../src/calc/estimator-types.ts';
+import type { Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '../../src/calc/estimator-types.ts';
 import type { DeepReadonly } from '../../src/util/deep-readonly.ts';
 import { createRng, type Rng } from '../../src/util/rng.ts';
 
@@ -33,7 +34,10 @@ export type CheckProperty =
   | 'zeroPoint' // an estimate breaks a zero point on a profile, a kind or a mean over a reference set (to 1e-9)
   | 'noDataParent' // a profile with no data of its own is not exactly its declared parent ± its between spread
   | 'othersUnchanged' // adding a profile with no data moves another profile's estimate
-  | 'recovery'; // fewer than 90 % of the draws' estimates lie within 2 total spreads of the simulated truth
+  | 'noDataTaus' // a profile with no data of its own holds a level τ other than its population's (R61)
+  | 'recovery' // fewer than 90 % of the draws' estimates lie within 2 total spreads of the simulated truth
+  | 'observeSensitivities' // an observation's sensitivity differs from the central finite difference of its value (1e-6)
+  | 'observeRecovery'; // fewer than 90 % of the planted session values θ_s lie within 2 spreads of their observation
 
 /** What `checkEstimator` throws: the estimator, the broken property and what broke it. */
 export class EstimatorCheckError extends Error {
@@ -52,6 +56,12 @@ export type Simulated = {
   sessions: readonly DeepReadonly<SessionSlice>[];
   /** This draw's resolved values (parents, between spreads, ratings, read values); default the options' `values`. */
   values?: ProfileValues;
+  /**
+   * Per session (in `sessions`' order) the session values θ_s = v + u_w + u_s the draw planted, by value (contract change
+   * 5, math §8.1): `observe` recovery compares each session's observation with them (a rate entry's: its rate per unit
+   * of exposure). Absent: the draw plants none.
+   */
+  sessionTruth?: readonly Readonly<Record<ValueRef, number>>[];
 };
 
 /** The rating parent (`{ rating: true }`, AI drivers only; math §5.2, design §2): `β_kind · (ratings.pace − ref)`. */
@@ -383,9 +393,17 @@ const withoutOwn = (values: Readonly<ProfileValues>, profile: ProfileId, keys: r
  *    (`newProfiles`) is estimated with no data of its own (draw 0's sessions combined with `noData(profile)`; a
  *    population alone with `noData`), its own values removed from `values` (but a file's), and is exactly
  *    `parentExpectation` (the parent read from the same estimate first, then from `values`); every other profile's
- *    estimate stays as without it;
+ *    estimate stays as without it; `noDataTaus` (R61): each level τ of the entry (`<key>.tauRound`, `.tauSession`) the
+ *    estimate gives such a profile equals its population's (the profile above it: from the same estimate, else `values`);
  * 6. `recovery`: over `draws` draws, for each entry, at least 90 % of the simulated truths lie within 2 total spreads of
- *    the estimate (a truth the estimate lacks or holds unknown counts as missed).
+ *    the estimate (a truth the estimate lacks or holds unknown counts as missed);
+ * 7. `observeSensitivities` (contract change 5, math §8.1): over the first 10 draws, each session's `observe` (`read`
+ *    over the draw's values) has, for every normal observation and every block value, each sensitivity equal to the
+ *    central finite difference of its value in that read value (step 1e-5 · max(1, |value|); to 1e-6 · max(1, |s|));
+ *    a sensitivity to a value `read` does not hold is to a fixed input and not checked;
+ * 8. `observeRecovery`: over every draw that plants session values (`sessionTruth`), for each entry, at least 90 % of the
+ *    planted θ_s lie within 2 spreads of their session's observation (normal: √variance; counts: the rate's Poisson
+ *    spread √(exposure · θ) / exposure); a planted value with no observation counts as missed.
  */
 export function checkEstimator<S>(e: Estimator<S>, opts: EstimatorCheck<S>): void {
   const fail: (property: CheckProperty, detail: string) => never = (property, detail) => {
@@ -445,6 +463,14 @@ export function checkEstimator<S>(e: Estimator<S>, opts: EstimatorCheck<S>): voi
         const diff = differs(v, expected);
         if (diff !== undefined) fail('noDataParent', `${profile} (${kind}) without data, ${key} from ${JSON.stringify(ref)}: ${diff}`);
         if (population) continue;
+        const above = profileAbove(profile);
+        for (const suffix of ['tauRound', 'tauSession'] as const) {
+          const tauKey = `${key}.${suffix}`;
+          const own = numberOf(out[profile]?.[tauKey]);
+          if (own === undefined || above === null) continue;
+          const pop = numberOf(lookupIn(out, values)(above, tauKey));
+          if (pop === undefined || !near(own, pop)) fail('noDataTaus', `${profile} (${kind}) without data: ${tauKey} ${own}, its population ${above}'s ${pop ?? 'none'}`);
+        }
         const without = e.estimate(folded[0]!, read, read, ctx);
         for (const [other, byKey] of Object.entries(without)) {
           if (other === profile) continue;
@@ -470,7 +496,76 @@ export function checkEstimator<S>(e: Estimator<S>, opts: EstimatorCheck<S>): voi
     }
   });
   for (const [key, { hit, n }] of tally) if (hit < 0.9 * n) fail('recovery', `${key}: ${hit} of ${n} truths within 2 total spreads`);
+
+  measured.slice(0, 10).forEach((ms, i) => {
+    const values = valuesOf(i);
+    ms.forEach((s, j) => {
+      const broken = sensitivityBroken(e, s, values, ctx);
+      if (broken !== undefined) fail('observeSensitivities', `draw ${i}, session ${j}: ${broken}`);
+    });
+  });
+
+  const observed = new Map<EntryKey, { hit: number; n: number }>();
+  simulated.forEach((sim, i) => {
+    if (sim.sessionTruth === undefined) return;
+    const read = lookupIn(valuesOf(i));
+    measured[i]!.forEach((s, j) => {
+      const planted = sim.sessionTruth?.[j];
+      if (planted === undefined) return;
+      const obs = e.observe(s, read, ctx).values;
+      for (const [ref, truth] of Object.entries(planted) as [ValueRef, number][]) {
+        const key = keyOfRef(ref);
+        const t = observed.get(key) ?? { hit: 0, n: 0 };
+        t.n += 1;
+        const o = Object.hasOwn(obs, ref) ? obs[ref] : undefined;
+        if (o !== undefined && within2(o, truth)) t.hit += 1;
+        observed.set(key, t);
+      }
+    });
+  });
+  for (const [key, { hit, n }] of observed) if (hit < 0.9 * n) fail('observeRecovery', `${key}: ${hit} of ${n} planted session values within 2 spreads of their observation`);
 }
+
+/** The entry of a value reference (`<profile>|<key>`; a profile id holds no `|`). */
+const keyOfRef = (ref: ValueRef): EntryKey => ref.slice(ref.indexOf('|') + 1);
+
+/** Whether a session's observation lies within 2 spreads of the planted θ_s (a count's: of its rate). */
+const within2 = (o: Observation, truth: number): boolean => {
+  if (o.kind === 'normal') return Math.abs(o.value - truth) <= 2 * Math.sqrt(o.variance);
+  if (!(o.exposure > 0)) return false;
+  return Math.abs(o.events / o.exposure - truth) <= (2 * Math.sqrt(o.exposure * Math.max(truth, 0))) / o.exposure;
+};
+
+/** Each observed value of `observe(s, read)` with its sensitivities (normal values and block values; counts carry no value). */
+const observedValues = (out: ReturnType<Estimator<unknown>['observe']>): { at: string; value: number; sensitivities: Readonly<Record<ValueRef, number>> }[] => [
+  ...(Object.entries(out.values) as [ValueRef, Observation][]).flatMap(([ref, o]) => (o.kind === 'normal' ? [{ at: ref, value: o.value, sensitivities: o.sensitivities }] : [])),
+  ...out.blocks.flatMap((b, k) => b.refs.map((ref, m) => ({ at: `block ${k} ${ref}`, value: b.values[m] ?? Number.NaN, sensitivities: b.sensitivities[ref] ?? {} }))),
+];
+
+/** The first sensitivity of `observe(s, ·)` that differs from the central finite difference of its value, if any. */
+const sensitivityBroken = <S>(e: Estimator<S>, s: S, values: Readonly<ProfileValues>, ctx: EstimatorCtx): string | undefined => {
+  const base = observedValues(e.observe(s, lookupIn(values), ctx) as ReturnType<Estimator<unknown>['observe']>);
+  for (const o of base) {
+    for (const [ref, sens] of Object.entries(o.sensitivities) as [ValueRef, number][]) {
+      const profile = ref.slice(0, ref.indexOf('|'));
+      const key = keyOfRef(ref);
+      const at = values[profile]?.[key];
+      const x = numberOf(at);
+      if (at === undefined || x === undefined) continue;
+      const h = 1e-5 * Math.max(1, Math.abs(x));
+      const shifted = (by: number): number | undefined => {
+        const moved = { ...values, [profile]: { ...values[profile], [key]: { ...at, value: { known: true, value: x + by, at: 0 } } } } as ProfileValues;
+        return observedValues(e.observe(s, lookupIn(moved), ctx) as ReturnType<Estimator<unknown>['observe']>).find((p) => p.at === o.at)?.value;
+      };
+      const up = shifted(h);
+      const down = shifted(-h);
+      if (up === undefined || down === undefined) return `${o.at} disappears when ${ref} moves`;
+      const numeric = (up - down) / (2 * h);
+      if (Math.abs(numeric - sens) > 1e-6 * Math.max(1, Math.abs(sens))) return `${o.at}: sensitivity to ${ref} ${sens}, finite difference ${numeric}`;
+    }
+  }
+  return undefined;
+};
 
 /** The property `check` breaks, or `undefined` when it passes; any other throw propagates. */
 export const brokenProperty = (check: () => void): CheckProperty | undefined => {
