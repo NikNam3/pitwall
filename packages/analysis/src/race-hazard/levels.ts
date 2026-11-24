@@ -7,8 +7,12 @@
 import { logStudent } from '../shared/estimation/quadrature.ts';
 import { tWeight } from '../shared/estimation/student.ts';
 
-/** One session's observation of `θ + u_w + d_s`: counts over exposure (Poisson on the log-rate) or a normal value. */
-export type LevelObs = { kind: 'counts'; events: number; exposure: number } | { kind: 'normal'; y: number; v: number };
+/**
+ * One session's observation of `θ + u_w + d_s`: counts over exposure (Poisson on the log-rate), a normal value, or a
+ * scatter (`ss` the sum of squared deviations with `df` degrees of freedom, `ss ~ σ² χ²_df` on the log-scatter η = log σ;
+ * Q4 A ruling Q1 a).
+ */
+export type LevelObs = { kind: 'counts'; events: number; exposure: number } | { kind: 'normal'; y: number; v: number } | { kind: 'scatter'; ss: number; df: number };
 
 /** A track's sessions grouped by round. */
 export type LevelRounds = readonly (readonly LevelObs[])[];
@@ -32,6 +36,10 @@ const at = (o: LevelObs, eta: number): { ll: number; g: number; h: number } => {
   if (o.kind === 'counts') {
     const mu = o.exposure * Math.exp(eta);
     return { ll: o.events * eta - mu, g: o.events - mu, h: mu };
+  }
+  if (o.kind === 'scatter') {
+    const q = o.ss === 0 ? 0 : o.ss * Math.exp(-2 * eta);
+    return { ll: -o.df * eta - 0.5 * q, g: q - o.df, h: 2 * q };
   }
   const r = o.y - eta;
   return { ll: (-0.5 * r * r) / o.v, g: r / o.v, h: 1 / o.v };

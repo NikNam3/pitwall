@@ -23,9 +23,7 @@ const UNIT = 'race-hazard';
 const POPULATION: ProfileId = 'track:population';
 const VERSION = 1;
 
-/** A count duration's rounding: a period measured in whole laps touched, its continuous length within ± ½ lap (sd √(1/12)). */
-const LAP_ROUNDING_SD = Math.sqrt(1 / 12);
-/** The hazard's log-rate grid. */
+/** The hazard's and the scatter's log-rate grid. */
 const GRID = 801;
 /** The grid spans the data's and the parent's log-rate ± this many log units, widened by 4 level spreads. */
 const GRID_REACH = 4;
@@ -225,6 +223,61 @@ const assemble = (
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
+// The grid fit (the hazards on the log-rate, R43; the scatters on the log-scatter, Q4 A)
+
+/**
+ * The fit of a positive kind-1 value whose sessions observe it on the log scale: each track's τs through `profileTaus`
+ * (θ integrated against the parent as a run snapshot holds it, normal on the log scale); each track's own data-only
+ * value from its log-scale likelihood on a grid at its τs (flat in the value: the Jacobian dx = x dθ); the between
+ * spread, the population's value (`tUpdate`) and each track's Student-t pull toward it in the value (R65). `crude`: a
+ * track's data-only log value, where its grid centres (the parent's when its data give none).
+ */
+const gridFit =
+  (key: EntryKey, k: Keys, tracks: readonly TrackData<unknown>[], prior: ReadValue, ctx: EstimatorCtx, crude: (t: TrackData<unknown>) => number | null) =>
+  (): ReturnType<NonNullable<Parameters<typeof assemble>[4]>> => {
+    const nu = ctx.hyper.nu;
+    const p0 = readOr(prior, POPULATION, key);
+    const tb0 = readOr(prior, POPULATION, k.between).value;
+    const thetaPrior = { mean: Math.log(p0.value), sd: Math.hypot(tb0, p0.total) / p0.value };
+    const taus = learnTaus(tracks, k, prior, (t, state) => (lr, ls) => nestedLaplace(t.rounds, Math.exp(lr), Math.exp(ls), nu, { prior: thetaPrior }, state).log);
+    const grids = tracks.map((t) => {
+      const tau = taus.byProfile[t.profile] as { round: TauPosterior; session: TauPosterior };
+      const reach = GRID_REACH * (1 + Math.hypot(tau.round.median, tau.session.median));
+      const c = crude(t) ?? thetaPrior.mean;
+      const lo = Math.min(c, thetaPrior.mean) - reach;
+      const hi = Math.max(c, thetaPrior.mean) + reach;
+      const theta = Array.from({ length: GRID }, (_, j) => lo + ((hi - lo) * j) / (GRID - 1));
+      const x = Float64Array.from(theta, (th) => Math.exp(th));
+      const logL = thetaLogLik(t.rounds, tau.round.median, tau.session.median, nu, theta);
+      const logJ = Float64Array.from(theta, (th, j) => (logL[j] as number) + th);
+      return { x, logJ, own: moments(x, logJ) };
+    });
+    const between = tauPosterior(
+      grids.map((g) => ({ y: g.own.mean, v: g.own.sd * g.own.sd })),
+      tauPriorOf(readOr(prior, POPULATION, k.between)),
+      TAU_GRID,
+      nu,
+    );
+    const tb = between.median;
+    const d = declaredOf(key);
+    const pop = tUpdate({ mean: d.value, sd: d.spread }, grids.map((g) => ({ value: g.own.mean, variance: g.own.sd * g.own.sd })), tb, nu);
+    const all = tracks.flatMap((t) => t.sessions);
+    const population = learned(pop.mean, pop.sd, pop.sd, { ctx, sessions: all });
+    const values: Record<ProfileId, ProfileValue> = {};
+    tracks.forEach((t, i) => {
+      const g = grids[i] as (typeof grids)[number];
+      // R65: the track's value Student-t around the population's (in the value, the between spread's unit)
+      const pull = (parent: number): { value: number; sd: number } => {
+        const logW = Float64Array.from(g.logJ, (l, j) => l + logStudent((g.x[j] as number) - parent, tb, nu));
+        const m = moments(g.x, logW);
+        return { value: m.mean, sd: m.sd };
+      };
+      values[t.profile] = pulled(pull, population, key, ctx, t.sessions);
+    });
+    return { population, between: tauValue(between, ctx, all), taus, values };
+  };
+
+// ---------------------------------------------------------------------------------------------------------------------
 // The hazards (R43)
 
 /** A rate estimator of `key` from the periods of `kind`. */
@@ -235,7 +288,6 @@ function rateEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estimator
   const dataOf = (s: readonly RateRecord[], profile: ProfileId): RateRecord[] => s.filter((r) => r.profile === profile && r.exposure > 0);
 
   const estimate = (s: readonly RateRecord[], prior: ReadValue, _read: ReadValue, ctx: EstimatorCtx): ProfileValues => {
-    const nu = ctx.hyper.nu;
     const profiles = profilesIn(s);
     const tracks: TrackData<{ events: number; exposure: number }>[] = profiles.flatMap((profile) => {
       const recs = dataOf(s, profile);
@@ -244,55 +296,11 @@ function rateEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estimator
       const exposure = recs.reduce((n, r) => n + r.exposure, 0);
       return [{ profile, rounds: byRound(recs, (r) => ({ kind: 'counts', events: r.events, exposure: r.exposure })), sessions: recs.map((r) => r.ref), data: { events, exposure } }];
     });
-    const fit =
-      tracks.length === 0
-        ? null
-        : () => {
-            // the τ likelihood integrates θ against the parent as a prior run snapshot holds it (normal on the log-rate)
-            const p0 = readOr(prior, POPULATION, key);
-            const tb0 = readOr(prior, POPULATION, k.between).value;
-            const thetaPrior = { mean: Math.log(p0.value), sd: Math.hypot(tb0, p0.total) / p0.value };
-            const taus = learnTaus(tracks, k, prior, (t, state) => (lr, ls) => nestedLaplace(t.rounds, Math.exp(lr), Math.exp(ls), nu, { prior: thetaPrior }, state).log);
-            // each track's log-rate likelihood on a grid at its τs; its own data-only rate (flat in the rate)
-            const grids = tracks.map((t) => {
-              const tau = taus.byProfile[t.profile] as { round: TauPosterior; session: TauPosterior };
-              const reach = GRID_REACH * (1 + Math.hypot(tau.round.median, tau.session.median));
-              const crude = Math.log((t.data.events + 0.5) / t.data.exposure);
-              const lo = Math.min(crude, thetaPrior.mean) - reach;
-              const hi = Math.max(crude, thetaPrior.mean) + reach;
-              const theta = Array.from({ length: GRID }, (_, j) => lo + ((hi - lo) * j) / (GRID - 1));
-              const lambda = Float64Array.from(theta, (x) => Math.exp(x));
-              const logL = thetaLogLik(t.rounds, tau.round.median, tau.session.median, nu, theta);
-              // the rate's density on the log-rate grid carries the Jacobian dλ = λ dθ
-              const logJ = Float64Array.from(theta, (x, j) => (logL[j] as number) + x);
-              const own = moments(lambda, logJ);
-              return { lambda, logJ, own };
-            });
-            const betweenPrior = tauPriorOf(readOr(prior, POPULATION, k.between));
-            const between = tauPosterior(
-              grids.map((g) => ({ y: g.own.mean, v: g.own.sd * g.own.sd })),
-              betweenPrior,
-              TAU_GRID,
-              nu,
-            );
-            const tb = between.median;
-            const d = declaredOf(key);
-            const pop = tUpdate({ mean: d.value, sd: d.spread }, grids.map((g) => ({ value: g.own.mean, variance: g.own.sd * g.own.sd })), tb, nu);
-            const all = tracks.flatMap((t) => t.sessions);
-            const population = learned(pop.mean, pop.sd, pop.sd, { ctx, sessions: all });
-            const values: Record<ProfileId, ProfileValue> = {};
-            tracks.forEach((t, i) => {
-              const g = grids[i] as (typeof grids)[number];
-              // R65: the track's rate Student-t around the population's (in the rate, the between spread's unit)
-              const pull = (parent: number): { value: number; sd: number } => {
-                const logW = Float64Array.from(g.logJ, (l, j) => l + logStudent((g.lambda[j] as number) - parent, tb, nu));
-                const m = moments(g.lambda, logW);
-                return { value: m.mean, sd: m.sd };
-              };
-              values[t.profile] = pulled(pull, population, key, ctx, t.sessions);
-            });
-            return { population, between: tauValue(between, ctx, all), taus, values };
-          };
+    const crude = (t: TrackData<unknown>): number => {
+      const d = t.data as { events: number; exposure: number };
+      return Math.log((d.events + 0.5) / d.exposure);
+    };
+    const fit = tracks.length === 0 ? null : gridFit(key, k, tracks, prior, ctx, crude);
     return { [POPULATION]: {}, ...assemble(k, profiles, tracks, ctx, fit) };
   };
 
@@ -338,31 +346,48 @@ function rateEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estimator
 // ---------------------------------------------------------------------------------------------------------------------
 // The durations (R62)
 
-/** A session's durations' robust centre (Huber, the rounding's scale) and its spread, in laps. */
-const centreOf = (durations: readonly number[]): { value: number; se: number; n: number } => {
-  const r = robust.estimate(robust.of(durations), { mean: 0, sd: Number.POSITIVE_INFINITY }, LAP_ROUNDING_SD);
-  return { value: r.centre, se: LAP_ROUNDING_SD / Math.sqrt(r.nEff), n: durations.length };
+/** Huber's tuning constant, as `robust`'s default. */
+const HUBER_K = 1.345;
+
+/**
+ * A session's durations' robust centre (Huber at the read scatter's scale, Q4 A; R62) and its variance (one period's
+ * scatter over n_eff), in laps, with the centre's derivative in the scale: at the centre the clipped periods each pull
+ * by ± k · scale, so ∂centre / ∂scale = k (n_above − n_below) / n_inside.
+ */
+const centreOf = (durations: readonly number[], scale: number): { value: number; variance: number; n: number; dScale: number } => {
+  const r = robust.estimate(robust.of(durations), { mean: 0, sd: Number.POSITIVE_INFINITY }, scale, HUBER_K);
+  const c = HUBER_K * scale;
+  let inside = 0;
+  let sign = 0;
+  for (const x of durations) {
+    if (Math.abs(x - r.centre) <= c) inside++;
+    else sign += x > r.centre ? 1 : -1;
+  }
+  return { value: r.centre, variance: (scale * scale) / r.nEff, n: durations.length, dScale: inside === 0 ? 0 : (HUBER_K * sign) / inside };
 };
 
-/** A duration estimator of `key` from the periods of `kind`. */
-function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estimator<readonly DurationRecord[]> {
+/** A duration estimator of `key` from the periods of `kind`, its noise scale the scatter `noise` that estimator `noiseId` learns (Q4 A). */
+function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC', noise: { id: string; key: EntryKey }): Estimator<readonly DurationRecord[]> {
   const entries = entriesOf(id);
   const k = keysOf(key, entries);
   const family = listFamily<DurationRecord>();
   const dataOf = (s: readonly DurationRecord[], profile: ProfileId): DurationRecord[] => s.filter((r) => r.profile === profile && r.durations.length > 0);
+  const scaleOf = (read: ReadValue, profile: ProfileId): number => readOr(read, profile, noise.key).value;
 
-  const estimate = (s: readonly DurationRecord[], prior: ReadValue, _read: ReadValue, ctx: EstimatorCtx): ProfileValues => {
+  const estimate = (s: readonly DurationRecord[], prior: ReadValue, read: ReadValue, ctx: EstimatorCtx): ProfileValues => {
     const nu = ctx.hyper.nu;
     const profiles = profilesIn(s);
-    const tracks: TrackData<null>[] = profiles.flatMap((profile) => {
+    // each session's centre in logs, its spread there (the level's scale, levelUnit dimensionless), at a track's scatter
+    const roundsAt = (recs: readonly DurationRecord[], scale: number): LevelRounds =>
+      byRound(recs, (r): LevelObs => {
+        const c = centreOf(r.durations, scale);
+        return { kind: 'normal', y: Math.log(c.value), v: c.variance / (c.value * c.value) };
+      });
+    const tracks: (TrackData<null> & { recs: DurationRecord[]; scale: number })[] = profiles.flatMap((profile) => {
       const recs = dataOf(s, profile);
       if (recs.length === 0) return [];
-      // each session's centre in logs, its spread there (the level's scale, levelUnit dimensionless)
-      const rounds = byRound(recs, (r): LevelObs => {
-        const c = centreOf(r.durations);
-        return { kind: 'normal', y: Math.log(c.value), v: (c.se / c.value) ** 2 };
-      });
-      return [{ profile, rounds, sessions: recs.map((r) => r.ref), data: null }];
+      const scale = scaleOf(read, profile);
+      return [{ profile, rounds: roundsAt(recs, scale), sessions: recs.map((r) => r.ref), data: null, recs, scale }];
     });
     const fit =
       tracks.length === 0
@@ -370,12 +395,14 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estim
         : () => {
             const taus = learnTaus(tracks, k, prior, (t, state) => (lr, ls) => nestedLaplace(t.rounds, Math.exp(lr), Math.exp(ls), nu, { prior: null }, state).log);
             // each track's own data-only duration: its sessions pooled at its τs (flat), back in laps
-            const own = tracks.map((t) => {
+            const ownAt = (t: (typeof tracks)[number], scale: number): { value: number; se: number } => {
               const tau = taus.byProfile[t.profile] as { round: TauPosterior; session: TauPosterior };
-              const r = nestedLaplace(t.rounds, tau.round.median, tau.session.median, nu, { prior: null }, levelState(t.rounds));
+              const rounds = scale === t.scale ? t.rounds : roundsAt(t.recs, scale);
+              const r = nestedLaplace(rounds, tau.round.median, tau.session.median, nu, { prior: null }, levelState(rounds));
               const value = Math.exp(r.theta);
               return { value, se: r.sd * value };
-            });
+            };
+            const own = tracks.map((t) => ownAt(t, t.scale));
             const between = tauPosterior(
               own.map((o) => ({ y: o.value, v: o.se * o.se })),
               tauPriorOf(readOr(prior, POPULATION, k.between)),
@@ -388,10 +415,17 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estim
             const all = tracks.flatMap((t) => t.sessions);
             const population = learned(pop.mean, pop.sd, pop.sd, { ctx, sessions: all });
             const values: Record<ProfileId, ProfileValue> = {};
+            const parent = numberOf(population) as number;
             tracks.forEach((t, i) => {
               const o = own[i] as { value: number; se: number };
               // R65: Student-t toward the population's (math §4.3)
-              values[t.profile] = pulled((parent) => tShrink(o, { mean: parent, tauBetween: tb }, nu), population, key, ctx, t.sessions);
+              const v = pulled((p) => tShrink(o, { mean: p, tauBetween: tb }, nu), population, key, ctx, t.sessions);
+              // its sensitivity to the read scatter (C62a), its spread through the chain
+              const scatter = readOr(read, t.profile, noise.key);
+              const h = 1e-4 * Math.max(t.scale, 1e-6);
+              const at = (scale: number): number => tShrink(ownAt(t, scale), { mean: parent, tauBetween: tb }, nu).value;
+              const sens = (at(t.scale + h) - at(t.scale - h)) / (2 * h);
+              values[t.profile] = { ...v, total: Math.hypot(v.total, sens * scatter.total), sensitivities: { ...v.sensitivities, [refOf(t.profile, noise.key)]: sens } };
             });
             return { population, between: tauValue(between, ctx, all), taus, values };
           };
@@ -402,8 +436,8 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estim
     id,
     unit: UNIT,
     entries: entries.map((e) => e.key),
-    isolatedBy: `each ${kind} period's duration in the leader's laps it touches (a period cut short by the finish or a red flag none)`,
-    reads: [],
+    isolatedBy: `each ${kind} period's duration in the leader's laps it touches (a period cut short by the finish or a red flag none), its robust centre per session at the learned scatter's scale`,
+    reads: [noise.id],
     kind: 'quick',
     version: VERSION,
     parents: parentsOf(entries),
@@ -416,24 +450,112 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estim
     ...family,
     estimate,
     fromValue: () => family.empty,
-    observe: (s) => {
+    observe: (s, read) => {
       const values: Record<ValueRef, Observation> = {};
       for (const profile of profilesIn(s)) {
         const durations = dataOf(s, profile).flatMap((r) => r.durations);
         if (durations.length === 0) continue;
-        const c = centreOf(durations);
-        // in the entry's unit (review F2)
-        values[refOf(profile, key)] = { kind: 'normal', value: c.value, variance: c.se * c.se, df: c.n, sensitivities: {} };
+        const c = centreOf(durations, scaleOf(read, profile));
+        // in the entry's unit (review F2); the centre's sensitivity to the read scatter (math §8.1)
+        values[refOf(profile, key)] = { kind: 'normal', value: c.value, variance: c.variance, df: c.n, sensitivities: { [refOf(profile, noise.key)]: c.dScale } };
       }
       return { values, blocks: [] };
     },
   };
 }
 
-/** `race-hazard.sc`, `race-hazard.vsc`, `race-hazard.sc-duration`, `race-hazard.vsc-duration`. */
+// ---------------------------------------------------------------------------------------------------------------------
+// The durations' scatters (Q4 A; the pattern of σ_stop, math §8.3, R62)
+
+/** One session's scatter of one kind of period: the sum of squared deviations around their robust centre, with n − 1 degrees of freedom (0: teaches nothing). */
+export type ScatterRecord = { profile: ProfileId; ref: SessionRef; ss: number; df: number };
+
+/** MAD → σ at the normal. */
+const MAD_SD = 1.482602218505602;
+
+const median = (xs: readonly number[]): number => {
+  const s = [...xs].sort((a, b) => a - b);
+  const n = s.length;
+  return n % 2 === 1 ? (s[(n - 1) / 2] as number) : ((s[n / 2 - 1] as number) + (s[n / 2] as number)) / 2;
+};
+
+/**
+ * A session's durations' sum of squared deviations around their robust centre (Huber at the session's own MAD scale:
+ * the estimator reads no scatter, ruling Q2 a) and its n − 1 degrees of freedom (ruling Q1 a); periods that agree give
+ * 0 with their degrees of freedom.
+ */
+const scatterOf = (durations: readonly number[]): { ss: number; df: number } => {
+  if (durations.length < 2) return { ss: 0, df: 0 };
+  const m = median(durations);
+  const scale = MAD_SD * median(durations.map((x) => Math.abs(x - m)));
+  const centre = robust.estimate(robust.of(durations), { mean: 0, sd: Number.POSITIVE_INFINITY }, scale, HUBER_K).centre;
+  return { ss: durations.reduce((sum, x) => sum + (x - centre) ** 2, 0), df: durations.length - 1 };
+};
+
+/** A scatter estimator of `key` from the periods of `kind`: pooled on the variance scale (ruling Q1 a), levels on the log-scatter. */
+function scatterEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estimator<readonly ScatterRecord[]> {
+  const entries = entriesOf(id);
+  const k = keysOf(key, entries);
+  const family = listFamily<ScatterRecord>();
+  const dataOf = (s: readonly ScatterRecord[], profile: ProfileId): ScatterRecord[] => s.filter((r) => r.profile === profile && r.df > 0);
+  const pooledOf = (recs: readonly ScatterRecord[]): { ss: number; df: number } => ({ ss: recs.reduce((n, r) => n + r.ss, 0), df: recs.reduce((n, r) => n + r.df, 0) });
+
+  const estimate = (s: readonly ScatterRecord[], prior: ReadValue, _read: ReadValue, ctx: EstimatorCtx): ProfileValues => {
+    const profiles = profilesIn(s);
+    const tracks: TrackData<{ ss: number; df: number }>[] = profiles.flatMap((profile) => {
+      const recs = dataOf(s, profile);
+      if (recs.length === 0) return [];
+      return [{ profile, rounds: byRound(recs, (r) => ({ kind: 'scatter', ss: r.ss, df: r.df })), sessions: recs.map((r) => r.ref), data: pooledOf(recs) }];
+    });
+    const crude = (t: TrackData<unknown>): number | null => {
+      const d = t.data as { ss: number; df: number };
+      return d.ss > 0 ? 0.5 * Math.log(d.ss / d.df) : null;
+    };
+    const fit = tracks.length === 0 ? null : gridFit(key, k, tracks, prior, ctx, crude);
+    return assemble(k, profiles, tracks, ctx, fit);
+  };
+
+  return {
+    id,
+    unit: UNIT,
+    entries: entries.map((e) => e.key),
+    isolatedBy: `the spread of a race's ${kind} durations (the leader's laps each touches; cut short by the finish or a red flag none) around their robust centre, pooled on the variance scale`,
+    reads: [],
+    kind: 'quick',
+    version: VERSION,
+    parents: parentsOf(entries),
+    measure: (slice: DeepReadonly<SessionSlice>): readonly ScatterRecord[] => {
+      const r = racePeriods(slice);
+      const ref = { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId };
+      return [{ profile: r.track, ref, ...scatterOf(r.periods.flatMap((p) => (p.kind === kind && p.laps !== null ? [p.laps] : []))) }];
+    },
+    ...family,
+    estimate,
+    fromValue: () => family.empty,
+    observe: (s) => {
+      const values: Record<ValueRef, Observation> = {};
+      for (const profile of profilesIn(s)) {
+        const recs = dataOf(s, profile);
+        if (recs.length === 0) continue;
+        const p = pooledOf(recs);
+        const sd = Math.sqrt(p.ss / p.df);
+        // in the entry's unit, laps (review F2); a sample sd's variance σ² / (2 df)
+        values[refOf(profile, key)] = { kind: 'normal', value: sd, variance: (sd * sd) / (2 * p.df), df: p.df, sensitivities: {} };
+      }
+      return { values, blocks: [] };
+    },
+  };
+}
+
+const SC_NOISE = { id: 'race-hazard.sc-duration-noise', key: 'race-hazard.scLaps.noise' };
+const VSC_NOISE = { id: 'race-hazard.vsc-duration-noise', key: 'race-hazard.vscLaps.noise' };
+
+/** The hazards, the durations and their scatters (Q4 A). */
 export const RACE_HAZARD_ESTIMATORS: readonly Estimator<unknown>[] = [
   rateEstimator('race-hazard.sc', 'race-hazard.sc', 'SC'),
   rateEstimator('race-hazard.vsc', 'race-hazard.vsc', 'VSC'),
-  durationEstimator('race-hazard.sc-duration', 'race-hazard.scLaps', 'SC'),
-  durationEstimator('race-hazard.vsc-duration', 'race-hazard.vscLaps', 'VSC'),
+  durationEstimator('race-hazard.sc-duration', 'race-hazard.scLaps', 'SC', SC_NOISE),
+  durationEstimator('race-hazard.vsc-duration', 'race-hazard.vscLaps', 'VSC', VSC_NOISE),
+  scatterEstimator(SC_NOISE.id, SC_NOISE.key, 'SC'),
+  scatterEstimator(VSC_NOISE.id, VSC_NOISE.key, 'VSC'),
 ] as unknown as readonly Estimator<unknown>[];

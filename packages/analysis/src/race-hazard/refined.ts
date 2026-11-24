@@ -1,5 +1,5 @@
 // `race-hazard-refined` (race model Plan 2 E15; M8; C43, C62a): the one owner of `race-hazard`'s entries' refined values,
-// M8's `unitRefinedCalculator` over the unit's four estimators, each through its round calculator (the basis, rerun on
+// M8's `unitRefinedCalculator` over the unit's six estimators (the hazards, the durations, their scatters), each through its round calculator (the basis, rerun on
 // the scheduler's `basis` and `profiles` triggers) and its refined calculator (this session, on new laps); `unknown`
 // without profiles (C3).
 import type { EntryKey, Known, ProfileId, ProfileValue } from '@pitwall/domain';
@@ -30,5 +30,9 @@ export const raceHazardScDurationRound = roundCalculator(estimator('race-hazard.
 export const raceHazardScDurationRefined = refinedCalculator(estimator('race-hazard.sc-duration'), LIVE);
 export const raceHazardVscDurationRound = roundCalculator(estimator('race-hazard.vsc-duration'));
 export const raceHazardVscDurationRefined = refinedCalculator(estimator('race-hazard.vsc-duration'), LIVE);
+export const raceHazardScDurationNoiseRound = roundCalculator(estimator('race-hazard.sc-duration-noise'));
+export const raceHazardScDurationNoiseRefined = refinedCalculator(estimator('race-hazard.sc-duration-noise'), LIVE);
+export const raceHazardVscDurationNoiseRound = roundCalculator(estimator('race-hazard.vsc-duration-noise'));
+export const raceHazardVscDurationNoiseRefined = refinedCalculator(estimator('race-hazard.vsc-duration-noise'), LIVE);
 
 export const raceHazardRefinedCalculator: QuickCalculator<Known<DeepReadonly<RaceHazardRefined>>> = unitRefinedCalculator<RaceHazardRefined>(RACE_HAZARD_REFINED, RACE_HAZARD_ESTIMATORS);
