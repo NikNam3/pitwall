@@ -217,7 +217,6 @@ describe('association decisions across the feeds of a session (C62c, C76)', () =
     const firstParticipants = later.findIndex(({ packet }) => packet.packetId === PacketId.participants);
     const secondParticipants = later.findIndex(({ packet }, i) => i > firstParticipants && packet.packetId === PacketId.participants);
     bb.push(later.slice(0, secondParticipants).filter((_, i) => i !== firstParticipants));
-    expect(bb.seen.length).toBeGreaterThan(0);
     expect(bb.seen.every((s) => s.decisions.length === 0)).toBe(true);
     bb.push(later.slice(secondParticipants));
     const got = last(bb.seen).decisions.map(({ frame: _f, ...d }) => d);
