@@ -13,10 +13,22 @@ export type LapValues = {
   difficulty: number;
   raceMode: number;
   freshOffset: number;
-  lossPerPctMs: number;
+  /** The game's stated tyre loss of the compound at each knot (ms; `tyre-pace.lossCurve.<knot>`, R80, math §3.2). */
+  lossCurveMs: LossCurveMs;
+  /** The learned scale on the game's stated loss (`tyre-pace.lossScale`, R80), at the session's race-length setting. */
+  lossScale: number;
   warmupMs: readonly [number, number];
   fuelEffectMsPerKg: number;
 };
+
+/** The game's stated loss at the knots 3, 6, 9, 12, 15, 20, 30 % wear (ms; R80); the curve is 0 at 0 %. */
+export type LossCurveMs = readonly [number, number, number, number, number, number, number];
+
+/**
+ * The one piecewise-linear evaluation of the loss curve at `wearPct` (R80; C43: E3 and E4 read it): 0 at 0 %, linear
+ * between knots, above the last knot its last segment's slope (20 → 30 %; user Q7 A). Type-only stub (test phase C1R80).
+ */
+export declare function lossCurveAtMs(curve: LossCurveMs, wearPct: number): number;
 
 /** A lap's state. `difficulty`: the lobby's AI difficulty D on AI frames only, else null. */
 export type LapState = { progressLaps: number; fuelKg: number; setAgeLaps: number; wearPct: number; difficulty: number | null; race: boolean };
@@ -24,7 +36,7 @@ export type LapState = { progressLaps: number; fuelKg: number; setAgeLaps: numbe
 /** The difficulty the difficulty term is centred on: `difficulty · (D − 90)` (math §2.1 stored form). */
 const DIFFICULTY_CENTRE = 90;
 
-type StateValues = Pick<LapValues, 'baseMs' | 'evolution' | 'freshOffset' | 'lossPerPctMs' | 'warmupMs' | 'fuelEffectMsPerKg'>;
+type StateValues = Pick<LapValues, 'baseMs' | 'evolution' | 'freshOffset' | 'lossCurveMs' | 'lossScale' | 'warmupMs' | 'fuelEffectMsPerKg'>;
 
 /** The warm-up term by set age: age 0 (the set's first lap) → `warmupMs[0]`, age 1 → `warmupMs[1]`, later none. */
 const warmupMsAt = (v: StateValues, setAgeLaps: number): number => (setAgeLaps === 0 ? v.warmupMs[0] : setAgeLaps === 1 ? v.warmupMs[1] : 0);
