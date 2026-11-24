@@ -841,7 +841,10 @@ export function refinedCalculator(
     ...(spec.liveFrom === undefined ? [] : [{ calculator: spec.liveFrom.unit }]),
     'decisions',
     'session',
-    ...(spec.liveFrom === undefined ? (['laps', `spans:${carDriverSpans.machine}`] as ChangeTag[]) : (['laps'] as ChangeTag[])),
+    // the default path measures `liveSlice`: identity (feed car), the weekend phase (kind), the car-driver spans (role frames)
+    ...(spec.liveFrom === undefined
+      ? (['laps', 'identity', `spans:${weekendPhaseSpans.machine}`, `spans:${carDriverSpans.machine}`] as ChangeTag[])
+      : (['laps'] as ChangeTag[])),
     ...tags,
   ];
   const unique = reads.filter((r, i) => reads.findIndex((x) => (typeof x === 'object' && typeof r === 'object' ? x.calculator === r.calculator : x === r)) === i);
