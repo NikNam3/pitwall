@@ -20,7 +20,9 @@ const race = longRace();
 const finalLaps = race.viewAt(race.lastFrame).history.laps as readonly LapRecord[];
 const cars = Array.from({ length: 20 }, (_, c) => c);
 const assoc = { track: 'track:3', car: cars.map((c) => `car:${c}`), tyre: { 16: 'tyre:16' }, aiDriver: cars.map((c) => `driver:ai:${c}`), humanDriver: cars.map(() => null) };
-const BASIS = basisOf(['fp1', 'fp2', 'q1'].map((uid, i) => stored({ uid, kind: i < 2 ? 'practice' : 'qualifying', laps: [...finalLaps], association: assoc })));
+/** The basis seats are the long race's live identities (C62: the same car by team and race number). */
+const seats = race.viewAt(race.lastFrame).live.cars.slice(0, cars.length).map((c) => ({ teamId: c.identity.teamId, raceNumber: c.identity.raceNumber }));
+const BASIS = basisOf(['fp1', 'fp2', 'q1'].map((uid, i) => stored({ uid, kind: i < 2 ? 'practice' : 'qualifying', laps: [...finalLaps], association: assoc, seats })));
 const VALUES = merged(fieldValues(), driverValues(assoc.aiDriver, assoc.car));
 
 /** The long race's view at `frame` with the profiles and the three basis sessions. */
