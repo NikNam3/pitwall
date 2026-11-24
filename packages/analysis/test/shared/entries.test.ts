@@ -432,7 +432,7 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     }
   });
 
-  it("every skeleton returns the snapshot's value unrefined", async () => {
+  it("every skeleton (a unit without estimators yet) returns the snapshot's value unrefined", async () => {
     // every entry's key in a population profile and in an each profile, plus a key of no unit
     const values: ProfilesView['values'] = { 'track:3': { 'other-unit.x': pv(9) }, 'driver:ai:9': {} };
     ALL_ENTRIES.forEach((e, i) => {
@@ -442,6 +442,9 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     const view = (profiles: EngineView['profiles']): EngineView => ({ profiles }) as unknown as EngineView;
     const withProfiles = view(known({ snapshot: 'fp', association: { track: 'track:3', car: [], tyre: {}, aiDriver: [], humanDriver: [] }, values }, 1234));
     for (const { unit, entries } of UNIT_ENTRIES) {
+      // a unit with estimators has M8's refined calculator, pinned by its own refined tests (C82: ported, not dropped)
+      const estimators = (await import(`../../src/${unit}/estimators.ts`).catch(() => ({}))) as Record<string, unknown>;
+      if (Object.values(estimators).some((v) => Array.isArray(v) && v.length > 0)) continue;
       const module = (await import(`../../src/${unit}/refined.ts`)) as Record<string, unknown>;
       const calc = Object.values(module).find((v): v is QuickCalculator<unknown> => typeof v === 'object' && v !== null && (v as Calculator).id === `${unit}-refined`);
       expect(calc, `${unit}: a calculator ${unit}-refined`).toBeDefined();
