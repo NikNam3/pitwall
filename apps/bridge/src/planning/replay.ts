@@ -8,8 +8,9 @@
 // hands back the race samples the qualifying held at its end (`imported`) and its own temperatures then (`atEnd`), from
 // which the main thread shows the round's forecast rows. The basis's sessions are read from the bridge's database, read only.
 import { planningInputFrom, type StrategyInput } from '@pitwall/analysis';
-import type { CarKey, ForecastSample, RaceAssumptions } from '@pitwall/domain';
-import { asOfEnded, type BasisContext, type CalculatorId } from '@pitwall/engine/readers';
+import type { CarKey, ForecastSample, RaceAssumptions, RunSnapshots } from '@pitwall/domain';
+import { asOfEnded, type AsOfView, type BasisContext, type CalculatorId, type DeepReadonly, type EngineState } from '@pitwall/engine/readers';
+import { recordedSnapshotOf } from '../profiles/snapshot/recorded.ts';
 import type { FeatureConfig } from '../feature-config.ts';
 import type { Feature } from '../features/feature.ts';
 import { FEATURES } from '../features/index.generated.ts';
@@ -33,12 +34,39 @@ export type PlanningReplay = {
   input: StrategyInput | undefined;
   imported: ForecastSample[];
   atEnd: TempsAtEnd;
-  /** M5 (R78; review N1, O1; TEST-PHASE STUB, type only): the outputs of the final forced scheduler pass. */
+  /** The outputs of R78's final pass (review N1, O1): the forced calculators that ran; absent without a race to plan. */
   outputs?: ReadonlyMap<CalculatorId, unknown>;
 };
 
-/** M5 (TEST-PHASE STUB, type only): the features the replay runs (default `FEATURES`). */
+/** `features`: the features the replay runs (default `FEATURES`). */
 export type PlanningReplayOptions = { dbPath: string | undefined; config: FeatureConfig; rulesVersion: string; log: Logger; features?: readonly Feature[] };
+
+/** The decisions of the recording a planning replay leaves out: the round names its basis, its run snapshot and its association (C62d). */
+const ROUND_DECIDES = new Set(['basisChosen', 'snapshotChosen', 'association']);
+
+/**
+ * The calculators R78's final pass forces (review P1; C49: only what the job reads): every round and refined calculator,
+ * with what they read (`finalPass` adds the read closure). The forecast units themselves run on the pass's outputs in
+ * `planningInputFrom` (`runAsOf`).
+ */
+const finalPassUnit = (id: CalculatorId): boolean => id.startsWith('round:') || id.startsWith('refined:');
+
+/** The job's run snapshot as the replay's snapshots, entering with the slots known; none: declared defaults (C62a). */
+const carriedSnapshots = (job: ReplayJob): RunSnapshots | null =>
+  job.snapshot == null ? null : { start: job.snapshot.fingerprint, startAt: null, snapshots: { [job.snapshot.fingerprint]: job.snapshot } };
+
+/** `asOf` with the final pass's outputs: the fields stay getters, as `asOfEnded`'s (C41). */
+const withOutputs = (asOf: AsOfView, outputs: ReadonlyMap<CalculatorId, unknown>): AsOfView =>
+  Object.defineProperties({} as AsOfView, { ...Object.getOwnPropertyDescriptors(asOf), outputs: { value: outputs, enumerable: true } });
+
+/**
+ * The ended live state with the race assumptions in place (C62d): the race's laps, its race-length setting and, where
+ * the round gives them, its forecast samples. A copy: the runner's state is never changed (C8).
+ */
+const withRace = (race: RaceAssumptions, nextForecast: readonly ForecastSample[]) => (ended: DeepReadonly<EngineState>): DeepReadonly<EngineState> => ({
+  ...ended,
+  session: { ...ended.session, totalLaps: race.laps, settings: { ...ended.session.settings, raceLength: race.raceLength }, nextForecast: [...nextForecast] },
+});
 
 /** An ISO time past every stored session's start: `weekendContext` then gives every session of a weekend. */
 const AFTER_ALL = '￿';
@@ -48,14 +76,18 @@ const sameKey = (a: SessionKey, b: SessionKey): boolean => a.sessionUid === b.se
 /**
  * The practice basis `keys` as the run's `view.basis` (C62): their stored projections, read from `repo`, each loaded by
  * its own row's player seat (a practice of the team may be stored by the teammate's feed); a key not stored (or stale)
- * is missing from it. `player`: the replayed session's player seat.
+ * is missing from it. `player`: the replayed session's player seat. Each session's association is the one the job
+ * carries (contract change 9: its final association as of when the round opened); the worker reads no file for it.
  */
-function basisOf(repo: WeekendRepository, keys: readonly SessionKey[], player: CarKey): BasisContext {
+function basisOf(repo: WeekendRepository, keys: readonly SessionKey[], player: CarKey, carried: ReplayJob['associations']): BasisContext {
   const sessions = keys.flatMap((key) => {
     const own = repo.sessionOf(key);
     const seat = own?.cars.find((c) => c.carId === own.playerCar)?.carKey;
     if (seat === undefined) return [];
     return repo.weekendContext(key.weekendId, seat, key, { startedAt: AFTER_ALL }).context.sessions.filter((s) => sameKey(key, s));
+  }).map((s) => {
+    const association = carried?.find((c) => c.session.sessionUid === s.sessionUid && c.session.weekendId === s.weekendId)?.association;
+    return association === undefined ? s : { ...s, association: structuredClone(association) };
   });
   return {
     basis: { practice: keys.map(({ sessionUid, weekendId }) => ({ sessionUid, weekendId })), qualifying: null },
@@ -85,19 +117,21 @@ export async function replayForPlanning(job: ReplayJob, o: PlanningReplayOptions
       feedId: RECORDING_FEED,
       source: new PwrecSource({ feedId: RECORDING_FEED, path, mode: 'asFastAsPossible' }),
       hub,
-      features: FEATURES,
+      features: o.features ?? FEATURES,
       config: o.config,
       log: o.log,
       tracks: (trackId) => recordingTrack(path, trackId, TRACKS_DIR, o.log),
-      // The recording's priors and decisions (C38, C76), but none of its basis choices: the basis is the round's; and the
-      // round's profile snapshot, not the recording's sidecar (C62c, C62d).
-      recorded: { ...recorded, decisions: recorded.decisions.filter((d) => d.decision.kind !== 'basisChosen') },
+      // The recording's priors and decisions (C38, C76), but none of its basis, snapshot or association choices: the
+      // round names them (C62d); and the round's profile snapshot, not the recording's sidecar (C62c, C62d).
+      recorded: { ...recorded, decisions: recorded.decisions.filter((d) => !ROUND_DECIDES.has(d.decision.kind)) },
       recordedProfiles: job.profiles,
+      // The round's run snapshot in place of the recording's `.snapshot.json` (C62d): it enters with the slots known.
+      recordedSnapshot: { ...recordedSnapshotOf(path, o.log), sidecar: carriedSnapshots(job) },
       storage: { db: scratch, rulesVersion: o.rulesVersion, mode: 'replace', sourcePath: path },
       basisOverride: (player) => (repo === undefined
         ? { basis: { practice: [], qualifying: null }, player: { teamId: player.teamId, raceNumber: player.raceNumber }, sessions: [] }
-        : basisOf(repo, job.basisOverride, player)),
-      onEnded: ({ view }) => {
+        : basisOf(repo, job.basisOverride, player, job.associations)),
+      onEnded: ({ view, finalPass }) => {
         const { session } = view.live;
         const imported = session.nextForecast.map((s) => ({ ...s }));
         const atEnd: TempsAtEnd = { at: view.live.sessionTime, trackTempC: session.trackTempC, airTempC: session.airTempC };
@@ -106,8 +140,11 @@ export async function replayForPlanning(job: ReplayJob, o: PlanningReplayOptions
           return;
         }
         const nextForecast = effectiveForecast(job.conditions, imported, atEnd);
-        const input = planningInputFrom(asOfEnded(view, { laps: race.laps, raceLength: race.raceLength, nextForecast }), { laps: race.laps, race, prepared: {} });
-        result = { input, imported, atEnd };
+        // R78's final pass (review N1, O1, P1): the refined and round calculators on the race assumptions, before the input
+        const outputs = finalPass({ live: withRace(race, nextForecast), select: finalPassUnit });
+        const asOf = asOfEnded(view, { laps: race.laps, raceLength: race.raceLength, nextForecast });
+        const input = planningInputFrom(withOutputs(asOf, outputs), { laps: race.laps, race, prepared: {} });
+        result = { input, imported, atEnd, outputs };
       },
     });
     await runToEnd(pipeline, path, new AbortController().signal);
