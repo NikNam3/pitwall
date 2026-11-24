@@ -3,17 +3,20 @@
 // the game's tyre sets (`tyreSets`, the game's `lapDeltaTime` per set against the fitted one), the simulated draws
 // `checkEstimator` recovers, and the declared values a run snapshot holds.
 //
-// The three estimators of the row:
-// - `fresh-offset` (`tyre-pace.freshOffset`, kind 3): the game's `lapDeltaTime` between new sets, against C3, as a
-//   fraction of the lap (pctLap). The simulated laps all run at the track's T exactly, and the values hold that T as the
-//   track's `session-levels.base`, so the planted offsets come back whatever T the estimator divides by (open question
-//   of the test phase);
-// - `loss-curve` (`tyre-pace.lossCurve.<knot>`, kind 3, R80): the game's stated loss of the fitted set (0 − the delta of
-//   a new set of its actual compound) against the fitted set's wear %, a piecewise-linear table at the knots 3 … 30 %
-//   (0 at 0 %, the last slope above 30 %: user Q7 A);
-// - `loss-scale` (`tyre-pace.lossScale`, kind 3, per race-length setting, R80): measured over stated tyre loss, from
-//   cars on different set ages in the same laps of a race (dry, clean, AI-driven, outside warm-up windows), the stated
-//   loss read from the learned curve at the lap's wear.
+// The four estimators of the row (test round 2: the user's Q9 A, Q10 B; rulings Q1 B, Q4 A, Q5 A, Q7 A):
+// - `fresh-offset` (`tyre-pace.freshOffset`, kind 3, with `.freshOffset.spread`, Q9 A): the game's `lapDeltaTime`
+//   between new sets, against C3, as a fraction of the session's own median clean lap (Q1 B: never
+//   `session-levels.base`, which would make a read cycle); each compound's pooled value is the precision-weighted mean
+//   of its sessions under the learned spread between sessions;
+// - `loss-curve` (`tyre-pace.lossCurve.<knot>`, kind 3, R80, with `.lossCurve.spread`, a log factor on the whole curve,
+//   Q9 A): the game's stated loss of the fitted set (0 − the delta of a new set of its actual compound) against the
+//   fitted set's wear %, a piecewise-linear table at the knots 3 … 30 % (0 at 0 %, the last slope above 30 %: Q7 A);
+// - `lap-noise` (`tyre-pace.lapNoiseMs`, kind 1, a driver value, Q10 B): one clean dry AI lap's scatter around its
+//   state's prediction within a race; loss-scale's fit noise;
+// - `loss-scale` (`tyre-pace.lossScale`, kind 1 by Q10 B, per race-length setting, R80, races only, Q5 A): measured over
+//   stated tyre loss, from cars on different set ages in the same laps of a race (dry, clean, AI-driven, outside
+//   warm-up windows), the stated loss read from the learned curve at the lap's middle wear (Q4 A), the fit's cutoff and
+//   standard error from the learned lap noise.
 //
 // The planted values are this file's own (research 27's numbers appear nowhere as a test's correct output).
 import {
@@ -29,7 +32,9 @@ import {
   type EntryKey,
   type Known,
   type LapRecord,
+  type ParentRef,
   type ProfileId,
+  type ProfileKind,
   type ProfileValue,
   type RaceLength,
   type SessionKind,
@@ -40,6 +45,9 @@ import {
 } from '@pitwall/domain';
 import { createRng, type DeepReadonly, type Estimator, type EstimatorCtx, type ProfileValues, type Rng, type SessionSlice } from '@pitwall/engine/readers';
 import fc from 'fast-check';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { history, lap } from '../../../../test-support/builders/index.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import type { Simulated } from '../../../engine/test/support/estimator-properties.ts';
@@ -49,7 +57,13 @@ import { ALL_ENTRIES, sliceOf } from '../../src/index.ts';
 // Keys and ids
 
 export const FRESH_OFFSET = 'tyre-pace.freshOffset';
+export const FRESH_SPREAD = 'tyre-pace.freshOffset.spread';
 export const LOSS_SCALE = 'tyre-pace.lossScale';
+export const LAP_NOISE = 'tyre-pace.lapNoiseMs';
+export const CURVE_SPREAD = 'tyre-pace.lossCurve.spread';
+export const EVOLUTION = 'track-evolution.evolution';
+/** The race-length settings (R68). */
+export const RACE_LENGTHS = ['veryShort', 'short', 'medium', 'mediumLong', 'long', 'full'] as const;
 /** The curve's knots in wear % (R80); the curve is 0 at 0 %. */
 export const KNOTS = [3, 6, 9, 12, 15, 20, 30] as const;
 export const CURVE_KEYS: readonly EntryKey[] = KNOTS.map((k) => `tyre-pace.lossCurve.${k}`);
@@ -57,7 +71,7 @@ export const FUEL_EFFECT = 'track-evolution.fuelEffect';
 export const BASE = 'session-levels.base';
 
 /** The estimator ids (entry-keys §1, last column). */
-export const IDS = { freshOffset: 'tyre-pace.fresh-offset', lossCurve: 'tyre-pace.loss-curve', lossScale: 'tyre-pace.loss-scale' } as const;
+export const IDS = { freshOffset: 'tyre-pace.fresh-offset', lossCurve: 'tyre-pace.loss-curve', lapNoise: 'tyre-pace.lap-noise', lossScale: 'tyre-pace.loss-scale' } as const;
 
 /** The live tags of every `tyre-pace` refined calculator (the estimator table's row). */
 export const LIVE = ['laps'] as const;
@@ -81,6 +95,50 @@ export const pick = (estimators: readonly Estimator<unknown>[] | undefined, id: 
 
 /** Every key of the catalogue of estimator `id` (P0's catalogue, the generated spreads and per-setting keys included). */
 export const catalogueKeys = (id: string): EntryKey[] => ALL_ENTRIES.filter((e) => e.estimator === id).map((e) => e.key);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Entry-keys §3: the parents each estimator declares, read from the document (as `shared/entries.test.ts` reads it)
+
+const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
+const DOC = readFileSync(join(ROOT, 'docs', 'superpowers', 'specs', '2026-11-22-race-model-entry-keys.md'), 'utf8');
+
+/** Section 3's rows by key: the parents cell (`<kind> = <ref>; …`). */
+const PARENT_ROWS: ReadonlyMap<EntryKey, string> = (() => {
+  const start = DOC.indexOf('\n## 3. ');
+  if (start === -1) throw new Error('the entry-keys document has no section 3');
+  const end = DOC.indexOf('\n## ', start + 1);
+  const rows = DOC.slice(start, end === -1 ? undefined : end)
+    .split('\n')
+    .filter((line) => line.startsWith('| `'))
+    .map((line) => line.slice(1, -1).split(' | ').map((cell) => cell.trim()));
+  return new Map(rows.map((cells) => [(cells[0] ?? '').replace(/^`|`$/g, ''), cells[1] ?? '']));
+})();
+
+const parseRef = (text: string, key: EntryKey): ParentRef => {
+  if (text === 'null') return null;
+  if (text === 'rating') return { rating: true };
+  const zero = /^zeroPoint (\S+)$/.exec(text);
+  if (zero !== null) return { zeroPoint: zero[1] ?? '' };
+  const r = /^(\S+) · (\S+)$/.exec(text);
+  if (r === null) throw new Error(`${key}: not a parent: ${text}`);
+  return { profile: r[1] ?? '', key: r[2] === 'same' ? key : (r[2] ?? '') };
+};
+
+/** Every key of estimator `id`'s catalogue but the per-setting copies, with its parents by kind as entry-keys §3 gives them. */
+export const docParents = (id: string): Record<EntryKey, Partial<Record<ProfileKind, ParentRef>>> => {
+  const out: Record<EntryKey, Partial<Record<ProfileKind, ParentRef>>> = {};
+  for (const key of catalogueKeys(id).filter((k) => !k.includes('#'))) {
+    const cell = PARENT_ROWS.get(key);
+    if (cell === undefined) throw new Error(`entry-keys §3 has no row for ${key}`);
+    out[key] = Object.fromEntries(
+      cell.split('; ').map((part) => {
+        const [kind, r] = part.split(' = ');
+        return [kind as ProfileKind, parseRef(r ?? '', key)];
+      }),
+    );
+  }
+  return out;
+};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Compounds
@@ -284,11 +342,25 @@ export const setsAt = (o: { code: Code; allocation: Allocation; wearPct: number;
 };
 
 /**
- * One practice of `cars` AI cars × `laps` laps on `track` (lap time T exactly): the fitted set the allocation's middle
- * compound wearing 2 % per lap; every lap end states the new sets' deltas at the session's `offsets`. `hidden`: every
- * lap's sets hidden by realism (C8).
+ * One practice of `cars` AI cars × `laps` laps on `track` (lap time T exactly, plus `slowMs(car, lap)`): the fitted set
+ * the allocation's middle compound wearing 2 % per lap; every lap end states the new sets' deltas at the session's
+ * `offsets`, each a fraction of T (the session's median clean lap while `slowMs` slows fewer than half its laps).
+ * `hidden`: every lap's sets hidden by realism (C8).
  */
-export const freshSession = (o: { ref: string; weekend?: string; track: ProfileId; tMs: number; allocation: Allocation; offsets: Readonly<Record<number, number>>; cars?: number; laps?: number; kind?: SessionKind; hidden?: boolean; rain?: boolean }): DeepReadonly<SessionSlice> => {
+export const freshSession = (o: {
+  ref: string;
+  weekend?: string;
+  track: ProfileId;
+  tMs: number;
+  allocation: Allocation;
+  offsets: Readonly<Record<number, number>>;
+  cars?: number;
+  laps?: number;
+  kind?: SessionKind;
+  hidden?: boolean;
+  rain?: boolean;
+  slowMs?: (car: number, lapNumber: number) => number;
+}): DeepReadonly<SessionSlice> => {
   const cars = o.cars ?? 3;
   const n = o.laps ?? 5;
   const code = o.allocation[1];
@@ -299,7 +371,7 @@ export const freshSession = (o: { ref: string; weekend?: string; track: ProfileI
       laps.push({
         car,
         lapNumber: l,
-        lapTimeMs: o.tMs,
+        lapTimeMs: o.tMs + (o.slowMs?.(car, l) ?? 0),
         code,
         allocation: o.allocation,
         setAge: l - 1,
@@ -319,17 +391,21 @@ export const TRACKS: readonly { track: ProfileId; tMs: number }[] = Array.from({
 export const OFFSET_SCATTER = 0.0015;
 
 /**
- * A fresh-offset draw: eight practices, each its own round and track, alternating the hard and the soft allocation; each
- * session states each slick's offset `OFFSET_k + OFFSET_SCATTER · z` (C3 exactly 0). Plants each slick's `OFFSET`.
+ * A fresh-offset draw: `n` (8) practices, each its own round and track (T from `TRACKS`, cycling), alternating the
+ * hard and the soft allocation; each session states each slick's offset `OFFSET_k + scatter · z` (C3 exactly 0).
+ * Plants each slick's `OFFSET` and, but for C3 (its offset is the zero point, it never scatters), the spread between
+ * sessions `scatter` (`tyre-pace.freshOffset.spread`, Q9 A).
  */
-export const simulateFresh = (rng: Rng): Simulated => {
-  const sessions = TRACKS.map(({ track, tMs }, i) => {
+export const simulateFresh = (rng: Rng, o: { scatter?: number; n?: number } = {}): Simulated => {
+  const scatter = o.scatter ?? OFFSET_SCATTER;
+  const sessions = Array.from({ length: o.n ?? TRACKS.length }, (_, i) => {
+    const { track, tMs } = TRACKS[i % TRACKS.length]!;
     const offsets: Record<number, number> = { ...OFFSET };
-    for (const k of SLICKS) if (k !== CODE.C3) offsets[k] = (OFFSET[k] as number) + OFFSET_SCATTER * normal(rng);
+    for (const k of SLICKS) if (k !== CODE.C3) offsets[k] = (OFFSET[k] as number) + scatter * normal(rng);
     return freshSession({ ref: `fresh-${i}`, track, tMs, allocation: i % 2 === 0 ? HARD_ALLOCATION : SOFT_ALLOCATION, offsets });
   });
   const truth: Simulated['truth'] = {};
-  for (const k of SLICKS) truth[tyreOf(k)] = { [FRESH_OFFSET]: OFFSET[k] as number };
+  for (const k of SLICKS) truth[tyreOf(k)] = { [FRESH_OFFSET]: OFFSET[k] as number, ...(k !== CODE.C3 && { [FRESH_SPREAD]: scatter }) };
   return { truth, sessions };
 };
 
@@ -388,24 +464,29 @@ export const curveSession = (o: {
 export const CURVE_SCATTER = 0.06;
 
 /**
- * A loss-curve draw: eight races, each its own round and track, the hard allocation (C2, C3, C4: cars on C2, C3, C3,
- * C4) and the soft one (C3, C4, C5: on C3, C4, C4, C5) alternating; each session's curve the compound's planted one
- * times `exp(CURVE_SCATTER · z)`. Plants each slick's knots.
+ * A loss-curve draw: `n` (8) races, each its own round and track (cycling `TRACKS`), the hard allocation (C2, C3, C4:
+ * cars on C2, C3, C3, C4) and the soft one (C3, C4, C5: on C3, C4, C4, C5) alternating; each session's curve the
+ * compound's planted one times `exp(scatter · z)` (one factor per session and compound). Plants each slick's knots and
+ * the spread between sessions `scatter` (`tyre-pace.lossCurve.spread`, a log factor on the whole curve, Q9 A).
  */
-export const simulateCurve = (rng: Rng): Simulated => {
-  const sessions = TRACKS.map(({ track, tMs }, i) => {
+export const simulateCurve = (rng: Rng, o: { scatter?: number; n?: number } = {}): Simulated => {
+  const scatter = o.scatter ?? CURVE_SCATTER;
+  const sessions = Array.from({ length: o.n ?? TRACKS.length }, (_, i) => {
+    const { track, tMs } = TRACKS[i % TRACKS.length]!;
     const hard = i % 2 === 0;
+    const factors = new Map<Code, number>(SLICKS.map((k) => [k, Math.exp(scatter * normal(rng))]));
     return curveSession({
       ref: `curve-${i}`,
       track,
       tMs,
       allocation: hard ? HARD_ALLOCATION : SOFT_ALLOCATION,
       codes: hard ? [CODE.C2, CODE.C3, CODE.C3, CODE.C4] : [CODE.C3, CODE.C4, CODE.C4, CODE.C5],
-      factor: Math.exp(CURVE_SCATTER * normal(rng)),
+      factor: 1,
+      curves: (code) => curveOf(code).map((y) => y * (factors.get(code) ?? 1)),
     });
   });
   const truth: Simulated['truth'] = {};
-  for (const k of SLICKS) truth[tyreOf(k)] = Object.fromEntries(CURVE_KEYS.map((key, i) => [key, curveOf(k)[i] as number]));
+  for (const k of SLICKS) truth[tyreOf(k)] = { ...Object.fromEntries(CURVE_KEYS.map((key, i) => [key, curveOf(k)[i] as number])), [CURVE_SPREAD]: scatter };
   return { truth, sessions };
 };
 
@@ -441,6 +522,11 @@ export const scaleRace = (o: {
   kind?: SessionKind;
   rain?: boolean;
   noiseMs?: number;
+  /** Each car's own lap noise sd (default `noiseMs` for every car). */
+  noiseOf?: (car: number) => number;
+  /** The car offsets' step (`carOffsetMs · (c − 4.5)`, default 100) and the field's gain per lap (default 40). */
+  carOffsetMs?: number;
+  evolutionMsPerLap?: number;
   warmupMs?: readonly [number, number];
   extra?: (car: number, lapNumber: number) => number;
   scShare?: (car: number, lapNumber: number) => number;
@@ -471,14 +557,14 @@ export const scaleRace = (o: {
       const fuel = o.fuelKg?.(car, l) ?? 100 - 1.5 * l;
       const ms =
         SCALE_T_MS +
-        100 * (car - 4.5) -
-        40 * l +
+        (o.carOffsetMs ?? 100) * (car - 4.5) -
+        (o.evolutionMsPerLap ?? 40) * l +
         (OFFSET[code] as number) * SCALE_T_MS +
         scale * curveAt(knots, wearMid) +
         (age === 0 ? warm[0] : age === 1 ? warm[1] : 0) +
         (l === pitLap || l === pitLap + 1 ? 2000 : 0) +
         (o.fuelEffectMsPerKg ?? 0) * fuel +
-        noise * normal(o.rng) +
+        (o.noiseOf?.(car) ?? noise) * normal(o.rng) +
         (o.extra?.(car, l) ?? 0);
       laps.push({
         car,
@@ -521,6 +607,23 @@ export const simulateScale = (rng: Rng): Simulated => {
   return { truth: { [tyreOf(CODE.C3)]: { [LOSS_SCALE]: PLANTED_SCALE }, [tyreOf(CODE.C4)]: { [LOSS_SCALE]: PLANTED_SCALE } }, sessions };
 };
 
+/** The AI driver of slot `car` in `aiSeats`. */
+export const aiDriverOf = (car: number): ProfileId => `driver:ai:${car + 1}`;
+/** The race's ten AI drivers. */
+export const AI_DRIVERS: readonly ProfileId[] = Array.from({ length: RACE_CARS }, (_, c) => aiDriverOf(c));
+/** Each car's planted lap noise sd in a lap-noise draw (ms): 60 … 420 (this file's own numbers). */
+export const plantedNoise = (car: number): number => 60 + 40 * car;
+
+/**
+ * A lap-noise draw: four races, each its own round, every car the same pace (no car offsets, no field gain, no fuel
+ * effect), the planted scale 1.3 on the learned curve: what is left of a clean lap around its state's prediction is
+ * its car's own noise `plantedNoise(car)`. Plants each AI driver's `tyre-pace.lapNoiseMs`.
+ */
+export const simulateNoise = (rng: Rng): Simulated => {
+  const sessions = Array.from({ length: 4 }, (_, i) => noiseRace({ ref: `noise-${i}`, rng }));
+  return { truth: Object.fromEntries(AI_DRIVERS.map((d, c) => [d, { [LAP_NOISE]: plantedNoise(c) }])), sessions };
+};
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The statistics checkEstimator's algebra draws, and the no-data sessions
 
@@ -530,19 +633,27 @@ export const statistics = <S>(e: Estimator<S>, make: (rng: Rng, i: number) => De
     .array(fc.tuple(fc.integer({ min: 0, max: 2 ** 31 - 1 }), fc.constantFrom(1, 0.5, 0.25)), { maxLength: 3 })
     .map((xs) => xs.reduce((acc, [seed, f]) => e.combine(acc, e.discount(e.measure(make(createRng(seed), seed), CTX), f)), e.empty));
 
-/** One session of each estimator's kind for the algebra: a fresh-offset practice, a curve race, a scale race. */
+/** One session of each estimator's kind for the algebra: a fresh-offset practice, a curve race, a noise race, a scale race. */
 export const genSession: Readonly<Record<keyof typeof IDS, (rng: Rng, i: number) => DeepReadonly<SessionSlice>>> = {
   freshOffset: (rng, i) => simulateFresh(rng).sessions[i % TRACKS.length]!,
   lossCurve: (rng, i) => simulateCurve(rng).sessions[i % TRACKS.length]!,
+  lapNoise: (rng, i) => noiseRace({ ref: `gen-${i}`, rng }),
   lossScale: (rng, i) => scaleRace({ ref: `gen-${i}`, rng }),
 };
 
+const POPULATIONS: readonly ProfileId[] = ['tyre:population', 'driver:ai-population', 'driver:defaults'];
+
 /**
- * A session concerning tyre profile `profile` that holds no data of it: a race on track 3 whose association names it
- * for a tyre role (game id = the profile's) and which has no lap run. A population: `null` (no session concerns it).
+ * A session concerning profile `profile` that holds no data of it: a race on track 3 whose association names it (a
+ * tyre for a tyre role, game id = the profile's; an AI driver or a person for slot 0's AI or human role) and which has
+ * no lap run. A population: `null` (no session concerns it).
  */
 export const noDataSlice = (profile: ProfileId): DeepReadonly<SessionSlice> | null => {
-  if (profile === 'tyre:population') return null;
+  if (POPULATIONS.includes(profile)) return null;
+  if (profile.startsWith('driver:')) {
+    const seat: Seat = profile.startsWith('driver:ai:') ? { ai: profile, car: 'car:0' } : { human: profile, car: 'car:0' };
+    return session({ ref: `nodata-${profile}`, track: SCALE_TRACK, tMs: SCALE_T_MS, allocation: SOFT_ALLOCATION, seats: [seat], laps: [] });
+  }
   const code = Number(profile.slice('tyre:'.length));
   const s = session({ ref: `nodata-${profile}`, track: SCALE_TRACK, tMs: SCALE_T_MS, allocation: SOFT_ALLOCATION, seats: aiSeats(1), laps: [] });
   return { ...s, association: { ...s.association, tyre: { ...s.association.tyre, [code]: profile } } };
@@ -557,17 +668,25 @@ const declaredOf = (key: EntryKey): ProfileValue | undefined => {
   return pv(d.declared.value.value, d.declared.spread);
 };
 
+/** Each type's population profiles: where an each-scoped entry's parent value lives. */
+const POPULATION_OF_TYPE: Readonly<Record<string, readonly ProfileId[]>> = {
+  tyre: ['tyre:population'],
+  driver: ['driver:ai-population', 'driver:defaults'],
+  track: ['track:population'],
+  car: ['car:population'],
+};
+
 /**
- * The declared defaults of every entry of `owner` as a run snapshot holds them: an each-scoped entry on its type's
- * population and on each of `profiles`, a population entry on its holder.
+ * The declared defaults of every entry of `owner` of profile type `type` as a run snapshot holds them: an each-scoped
+ * entry on its type's populations and on each of `profiles`, a population entry on its holders.
  */
-export const declaredValues = (owner: string, profiles: readonly ProfileId[], population: ProfileId): ProfileValues => {
+export const declaredValues = (owner: string, type: 'tyre' | 'driver' | 'track' | 'car', profiles: readonly ProfileId[]): ProfileValues => {
   const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
   for (const e of ALL_ENTRIES) {
-    if (e.owner !== owner) continue;
+    if (e.owner !== owner || e.type !== type) continue;
     const v = declaredOf(e.key);
     if (v === undefined) continue;
-    const holders = e.scope === 'population' ? [e.holder ?? population] : [population, ...profiles];
+    const holders = e.scope === 'population' ? (e.holders ?? (e.holder === undefined ? [] : [e.holder])) : [...(POPULATION_OF_TYPE[type] ?? []), ...profiles];
     for (const h of holders) (out[h] ??= {})[e.key] = v;
   }
   return out;
@@ -583,11 +702,66 @@ export const merged = (...sets: readonly ProfileValues[]): ProfileValues => {
 /** Every tyre profile the simulations name: the four slicks, the inter, the wet. */
 export const TYRES: readonly ProfileId[] = [...SLICKS.map(tyreOf), INTER, WET];
 
-/** `tyre-pace`'s declared values on the tyre population and every simulated compound. */
-export const tyreValues = (): ProfileValues => declaredValues('tyre-pace', TYRES, 'tyre:population');
+/** `tyre-pace`'s declared tyre values on the tyre population and every simulated compound. */
+export const tyreValues = (): ProfileValues => declaredValues('tyre-pace', 'tyre', TYRES);
 
-/** Each track's T as the snapshot's `session-levels.base` (fresh-offset's sessions run at exactly that T). */
-export const baseValues = (): ProfileValues => Object.fromEntries([...TRACKS, { track: SCALE_TRACK, tMs: SCALE_T_MS }].map(({ track, tMs }) => [track, { [BASE]: pv(tMs, 50) }]));
+/** `tyre-pace`'s declared driver values (the lap noise and its τs) on the driver populations and `drivers` (default the race's AI drivers). */
+export const driverDeclared = (drivers: readonly ProfileId[] = AI_DRIVERS): ProfileValues => declaredValues('tyre-pace', 'driver', drivers);
+
+/** Every `tyre-pace` value as declared: the tyre values and the driver values. */
+export const unitValues = (): ProfileValues => merged(tyreValues(), driverDeclared());
+
+/** Each track's T as `session-levels.base`: a value fresh-offset must NOT read (Q1 B: it divides by the session's own median clean lap). */
+export const baseValues = (tMs?: (track: ProfileId) => number): ProfileValues =>
+  Object.fromEntries([...TRACKS, { track: SCALE_TRACK, tMs: SCALE_T_MS }].map(({ track, tMs: t }) => [track, { [BASE]: pv(tMs?.(track) ?? t, 50) }]));
+
+/** `ms` as every AI driver's (and both driver populations') learned lap noise, or `of(driver)` per driver. */
+export const lapNoiseValues = (ms: number, of?: (driver: ProfileId) => number, drivers: readonly ProfileId[] = AI_DRIVERS): ProfileValues =>
+  Object.fromEntries([...drivers, 'driver:ai-population', 'driver:defaults'].map((d) => [d, { [LAP_NOISE]: pv(of?.(d) ?? ms, 0.05 * (of?.(d) ?? ms)) }]));
+
+/** A track-3 value `key` (pooled and each race-length setting's copy, R68) at `value`. */
+const trackValue = (key: EntryKey, value: number, spread: number): ProfileValues => {
+  const out: Record<EntryKey, ProfileValue> = {};
+  for (const e of ALL_ENTRIES) if (e.key === key || e.key.startsWith(`${key}#`)) out[e.key] = pv(value, spread);
+  return { [SCALE_TRACK]: out };
+};
+
+/** `scale` as C3's and C4's learned loss scale (pooled and each setting's copy). */
+export const scaleValues = (scale = PLANTED_SCALE, spread = 0.02): ProfileValues => {
+  const keys = ALL_ENTRIES.filter((e) => e.key === LOSS_SCALE || (e.key.startsWith(`${LOSS_SCALE}#`) && !e.key.includes('.tau'))).map((e) => e.key);
+  return Object.fromEntries([CODE.C3, CODE.C4].map((k) => [tyreOf(k), Object.fromEntries(keys.map((key) => [key, pv(scale, spread)]))]));
+};
+
+/** Each slick's planted fresh-set offset as its learned value (C3 exactly 0). */
+export const offsetValues = (): ProfileValues => Object.fromEntries(SLICKS.map((k) => [tyreOf(k), { [FRESH_OFFSET]: pv(OFFSET[k] as number, k === CODE.C3 ? 0 : 0.0005) }]));
+
+/**
+ * What a lap-noise draw's state prediction can read, at the simulation's truth: the planted curve and scale, the fresh
+ * offsets, track 3's T (`session-levels.base`), no field gain (`track-evolution.evolution` 0), no fuel effect; the
+ * declared values of the lap formula's other owners (field and driver levels, warm-up) on the race's profiles.
+ */
+export const noiseStateValues = (): ProfileValues =>
+  merged(
+    declaredValues('session-levels', 'track', [SCALE_TRACK]),
+    declaredValues('session-levels', 'driver', AI_DRIVERS),
+    declaredValues('track-evolution', 'track', [SCALE_TRACK]),
+    declaredValues('tyre-warmup', 'tyre', TYRES),
+    declaredValues('driver-pace', 'driver', AI_DRIVERS),
+    declaredValues('car-pace', 'car', ['car:0', 'car:1', 'car:2', 'car:3', 'car:4']),
+    unitValues(),
+    curveValues(),
+    scaleValues(),
+    offsetValues(),
+    trackValue(BASE, SCALE_T_MS, 50),
+    trackValue(EVOLUTION, 0, 1e-6),
+    trackValue(FUEL_EFFECT, 0, 1),
+    // every car the same pace: each AI driver's push pace 0 (its declared default comes from the ratings file)
+    Object.fromEntries(AI_DRIVERS.map((d) => [d, { 'driver-pace.offset': pv(0, 0.0005) }])),
+  );
+
+/** A lap-noise race: every car the same pace, no field gain, no warm-up (the declared warm-up is 0), each car's own planted noise. */
+export const noiseRace = (o: Omit<Parameters<typeof scaleRace>[0], 'noiseOf' | 'carOffsetMs' | 'evolutionMsPerLap' | 'warmupMs'> & { noiseOf?: (car: number) => number }): DeepReadonly<SessionSlice> =>
+  scaleRace({ noiseOf: plantedNoise, ...o, carOffsetMs: 0, evolutionMsPerLap: 0, warmupMs: [0, 0] });
 
 /** `curves(code)` as each compound's learned curve (a small spread), every per-setting copy of no curve key needed (the curve has none). */
 export const curveValues = (curves: (code: Code) => readonly number[] = curveOf, spread = 5): ProfileValues =>
@@ -600,9 +774,13 @@ export const fuelValues = (msPerKg = 30): ProfileValues => {
   return { [SCALE_TRACK]: out };
 };
 
-/** What each estimator's estimate reads: the declared tyre values, and its reads (T for fresh-offset; the curve and γ for the scale). */
+/**
+ * What each estimator's estimate reads: the declared `tyre-pace` values, and its reads: fresh-offset none (no T: Q1 B);
+ * loss-curve none; lap-noise its state prediction's values (`noiseStateValues`); loss-scale the curve, the learned lap
+ * noise (the simulation's `LAP_NOISE_MS` for every driver) and γ.
+ */
 export const valuesFor = (id: string): ProfileValues => {
-  if (id === IDS.freshOffset) return merged(tyreValues(), baseValues());
-  if (id === IDS.lossScale) return merged(tyreValues(), curveValues(), fuelValues());
-  return tyreValues();
+  if (id === IDS.lapNoise) return noiseStateValues();
+  if (id === IDS.lossScale) return merged(unitValues(), curveValues(), lapNoiseValues(LAP_NOISE_MS), fuelValues());
+  return unitValues();
 };

@@ -1,21 +1,28 @@
-// E3 (race model Plan 2; design §8, math §3.2 "Wear within a stint", §7.1, §7.5; R16, R23, R31, R57, R61, R68, R80;
-// C3, C8, C31, C62a, C86): `tyre-pace`'s three estimators, every value kind 3 (a game statement or what one fixes: no
-// level, never refined):
-// - `fresh-offset` → `tyre-pace.freshOffset`: the game's `lapDeltaTime` between new sets, against C3 (C3 = 0 exactly,
-//   zero point `tyre-c3-0`); no lap rule applies (R23);
-// - `loss-curve` → `tyre-pace.lossCurve.<knot>`: the game's stated loss of the fitted set (against a new set of its
-//   compound) by its wear %, a piecewise-linear table at 3 … 30 % (R80; the last slope above 30 %, user Q7 A);
-// - `loss-scale` → `tyre-pace.lossScale` (per race-length setting, R68): the measured over the stated loss, from dry,
-//   clean, AI-driven laps outside warm-up windows of cars on different set ages in the same laps of a race (research
-//   27's method; reads the learned curve; subtracts the learned fuel effect).
-// Every estimator passes `checkEstimator`; the row's own tests pin what each measurement takes.
+// E3 (race model Plan 2, test round 2; design §8, math §3.2 "Wear within a stint", §7.1, §7.5; R16, R23, R31, R44, R57,
+// R60, R61, R62, R68, R80; the user's Q9 A, Q10 B; rulings Q1 B, Q4 A, Q5 A, Q6 A, Q7 A; C3, C8, C31, C62a, C86):
+// `tyre-pace`'s four estimators:
+// - `fresh-offset` → `tyre-pace.freshOffset` (kind 3) and `.freshOffset.spread` (kind 3, Q9 A): the game's
+//   `lapDeltaTime` between new sets, against C3 (C3 = 0 exactly, zero point `tyre-c3-0`), as a fraction of the session's
+//   own median clean lap (Q1 B); the spread between sessions learned with it;
+// - `loss-curve` → `tyre-pace.lossCurve.<knot>` (kind 3) and `.lossCurve.spread` (kind 3, a log factor on the whole
+//   curve, Q9 A): the game's stated loss of the fitted set (against a new set of its compound) by its wear %, a
+//   piecewise-linear table at 3 … 30 % (R80; the last slope above 30 %, Q7 A);
+// - `lap-noise` → `tyre-pace.lapNoiseMs` (kind 1, a driver value, Q10 B): one clean dry AI lap's scatter around its
+//   state's prediction within a race; loss-scale's fit noise;
+// - `loss-scale` → `tyre-pace.lossScale` (kind 1 by Q10 B, per race-length setting, R68; races only, Q5 A): the measured
+//   over the stated loss, from dry, clean, AI-driven laps outside warm-up windows of cars on different set ages in the
+//   same laps of a race (research 27's method; reads the learned curve and lap noise; subtracts the learned fuel effect).
+// `tyre-pace.lossPerPct` keeps no estimator until Plan 3 (Q6 A). Every estimator passes `checkEstimator`; the row's own
+// tests pin what each measurement takes.
 import { describe, expect, it } from 'vitest';
-import { unknown, type EntryKey, type ParentRef, type ProfileId, type ProfileKind } from '@pitwall/domain';
-import { createRng, type DeepReadonly, type Estimator, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import { unknown, type EntryKey, type ProfileId } from '@pitwall/domain';
+import { chainOrder, createRng, type DeepReadonly, type Estimator, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
 import { ALL_ENTRIES, TYRE_PACE_ESTIMATORS, ZERO_POINTS } from '../../src/index.ts';
 import { checkEstimator, closeTo } from '../../../engine/test/support/estimator-properties.ts';
 import {
+  AI_DRIVERS,
   aiSeats,
+  baseValues,
   C3,
   catalogueKeys,
   CODE,
@@ -24,7 +31,10 @@ import {
   curveSession,
   curveValues,
   CURVE_KEYS,
+  CURVE_SPREAD,
+  docParents,
   FRESH_OFFSET,
+  FRESH_SPREAD,
   freshSession,
   FUEL_EFFECT,
   genSession,
@@ -32,22 +42,29 @@ import {
   IDS,
   INTER,
   KNOTS,
+  LAP_NOISE,
+  lapNoiseValues,
   LOSS_SCALE,
   merged,
   noDataSlice,
+  noiseRace,
+  normal,
   num,
   OFFSET,
   pick,
+  plantedNoise,
   PLANTED_SCALE,
   ref,
   scaleRace,
   simulateCurve,
   simulateFresh,
+  simulateNoise,
   simulateScale,
   statistics,
   TRACKS,
   tyreOf,
   tyreValues,
+  unitValues,
   valuesFor,
   WET,
   type Seat,
@@ -68,70 +85,98 @@ const estimateOver = (e: AnyEstimator, slices: readonly DeepReadonly<SessionSlic
   return e.estimate(statOf(e, slices), read, read, CTX);
 };
 
-/** The data-only estimate of one setting group (R68: what M7a's settingPool pools; kind 3, so no τs). */
+/** The data-only estimate of one setting group (R68: what M7a's settingPool pools). */
 const groupOver = (e: AnyEstimator, slices: readonly DeepReadonly<SessionSlice>[], values: Readonly<ProfileValues> = valuesFor(e.id)) => {
   if (e.estimateGroup === undefined) throw new Error(`${e.id}: no estimateGroup`);
   return e.estimateGroup(statOf(e, slices), lookup(values), {}, CTX).values;
 };
 
+/** One session's observations (`observe` over its statistic) with `values` read. */
+const observed = (e: AnyEstimator, slice: DeepReadonly<SessionSlice>, values: Readonly<ProfileValues> = valuesFor(e.id)) => e.observe(e.measure(slice, CTX), lookup(values), CTX).values;
+
+/** The variance of the one normal observation of `profile`'s `key` (pooled or a setting's copy, R68) in `obs`. */
+const varianceOf = (obs: ReturnType<typeof observed>, profile: ProfileId, key: EntryKey): number => {
+  const hits = Object.entries(obs).filter(([r]) => r === `${profile}|${key}` || r.startsWith(`${profile}|${key}#`));
+  const normal = hits.map(([, o]) => o).find((o) => o?.kind === 'normal');
+  if (normal?.kind !== 'normal') throw new Error(`no normal observation of ${profile}|${key}: ${hits.map(([r]) => r).join(', ')}`);
+  return normal.variance;
+};
+
 const ROWS = [
-  { id: IDS.freshOffset, key: FRESH_OFFSET, simulate: simulateFresh, gen: genSession.freshOffset, reads: [] as string[], perSetting: false },
-  { id: IDS.lossCurve, key: CURVE_KEYS[0] as EntryKey, simulate: simulateCurve, gen: genSession.lossCurve, reads: [] as string[], perSetting: false },
-  { id: IDS.lossScale, key: LOSS_SCALE, simulate: simulateScale, gen: genSession.lossScale, reads: [IDS.lossCurve], perSetting: true },
+  { id: IDS.freshOffset, key: FRESH_OFFSET, simulate: (rng: Parameters<typeof simulateFresh>[0]) => simulateFresh(rng), gen: genSession.freshOffset, reads: [] as string[], tyre: true },
+  { id: IDS.lossCurve, key: CURVE_KEYS[0] as EntryKey, simulate: (rng: Parameters<typeof simulateCurve>[0]) => simulateCurve(rng), gen: genSession.lossCurve, reads: [] as string[], tyre: true },
+  // lap-noise's reads: open question of test round 2 (what its state's prediction reads); not pinned here
+  { id: IDS.lapNoise, key: LAP_NOISE, simulate: simulateNoise, gen: genSession.lapNoise, reads: undefined, tyre: false },
+  { id: IDS.lossScale, key: LOSS_SCALE, simulate: simulateScale, gen: genSession.lossScale, reads: [IDS.lapNoise, IDS.lossCurve], tyre: true },
 ] as const;
 
 const E = (id: string): AnyEstimator => pick(TYRE_PACE_ESTIMATORS as readonly AnyEstimator[] | undefined, id);
 
-describe('tyre-pace estimators: the declaration (P0 catalogue, R80; entry-keys §1, §3; design §8)', () => {
-  it('holds exactly the three estimators of the row: fresh-offset, loss-curve, loss-scale', () => {
+describe('tyre-pace estimators: the declaration (P0 catalogue, R80, Q9 A, Q10 B; entry-keys §1, §3; design §8)', () => {
+  it('holds exactly the four estimators of the row: fresh-offset, loss-curve, lap-noise, loss-scale (lossPerPct none until Plan 3, Q6 A)', () => {
     expect([...((TYRE_PACE_ESTIMATORS as readonly AnyEstimator[] | undefined) ?? [])].map((e) => e.id).sort()).toEqual(Object.values(IDS).sort());
   });
 
   for (const row of ROWS) {
-    it(`${row.id}: entries as the catalogue's, quick, version 1, unit tyre-pace, reads ${row.reads.length === 0 ? 'none' : row.reads.join(', ')}, no levelReads`, () => {
+    it(`${row.id}: entries as the catalogue's, quick, version 1, unit tyre-pace${row.reads === undefined ? '' : `, reads ${row.reads.length === 0 ? 'none' : row.reads.join(', ')}`}, no levelReads`, () => {
       const e = E(row.id);
       const catalogue = catalogueKeys(row.id);
       expect(e.unit).toBe('tyre-pace');
       expect(e.kind).toBe('quick');
       expect(e.version).toBe(1);
       expect(e.isolatedBy.trim().length).toBeGreaterThan(0);
-      expect([...e.reads]).toEqual(row.reads);
+      if (row.reads !== undefined) expect([...e.reads].sort()).toEqual([...row.reads].sort());
       expect(e.levelReads ?? []).toEqual([]);
       expect(e.entries).toContain(row.key);
       for (const k of e.entries) expect(catalogue).toContain(k);
       for (const k of catalogue.filter((c) => !c.includes('#'))) expect(e.entries).toContain(k);
     });
 
-    it(`${row.id}: parents exactly entry-keys §3 (a slick toward the tyre population's same key; inter, wet and the population roots: no slick parent)`, () => {
-      const e = E(row.id);
-      const expected: Record<EntryKey, Partial<Record<ProfileKind, ParentRef>>> = {};
-      for (const d of ALL_ENTRIES.filter((x) => x.estimator === row.id && !x.key.includes('#'))) {
-        expected[d.key] = d.scope === 'each' ? { slick: { profile: 'tyre:population', key: d.key }, inter: null, wet: null, tyrePopulation: null } : { tyrePopulation: null };
-      }
-      expect(e.parents).toEqual(expected);
+    it(`${row.id}: parents exactly entry-keys §3`, () => {
+      expect(E(row.id).parents).toEqual(docParents(row.id));
     });
 
-    it(`${row.id}: tyre values are unweighted (R16): discount is the identity`, () => {
-      const e = E(row.id);
-      const s = e.measure(row.simulate(createRng(3)).sessions[0]!, CTX);
-      expect(closeTo(e.discount(s, 0.25), s)).toBe(true);
-    });
+    if (row.tyre) {
+      it(`${row.id}: tyre values are unweighted (R16): discount is the identity`, () => {
+        const e = E(row.id);
+        const s = e.measure(row.simulate(createRng(3)).sessions[0]!, CTX);
+        expect(closeTo(e.discount(s, 0.25), s)).toBe(true);
+      });
+    }
   }
 
-  it('the curve has one key per knot 3, 6, 9, 12, 15, 20, 30 % (R80); the curve is 0 at 0 % (no key)', () => {
-    expect(E(IDS.lossCurve).entries.filter((k) => !k.endsWith('.tauBetween'))).toEqual(KNOTS.map((k) => `tyre-pace.lossCurve.${k}`));
+  it('fresh-offset learns the offset and its spread between sessions (Q9 A); loss-curve the knots and the curve spread', () => {
+    expect(E(IDS.freshOffset).entries).toEqual(expect.arrayContaining([FRESH_OFFSET, FRESH_SPREAD]));
+    expect(E(IDS.lossCurve).entries).toEqual(expect.arrayContaining([...CURVE_KEYS, CURVE_SPREAD]));
   });
 
-  it('loss-scale reads the curve and subtracts the learned fuel effect (R44; research 27: 30 ms/kg × fuel against the field); the scale is per setting: estimateGroup (R68)', () => {
+  it('the curve has one key per knot 3, 6, 9, 12, 15, 20, 30 % (R80); the curve is 0 at 0 % (no key)', () => {
+    expect(E(IDS.lossCurve).entries.filter((k) => /^tyre-pace\.lossCurve\.\d+$/.test(k))).toEqual(KNOTS.map((k) => `tyre-pace.lossCurve.${k}`));
+  });
+
+  it('loss-scale reads the curve and the lap noise, subtracts the learned fuel effect (R44; research 27: γ × fuel against the field); the scale is per setting: estimateGroup (R68)', () => {
     const e = E(IDS.lossScale);
+    expect(e.reads).toEqual(expect.arrayContaining([IDS.lossCurve, IDS.lapNoise]));
     expect(e.subtracts ?? []).toContain(FUEL_EFFECT);
     expect(typeof e.estimateGroup).toBe('function');
+  });
+
+  it('chain order: lap-noise and loss-curve before loss-scale (Q10 B: lap noise first among its reads)', () => {
+    const order = chainOrder(TYRE_PACE_ESTIMATORS as readonly AnyEstimator[]).map((e) => e.id);
+    expect(order.indexOf(IDS.lapNoise)).toBeLessThan(order.indexOf(IDS.lossScale));
+    expect(order.indexOf(IDS.lossCurve)).toBeLessThan(order.indexOf(IDS.lossScale));
   });
 });
 
 describe('tyre-pace estimators: checkEstimator (C86; M8 observe properties)', () => {
+  const planted: Record<string, string> = {
+    [IDS.freshOffset]: 'offsets against C3 and their spread between sessions',
+    [IDS.lossCurve]: 'S-shaped curves and the curve spread',
+    [IDS.lapNoise]: "each AI driver's lap scatter (60 … 420 ms)",
+    [IDS.lossScale]: 'scale 1.3',
+  };
   for (const row of ROWS) {
-    it(`${row.id} passes checkEstimator, recovering the planted ${row.id === IDS.freshOffset ? 'offsets against C3' : row.id === IDS.lossCurve ? 'S-shaped curves' : 'scale 1.3'}`, () => {
+    it(`${row.id} passes checkEstimator, recovering the planted ${planted[row.id]}`, () => {
       const e = E(row.id);
       checkEstimator(e, {
         gen: statistics(e, row.gen),
@@ -149,13 +194,26 @@ describe('tyre-pace estimators: checkEstimator (C86; M8 observe properties)', ()
   }
 });
 
-describe('fresh-offset: the game’s lapDeltaTime between new sets, against C3 (math §7.1, §7.5; R23)', () => {
+describe('fresh-offset: the game’s lapDeltaTime between new sets, against C3 (math §7.1, §7.5; R23; Q1 B, Q9 A)', () => {
   const e = (): AnyEstimator => E(IDS.freshOffset);
   /** Eight sessions stating the planted offsets exactly. */
-  const exact = (o: { hidden?: boolean; rain?: boolean; kind?: 'practice' | 'qualifying' | 'race'; offsets?: Readonly<Record<number, number>> } = {}) =>
+  const exact = (o: { hidden?: boolean; rain?: boolean; kind?: 'practice' | 'qualifying' | 'race'; offsets?: Readonly<Record<number, number>>; slowMs?: (car: number, lap: number) => number } = {}) =>
     TRACKS.map(({ track, tMs }, i) =>
-      freshSession({ ref: `exact-${i}`, track, tMs, allocation: i % 2 === 0 ? HARD_ALLOCATION : [CODE.C3, CODE.C4, CODE.C5], offsets: o.offsets ?? OFFSET, ...(o.hidden !== undefined && { hidden: o.hidden }), ...(o.rain !== undefined && { rain: o.rain }), ...(o.kind !== undefined && { kind: o.kind }) }),
+      freshSession({
+        ref: `exact-${i}`,
+        track,
+        tMs,
+        allocation: i % 2 === 0 ? HARD_ALLOCATION : [CODE.C3, CODE.C4, CODE.C5],
+        offsets: o.offsets ?? OFFSET,
+        ...(o.hidden !== undefined && { hidden: o.hidden }),
+        ...(o.rain !== undefined && { rain: o.rain }),
+        ...(o.kind !== undefined && { kind: o.kind }),
+        ...(o.slowMs !== undefined && { slowMs: o.slowMs }),
+      }),
     );
+  const sameOffsets = (a: ProfileValues, b: ProfileValues, tol = 1e-9): void => {
+    for (const k of [CODE.C2, CODE.C3, CODE.C4, CODE.C5]) expect(closeTo(b[tyreOf(k)]?.[FRESH_OFFSET], a[tyreOf(k)]?.[FRESH_OFFSET], tol), String(k)).toBe(true);
+  };
 
   it('C3 stays 0 exactly (zero point tyre-c3-0): its value is 0 after any sessions', () => {
     for (const seed of [1, 2, 3]) {
@@ -172,6 +230,18 @@ describe('fresh-offset: the game’s lapDeltaTime between new sets, against C3 (
     expect(num(out[tyreOf(CODE.C5)]?.[FRESH_OFFSET])).toBeCloseTo(OFFSET[CODE.C5] as number, 3);
   });
 
+  it("divides by the session's own median clean lap (Q1 B), never session-levels.base: the snapshot's T at 60 s changes nothing", () => {
+    const a = estimateOver(e(), exact());
+    const b = estimateOver(e(), exact(), merged(unitValues(), baseValues(() => 60_000)));
+    sameOffsets(a, b);
+  });
+
+  it('the median, not the mean (Q1 B): three clean laps 30 s slower move no offset', () => {
+    const a = estimateOver(e(), exact());
+    const slow = (car: number, lap: number): number => ((car === 0 && (lap === 2 || lap === 3)) || (car === 1 && lap === 4) ? 30_000 : 0);
+    sameOffsets(a, estimateOver(e(), exact({ slowMs: slow })), 1e-6);
+  });
+
   it('only the new sets count: the fitted set’s own stated loss moves no offset', () => {
     const a = estimateOver(e(), exact());
     const worn = TRACKS.map(({ track, tMs }, i) => {
@@ -180,18 +250,19 @@ describe('fresh-offset: the game’s lapDeltaTime between new sets, against C3 (
       const laps = s.projection.laps.map((l) => (l.tyreSets.known ? { ...l, tyreSets: { ...l.tyreSets, value: l.tyreSets.value.map((x) => (x.fitted ? x : { ...x, lapDeltaMs: x.lapDeltaMs - 900 })) } } : l));
       return { ...s, projection: { ...s.projection, laps } } as DeepReadonly<SessionSlice>;
     });
-    const b = estimateOver(e(), worn);
-    for (const k of [CODE.C2, CODE.C3, CODE.C4, CODE.C5]) expect(closeTo(b[tyreOf(k)]?.[FRESH_OFFSET], a[tyreOf(k)]?.[FRESH_OFFSET], 1e-6), String(k)).toBe(true);
+    sameOffsets(a, estimateOver(e(), worn), 1e-6);
   });
 
   it('inter and wet never move (R31, R57: deferred by profile; no slick parent): stated +5 % and +9 %, they keep their declared defaults', () => {
     const declared = tyreValues();
     const out = estimateOver(e(), exact({ offsets: { ...OFFSET, [CODE.inter]: 0.05, [CODE.wet]: 0.09 } }));
     for (const p of [INTER, WET]) {
-      const v = out[p]?.[FRESH_OFFSET];
-      if (v === undefined) continue;
-      expect(num(v), p).toBe(num(declared[p]?.[FRESH_OFFSET]));
-      expect(v.total, p).toBe(declared[p]?.[FRESH_OFFSET]?.total);
+      for (const key of [FRESH_OFFSET, FRESH_SPREAD]) {
+        const v = out[p]?.[key];
+        if (v === undefined) continue;
+        expect(num(v), `${p} ${key}`).toBe(num(declared[p]?.[key]));
+        expect(v.total, `${p} ${key}`).toBe(declared[p]?.[key]?.total);
+      }
     }
   });
 
@@ -199,13 +270,11 @@ describe('fresh-offset: the game’s lapDeltaTime between new sets, against C3 (
     const base = exact();
     const a = estimateOver(e(), base);
     const b = estimateOver(e(), [...base, ...exact({ hidden: true }).map((s, i) => ({ ...s, ref: { sessionUid: `hidden-${i}`, weekendId: `w-hidden-${i}` } }) as DeepReadonly<SessionSlice>)]);
-    for (const k of [CODE.C2, CODE.C4, CODE.C5]) expect(closeTo(b[tyreOf(k)]?.[FRESH_OFFSET], a[tyreOf(k)]?.[FRESH_OFFSET]), String(k)).toBe(true);
+    for (const k of [CODE.C2, CODE.C4, CODE.C5]) for (const key of [FRESH_OFFSET, FRESH_SPREAD]) expect(closeTo(b[tyreOf(k)]?.[key], a[tyreOf(k)]?.[key]), `${k} ${key}`).toBe(true);
   });
 
-  it('no lap rule applies (R23: stated without a lap): a session in rain states the same offsets as a dry one', () => {
-    const dry = estimateOver(e(), exact());
-    const wet = estimateOver(e(), exact({ rain: true }));
-    for (const k of [CODE.C2, CODE.C4, CODE.C5]) expect(closeTo(wet[tyreOf(k)]?.[FRESH_OFFSET], dry[tyreOf(k)]?.[FRESH_OFFSET]), String(k)).toBe(true);
+  it('no lap rule applies to the statement (R23): a session in rain states the same offsets as a dry one', () => {
+    sameOffsets(estimateOver(e(), exact()), estimateOver(e(), exact({ rain: true })));
   });
 
   it('practice, qualifying and race teach it (teaches)', () => {
@@ -215,9 +284,17 @@ describe('fresh-offset: the game’s lapDeltaTime between new sets, against C3 (
       expect(Math.abs(num(out[tyreOf(CODE.C4)]?.[FRESH_OFFSET]) - prior), kind).toBeGreaterThan(0.004);
     }
   });
+
+  it('a planted spread between sessions comes back as freshOffset.spread (Q9 A): 0.4 % against 0.04 % over 24 sessions', () => {
+    const spreadOf = (scatter: number): number => num(estimateOver(e(), simulateFresh(createRng(17), { scatter, n: 24 }).sessions)[tyreOf(CODE.C4)]?.[FRESH_SPREAD]);
+    const wide = spreadOf(0.004);
+    const narrow = spreadOf(0.0004);
+    expect(Math.abs(wide / 0.004 - 1)).toBeLessThan(0.35);
+    expect(wide).toBeGreaterThan(3 * narrow);
+  }, 120_000);
 });
 
-describe('loss-curve: the game’s stated loss against wear %, a table per compound (R80, research 27 §1’s stated loss)', () => {
+describe('loss-curve: the game’s stated loss against wear %, a table per compound (R80, research 27 §1’s stated loss; Q9 A)', () => {
   const e = (): AnyEstimator => E(IDS.lossCurve);
   /** Eight races on C3 and C4 at the planted curves exactly (factor 1). */
   const exact = (o: { hidden?: boolean; rain?: boolean; kind?: 'practice' | 'qualifying' | 'race'; othersMs?: number } = {}) =>
@@ -230,8 +307,8 @@ describe('loss-curve: the game’s stated loss against wear %, a table per compo
     const out = estimateOver(e(), exact());
     for (const code of [CODE.C3, CODE.C4]) {
       const got = knotsOf(out, tyreOf(code));
-      const planted = curveOf(code);
-      got.forEach((y, i) => expect(Math.abs(y / (planted[i] as number) - 1), `${code} at ${KNOTS[i]} %`).toBeLessThan(0.03));
+      const plantedCurve = curveOf(code);
+      got.forEach((y, i) => expect(Math.abs(y / (plantedCurve[i] as number) - 1), `${code} at ${KNOTS[i]} %`).toBeLessThan(0.03));
       const at = (k: number): number => (k === 0 ? 0 : (got[KNOTS.indexOf(k as (typeof KNOTS)[number])] as number));
       const slope = (a: number, b: number): number => (at(b) - at(a)) / (b - a);
       expect(slope(6, 12), String(code)).toBeGreaterThan(2 * slope(0, 6));
@@ -242,7 +319,7 @@ describe('loss-curve: the game’s stated loss against wear %, a table per compo
   it('only the fitted set against a new set of its own compound counts: new sets of other compounds move no knot', () => {
     const a = estimateOver(e(), exact());
     const b = estimateOver(e(), exact({ othersMs: -777 }));
-    for (const code of [CODE.C3, CODE.C4]) for (const k of CURVE_KEYS) expect(closeTo(b[tyreOf(code)]?.[k], a[tyreOf(code)]?.[k]), `${code} ${k}`).toBe(true);
+    for (const code of [CODE.C3, CODE.C4]) for (const k of [...CURVE_KEYS, CURVE_SPREAD]) expect(closeTo(b[tyreOf(code)]?.[k], a[tyreOf(code)]?.[k]), `${code} ${k}`).toBe(true);
   });
 
   it('sets realism hides teach nothing (C8)', () => {
@@ -250,7 +327,7 @@ describe('loss-curve: the game’s stated loss against wear %, a table per compo
     const a = estimateOver(e(), base);
     const hidden = exact({ hidden: true }).map((s, i) => ({ ...s, ref: { sessionUid: `hidden-${i}`, weekendId: `w-hidden-${i}` } }) as DeepReadonly<SessionSlice>);
     const b = estimateOver(e(), [...base, ...hidden]);
-    for (const code of [CODE.C3, CODE.C4]) for (const k of CURVE_KEYS) expect(closeTo(b[tyreOf(code)]?.[k], a[tyreOf(code)]?.[k]), `${code} ${k}`).toBe(true);
+    for (const code of [CODE.C3, CODE.C4]) for (const k of [...CURVE_KEYS, CURVE_SPREAD]) expect(closeTo(b[tyreOf(code)]?.[k], a[tyreOf(code)]?.[k]), `${code} ${k}`).toBe(true);
   });
 
   it('no lap rule applies (R23): a session in rain states the same curve as a dry one', () => {
@@ -273,16 +350,104 @@ describe('loss-curve: the game’s stated loss against wear %, a table per compo
     const sessions = TRACKS.map(({ track, tMs }, i) => curveSession({ ref: `inter-${i}`, track, tMs, allocation: HARD_ALLOCATION, codes: [CODE.inter, CODE.wet, CODE.C3], factor: 1, curves: () => curveOf(CODE.C2) }));
     const out = estimateOver(e(), sessions);
     for (const p of [INTER, WET]) {
-      for (const k of CURVE_KEYS) {
+      for (const k of [...CURVE_KEYS, CURVE_SPREAD]) {
         const v = out[p]?.[k];
         if (v === undefined) continue;
         expect(num(v), `${p} ${k}`).toBe(num(declared[p]?.[k]));
       }
     }
   });
+
+  it('a planted spread between sessions comes back as lossCurve.spread (Q9 A: a log factor on the whole curve): 0.2 against 0.02 over 24 sessions', () => {
+    const spreadOf = (scatter: number): number => num(estimateOver(e(), simulateCurve(createRng(19), { scatter, n: 24 }).sessions)[C3]?.[CURVE_SPREAD]);
+    const wide = spreadOf(0.2);
+    const narrow = spreadOf(0.02);
+    expect(Math.abs(wide / 0.2 - 1)).toBeLessThan(0.35);
+    expect(wide).toBeGreaterThan(3 * narrow);
+  }, 120_000);
 });
 
-describe('loss-scale: the measured over the stated tyre loss, cars on different set ages in the same laps (R80, R38; research 27’s method)', () => {
+describe("lap-noise: one clean dry AI lap's scatter around its state's prediction within a race (Q10 B; R62, R60)", () => {
+  const e = (): AnyEstimator => E(IDS.lapNoise);
+  const races = (seed: number, n = 4, o: Omit<Parameters<typeof noiseRace>[0], 'ref' | 'rng'> = {}) => {
+    const rng = createRng(seed);
+    return Array.from({ length: n }, (_, i) => noiseRace({ ref: `n${seed}-${i}`, rng, ...o }));
+  };
+  const noiseOf = (out: ProfileValues, d: ProfileId): number => num(out[d]?.[LAP_NOISE]);
+  const same = (a: ProfileValues, b: ProfileValues, drivers: readonly ProfileId[] = AI_DRIVERS): void => {
+    for (const d of drivers) expect(closeTo(b[d]?.[LAP_NOISE], a[d]?.[LAP_NOISE], 1e-9), d).toBe(true);
+  };
+
+  it("each AI driver's planted scatter comes back (60 … 420 ms; within 25 % over four races), in the planted order", () => {
+    const out = estimateOver(e(), races(101));
+    AI_DRIVERS.forEach((d, c) => expect(Math.abs(noiseOf(out, d) / plantedNoise(c) - 1), d).toBeLessThan(0.25));
+    expect(noiseOf(out, AI_DRIVERS[9]!)).toBeGreaterThan(3 * noiseOf(out, AI_DRIVERS[0]!));
+  });
+
+  it('a driver with no laps is its parent ± its spread: the AI driver population (R61, R63)', () => {
+    const values = valuesFor(IDS.lapNoise);
+    const out = estimateOver(e(), [...races(103), noDataSlice('driver:ai:77')!], values);
+    const pop = out['driver:ai-population']?.[LAP_NOISE] ?? values['driver:ai-population']?.[LAP_NOISE];
+    expect(num(out['driver:ai:77']?.[LAP_NOISE])).toBeCloseTo(num(pop), 9);
+  });
+
+  it('kind 1 (R62): each driver with laps gets its own round and session τ of the lap noise', () => {
+    const out = estimateOver(e(), races(105));
+    for (const d of [AI_DRIVERS[0]!, AI_DRIVERS[5]!]) {
+      expect(num(out[d]?.[`${LAP_NOISE}.tauRound`]), d).toBeGreaterThan(0);
+      expect(num(out[d]?.[`${LAP_NOISE}.tauSession`]), d).toBeGreaterThan(0);
+    }
+  });
+
+  it('races only (teaches): a practice and a qualifying with 3 s scatter change no lap noise', () => {
+    const base = races(107);
+    const a = estimateOver(e(), base);
+    for (const kind of ['practice', 'qualifying'] as const) same(a, estimateOver(e(), [...base, ...races(108, 1, { kind, noiseOf: () => 3000 })]));
+  });
+
+  it('a wet race teaches nothing (dry laps only): a race in rain with 3 s scatter changes no lap noise', () => {
+    const base = races(109);
+    same(estimateOver(e(), base), estimateOver(e(), [...base, ...races(110, 1, { rain: true, noiseOf: () => 3000 })]));
+  });
+
+  it('neutralised, invalid, in-laps and out-laps teach nothing (cleanLap): 20 s more on each of them moves no lap noise', () => {
+    const a = estimateOver(e(), races(111));
+    const pit = (car: number, l: number): boolean => l === 8 + car || l === 9 + car;
+    const disturbed = races(111, 4, {
+      scShare: (_, l) => (l >= 14 && l <= 16 ? 1 : 0),
+      invalid: (car, l) => car === 3 && l > 22,
+      extra: (car, l) => ((l >= 14 && l <= 16) || (car === 3 && l > 22) || pit(car, l) ? 20_000 : 0),
+    });
+    same(a, estimateOver(e(), disturbed));
+  });
+
+  it('wear realism hides is skipped, never read around (C8): a car whose wear is hidden, its laps 3 s scattered, moves no other driver', () => {
+    const hide = (slices: readonly DeepReadonly<SessionSlice>[]): DeepReadonly<SessionSlice>[] =>
+      slices.map((s) => {
+        const hidden = { fl: unknown('realism'), fr: unknown('realism'), rl: unknown('realism'), rr: unknown('realism') };
+        const laps = s.projection.laps.map((l) => (l.carId === 5 ? { ...l, wearAtStartPct: hidden, wearAtEndPct: hidden } : l));
+        return { ...s, projection: { ...s.projection, laps } } as DeepReadonly<SessionSlice>;
+      });
+    const a = estimateOver(e(), hide(races(113)));
+    const b = estimateOver(e(), hide(races(113, 4, { noiseOf: (car) => (car === 5 ? 3000 : plantedNoise(car)) })));
+    same(a, b);
+  });
+
+  it("a person's laps never move an AI value (R44, R60: the cut): the person's laps 2 s scattered change no AI driver's and no AI population value", () => {
+    const seats: Seat[] = [...aiSeats(9), { human: 'driver:person:p1', car: 'car:4' }];
+    const values = merged(valuesFor(IDS.lapNoise), lapNoiseValues(500, undefined, ['driver:person:p1']));
+    const a = estimateOver(e(), races(115, 4, { seats }), values);
+    const b = estimateOver(e(), races(115, 4, { seats, noiseOf: (car) => (car === 9 ? 2000 : plantedNoise(car)) }), values);
+    const ai = [...AI_DRIVERS.slice(0, 9), 'driver:ai-population'];
+    for (const p of ai) {
+      const keys = Object.keys(a[p] ?? {});
+      expect(keys.length, p).toBeGreaterThan(0);
+      for (const k of keys) expect(closeTo(b[p]?.[k], a[p]?.[k]), `${p} ${k}`).toBe(true);
+    }
+  });
+});
+
+describe('loss-scale: the measured over the stated tyre loss, cars on different set ages in the same laps (R80, R38; research 27’s method; Q10 B)', () => {
   const e = (): AnyEstimator => E(IDS.lossScale);
   const races = (seed: number, n = 6, o: Omit<Parameters<typeof scaleRace>[0], 'ref' | 'rng'> = {}) => {
     const rng = createRng(seed);
@@ -306,7 +471,7 @@ describe('loss-scale: the measured over the stated tyre loss, cars on different 
     expect(scaleOf(out, CODE.C3)).toBeGreaterThan(scaleOf(out, CODE.C4) + 0.2);
   });
 
-  it("the stated loss is the learned curve's (reads loss-curve): halving the read curve doubles the data-only scale", () => {
+  it("the stated loss is the learned curve's (reads loss-curve, through lossCurveAtMs): halving the read curve doubles the data-only scale", () => {
     const slices = races(41, 4);
     const full = groupOver(e(), slices);
     const half = groupOver(e(), slices, merged(valuesFor(IDS.lossScale), curveValues((code) => curveOf(code).map((y) => y / 2))));
@@ -324,6 +489,16 @@ describe('loss-scale: the measured over the stated tyre loss, cars on different 
       expect(v, String(code)).toBeDefined();
       expect(Math.abs((v?.value ?? Number.NaN) - PLANTED_SCALE), String(code)).toBeLessThan(3 * (v?.se ?? 0) + 0.02);
     }
+  });
+
+  it("the learned lap noise is the fit's noise (Q10 B): a wide learned lap noise widens loss-scale's observation, a narrow one narrows it", () => {
+    const [race] = races(55, 1);
+    const at = (ms: number): number => varianceOf(observed(e(), race!, merged(valuesFor(IDS.lossScale), lapNoiseValues(ms))), C3, LOSS_SCALE);
+    const narrow = at(100);
+    const wide = at(400);
+    expect(wide).toBeGreaterThan(4 * narrow);
+    expect(at(200)).toBeGreaterThan(narrow);
+    expect(at(200)).toBeLessThan(wide);
   });
 
   it('warm-up windows, in-laps and out-laps teach nothing (warmupWindow, cleanLap): 5 s more on each of them moves no scale', () => {
@@ -347,8 +522,9 @@ describe('loss-scale: the measured over the stated tyre loss, cars on different 
 
   it("AI-driven laps only (R80: a person's laps teach it only in the human stage, never here): a person's laps 3 s slower on worn sets move no scale", () => {
     const seats: Seat[] = [...aiSeats(9), { human: 'driver:person:p1', car: 'car:4' }];
-    const a = estimateOver(e(), races(81, 4, { seats }));
-    const b = estimateOver(e(), races(81, 4, { seats, extra: (car, l) => (car === 9 ? 100 * l : 0) }));
+    const values = merged(valuesFor(IDS.lossScale), lapNoiseValues(120, undefined, ['driver:person:p1']));
+    const a = estimateOver(e(), races(81, 4, { seats }), values);
+    const b = estimateOver(e(), races(81, 4, { seats, extra: (car, l) => (car === 9 ? 100 * l : 0) }), values);
     same(a, b);
   });
 
@@ -359,10 +535,10 @@ describe('loss-scale: the measured over the stated tyre loss, cars on different 
     same(a, estimateOver(e(), [...base, ...wet]));
   });
 
-  it('a qualifying teaches nothing (teaches: practice, race)', () => {
+  it('races only (teaches, Q5 A: the measurement is within a race): a practice and a qualifying teach nothing', () => {
     const base = races(93, 4);
     const a = estimateOver(e(), base);
-    same(a, estimateOver(e(), [...base, ...races(94, 1, { kind: 'qualifying', scale: () => 3 })]));
+    for (const kind of ['practice', 'qualifying'] as const) same(a, estimateOver(e(), [...base, ...races(94, 1, { kind, scale: () => 3 })]));
   });
 
   it('wear realism hides is skipped, never read around (C8): a car whose wear is hidden, 3 s slower on worn sets, moves no scale', () => {
@@ -379,9 +555,34 @@ describe('loss-scale: the measured over the stated tyre loss, cars on different 
 
   it('C3 and C4 both pulled toward the tyre population (R61): a compound with no race data is its parent', () => {
     const out = estimateOver(e(), races(97, 4));
-    const pop = estimateOver(e(), races(97, 4))['tyre:population']?.[LOSS_SCALE];
+    const pop = out['tyre:population']?.[LOSS_SCALE];
     expect(pop).toBeDefined();
     // tyre:16 (C5) is named by the soft allocation but never run in these races
     expect(num(out[tyreOf(CODE.C5)]?.[LOSS_SCALE])).toBeCloseTo(num(pop), 9);
   });
+
+  it('kind 1 (Q10 B): C3 and C4 each get their own round and session τ of the scale', () => {
+    const out = estimateOver(e(), races(99, 4));
+    for (const code of [CODE.C3, CODE.C4]) {
+      expect(num(out[tyreOf(code)]?.[`${LOSS_SCALE}.tauRound`]), String(code)).toBeGreaterThan(0);
+      expect(num(out[tyreOf(code)]?.[`${LOSS_SCALE}.tauSession`]), String(code)).toBeGreaterThan(0);
+    }
+  });
+
+  it("a planted race-to-race spread comes back as the scale's session τ (Q10 B): 0.3 against 0.03 on the log scale, 14 sprint weekends of two races", () => {
+    const tauOf = (tau: number): number => {
+      const rng = createRng(4243);
+      const slices = Array.from({ length: 14 }, (_, w) =>
+        (['sprint', 'race'] as const).map((r) => {
+          const own = new Map<number, number>([CODE.C3, CODE.C4].map((k) => [k, Math.min(2.9, PLANTED_SCALE * Math.exp(tau * normal(rng)))]));
+          return scaleRace({ ref: `w${w}-${r}`, weekend: `w${w}`, rng, noiseMs: 40, scale: (code) => own.get(code) ?? PLANTED_SCALE });
+        }),
+      ).flat();
+      return num(estimateOver(e(), slices, merged(valuesFor(IDS.lossScale), lapNoiseValues(40)))[C3]?.[`${LOSS_SCALE}.tauSession`]);
+    };
+    const wide = tauOf(0.3);
+    const narrow = tauOf(0.03);
+    expect(Math.abs(wide / 0.3 - 1)).toBeLessThan(0.4);
+    expect(wide).toBeGreaterThan(2 * narrow);
+  }, 300_000);
 });
