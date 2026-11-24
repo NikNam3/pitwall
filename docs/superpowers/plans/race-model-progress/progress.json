@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-24T01:01+01:00",
+ "updated": "2026-11-24T09:01+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -145,56 +145,56 @@
     {
      "id": "P0",
      "name": "Plan 2 contracts",
-     "state": "implement",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T04:27+01:00"
     },
     {
      "id": "P1",
      "name": "P0 logic",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T04:27+01:00"
     },
     {
      "id": "W1",
      "name": "Weather recorder",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T04:41+01:00"
     },
     {
      "id": "S1",
      "name": "Check data",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "implement",
+     "updated": "2026-11-24T08:50+01:00"
     },
     {
      "id": "S2",
      "name": "Item 23 spike",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-24T08:50+01:00"
     },
     {
      "id": "M12",
      "name": "Stored-slice reader",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T05:32+01:00"
     },
     {
      "id": "M2b",
      "name": "Student-t levels, age weights",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T05:34+01:00"
     },
     {
      "id": "L1",
      "name": "Shared measurement helpers",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T04:41+01:00"
     },
     {
      "id": "M8",
      "name": "Refinement through levels",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "implement",
+     "updated": "2026-11-24T06:10+01:00"
     },
     {
      "id": "M7a",
@@ -205,14 +205,14 @@
     {
      "id": "M5",
      "name": "Run snapshot",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-24T08:44+01:00"
     },
     {
      "id": "M6",
      "name": "Roles and association",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T09:01+01:00"
     },
     {
      "id": "M13",
@@ -223,8 +223,8 @@
     {
      "id": "M9",
      "name": "Garage panel",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T05:36+01:00"
     },
     {
      "id": "U1",
@@ -337,38 +337,38 @@
     {
      "id": "C1",
      "name": "lap-model",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "review",
+     "updated": "2026-11-24T09:01+01:00"
     },
     {
      "id": "C2",
      "name": "stop-cost",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "review",
+     "updated": "2026-11-24T09:01+01:00"
     },
     {
      "id": "C3",
      "name": "tyre-model",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "review",
+     "updated": "2026-11-24T09:01+01:00"
     },
     {
      "id": "C4",
      "name": "race-hazard consumer",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "review",
+     "updated": "2026-11-24T09:01+01:00"
     },
     {
      "id": "C5",
      "name": "race-interaction consumer",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "review",
+     "updated": "2026-11-24T09:01+01:00"
     },
     {
      "id": "C6",
      "name": "driver-noise",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "review",
+     "updated": "2026-11-24T09:01+01:00"
     },
     {
      "id": "C7",
