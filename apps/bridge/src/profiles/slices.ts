@@ -15,7 +15,7 @@ import { recordingDecisions } from '../pipeline/decision-sidecars.ts';
 import { PwrecParser } from '../pwrec/parser.ts';
 import type { SessionKey, StoredSessionRow } from '../storage/db.ts';
 import { readCorrection } from './association/corrections.ts';
-import { compoundCode } from './basis/slots-association.ts';
+import { storedSlotsOf } from './basis/slots-association.ts';
 import { storedAssociationWith } from './basis/stored-association.ts';
 import type { HeldOutSession } from './check/held-out.ts';
 import { checkSessions, type CheckRepository, type ReadCheckOptions, type StoredCheckRow, type StoredSlots } from './check/stored-slices.ts';
@@ -85,16 +85,6 @@ export function recordingGameVersion(path: string | null): string | null {
 // ---------------------------------------------------------------------------------------------------------------------
 // Bases of the rows (M11's fix round)
 
-/** The game codes of every actual compound the session's laps and stints ran, in code order. */
-function compoundsOf(projection: Projection): number[] {
-  const codes = new Set<number>();
-  for (const record of [...projection.stints, ...projection.laps]) {
-    const code = compoundCode(record.actualCompound);
-    if (code !== undefined) codes.add(code);
-  }
-  return [...codes].sort((a, b) => a - b);
-}
-
 /** The own weekend's earlier sessions of the row's seat (C62), for a final basis without a basis sidecar. */
 function earlierOf(repo: CheckRepository, row: StoredSessionRow): EarlierSession[] {
   const player = row.cars.find((c) => c.carId === row.playerCar)?.carKey;
@@ -141,16 +131,6 @@ const numberSetting = (row: StoredSessionRow, name: string): Known<number> => {
   const v = row.settings[name];
   return typeof v === 'number' ? known(v, 0) : unknown('notReceived');
 };
-
-/** A session's slots as storage records them, by car id. */
-function slotsOf(row: StoredSessionRow, projection: Projection): StoredSlots {
-  const count = row.cars.length === 0 ? 0 : Math.max(...row.cars.map((c) => c.carId)) + 1;
-  const cars = Array.from({ length: count }, (_, slot) => {
-    const c = row.cars.find((x) => x.carId === slot);
-    return c === undefined ? null : { teamId: c.carKey.teamId, driverId: c.driverId };
-  });
-  return { trackId: row.trackId, cars, compounds: compoundsOf(projection) };
-}
 
 /**
  * The session's state: `current` when every complete feed of it that can be read is current; else why it is not read.
@@ -272,7 +252,7 @@ export async function readStoredSlices(o: ReadStoredSlicesOptions): Promise<Stor
         raceLength: setting.raceLength,
       },
       track: o.track(row) as Known<DeepReadonly<TrackData>>,
-      association: association(plan.ref, slotsOf(row, projection), row.pwrecPath),
+      association: association(plan.ref, storedSlotsOf(row, projection), row.pwrecPath),
       gameVersion,
     }) as DeepReadonly<SessionSlice>;
     out.push({ ref: plan.ref, slice, round: plan.round, open: plan.open, gameVersion });

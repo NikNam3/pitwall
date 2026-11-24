@@ -17,10 +17,12 @@
 //   describe); a later edit of the saved plan changes nothing of it; after a flashback it is the newest choice at or
 //   before the frame restored to (C27a, C33); a replay shows the recorded ones (`showRecorded`).
 import type { BasisActive } from '@pitwall/contracts';
-import { NO_BASIS, type BasisSidecar, type CarKey, type FeedId, type SessionBasis, type SessionRef, type TeamId, type TrackId, type WeekendPhase } from '@pitwall/domain';
+import { NO_BASIS, type Association, type BasisSidecar, type CarKey, type FeedId, type SessionBasis, type SessionRef, type TeamId, type TrackId, type WeekendPhase } from '@pitwall/domain';
 import type { BasisContext, DeepReadonly } from '@pitwall/engine/readers';
 import type { TopicHub } from '../hub/topic-hub.ts';
 import type { Logger } from '../log.ts';
+import { associationOf, storedSlotsOf } from '../profiles/basis/slots-association.ts';
+import type { StoredSlots } from '../profiles/check/stored-slices.ts';
 import type { StoredAssociationOf } from '../profiles/basis/stored-association.ts';
 import type { SessionKey, SessionRow, StoredSessionRow } from '../storage/db.ts';
 import type { RebuildService } from '../storage/rebuild-service-types.ts';
@@ -34,9 +36,9 @@ export type BasisInputs = {
   rebuild: Pick<RebuildService, 'ensureCurrent'>;
   lastChoice: Pick<LastChoiceStore, 'read'>;
   /**
-   * Contract change 8 (race model Plan 2 Task M5; TEST-PHASE STUB, type only): a basis session's final association as
-   * the bridge reads it when the session enters the basis (`storedAssociation(dataDir)`), appended to the basis sidecar's
-   * `associations` with the record index; unset: every basis session's association from its slots alone.
+   * Contract change 8 (C62, C62c): a basis session's final association as the bridge reads it when the session enters
+   * the basis (`storedAssociation(dataDir)`), appended to the basis sidecar's `associations` with the record index; unset:
+   * every basis session's association from its slots alone.
    */
   association?: StoredAssociationOf;
 };
@@ -66,7 +68,12 @@ export type BasisRunOptions = {
   chosen: () => boolean;
   /** A continued recording (C59) whose decisions sidecar holds a `basisChosen`: they come back as its replay runs. */
   recordedChoice?: boolean;
+  /** The record index a basis session enters at: the record being processed, the next the session keeps (C76); default 0. */
+  recordIndex?: () => number;
 };
+
+type AssociationEntry = NonNullable<BasisSidecar['associations']>[number];
+const sameRef = (a: SessionRef, b: SessionRef): boolean => a.sessionUid === b.sessionUid && a.weekendId === b.weekendId;
 
 /**
  * The preselection's kind of the session from its weekend phase (C14). At the first Participants no frame has been
@@ -115,6 +122,8 @@ export class BasisRun {
   #sidecar: BasisSidecar | undefined;
   /** Every plan choice that reached the feed in the session, in order (R20): the sidecar's `plans`. */
   #plans: PlanEntry[] = [];
+  /** Each basis session's final association when it entered, in order (contract change 8): the sidecar's `associations`. */
+  #associations: AssociationEntry[] = [];
   #rebuilding: BasisProgress = null;
   /** The named sessions' rows by `refText`, read once each. */
   readonly #rows = new Map<string, StoredSessionRow | null>();
@@ -131,6 +140,7 @@ export class BasisRun {
     if (opts.recorded !== undefined && opts.recorded !== null) {
       this.#sidecar = { start: opts.recorded.start, preselected: opts.recorded.preselected };
       this.#plans = [...(opts.recorded.plans ?? [])];
+      this.#associations = [...(opts.recorded.associations ?? [])];
     }
   }
 
@@ -158,17 +168,57 @@ export class BasisRun {
       this.#start = context?.basis ?? NO_BASIS;
       this.#inUse = this.#start;
       this.#publish();
-      return context;
+      return this.#withAssociations(context, player);
     }
     this.#inUse = this.#start;
     this.#publish();
-    return this.#o.storage?.basisContext(this.#start ?? NO_BASIS, player);
+    return this.#withAssociations(this.#o.storage?.basisContext(this.#start ?? NO_BASIS, player), player);
   }
 
   /** The context of a chosen basis for the player's seat (`basis.registered`, C62): only the sessions the seat stored. */
   registered(basis: SessionBasis): BasisContext | undefined {
     const player = this.#player;
-    return player === undefined ? undefined : this.#o.storage?.basisContext(basis, player);
+    return player === undefined ? undefined : this.#withAssociations(this.#o.storage?.basisContext(basis, player), player);
+  }
+
+  /**
+   * Each session of a basis entering the run with its final association (C62, C62c; contract change 8): the newest one
+   * the sidecar recorded for it up to now (a replay, a continued recording's first part: C38); else, live, the one the
+   * bridge reads now (`live.association`), appended to the sidecar with the record index when it differs from the
+   * newest recorded; else the association from its slots alone (`associationOf`), human frames none.
+   */
+  #withAssociations(context: BasisContext | undefined, player: CarKey): BasisContext | undefined {
+    if (context === undefined) return undefined;
+    const at = this.#o.recordIndex?.() ?? 0;
+    const read = this.#o.live?.association;
+    let added = false;
+    const sessions = context.sessions.map((s) => {
+      const ref: SessionRef = { sessionUid: s.sessionUid, weekendId: s.weekendId };
+      const recorded = this.#associations.findLast((e) => sameRef(e.session, ref) && e.at <= at);      if (this.#o.recorded !== undefined && recorded !== undefined) return { ...s, association: structuredClone(recorded.association) };
+      const row = this.#o.storage?.seatRowsOf([ref], player)?.[0];
+      if (row === undefined) return s;
+      const slots = storedSlotsOf(row, s.projection);
+      const association = read === undefined ? undefined : this.#readAssociation(read, ref, slots, row.pwrecPath);
+      if (association === undefined) return { ...s, association: associationOf(slots) };
+      if (recorded === undefined || JSON.stringify(recorded.association) !== JSON.stringify(association)) {
+        this.#associations.push({ session: ref, association, at });
+        added = true;
+      }
+      return { ...s, association: structuredClone(association) };
+    });
+    if (added) this.#writeSidecar();
+    return { ...context, sessions };
+  }
+
+  /** A basis session's final association as the bridge reads it now; `undefined` (logged) when it cannot be read. */
+  #readAssociation(read: StoredAssociationOf, ref: SessionRef, slots: StoredSlots, recording: string | null): Association | undefined {
+    const { log, feedId } = this.#o;
+    try {
+      return read(ref, slots, recording);
+    } catch (error) {
+      log.error({ feedId, session: ref, err: error }, 'basis association not read: the session enters with its slots alone');
+      return undefined;
+    }
   }
 
   /**
@@ -292,7 +342,11 @@ export class BasisRun {
     const { file } = this.#o;
     const sidecar = this.#sidecar;
     if (file === undefined || sidecar === undefined) return;
-    const value: RecordedBasis = { ...sidecar, ...(this.#plans.length > 0 && { plans: this.#plans }) };
+    const value: RecordedBasis = {
+      ...sidecar,
+      ...(this.#plans.length > 0 && { plans: this.#plans }),
+      ...(this.#associations.length > 0 && { associations: this.#associations }),
+    };
     this.#o.writeSidecar(basisSidecarPath(file), value);
   }
 

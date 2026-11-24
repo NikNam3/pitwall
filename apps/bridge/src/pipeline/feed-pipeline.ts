@@ -523,6 +523,9 @@ export class FeedPipeline {
   #snapshotRun: { session: SessionProcessor; run: SnapshotRun; published: string | undefined } | undefined;
   /** The game version (`<major>.<minor>`) of the newest decoded packet's header; `null` before any. */
   #gameVersion: string | null = null;
+  /** The records the source delivered so far, and the index of the one being delivered (a replay's record index, C76). */
+  #delivered = 0;
+  #delivering = 0;
   /** A replay's snapshot sidecar decoded against today's entries (C62a); `null` without one (declared defaults). */
   readonly #recordedSnapshots: RunSnapshots | null;
   /** A replay's start snapshot by the record index it entered the live run at (`startAt`, C38). */
@@ -900,6 +903,8 @@ export class FeedPipeline {
   }
 
   #deliver(packet: RawPacket): void {
+    // The index of the record being delivered: a replay's record index, as the live run placed it in the session file.
+    this.#delivering = this.#delivered++;
     // A replay's decisions go to the running session before the record they were committed at (C76): the frame they
     // land on is the one their live pick landed on. The placement module owns that order.
     // The recorded plan choices likewise go before the record they reached the live feed at (R20), and the recorded
@@ -1400,7 +1405,7 @@ export class FeedPipeline {
         aiDriverIds: [...new Set(present.flatMap((car) => (car.ai && car.driverId !== null ? [car.driverId] : [])))],
         compounds: slots.compounds,
       },
-      recordIndex: session.place(null).recordIndex,
+      recordIndex: this.#recordIndex(),
       gameVersion: this.#gameVersion,
     };
   }
@@ -1573,9 +1578,18 @@ export class FeedPipeline {
         if (!result.ok) this.#log.warn({ feedId: this.#feedId, reason: result.reason, message: result.message }, 'a basis was not committed');
       },
       chosen: () => this.#basisRun === run && this.#session?.hasBasisChoice === true,
+      recordIndex: () => this.#recordIndex(),
       ...(continued !== undefined && { recordedChoice: continued.decisions.some(({ decision }) => decision.kind === 'basisChosen') }),
     });
     return run;
+  }
+
+  /**
+   * The record index of the record being processed (C76): live, the next record the session file keeps; a replay, the
+   * index of the record its source is delivering (its session file's, as the live run placed it).
+   */
+  #recordIndex(): number {
+    return this.#replays ? this.#delivering : (this.#session?.place(null).recordIndex ?? 0);
   }
 
   /** A new session's storage, if the pipeline stores. */

@@ -76,7 +76,7 @@ export class StreamHash {
   readonly #left: ReadonlySet<TopicName>;
   readonly #hash: Hash = createHash('sha256');
 
-  /** `jobTopics` and the topics of `leaveOut` stay out of the hash. */
+  /** The messages of `jobTopics` and of the topics of `leaveOut` stay out of the hash. */
   constructor(jobTopics: ReadonlySet<TopicName>, leaveOut: readonly TopicName[] = []) {
     this.#left = new Set([...jobTopics, ...leaveOut]);
   }
