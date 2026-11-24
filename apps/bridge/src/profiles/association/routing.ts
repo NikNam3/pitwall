@@ -21,6 +21,10 @@ export type AssociationRoutingDeps = {
   now: () => string;
   /** Flags every learned value resting on session `ref` stale (`ProfileStore.markStaleFrom`); how many. */
   markStale: (ref: SessionRef) => number;
+  /** Whether storage holds session `ref` (C60): only a stored session is corrected (C62c). */
+  stored: (ref: SessionRef) => boolean;
+  /** Whether a feed runs session `ref` now: a running session is not corrected yet (C62c: "after session"). */
+  running: (ref: SessionRef) => boolean;
 };
 
 type Answer = { ok: true } | { ok: false; reason: string };

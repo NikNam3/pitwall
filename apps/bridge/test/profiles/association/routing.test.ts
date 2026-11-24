@@ -33,6 +33,8 @@ function joined() {
     seatOf: () => null,
     now: () => '2026-11-23T10:00:00.000Z',
     markStale: () => 0,
+    stored: () => false,
+    running: (ref) => [...sessions.values()].includes(ref.sessionUid),
   });
   return { routing, got };
 }

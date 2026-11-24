@@ -97,6 +97,8 @@ function bridge(namings: readonly SeatNaming[] = []) {
     seatOf: () => null,
     now: () => COMMITTED_AT,
     markStale: () => 0,
+    stored: () => false,
+    running: (ref) => [...pipelines.values()].some((p) => p.runningSession()?.sessionUid === ref.sessionUid),
   });
   const feed = (id: FeedId): Feed => {
     const p = probe();

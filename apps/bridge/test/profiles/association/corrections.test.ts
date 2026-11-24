@@ -44,6 +44,9 @@ const routingOn = (dataDir: string, o: Partial<AssociationRoutingDeps> = {}): As
     seatOf: (_ref, car) => (car === 0 ? SEAT : { teamId: 4, raceNumber: 7 }),
     now: () => NOW,
     markStale: () => 0,
+    // a stored session no feed runs: what every correction here corrects, unless a test says otherwise
+    stored: () => true,
+    running: () => false,
     ...o,
   });
 
@@ -118,6 +121,33 @@ describe('profiles.association.correct (C62c, C24, C60, math §9.3)', () => {
     expect(answer.ok).toBe(false);
     expect(readCorrection(data, REF)).toBeNull();
     expect(flagged).toBe(0);
+  });
+
+  it('a correction for a running session is rejected; for a stored, finished one it is written (C62c: after session; C73)', () => {
+    const data = tmp();
+    let flagged = 0;
+    let running = true;
+    let stored = true;
+    const routing = routingOn(data, { markStale: () => ++flagged, running: (ref) => running && ref.sessionUid === REF.sessionUid, stored: (ref) => stored && ref.sessionUid === REF.sessionUid });
+    const correct = () => routing.apply({ kind: 'profiles.association.correct', session: REF, role: human0, profile: 'driver:person:dr' });
+    // stored (its log grows as it runs) and a feed runs it: rejected, never stored, nothing flagged
+    const whileRunning = correct();
+    expect(whileRunning.ok).toBe(false);
+    if (!whileRunning.ok) expect(whileRunning.reason).toEqual(expect.any(String));
+    expect(readCorrection(data, REF)).toBeNull();
+    expect(existsSync(correctionPath(data, REF))).toBe(false);
+    expect(flagged).toBe(0);
+    // not stored, no feed runs it: rejected too
+    running = false;
+    stored = false;
+    expect(correct().ok).toBe(false);
+    expect(readCorrection(data, REF)).toBeNull();
+    expect(flagged).toBe(0);
+    // stored and finished: written, the values learned from it flagged
+    stored = true;
+    expect(correct()).toEqual({ ok: true });
+    expect(readCorrection(data, REF)).toEqual({ session: REF, roles: [{ role: human0, profile: 'driver:person:dr', seat: SEAT, committedAt: NOW }] });
+    expect(flagged).toBe(1);
   });
 
   it('markStaleFrom flags only values whose learned sessions name the session, once', () => {
