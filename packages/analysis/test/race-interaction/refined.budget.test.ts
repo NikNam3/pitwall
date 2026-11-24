@@ -1,7 +1,8 @@
 // E17's speed targets (race model Plan 2, Global constraints "Speed targets"): each of `race-interaction`'s refined
 // calculators ≤ 2 ms per pass (the mean over lap 70 of the long-race builder, 70 laps × 20 cars, with three full basis
 // sessions loaded) and each round calculator ≤ 150 ms per run (three full basis sessions; it runs only on its
-// triggers). The track is Zandvoort's file (its braking zones), so the passes are measured as in a real race. Each
+// triggers). This session reaches each refined calculator through the held-zones calculator's output (`liveFrom`, E17
+// round 2), folded frame by frame before the timer as the scheduler runs it. The track is Zandvoort's file (its braking zones), so the passes are measured as in a real race. Each
 // figure is the best of several warm passes, so machine load cannot flake it (docs/testing.md 6). The timer is in this
 // test only.
 import { known, type OpenSpan, type ProfileValue, type Span } from '@pitwall/domain';
@@ -10,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { zandvoortTrack } from '../../../../test-support/track.ts';
 import { RACE_INTERACTION_ESTIMATORS, RACE_INTERACTION_LIVE } from '../../src/race-interaction/estimators.ts';
+import { RACE_INTERACTION_ZONES, raceInteractionZonesCalculator } from '../../src/race-interaction/zones-calculator.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
 import { learned } from '../shared/refine/support.ts';
 import { DIFFICULTY_KEY, estimatorOf, PASS_DIFFICULTY, RACECRAFT, RACECRAFT_KEY } from './estimator-support.ts';
@@ -82,9 +84,36 @@ const best = (run: () => void): number => {
   return min;
 };
 
-/** The upstream outputs an estimator's calculators read at `frame` (racecraft: the pass difficulty's round and refined), computed before the timer. */
+/**
+ * The held-zones calculator's output at each frame of lap 70 (E17 round 2, ruling Q1 (a)): initialised on the frame
+ * before the lap, folding each frame's delta, as the scheduler runs it; computed before the timer (its own cost is a
+ * fold of the frame's new entries, C31.1, counted in zones.work.test.ts).
+ */
+const zonesOfLap70 = ((): Map<number, unknown> => {
+  const frames = race.framesOfLap(70);
+  const z = raceInteractionZonesCalculator;
+  let acc = z.init(viewAt((frames[0] as number) - 1));
+  const out = new Map<number, unknown>();
+  for (const f of frames) {
+    const v = viewAt(f);
+    acc = z.update(acc, v.delta, v);
+    out.set(f, z.output(acc, v));
+  }
+  return out;
+});
+let zonesMemo: Map<number, unknown> | undefined;
+const zonesAt = (frame: number): unknown => {
+  zonesMemo ??= zonesOfLap70();
+  if (!zonesMemo.has(frame)) throw new Error(`no zones output at frame ${frame}`);
+  return zonesMemo.get(frame);
+};
+
+/**
+ * The upstream outputs an estimator's calculators read at `frame` (a frame of lap 70): the held-zones calculator's
+ * (`liveFrom`); racecraft also the pass difficulty's round and refined; computed before the timer.
+ */
 const upstreamAt = (id: string, frame: number): Map<string, unknown> => {
-  const outputs = new Map<string, unknown>();
+  const outputs = new Map<string, unknown>([[RACE_INTERACTION_ZONES, zonesAt(frame)]]);
   if (id !== RACECRAFT) return outputs;
   const up = estimatorOf(RACE_INTERACTION_ESTIMATORS, PASS_DIFFICULTY);
   outputs.set(roundId(PASS_DIFFICULTY), roundCalculator(up).compute(viewAt(frame, outputs)));

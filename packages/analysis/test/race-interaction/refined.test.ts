@@ -1,6 +1,8 @@
 // `race-interaction`'s refined values (race model Plan 2 E17 on M8; math §3, §3.2; R24a, R30, R35, R40; C31, C39, C41,
 // C43): each estimator through M8's round and refined calculators with its spec (`RACE_INTERACTION_LIVE`), racecraft
 // after the pass difficulty (its levelReads), and the unit's `race-interaction-refined` as the union of their live values.
+// This session reaches both through the unit's incremental held-zones calculator (`race-interaction-zones`, M8's
+// `liveFrom`; E17 round 2, ruling Q1 (a)): every run here supplies its output, as the scheduler hands it on.
 import { known, type EntryKey, type Known, type ProfileValue } from '@pitwall/domain';
 import type { DeepReadonly, EngineView, Estimator, ProfileValues } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
@@ -8,6 +10,7 @@ import { engineView } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
 import { RACE_INTERACTION_ESTIMATORS, RACE_INTERACTION_LIVE } from '../../src/race-interaction/estimators.ts';
 import { raceInteractionRefinedCalculator } from '../../src/race-interaction/refined.ts';
+import { RACE_INTERACTION_ZONES, raceInteractionZonesCalculator } from '../../src/race-interaction/zones-calculator.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId, sessionValue, type LiveOutput, type RoundOutput } from '../../src/shared/refine/index.ts';
 import { learned, NU_NORMAL, num } from '../shared/refine/support.ts';
 import { associationOf, DIFFICULTY_KEY, estimatorOf, everyNth, PASS_DIFFICULTY, PASS_TRACK, passProjection, RACECRAFT, RACECRAFT_KEY, type Pair } from './estimator-support.ts';
@@ -68,9 +71,15 @@ const viewOf = (o: { pairs?: Pair[]; laps?: number; delta?: EngineView['delta'] 
   });
 };
 
-/** Runs each estimator's `round:<id>` then `refined:<id>` on `view`, in chain order, as the scheduler hands them on. */
-const runAll = (view: EngineView) => {
-  let outputs = new Map(view.outputs);
+/** The held-zones calculator's output on `view` from scratch (`init`, then `output`), as on a fresh run. */
+const zonesOf = (view: EngineView): unknown => raceInteractionZonesCalculator.output(raceInteractionZonesCalculator.init(view), view);
+
+/**
+ * Runs the held-zones calculator on `zonesView` (default `view`), then each estimator's `round:<id>` and `refined:<id>`
+ * on `view`, in chain order, as the scheduler hands them on.
+ */
+const runAll = (view: EngineView, zonesView: EngineView = view) => {
+  let outputs = new Map<string, unknown>([...view.outputs, [RACE_INTERACTION_ZONES, zonesOf(zonesView)]]);
   const out: Record<string, { round: DeepReadonly<RoundOutput>; live: DeepReadonly<LiveOutput> }> = {};
   for (const id of ALL) {
     const e = est(id);
@@ -122,11 +131,20 @@ describe('this session moves the levels (R35, R40)', () => {
     expect(often).toBeGreaterThan(num(at(live, 'driver:ai:21', RACECRAFT_KEY)));
   });
 
+  it("the refined values read this session through the zones calculator's output (liveFrom), not the projection: an empty race's output gives the no-data values", () => {
+    const busy = viewOf({ pairs: pairs(() => everyNth(2)) });
+    const fed = runAll(busy, viewOf({ laps: 0 })).out;
+    const none = runAll(viewOf({ laps: 0 })).out;
+    expect(at(fed[PASS_DIFFICULTY]?.live.live ?? {}, 'track:3', DIFFICULTY_KEY)).toEqual(at(none[PASS_DIFFICULTY]?.live.live ?? {}, 'track:3', DIFFICULTY_KEY));
+    expect(at(fed[RACECRAFT]?.live.live ?? {}, 'driver:ai:20', RACECRAFT_KEY)).toEqual(at(none[RACECRAFT]?.live.live ?? {}, 'driver:ai:20', RACECRAFT_KEY));
+  });
+
   for (const id of ALL) {
-    it(`${id}: its refined calculator reads only what it declares (C41: the guarded view, with profiles, does not throw)`, () => {
+    it(`${id}: its refined calculator reads only what it declares, the zones calculator among them (C41: the guarded view, with profiles, does not throw)`, () => {
       const view = viewOf();
       const { outputs } = runAll(view);
       const calc = refinedCalculator(est(id), specOf(id));
+      expect(calc.reads).toContainEqual({ calculator: RACE_INTERACTION_ZONES });
       const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
       expect(calc.compute(guarded).known).toBe(true);
     });

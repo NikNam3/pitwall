@@ -12,13 +12,13 @@
 // Both read the unit's one episode rule (`zones.ts` over `episodesOf`, C43). Only races teach them; wet zones never
 // (R31, R57). Raw zones per session: quick (C31.1).
 import { profileKindOf, type EntryKey, type ParentRef, type ProfileId, type ProfileKind, type ValueRef } from '@pitwall/domain';
-import type { ChangeTrigger, Estimator, EstimatorCtx, EstimatorId, Observation, ProfileValues, ReadValue } from '@pitwall/engine/readers';
+import type { CalculatorId, ChangeTrigger, DeepReadonly, Estimator, EstimatorCtx, EstimatorId, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { difficultyFit, fixedCurveOf, racecraftFit } from './curve.ts';
 import { keysOf, poolGroup, refOf, type Member, type PooledSession } from './pooling.ts';
 import { combineZones, discountZones, dropZones, DRIVER_DEFAULTS, measureZones, type SessionZones, type ZoneStat } from './zones.ts';
 
-/** How an estimator's refined calculator reads this session (M8's `refinedCalculator` spec): its live triggers. */
-export type RaceInteractionLive = { live: readonly ChangeTrigger[] };
+/** How an estimator's refined calculator reads this session (M8's `refinedCalculator` spec): its live triggers and `liveFrom` (round 2: the held-zones calculator's output). */
+export type RaceInteractionLive = { live: readonly ChangeTrigger[]; liveFrom?: { unit: CalculatorId; statistic: (output: unknown, slice: DeepReadonly<SessionSlice>) => unknown } };
 
 export const PASS_DIFFICULTY = 'race-interaction.pass-difficulty';
 export const RACECRAFT = 'race-interaction.racecraft';
