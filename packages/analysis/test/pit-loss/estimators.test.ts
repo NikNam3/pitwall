@@ -15,6 +15,7 @@ import { checkEstimator, type EstimatorCheck, type Simulated } from '../../../en
 import type { Rng } from '../../../engine/src/util/rng.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { PIT_LOSS_ESTIMATORS } from '../../src/pit-loss/estimators.ts';
+import { PIT_STOP_ESTIMATORS } from '../../src/pit-stop/estimators.ts';
 import { ALL_ENTRIES, entryOf, ZERO_POINTS } from '../../src/shared/entries/index.ts';
 import {
   CARS,
@@ -413,7 +414,8 @@ describe('pit-loss.in-lap-share-noise (round 2 ruling Q1 A; R62)', () => {
   });
 
   it('chain order: the lane losses, then the share noise, then the share', () => {
-    const order = chainOrder(PIT_LOSS_ESTIMATORS).map((x) => x.id);
+    const own = new Set(PIT_LOSS_ESTIMATORS.map((x) => x.id));
+    const order = chainOrder([...PIT_STOP_ESTIMATORS, ...PIT_LOSS_ESTIMATORS]).map((x) => x.id).filter((id) => own.has(id));
     expect([...order].sort()).toEqual([...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE, IN_LAP_SHARE_NOISE].sort());
     for (const c of CONDITIONS) expect(order.indexOf(LANE_LOSS(c))).toBeLessThan(order.indexOf(IN_LAP_SHARE_NOISE));
     expect(order.indexOf(IN_LAP_SHARE_NOISE)).toBeLessThan(order.indexOf(IN_LAP_SHARE));

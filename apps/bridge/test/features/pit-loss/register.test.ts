@@ -5,10 +5,10 @@ import { PIT_LOSS_ENTRIES, PIT_LOSS_ESTIMATORS, PIT_LOSS_REFINED, refinedId, rou
 import { describe, expect, it } from 'vitest';
 import pitLoss from '../../../src/features/pit-loss/register.ts';
 
-const IDS = ['pit-loss.lane-loss-green', 'pit-loss.lane-loss-vsc', 'pit-loss.lane-loss-sc', 'pit-loss.in-lap-share'];
+const IDS = ['pit-loss.lane-loss-green', 'pit-loss.lane-loss-vsc', 'pit-loss.lane-loss-sc', 'pit-loss.in-lap-share', 'pit-loss.in-lap-share-noise'];
 
 describe('pit-loss feature', () => {
-  it('declares the four estimators of PIT_LOSS_ESTIMATORS', () => {
+  it('declares the five estimators of PIT_LOSS_ESTIMATORS', () => {
     expect(pitLoss.estimators).toBe(PIT_LOSS_ESTIMATORS);
     expect((pitLoss.estimators ?? []).map((e) => e.id).sort()).toEqual([...IDS].sort());
   });
