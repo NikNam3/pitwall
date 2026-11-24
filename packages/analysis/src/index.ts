@@ -135,4 +135,24 @@ export * from './tyre-warmup/index.ts';
 export * from './wear-factors/index.ts';
 export * from './wear-terms/index.ts';
 export * from './wet-pace/index.ts';
-export { feedOf, finalBasis, rounds, sliceOf, type EarlierSession, type Round, type RoundSession, type SliceInput } from './shared/slices/index.ts';
+export {
+  cleanLap,
+  dryLap,
+  feedOf,
+  finalBasis,
+  isDriven,
+  rounds,
+  sliceOf,
+  stopClasses,
+  stopCondition,
+  type DoubleStack,
+  type DriverRole,
+  type EarlierSession,
+  type Round,
+  type RoundSession,
+  type SliceInput,
+  type StopClasses,
+  type StopCondition,
+} from './shared/slices/index.ts';
+export { FIELD_WINDOW_DEFAULT_MS, fieldReference, type LapResidual } from './shared/field-reference/index.ts';
+export { fullResidualMs, lapFormulaMs, progressLapsAt, statePartMs, warmupWindow, type LapState, type LapValues } from './shared/lap-formula/index.ts';
