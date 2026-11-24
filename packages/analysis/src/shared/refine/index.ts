@@ -271,7 +271,8 @@ const indexOf = (entries: readonly EntryDeclaration[]) => {
     const byKey = new Map<EntryKey, EntryDeclaration>();
     for (const e of entries) {
       byKey.set(e.key, e);
-      if (e.in !== undefined) byIn.set(e.in, [...(byIn.get(e.in) ?? []), e]);
+      // the pooled entries only: a member's per-setting copy is read through `keyAt` (R68)
+      if (e.in !== undefined && !e.key.includes('#') && !GENERATED.test(e.key)) byIn.set(e.in, [...(byIn.get(e.in) ?? []), e]);
     }
     ix = { byIn, byKey };
     membersIndex.set(entries, ix);
@@ -404,6 +405,11 @@ export function termVariance(members: readonly Member[], values: ReadValue): num
   const present = new Set(chained.map((c) => c.ref));
   const used = members.filter((m) => present.has(m.ref) && m.coef !== 0);
   if (used.length === 0) return 0;
+  // independent values (no sensitivity, no block): the chain covariance is diag(own²)
+  if (chained.every((c) => c.block === undefined && Object.keys(c.sensitivities).length === 0)) {
+    const ownOf = new Map(chained.map((c) => [c.ref, c.own]));
+    return used.reduce((s, m) => s + m.coef * m.coef * (ownOf.get(m.ref) as number) ** 2, 0);
+  }
   const cov = chainCovariance(chained, [], used.map((m) => m.ref));
   let v = 0;
   used.forEach((a, i) => used.forEach((b, j) => (v += a.coef * b.coef * ((cov[i] as number[])[j] as number))));
@@ -492,7 +498,7 @@ type Run = {
   ctx: EstimatorCtx;
   kind: SessionKind | 'none';
   difficulty: number;
-  progressLaps: number;
+  progressLaps: () => number;
   fuelKg: (driver: ProfileId | null) => number;
 };
 
@@ -505,7 +511,9 @@ const runOf = (view: EngineView, withLaps: boolean): Run => {
   const rl = raceLengthOf(view);
   const kind = sessionKindOf(view.situation.weekendPhase.kind);
   const session = view.live.session;
-  const progressLaps = withLaps ? progressLapsAt(view.history.laps, view.live.sessionTime) : 0;
+  // session progress (R48) once per pass, read only by the terms whose coefficients need it
+  let progress: number | undefined;
+  const progressLaps = (): number => (progress ??= withLaps ? progressLapsAt(view.history.laps, view.live.sessionTime) : 0);
   const learnedAt = (profile: ProfileId | null, key: EntryKey): number | null => {
     if (profile === null) return null;
     const v = held(values, profile, keyAt(entryOf(key), key, rl));
@@ -525,7 +533,7 @@ const runOf = (view: EngineView, withLaps: boolean): Run => {
       if (kind !== 'race') return 0;
       const base = learnedAt(association.track, 'fuel.base');
       if (base === null) return 0;
-      return Math.max(0, session.totalLaps - progressLaps) * base * (learnedAt(driver, 'fuel.burnFactor') ?? 1);
+      return Math.max(0, session.totalLaps - progressLaps()) * base * (learnedAt(driver, 'fuel.burnFactor') ?? 1);
     },
   };
 };
@@ -576,13 +584,15 @@ const ownValues = (e: Estimator<unknown>, values: Values): Record<ProfileId, Rec
 /** What moves (R24a, R30, R57, R68): the kind-1, not deferred values at the session's setting of the profiles the roles name. */
 const movingOf = (e: Estimator<unknown>, run: Run): Moving[] => {
   const out: Moving[] = [];
-  for (const [profile, byKey] of Object.entries(ownValues(e, run.values))) {
-    if (isPopulation(profile)) continue;
+  const refined = e.entries.flatMap((root) => {
+    const entry = entryOf(root);
+    return entry !== undefined && isRefined(entry) ? [{ root, entry, key: keyAt(entry, root, run.rl) }] : [];
+  });
+  if (refined.length === 0) return out;
+  for (const [profile, byKey] of Object.entries(run.values) as [ProfileId, Record<EntryKey, ProfileValue>][]) {
+    if (!refined.some((r) => Object.hasOwn(byKey, r.key)) || isPopulation(profile)) continue;
     const population = (profileAbove(profile) === null ? undefined : (run.values[profileAbove(profile) as ProfileId] as Record<EntryKey, ProfileValue> | undefined)) ?? {};
-    for (const root of e.entries) {
-      const entry = entryOf(root);
-      if (entry === undefined || !isRefined(entry)) continue;
-      const key = keyAt(entry, root, run.rl);
+    for (const { root, entry, key } of refined) {
       const learned = own(byKey, key);
       if (learned === undefined || isDeferred(entry, profile, key) || !learned.value.known) continue;
       const taus = tausAt(byKey, root, run.rl, population);
@@ -615,12 +625,23 @@ const slotOf = (m: Moving, run: Run): TermSlot => {
   }
 };
 
+/** Whether a term's coefficients read the lap's state (a member per lap run or per kg of fuel). */
+const termReadsState = (term: EntryKey): boolean => {
+  const { byIn, byKey } = indexOf(ALL_ENTRIES);
+  const placeholder = COMPOUND_TERM.test(term) ? term.replace(COMPOUND_TERM, '.<compound>') : undefined;
+  const all = [byKey.get(term), ...(byIn.get(term) ?? []), ...(placeholder === undefined ? [] : (byIn.get(placeholder) ?? []))];
+  return all.some((e) => e !== undefined && (e.unit === 'pctLapPerLap' || e.unit === 'msPerKg'));
+};
+
 /** The term's members and its start variance in the term entry's unit (ruling Q2: own total² where the term's coefficient is 0). */
 const termOf = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind): { members: Member[]; termVar: number } => {
   const slot = slotOf(m, run);
   const difficulty = slot.role === 'ai' ? run.difficulty : null;
-  const state: LapState = { progressLaps: run.progressLaps, fuelKg: run.fuelKg(slot.driver), setAgeLaps: 0, wearPct: 0, difficulty, race: kind === 'race' };
-  const members = termMembers(ALL_ENTRIES,[e], rootOf(m.key), slot, { kind, difficulty, raceLength: run.rl }, state, run.baseMs ?? 1);
+  const root = rootOf(m.key);
+  // the state only where a coefficient reads it: evolution by progress, γ by the fuel load (R48)
+  const stated = termReadsState(root);
+  const state: LapState = { progressLaps: stated ? run.progressLaps() : 0, fuelKg: stated ? run.fuelKg(slot.driver) : 0, setAgeLaps: 0, wearPct: 0, difficulty, race: kind === 'race' };
+  const members = termMembers(ALL_ENTRIES, [e], root, slot, { kind, difficulty, raceLength: run.rl }, state, run.baseMs ?? 1);
   const own = members.find((x) => x.ref === m.ref)?.coef ?? 0;
   const read: ReadValue = (p, k) => held(run.values, p, k);
   const termVar = own === 0 ? m.learned.total * m.learned.total : termVariance(members, read) / (own * own);
@@ -777,26 +798,35 @@ const levelDraw = (m: Moving, round: readonly RoundObservation[], target: string
   return { ref: m.ref, target, tauRound: m.levels.tauRound * k, tauSession: m.levels.tauSession * k, nu: m.levels.nu, rate: m.rate || round.some((o) => o.obs.kind === 'counts'), observations };
 };
 
-/** The variance of Σ c · (value + level) over the term by the chain covariance (layer 1 and 2); `ownOnly`: every other value's own spread at 0 and no upstream level (conditional on the reads). */
-const chainVariance = (members: readonly Member[], m: Moving, draws: readonly LevelDraw[], own: LevelDraw, run: Run, ownOnly: boolean): number => {
+/**
+ * The spread of Σ c · (value + level) over the term by the chain covariance (layer 1 and 2): `total` with every value
+ * and the upstream levels its observations read; `own` conditional on the reads (every value outside the term's members
+ * at own spread 0, no upstream level). Without reads the two are the same and computed once.
+ */
+const chainSpread = (members: readonly Member[], m: Moving, draws: readonly LevelDraw[], ownDraw: LevelDraw, run: Run): { total: number; own: number } => {
   const termCoef = members.find((x) => x.ref === m.ref)?.coef ?? 0;
   const others = termCoef === 0 ? [] : members.filter((x) => x.ref !== m.ref && x.coef !== 0);
   const read: ReadValue = (p, k) => held(run.values, p, k);
-  const levels = ownOnly ? [own] : [...draws.filter((d) => d.ref !== m.ref), own];
-  const refs = new Set<ValueRef>([m.ref, ...others.map((x) => x.ref)]);
-  for (const l of levels) for (const o of l.observations) for (const r of Object.keys(o.sensitivities) as ValueRef[]) refs.add(r);
-  let chained = chainedClosure(refs, read);
-  if (ownOnly) {
-    const keep = new Set([m.ref, ...others.map((x) => x.ref)]);
-    chained = chained.map((c) => (keep.has(c.ref) ? c : { ...c, own: 0, block: undefined }) as ChainedValue);
-  }
+  const keep = new Set<ValueRef>([m.ref, ...others.map((x) => x.ref)]);
+  const refs = new Set<ValueRef>(keep);
+  for (const o of ownDraw.observations) for (const r of Object.keys(o.sensitivities) as ValueRef[]) refs.add(r);
+  const upstream = draws.filter((d) => d.ref !== m.ref && refs.has(d.ref));
+  for (const l of upstream) for (const o of l.observations) for (const r of Object.keys(o.sensitivities) as ValueRef[]) refs.add(r);
+  const chained = chainedClosure(refs, read);
   const present = new Set(chained.map((c) => c.ref));
+  if (!present.has(m.ref)) return { total: 0, own: 0 };
   const sel = [{ ref: m.ref, c: 1 }, ...others.filter((x) => present.has(x.ref)).map((x) => ({ ref: x.ref, c: x.coef / termCoef }))];
-  if (!present.has(m.ref)) return 0;
-  const cov = chainCovariance(chained, levels, sel.map((s) => s.ref));
-  let v = 0;
-  sel.forEach((a, i) => sel.forEach((b, j) => (v += a.c * b.c * ((cov[i] as number[])[j] as number))));
-  return Math.max(0, v);
+  const variance = (values: readonly ChainedValue[], levels: readonly LevelDraw[]): number => {
+    const cov = chainCovariance(values, levels, sel.map((s) => s.ref));
+    let v = 0;
+    sel.forEach((a, i) => sel.forEach((b, j) => (v += a.c * b.c * ((cov[i] as number[])[j] as number))));
+    return Math.max(0, v);
+  };
+  const total = Math.sqrt(variance(chained, [...upstream, ownDraw]));
+  const reads = upstream.length > 0 || chained.some((c) => !keep.has(c.ref));
+  if (!reads) return { total, own: total };
+  const fixed = chained.map((c) => (keep.has(c.ref) ? c : ({ ref: c.ref, value: c.value, own: 0, df: c.df, sensitivities: c.sensitivities } as ChainedValue)));
+  return { total, own: Math.min(total, Math.sqrt(variance(fixed, [ownDraw]))) };
 };
 
 /** The refined part: this session's values, the next session's, the level draws (R35, R40, R44, R45). */
@@ -852,7 +882,6 @@ export function refinedCalculator(
       const liveObs = new Map<ValueRef, RoundObservation[]>();
       for (const [ref, o] of observationsAt(obs, run)) liveObs.set(ref, [...(liveObs.get(ref) ?? []), { session: name, obs: o }]);
       const upLevels = ups.flatMap((u) => u.levels as LevelDraw[]);
-      const upNext = ups.flatMap((u) => u.nextLevels as LevelDraw[]);
       const live = new Map<ValueRef, ProfileValue>();
       const next = new Map<ValueRef, ProfileValue>();
       const levels: LevelDraw[] = [];
@@ -861,8 +890,9 @@ export function refinedCalculator(
         const basisObs = (round.observations[m.ref] ?? []) as RoundObservation[];
         const own = inProvenance(m.learned, name) ? [] : (liveObs.get(m.ref) ?? []);
         const all = [...basisObs, ...own];
-        const here = termOf(e, m, run, run.kind === 'none' ? 'practice' : run.kind);
-        const race = termOf(e, m, run, 'race');
+        const kind = run.kind === 'none' ? 'practice' : run.kind;
+        const here = termOf(e, m, run, kind);
+        const race = kind === 'race' ? here : termOf(e, m, run, 'race');
         const draw = levelDraw(m, all, name);
         const nextDraw = levelDraw(m, all, 'new');
         levels.push(draw);
@@ -874,13 +904,9 @@ export function refinedCalculator(
           next.set(m.ref, n);
           continue;
         }
-        const spread = (members: Member[], d: LevelDraw, ups_: readonly LevelDraw[], value: ProfileValue): ProfileValue => {
-          const total = Math.sqrt(chainVariance(members, m, ups_, d, run, false));
-          const ownSd = Math.min(total, Math.sqrt(chainVariance(members, m, ups_, d, run, true)));
-          return { ...value, total, own: ownSd };
-        };
-        live.set(m.ref, spread(here.members, draw, upLevels, v));
-        next.set(m.ref, spread(race.members, nextDraw, upNext, n));
+        // θ_live's total: the chain covariance's diagonal; next: sessionValue's predictive form (math §3), the race's term
+        live.set(m.ref, { ...v, ...chainSpread(here.members, m, upLevels, draw, run) });
+        next.set(m.ref, n);
       }
       const base = ownValues(e, run.values);
       return known({ live: valuesWith(base, live), next: valuesWith(base, next), levels, nextLevels } as DeepReadonly<LiveOutput>, 0);
