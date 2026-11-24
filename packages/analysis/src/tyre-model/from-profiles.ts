@@ -2,7 +2,7 @@
 // compound from the refined values of `wear-factors` and `wear-terms` (their unit aggregates, C43), per role through
 // `profileFor` (C39). The unit does not call it yet; Plan 3 switches it.
 import { actualCompoundFromCode, known, unknown, valueAt, type CarId, type EntryKey, type Known, type ProfileId, type ProfileValue, type ChainedValue, type TyreSet, type ValueRef } from '@pitwall/domain';
-import { profileFor, roleFramesOf, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import { driverRoleNow, profileFor, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
 import { chainCovariance } from '../shared/estimation/index.ts';
 import { WEAR_FACTORS_REFINED, type WearFactorsRefined } from '../wear-factors/index.ts';
 import { WEAR_TERMS_REFINED, type WearTermsRefined } from '../wear-terms/index.ts';
@@ -26,13 +26,8 @@ const byProfileOf = (view: EngineView, id: string): Known<ByProfile> => {
   return known(out.value.byProfile, out.at);
 };
 
-/** The car's driver role now: its open car-driver span (C17, C39). */
-const roleNow = (view: EngineView, car: CarId): 'ai' | 'human' | undefined => {
-  const frames = roleFramesOf(view, car);
-  if (frames.ai.some((r) => r.to === undefined)) return 'ai';
-  if (frames.human.some((r) => r.to === undefined)) return 'human';
-  return undefined;
-};
+/** The car's driver role now: the engine's one reader of its open car-driver span (`driverRoleNow`, C17, C39). */
+const roleNow = (view: EngineView, car: CarId): 'ai' | 'human' | undefined => driverRoleNow(view, car) ?? undefined;
 
 /**
  * The set whose usable life stands for `compound` (supervisor ruling Q4): the fitted set if it is that compound, else

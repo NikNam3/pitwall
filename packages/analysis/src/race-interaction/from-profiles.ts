@@ -2,7 +2,7 @@
 // values of `race-interaction`'s entries (its `race-interaction-refined` aggregate). The unit does not call it yet; Plan 3
 // does (and deletes `shrinkEpisodes`).
 import { known, unknown, type CarId, type EntryKey, type Known, type PassCurve, type ProfileId, type ProfilesView, type ProfileValue } from '@pitwall/domain';
-import { profileFor, roleFramesOf, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import { driverRoleNow, profileFor, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
 import { configOf, defaultCurve } from './bands.ts';
 import { RACE_INTERACTION_REFINED, type RaceInteractionRefined } from './refined.ts';
 
@@ -17,14 +17,14 @@ const DRIVER_DEFAULTS: ProfileId = 'driver:defaults';
 type Refined = DeepReadonly<RaceInteractionRefined>;
 
 /**
- * The profile of `car`'s driver role now: the role of its open car-driver span (`roleFramesOf`, C17, C26), named by the
+ * The profile of `car`'s driver role now: the role of its open car-driver span (`driverRoleNow`, C17, C39), named by the
  * association (`profileFor`, C62c); an unassigned human role reads `driver:defaults`. `undefined` without an open span or
  * a profile for the role.
  */
 function driverProfileNow(view: EngineView, profiles: DeepReadonly<ProfilesView>, car: CarId): ProfileId | undefined {
-  const frames = roleFramesOf(view, car);
-  if (frames.ai.some((r) => r.to === undefined)) return profileFor(profiles, { kind: 'aiDriver', car }) ?? undefined;
-  if (frames.human.some((r) => r.to === undefined)) return profileFor(profiles, { kind: 'humanDriver', car }) ?? DRIVER_DEFAULTS;
+  const role = driverRoleNow(view, car);
+  if (role === 'ai') return profileFor(profiles, { kind: 'aiDriver', car }) ?? undefined;
+  if (role === 'human') return profileFor(profiles, { kind: 'humanDriver', car }) ?? DRIVER_DEFAULTS;
   return undefined;
 }
 

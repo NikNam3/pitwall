@@ -46,9 +46,10 @@ export function driverRoleAt(source: MembershipSource, car: CarId, frame: FrameN
  * The driver role of `car` now: the role of its open car-driver span (C17: at most one per car); `null` without one.
  * Reads the open spans only, so an engine view and an as-of view answer alike (C20, C39).
  */
-export function driverRoleNow(_source: MembershipSource, _car: CarId): DriverRole | null {
-  // Stub of the CFIX test phase; the implement phase writes it.
-  throw new Error('driverRoleNow: not implemented');
+export function driverRoleNow(source: MembershipSource, car: CarId): DriverRole | null {
+  const open = (source.situation?.byMachine[CAR_DRIVER] ?? []) as readonly DeepReadonly<CarDriverSpan>[];
+  for (const s of open) if (s.carId === car && isRole(s.kind)) return s.kind;
+  return null;
 }
 
 /** The profile the view's association names for `role`; `null` = none (a human role: unassigned, it reads `driver:defaults`). */

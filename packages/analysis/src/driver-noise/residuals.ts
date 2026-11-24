@@ -3,7 +3,7 @@
 // and its tyre type (C43: both own their part). Each lap counts for the model (AI or human) of the car-driver span it
 // belongs to (C26, through the projection module's `membershipOf`); each model keeps only its own laps.
 import { type CarId, type FrameNumber, type Ms, type OpenSpan, type Span, type StintRecord, type TrackWetness } from '@pitwall/domain';
-import type { AsOfView, DeepReadonly, MembershipSource, Projection } from '@pitwall/engine/readers';
+import { driverRoleNow, type AsOfView, type DeepReadonly, type MembershipSource, type Projection } from '@pitwall/engine/readers';
 import { tyreTypeOf } from '@pitwall/domain';
 import type { DegradationOutput, StintDegradation } from '../degradation/index.ts';
 import { freeAirLaps } from '../shared/free-air.ts';
@@ -276,10 +276,10 @@ export function carModelsOf(view: AsOfView, config: ResidualConfig): Map<CarId, 
       }
     }
 
-    // the driver at the view's frame: the open car-driver span only (C20, C26; a stored session's as-of view holds the
-    // spans covering its last frame open), else unknown
-    const driverSpan = open.find((s) => s.machine === 'car-driver');
-    const driver = driverSpan === undefined ? 'unknown' : (rowOf('car-driver', driverSpan.kind).model ?? 'unknown');
+    // the driver at the view's frame: the engine's one reader of the open car-driver span (`driverRoleNow`, C39; a
+    // stored session's as-of view holds the spans covering its last frame open), else unknown
+    const role = driverRoleNow(view, carId);
+    const driver = role === null ? 'unknown' : (rowOf('car-driver', role).model ?? 'unknown');
 
     out.set(carId, {
       driver,

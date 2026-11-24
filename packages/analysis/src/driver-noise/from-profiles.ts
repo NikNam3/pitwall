@@ -3,7 +3,7 @@
 // refined values of `imperfection` and `incident-rates` (their unit aggregates, C43), for the car's driver role through
 // `profileFor` (C39). The unit does not call it yet; Plan 3 switches it.
 import { known, unknown, valueAt, type CarId, type CarImperfection, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength } from '@pitwall/domain';
-import { profileFor, roleFramesOf, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import { driverRoleNow, profileFor, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
 import { IMPERFECTION_REFINED, type ImperfectionRefined } from '../imperfection/refined.ts';
 import { INCIDENT_RATES_REFINED, type IncidentRatesRefined } from '../incident-rates/refined.ts';
 
@@ -44,16 +44,15 @@ export function imperfectionFromProfiles(view: EngineView, car: CarId): Known<Ca
 }
 
 /**
- * The profile car `car`'s driver role now names: the role of its open car-driver span (`roleFramesOf`, C39), its
+ * The profile car `car`'s driver role now names: the role of its open car-driver span (`driverRoleNow`, C39), its
  * profile by the association (`profileFor`); an unassigned human reads driver defaults (C62c). `undefined`: no role
  * now, or an AI role the association names no profile for.
  */
 function driverProfileNow(view: EngineView, car: CarId): ProfileId | undefined {
   if (!view.profiles.known) return undefined;
-  const frames = roleFramesOf(view, car);
-  const isOpen = (r: { to?: unknown }) => r.to === undefined;
-  if (frames.ai.some(isOpen)) return profileFor(view.profiles.value, { kind: 'aiDriver', car }) ?? undefined;
-  if (frames.human.some(isOpen)) return profileFor(view.profiles.value, { kind: 'humanDriver', car }) ?? DRIVER_DEFAULTS;
+  const role = driverRoleNow(view, car);
+  if (role === 'ai') return profileFor(view.profiles.value, { kind: 'aiDriver', car }) ?? undefined;
+  if (role === 'human') return profileFor(view.profiles.value, { kind: 'humanDriver', car }) ?? DRIVER_DEFAULTS;
   return undefined;
 }
 
