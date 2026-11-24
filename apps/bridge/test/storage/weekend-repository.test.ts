@@ -127,12 +127,27 @@ describe('WeekendRepository.weekendContext (C39, C62)', () => {
    * A session as the weekend context holds it: every slot's team and race number (C39, C62), not its driver name (SP4.1a
    * fx2: the name is stored with the row for the calibration panel only).
    */
-  // contract change 8: each stored session also carries its start time, settings and association (filled from the row
-  // and the slots by P1, which pins them)
+  // contract change 8 (race model Plan 2 P1): each stored session also carries its start time and settings from the
+  // row (these rows store none of the settings: each unknown, the race length 'unknown') and its association from the
+  // slots: the track's, each slot's team's (by car id, a slot without a car none), each compound its laps and stints ran
+  // (here C3, code 18), each AI driver's (these slots record no driver id: none); human frames none
+  const associationOf = (row: SessionRow) => {
+    const slots = Array.from({ length: Math.max(...row.cars.map((c) => c.carId)) + 1 }, (_, i) => row.cars.find((c) => c.carId === i));
+    return {
+      track: `track:${row.trackId}`,
+      car: slots.map((c) => (c === undefined ? null : `car:${c.carKey.teamId}`)),
+      tyre: { 18: 'tyre:18' },
+      aiDriver: slots.map(() => null),
+      humanDriver: slots.map(() => null),
+    };
+  };
+  const notStored = expect.objectContaining({ known: false });
   const storedSession = (row: SessionRow, l: Log) => ({
     sessionUid: row.sessionUid, weekendId: row.weekendId, playerCar: row.playerCar,
     cars: [...row.cars].sort((a, b) => a.carId - b.carId).map(({ carId, carKey }) => ({ carId, carKey })), projection: projected(l),
-    startedAt: row.startedAt, settings: expect.any(Object), association: expect.any(Object),
+    startedAt: row.startedAt,
+    settings: { aiDifficulty: notStored, equalCars: notStored, totalLaps: notStored, raceLength: 'unknown' },
+    association: associationOf(row),
   });
 
   it('matches cars by team and race number when the slots differ between sessions: the player\'s earlier sessions, oldest first', () => {
