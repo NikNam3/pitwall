@@ -377,6 +377,12 @@ Compound qualifiers are the game's actual compound ids, as in `tyre:<id>`: 16 C5
 | `wear-factors.driver.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.driver` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.driver` |
 | `wear-factors.driver.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.driver` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.driver` |
 | `wear-factors.driver.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-factors.driver` (R68) | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.driver` |
+| `wear-factors.lapNoise` | one lap's log scatter of a driver's wear around its prediction (E12 Q1 (a), R62) | `wear-factors` | driver | each | – | both | 1 | `wear-factors.lap-noise` |
+| `wear-factors.lapNoise.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.lapNoise` | `wear-factors` | driver | each | – | both | 3 | `wear-factors.lap-noise` |
+| `wear-factors.lapNoise.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.lapNoise` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.lap-noise` |
+| `wear-factors.lapNoise.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.lapNoise` | `wear-factors` | driver | each | – | both | 3 | `wear-factors.lap-noise` |
+| `wear-factors.lapNoise.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.lapNoise` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.lap-noise` |
+| `wear-factors.lapNoise.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.lapNoise` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.lap-noise` |
 | `wear-terms.dryingPerS` | `wear.dryingPerS` (math §7.1) | `wear-terms` | tyre | each | – | – | deferred | `wear-terms.drying` |
 | `wear-terms.dryingPerS.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-terms.dryingPerS` | `wear-terms` | tyre | population | `tyre:population` | – | deferred | `wear-terms.drying` |
 | `wear-terms.heatPerC` | `wear.heatPerC` (math §7.1) | `wear-terms` | tyre | each | – | – | deferred | `wear-terms.heat` |
@@ -718,6 +724,12 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `wear-factors.driver.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `wear-factors.driver.tauBetween` | factor | [0, 1.45] | 0.3625 ± 0.3625 (neutral) | 0.3625 ± 0.3625 | 0.024 (research 26 §2: persistent AI driver effect) |
 | `wear-factors.driver.raceLengthBetween` | factor | [0, 1.45] | 0.3625 ± 0.3625 (neutral) | 0.3625 ± 0.3625 | none known yet |
+| `wear-factors.lapNoise` | dimensionless | [0, 0.5] | 0.25 ± 0.125 (neutral) | 0.25 ± 0.125 | none known yet |
+| `wear-factors.lapNoise.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `wear-factors.lapNoise.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `wear-factors.lapNoise.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `wear-factors.lapNoise.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `wear-factors.lapNoise.tauBetween` | dimensionless | [0, 0.25] | 0.0625 ± 0.0625 (neutral) | 0.0625 ± 0.0625 | none known yet |
 | `wear-terms.dryingPerS` | perS | [-0.05, 0.3] | 0 ± 0.0875 (neutral) | 0 ± 0.0875 | 0.06 ± 0.03 (research 21 §3: inters +3–9 % per s of wetness lost (pooled +0.076 %/lap per s), wets +0.03 (thin); slicks none known yet) |
 | `wear-terms.dryingPerS.tauBetween` | perS | [0, 0.175] | 0.04375 ± 0.04375 (neutral) | 0.04375 ± 0.04375 | none known yet |
 | `wear-terms.heatPerC` | pctPerLapPerC | [0, 0.5] | 0 ± 0.125 (neutral) | 0 ± 0.125 | 0.042 (research 20 §6: inters 0.042 %/lap per °C (404 corner-laps); slicks and wets 0) |
@@ -1059,6 +1071,12 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `wear-factors.driver.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `wear-factors.driver.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `wear-factors.driver.raceLengthBetween` | aiPopulation = null; driverDefaults = null |
+| `wear-factors.lapNoise` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `wear-factors.lapNoise.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `wear-factors.lapNoise.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `wear-factors.lapNoise.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `wear-factors.lapNoise.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `wear-factors.lapNoise.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `wear-terms.dryingPerS` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
 | `wear-terms.dryingPerS.tauBetween` | tyrePopulation = null |
 | `wear-terms.heatPerC` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
