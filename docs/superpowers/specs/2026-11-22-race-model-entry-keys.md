@@ -138,6 +138,12 @@ Compound qualifiers are the game's actual compound ids, as in `tyre:<id>`: 16 C5
 | `incident-rates.bigMistakeSize.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `incident-rates.bigMistakeSize` | `incident-rates` | driver | each | – | both | 3 | `incident-rates.big-mistake-size` |
 | `incident-rates.bigMistakeSize.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `incident-rates.bigMistakeSize` | `incident-rates` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `incident-rates.big-mistake-size` |
 | `incident-rates.bigMistakeSize.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `incident-rates.bigMistakeSize` | `incident-rates` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `incident-rates.big-mistake-size` |
+| `incident-rates.bigMistakeSize.sigmaLog` | a driver's log spread of big-mistake sizes, the size's noise scale (Q2 A, R62) | `incident-rates` | driver | each | – | both | 1 | `incident-rates.big-mistake-size-spread` |
+| `incident-rates.bigMistakeSize.sigmaLog.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `incident-rates.bigMistakeSize.sigmaLog.sigmaLog` | `incident-rates` | driver | each | – | both | 3 | `incident-rates.big-mistake-size-spread` |
+| `incident-rates.bigMistakeSize.sigmaLog.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `incident-rates.bigMistakeSize.sigmaLog.sigmaLog` | `incident-rates` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `incident-rates.big-mistake-size-spread` |
+| `incident-rates.bigMistakeSize.sigmaLog.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `incident-rates.bigMistakeSize.sigmaLog.sigmaLog` | `incident-rates` | driver | each | – | both | 3 | `incident-rates.big-mistake-size-spread` |
+| `incident-rates.bigMistakeSize.sigmaLog.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `incident-rates.bigMistakeSize.sigmaLog.sigmaLog` | `incident-rates` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `incident-rates.big-mistake-size-spread` |
+| `incident-rates.bigMistakeSize.sigmaLog.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `incident-rates.bigMistakeSize.sigmaLog.sigmaLog` | `incident-rates` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `incident-rates.big-mistake-size-spread` |
 | `pit-loss.laneMs.green` | lane loss, green: laneLoss_track(green) (design §8, math §2.4) | `pit-loss` | track | each | – | – | 1 | `pit-loss.lane-loss-green` |
 | `pit-loss.laneMs.green.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-loss.laneMs.green` | `pit-loss` | track | each | – | – | 3 | `pit-loss.lane-loss-green` |
 | `pit-loss.laneMs.green.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-loss.laneMs.green` | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.lane-loss-green` |
@@ -473,6 +479,12 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `incident-rates.bigMistakeSize.tauSession` | ms | [0, 27500] | 6875 ± 6875 (neutral) | 6875 ± 6875 | none known yet |
 | `incident-rates.bigMistakeSize.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `incident-rates.bigMistakeSize.tauBetween` | ms | [0, 27500] | 6875 ± 6875 (neutral) | 6875 ± 6875 | none known yet |
+| `incident-rates.bigMistakeSize.sigmaLog` | dimensionless | [0, 2] | 0.3 ± 0.3 (research) | 1 ± 0.5 | 0.3 (research 23b (9 AI events, 6.0–19.5 s)) |
+| `incident-rates.bigMistakeSize.sigmaLog.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `incident-rates.bigMistakeSize.sigmaLog.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `incident-rates.bigMistakeSize.sigmaLog.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `incident-rates.bigMistakeSize.sigmaLog.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `incident-rates.bigMistakeSize.sigmaLog.tauBetween` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `pit-loss.laneMs.green` | ms | [5000, 45000] | track file `defaults.pitLossMs.green` ± 4000 (file) | 25000 ± 10000 | 16500 ± 1600 (research 26 §7b (stretch measure): Austin 16.43–16.53 s over 3 races, Singapore 19.63 s) |
 | `pit-loss.laneMs.green.tauRound` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
 | `pit-loss.laneMs.green.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
@@ -808,6 +820,12 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `incident-rates.bigMistakeSize.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `incident-rates.bigMistakeSize.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `incident-rates.bigMistakeSize.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `incident-rates.bigMistakeSize.sigmaLog` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `incident-rates.bigMistakeSize.sigmaLog.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `incident-rates.bigMistakeSize.sigmaLog.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `incident-rates.bigMistakeSize.sigmaLog.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `incident-rates.bigMistakeSize.sigmaLog.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `incident-rates.bigMistakeSize.sigmaLog.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `pit-loss.laneMs.green` | track = track:population · same; trackPopulation = null |
 | `pit-loss.laneMs.green.tauRound` | track = track:population · same; trackPopulation = null |
 | `pit-loss.laneMs.green.tauRound.tauBetween` | trackPopulation = null |
@@ -1077,6 +1095,7 @@ Per research default: its spread, and the variation it must cover (rule 2 of the
 | `incident-rates.retirement` | 0.005 | – | 0.0009 (0.0021–0.0030 per lap, research 23b) | – (humans unknown) |
 | `incident-rates.bigMistake` | 0.005 | – | 0.0008 (0.0023–0.0031 per lap, research 23b) | – (humans unknown) |
 | `incident-rates.bigMistakeSize` | 6000 | – | – (9 events, 6.0–19.5 s, no per-driver split) | – (humans unknown) |
+| `incident-rates.bigMistakeSize.sigmaLog` | 0.3 | – | – (9 events, no per-driver split) | – (humans unknown) |
 | `pit-stop.stopMs` | 1000 | 0 (no AI driver effect, research 26 §2) | 9 (research 26 §2) | 814 (humans 2.48–2.52 s against AI 3.32 s, research 23c) |
 | `pit-stop.noiseMs` | 300 | 50 (Singapore 196 against Austin about 240 ms) | 245 (Austin 129–374 ms, research 26 §7b) | – |
 | `race-hazard.sc` | 0.01 | 0.007 (the files’ real-F1 bins 0.005–0.019) | – | – |

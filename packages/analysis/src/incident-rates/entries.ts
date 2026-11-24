@@ -7,16 +7,19 @@ import type { NeutralValues } from '../shared/entries/neutral.ts';
 /** Rates are fitted in logs, their levels on the log-rate (R43); the race-length setting acts on the rates (R68). */
 const RATES = ['retirement', 'bigMistake'];
 
+/** The estimator id of each entry name (C62a: one estimator per isolating measurement). */
+const ESTIMATOR_OF: Record<string, string> = { bigMistakeSize: 'big-mistake-size', bigMistake: 'big-mistake', 'bigMistakeSize.sigmaLog': 'big-mistake-size-spread' };
+
 const entry = (name: string, rest: Pick<EntryDeclaration, 'unit' | 'range' | 'declared' | 'expected'>): EntryDeclaration => ({
   key: `incident-rates.${name}`,
   type: 'driver',
   owner: 'incident-rates',
-  estimator: `incident-rates.${name === 'bigMistakeSize' ? 'big-mistake-size' : name === 'bigMistake' ? 'big-mistake' : name}`,
+  estimator: `incident-rates.${ESTIMATOR_OF[name] ?? name}`,
   scope: 'each',
   frames: 'both',
   ...rest,
   kind: 1,
-  ...(RATES.includes(name) && { levelUnit: 'dimensionless' as const }),
+  ...((RATES.includes(name) || name === 'bigMistakeSize.sigmaLog') && { levelUnit: 'dimensionless' as const }),
   between: true,
   teaches: ['race'],
   conditions: RATES.includes(name) ? ['raceLength'] : [],
@@ -53,10 +56,21 @@ export const INCIDENT_RATES_ENTRIES: readonly EntryDeclaration[] = withTau([
     },
     expected: { value: 11700, source: 'research 23b (median of 9 AI events)' },
   }),
+  entry('bigMistakeSize.sigmaLog', {
+    unit: 'dimensionless',
+    range: [0, 2],
+    declared: {
+      value: known(0.3, 0),
+      spread: 0.3,
+      from: { kind: 'research', note: "Q2 A (user, 2026-11-24): a driver's log spread of big-mistake sizes, the size estimator's noise scale (R62, like σ_stop); research 23b: 9 AI events 6.0–19.5 s about a 11.7 s median, a log spread near 0.3" },
+    },
+    expected: { value: 0.3, source: 'research 23b (9 AI events, 6.0–19.5 s)' },
+  }),
 ]);
 
 export const INCIDENT_RATES_NEUTRAL: NeutralValues = neutralWithTau(INCIDENT_RATES_ENTRIES, {
   'incident-rates.retirement': { value: 0, spread: 0.0125, note: 'a rate: 0' },
   'incident-rates.bigMistake': { value: 0, spread: 0.0125, note: 'a rate: 0' },
   'incident-rates.bigMistakeSize': { value: 32500, spread: 13750, note: 'the middle of the range' },
+  'incident-rates.bigMistakeSize.sigmaLog': { value: 1, spread: 0.5, note: 'the middle of the range' },
 });
