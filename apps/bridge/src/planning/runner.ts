@@ -78,10 +78,10 @@ export type RaceDefaults = (trackId: TrackId, format: RaceFormat) => RoundRace;
 type Picked = { row: StoredSessionRow; pwrecPath: string; practiceRows: StoredSessionRow[] };
 
 /** What every replay of a round carries (C62d; contract change 9): its run snapshot, its practice sessions' final associations. */
-type Carried = Required<Pick<ReplayJob, 'snapshot' | 'associations'>>;
+type Carried = Pick<ReplayJob, 'snapshot' | 'associations'>;
 
-/** No run snapshot and no association carried (a runner without `runSnapshot`). */
-const NOTHING_CARRIED: Carried = { snapshot: null, associations: [] };
+/** No run snapshot and no association carried (a runner without `runSnapshot`): the job names neither. */
+const NOTHING_CARRIED: Carried = {};
 
 /** A projection holding nothing: the slots of a session whose projection is not stored come from its row alone. */
 const NO_PROJECTION = { stints: [], laps: [], spans: {} } as const;

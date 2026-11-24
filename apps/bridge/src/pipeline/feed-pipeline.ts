@@ -48,6 +48,9 @@ import { SnapshotRun, type SlotsKnown } from '../profiles/snapshot/run.ts';
 /** The game's driver id of a human driver's slot (Participants): it names no AI driver (C62c). */
 const HUMAN_DRIVER_ID = 255;
 
+/** `profiles.active`'s last sent value of a run that publishes none (a replay of a recording without a snapshot sidecar). */
+const NOT_PUBLISHED = '\0not published';
+
 /**
  * Each actual compound of the session as known now (C62c; supervisor ruling Q3): every compound a car in the session runs
  * and the compounds of the player car's tyre sets (the weekend's allocation, once known), as game codes in code order.
@@ -1358,7 +1361,7 @@ export class FeedPipeline {
   /** `profiles.active` (C54, C62a): the run snapshot in force and the frame of the decision that named it. Sent when it changes. */
   #publishActive(): void {
     const run = this.#snapshotRun;
-    if (run === undefined || run.session !== this.#session) return;
+    if (run === undefined || run.session !== this.#session || run.published === NOT_PUBLISHED) return;
     const value: ProfilesActive = run.session.profilesActive;
     const json = JSON.stringify(value);
     if (json === run.published) return;
@@ -1508,15 +1511,18 @@ export class FeedPipeline {
     // The session's run snapshot (C62a): none until its slots are known; a sidecar without `startAt` waits for them.
     this.#snapshotRun?.run.close();
     this.#snapshotRun = undefined;
+    // The run inputs `profiles.active` and `profiles.association` are published as the live run published them (C38):
+    // live with the store; a replay only when its recording has a snapshot sidecar (a live run with the store wrote it).
+    const publishes = snapshotRun !== undefined && (this.#o.recordedSnapshot === undefined || this.#recordedSnapshots !== null);
     if (snapshotRun !== undefined) {
-      this.#snapshotRun = { session, run: snapshotRun, published: undefined };
+      this.#snapshotRun = { session, run: snapshotRun, published: publishes ? undefined : NOT_PUBLISHED };
       const early = snapshotRun.recordedWithoutStartAt;
       if (early !== null) session.setSnapshots(early);
       this.#publishActive();
     }
     // The session's association (C62c): none until its slots are known.
     this.#association = undefined;
-    if (this.#o.association !== undefined || snapshotRun !== undefined) {
+    if (this.#o.association !== undefined || publishes) {
       this.#association = { session, startedAt, start: undefined, published: undefined };
       const none: ProfilesAssociation = { association: null, unassigned: 0 };
       hub.publishState(feedId, 'profiles.association', () => none);
