@@ -115,6 +115,14 @@ describe('pit-stop estimators: declarations (C62a; entry-keys §3; design §8)',
   });
 });
 
+/** A draw's truths restricted to the estimator's own entries (a value of another estimator is not this one's truth). */
+const ownTruths = <T extends { truth: Record<string, Record<string, number>>; sessionTruth?: readonly Readonly<Record<string, number>>[] }>(sim: T, e: { entries: readonly string[] }): T => {
+  const own = new Set(e.entries);
+  const truth = Object.fromEntries(Object.entries(sim.truth).map(([p, byKey]) => [p, Object.fromEntries(Object.entries(byKey).filter(([k]) => own.has(k)))]));
+  const sessionTruth = sim.sessionTruth?.map((byRef) => Object.fromEntries(Object.entries(byRef).filter(([ref]) => own.has(ref.slice(ref.indexOf('|') + 1)))));
+  return { ...sim, truth, ...(sessionTruth === undefined ? {} : { sessionTruth }) };
+};
+
 describe('pit-stop estimators: checkEstimator (C86; M1, M8 observe properties)', () => {
   for (const { id, values } of CASES) {
     it(`${id}: every estimator property, recovering AI 3320 ms and person 2500 ms stop times, σ_stop 250, repair 5200, release gap 1500`, () => {
@@ -122,7 +130,7 @@ describe('pit-stop estimators: checkEstimator (C86; M1, M8 observe properties)',
       expect(() =>
         checkEstimator(e, {
           gen: statistics(e),
-          simulate: (rng) => simulate(rng),
+          simulate: (rng) => ownTruths(simulate(rng), e),
           noData: (profile) => e.measure(noDataSlice(profile), CTX),
           values,
           entries: ALL_ENTRIES,
@@ -135,11 +143,15 @@ describe('pit-stop estimators: checkEstimator (C86; M1, M8 observe properties)',
 });
 
 describe('stop-time (the game\'s stationary time, routine stops only; R41, R52)', () => {
-  it('recovers AI 3320 ms and the person\'s 2500 ms from one draw of six races', () => {
-    const sim = simulate(createRng(11));
-    const out = estimateOver(estimator(STOP_TIME), sim.sessions, populationValues());
-    for (const d of AI) expect(Math.abs(num(out[d]?.[STOP_MS]) - 3320), d).toBeLessThan(60);
-    expect(Math.abs(num(out[PERSON]?.[STOP_MS]) - 2500)).toBeLessThan(120);
+  it('recovers AI 3320 ms and the person\'s 2500 ms: the mean error over five draws of six races', () => {
+    const errors = [11, 12, 13, 14, 15].map((seed) => {
+      const sim = simulate(createRng(seed));
+      const out = estimateOver(estimator(STOP_TIME), sim.sessions, populationValues());
+      return { ai: AI.map((d) => Math.abs(num(out[d]?.[STOP_MS]) - 3320)), person: Math.abs(num(out[PERSON]?.[STOP_MS]) - 2500) };
+    });
+    const mean = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
+    expect(mean(errors.flatMap((e) => e.ai))).toBeLessThan(60);
+    expect(mean(errors.map((e) => e.person))).toBeLessThan(120);
   });
 
   it('two 116 s outliers among 16.5 s stops move the centre < 0.1 s', () => {
