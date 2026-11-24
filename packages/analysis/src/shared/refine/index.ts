@@ -701,9 +701,8 @@ const unknownOf = <T>(k: unknown): Known<T> | undefined => {
 /**
  * R47: whether basis session `b`'s observation of a driver role's value counts: this role's seat (team and race number
  * of the car slot the association names its profile for, from the live state's identity) has frames in `b` where b's
- * recorded final association names the same profile for that role (`basisRoleFrames`). Where the live state's identity
- * of the slot names no seat of `b`, the seat is b's slot of the same index (see the M8 report's open question). Car and field values: by seat (C62),
- * always counted.
+ * recorded final association names the same profile for that role (`basisRoleFrames`). A slot whose live identity is no
+ * seat of `b` takes no frames of `b` (C62). Car and field values: by seat (C62), always counted.
  */
 const countsForRole = (view: EngineView, run: Run, b: DeepReadonly<StoredSession>, m: Moving): boolean => {
   if (m.entry.type !== 'driver') return true;
@@ -712,8 +711,7 @@ const countsForRole = (view: EngineView, run: Run, b: DeepReadonly<StoredSession
     const slots = (role === 'ai' ? a.aiDriver : a.humanDriver).flatMap((p, slot) => (p === m.profile ? [slot] : []));
     for (const slot of slots) {
       const identity = view.live.cars[slot]?.identity;
-      const live = identity === undefined ? undefined : b.cars.find((c) => c.carKey.teamId === identity.teamId && c.carKey.raceNumber === identity.raceNumber)?.carKey;
-      const seat = live ?? b.cars.find((c) => c.carId === slot)?.carKey;
+      const seat = identity === undefined ? undefined : b.cars.find((c) => c.carKey.teamId === identity.teamId && c.carKey.raceNumber === identity.raceNumber)?.carKey;
       if (seat !== undefined && basisRoleFrames(b, seat, role, m.profile).length > 0) return true;
     }
   }
