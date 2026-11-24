@@ -35,6 +35,17 @@ export function startAssociation(slots: StartSlots, namings: readonly SeatNaming
   return association;
 }
 
+/**
+ * The namings made before a session started at `startedAt` (ISO time; C62c: "newest earlier"): a naming committed at or
+ * after it (a decision of the session itself in its own sidecar, a correction made while it ran) never starts it. A
+ * continued recording keeps its first run's `startedAt`, so its replay starts as the original run did (C59, C38).
+ */
+export function namingsBefore(namings: readonly SeatNaming[], startedAt: string): SeatNaming[] {
+  const cutoff = Date.parse(startedAt);
+  if (Number.isNaN(cutoff)) return [];
+  return namings.filter((naming) => Date.parse(naming.committedAt) < cutoff);
+}
+
 /** `association` with `role` naming `profile`; a track or tyre role named none keeps its profile (C62c: they name one). */
 function name(association: Association, role: DeepReadonly<ProfileRole>, profile: ProfileId | null): void {
   switch (role.kind) {

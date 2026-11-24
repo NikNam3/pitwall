@@ -301,6 +301,9 @@ export async function serve(opts: ServeOptions): Promise<number> {
         seatOf: (ref, car) => calibrationRepo?.sessionsOf(ref.weekendId).find((row) => row.sessionUid === ref.sessionUid)?.cars.find((c) => c.carId === car)?.carKey ?? null,
         now: () => new Date().toISOString(),
         markStale: (ref) => profileStore.markStaleFrom(ref),
+        // C62c: a correction only after the session: storage has its row and no feed runs it (by session uid)
+        stored: (ref) => calibrationRepo?.sessionsOf(ref.weekendId).some((row) => row.sessionUid === ref.sessionUid) ?? false,
+        running: (ref) => [...pipelines.values()].some((p) => p.runningSession()?.sessionUid === ref.sessionUid),
       });
       profileStore.routeAssociations((action) => routing.apply(action));
     }

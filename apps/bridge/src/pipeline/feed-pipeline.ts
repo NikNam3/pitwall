@@ -39,7 +39,7 @@ import { SessionStorage, type StorageMode } from './session-storage.ts';
 import { StaleSweep } from './stale-sweep.ts';
 import type { PlanDecision, TeamFeeds } from './team-feeds.ts';
 import { TopicPublisher } from './topic-publisher.ts';
-import { finalAssociation, startAssociation, type SeatNaming, type StartSlots } from '../profiles/association/association.ts';
+import { finalAssociation, namingsBefore, startAssociation, type SeatNaming, type StartSlots } from '../profiles/association/association.ts';
 import type { SessionDecision, SessionFeeds } from '../profiles/association/session-feeds.ts';
 
 /** The game's driver id of a human driver's slot (Participants): it names no AI driver (C62c). */
@@ -165,7 +165,8 @@ export type FeedPipelineOptions = {
   teams?: TeamFeeds;
   /**
    * Live: the session's association (C62c, C76; race model Plan 2 Task M6). At the session's first frame with its slots
-   * known the pipeline builds the start association from `namings()` (`startAssociation`), publishes it as
+   * known the pipeline builds the start association from the `namings()` made before the session started (its first
+   * run's start for a continued recording; `namingsBefore`, `startAssociation`), publishes it as
    * `profiles.association`, and joins `feeds` with its session uid: every `association` decision of the session reaches
    * its engine with the next frame and its decisions sidecar with its record index, a human role's entry with the role's
    * seat (team + race number) and the time it was committed (`RecordedDecision.seat`, `.committedAt`; R27); the newest
@@ -465,7 +466,7 @@ export class FeedPipeline {
    * The running session's association (C62c; `association`): `joined` once its slots are known (the leave of
    * `SessionFeeds`), `start` its start association once built, `published` the `profiles.association` value last sent.
    */
-  #association: { session: SessionProcessor; leave: (() => void) | undefined; start: { association: Association; human: readonly boolean[] } | undefined; published: string | undefined } | undefined;
+  #association: { session: SessionProcessor; startedAt: string; leave: (() => void) | undefined; start: { association: Association; human: readonly boolean[] } | undefined; published: string | undefined } | undefined;
 
   constructor(opts: FeedPipelineOptions) {
     this.#o = opts;
@@ -1240,7 +1241,7 @@ export class FeedPipeline {
     if (run.start === undefined) {
       const view = session.view;
       if (!view.live.cars.some((car) => car.updatedAt.participants !== undefined)) return;
-      run.start = this.#startAssociation(view, session.trackId);
+      run.start = this.#startAssociation(view, session.trackId, run.startedAt);
     }
     const association = finalAssociation(run.start.association, session.decisions, null);
     const human = run.start.human;
@@ -1253,9 +1254,10 @@ export class FeedPipeline {
 
   /**
    * The start association of the running session (C62c): its slots from the live identity (a human slot's driver id, the
-   * game's 255, is none), each slot's frames human while its open car-driver span is (`roleFramesOf`), and the namings.
+   * game's 255, is none), each slot's frames human while its open car-driver span is (`roleFramesOf`), and the namings
+   * made before `startedAt`, the session's start (C62c): never one of the session's own.
    */
-  #startAssociation(view: EngineView, trackId: number): { association: Association; human: boolean[] } {
+  #startAssociation(view: EngineView, trackId: number, startedAt: string): { association: Association; human: boolean[] } {
     // the slots up to the last one car-status has in the session (C43); a slot between that is not, or that Participants
     // has not filled, holds no car
     const inSession = new Set<number>(carsInSessionOf(view.situation.byMachine[CAR_STATUS]));
@@ -1271,7 +1273,7 @@ export class FeedPipeline {
     };
     let namings: readonly SeatNaming[] = [];
     try {
-      namings = this.#o.association?.namings() ?? [];
+      namings = namingsBefore(this.#o.association?.namings() ?? [], startedAt);
     } catch (error) {
       this.#log.error({ feedId: this.#feedId, err: error }, 'namings not read: every human role starts unassigned');
     }
@@ -1372,7 +1374,7 @@ export class FeedPipeline {
     this.#association?.leave?.();
     this.#association = undefined;
     if (this.#o.association !== undefined) {
-      this.#association = { session, leave: undefined, start: undefined, published: undefined };
+      this.#association = { session, startedAt, leave: undefined, start: undefined, published: undefined };
       const none: ProfilesAssociation = { association: null, unassigned: 0 };
       hub.publishState(feedId, 'profiles.association', () => none);
     }

@@ -53,8 +53,11 @@ export class AssociationRouting {
 
   /** The stored session's correction file, the role's entry replaced; the values learned from the session flagged stale. */
   #correct(action: Extract<AssociationAction, { kind: 'profiles.association.correct' }>): Answer {
-    const { dataDir, seatOf, now, markStale } = this.#deps;
+    const { dataDir, seatOf, now, markStale, stored, running } = this.#deps;
     const ref: SessionRef = { sessionUid: action.session.sessionUid, weekendId: action.session.weekendId };
+    // C62c: corrected only after the session, so only a stored session no feed runs (C73: a rejection, never stored)
+    if (running(ref)) return { ok: false, reason: 'the session still runs: correct it after the session' };
+    if (!stored(ref)) return { ok: false, reason: 'the session is not stored' };
     const seat = action.role.kind === 'humanDriver' ? seatOf(ref, action.role.car) : null;
     const key = roleKey(action.role);
     const before = readCorrection(dataDir, ref)?.roles ?? [];
