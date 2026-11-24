@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "batch 6 (01:35): CPU held for the user until ~02:15 (2 workers at low priority). E2, M9b, C1R80 ready; E17, E18 implementing; E3, E12 implement next; E14 round 2 waits Q11; E13 after E12. Batch 6 merge ~04:00 Nov 25; Plan 2 end ~evening Nov 25"
+ "eta": "STOPPED on usage limit 00:05 Nov 25 (batch 6 in progress: E2, M9b, C1R80 ready; E3, E12, E17, M8B cut off). Resumes after the limit resets."
 }
