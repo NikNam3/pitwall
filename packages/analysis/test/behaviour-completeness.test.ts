@@ -55,10 +55,23 @@ const REFINE_CALCS: readonly Calculator[] = CALCULATORS.filter((c) => REFINED.te
 /** The unit a round or refined calculator belongs to: its estimator id's unit (`refined:pit-stop.stop-time` → `pit-stop`). */
 const unitOf = (c: Calculator): string => c.id.replace(REFINED, '').split('.')[0] ?? '';
 
+/**
+ * The reads a unit's own table answers for: its plain calculator's, and, when the unit also has round or refined
+ * calculators, every machine they read that shared/refine's table does not cover (E2 request 1: `pit-loss`).
+ */
+function ownReads(unit: string): Calculator | undefined {
+  const plain = UNITS.find((c) => c.id === unit);
+  if (plain === undefined) return undefined;
+  const refined = REFINE_CALCS.filter((c) => unitOf(c) === unit).flatMap((c) =>
+    c.reads.filter((read) => typeof read === 'string' && read.startsWith('spans:') && !Object.hasOwn(REFINE_BEHAVIOUR, read.slice('spans:'.length))),
+  );
+  return { ...plain, reads: [...new Set([...plain.reads, ...refined])] } as Calculator;
+}
+
 describe('behaviour tables (C44)', () => {
   it('every exported table covers every kind of every sub-machine its unit reads, and nothing else', () => {
     const problems = folders.flatMap(({ unit, table }) =>
-      table === undefined ? [] : UNITS.some((c) => c.id === unit) || !REFINE_CALCS.some((c) => unitOf(c) === unit) ? tableProblems(unit, table, UNITS.find((c) => c.id === unit)) : [],
+      table === undefined ? [] : UNITS.some((c) => c.id === unit) || !REFINE_CALCS.some((c) => unitOf(c) === unit) ? tableProblems(unit, table, ownReads(unit)) : [],
     );
     expect(problems).toEqual([]);
   });
