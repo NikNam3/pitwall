@@ -7,16 +7,21 @@
 import { closeSync, existsSync, openSync, readSync } from 'node:fs';
 import { constants, gunzipSync } from 'node:zlib';
 import { finalBasis, rounds, sliceOf, type EarlierSession } from '@pitwall/analysis';
-import { actualCompoundFromCode, ActualCompound, currentLaps, known, unknown, type Association, type Known, type SessionBasis, type SessionRef, type TrackData } from '@pitwall/domain';
+import { currentLaps, known, unknown, type Association, type Known, type SessionBasis, type SessionRef, type TrackData } from '@pitwall/domain';
 import type { DeepReadonly, Projection, SessionSlice } from '@pitwall/engine/readers';
 import { PACKET_FORMAT, peekHeader } from '@pitwall/protocol';
 import { recordingBasis } from '../pipeline/basis-sidecar.ts';
 import { recordingDecisions } from '../pipeline/decision-sidecars.ts';
 import { PwrecParser } from '../pwrec/parser.ts';
 import type { SessionKey, StoredSessionRow } from '../storage/db.ts';
+import { readCorrection } from './association/corrections.ts';
+import { storedSlotsOf } from './basis/slots-association.ts';
+import { storedAssociationWith } from './basis/stored-association.ts';
 import type { HeldOutSession } from './check/held-out.ts';
 import { checkSessions, type CheckRepository, type ReadCheckOptions, type StoredCheckRow, type StoredSlots } from './check/stored-slices.ts';
 import { linkedRaceLength } from './linked-race-length.ts';
+
+export { associationOf } from './basis/slots-association.ts';
 
 /** One stored session as a slice, with its round; `gameVersion` from its recording's first packet header (`<major>.<minor>`), null without one. */
 export type StoredSlice = HeldOutSession & { gameVersion: string | null };
@@ -32,22 +37,17 @@ export type StoredSliceSet = { sessions: StoredSlice[]; skipped: { ref: SessionR
 export type ReadStoredSlicesOptions = ReadCheckOptions & {
   /** The rules version this process computes (C61): a row of another one is stale. */
   rulesVersion: string;
-  /** The association a stored session is read with; default `associationOf` (M5 replaces it with `storedAssociation`). */
-  association?: (ref: SessionRef, slots: StoredSlots) => Association;
+  /**
+   * The association a stored session is read with, given its recording (`null`: none stored); default its stored final
+   * association (`storedAssociation`, review I3): the snapshot sidecar's start, else the slots with humans none, then its
+   * decisions sidecar and, with `dataDir`, its correction file.
+   */
+  association?: (ref: SessionRef, slots: StoredSlots, recording: string | null) => Association;
+  /** The data dir the default association reads correction files from; without it no correction is read. */
+  dataDir?: string;
   /** Stale sessions: `'skip'` (a diagnostic CLI beside a bridge: nothing rebuilt), or handed to `wait` (the bridge's one rebuild service) and read once current. */
   stale: 'skip' | { wait: (refs: SessionRef[]) => Promise<void> };
 };
-
-/** The association until M5's `storedAssociation`: track, each slot's team, each compound, each slot's AI driver; human frames none (C62c; review H2, I3). */
-export function associationOf(slots: StoredSlots): Association {
-  return {
-    track: `track:${slots.trackId}`,
-    car: slots.cars.map((c) => (c === null ? null : `car:${c.teamId}`)),
-    tyre: Object.fromEntries(slots.compounds.map((c) => [c, `tyre:${c}`])),
-    aiDriver: slots.cars.map((c) => (c === null || c.driverId === null ? null : `driver:ai:${c.driverId}`)),
-    humanDriver: slots.cars.map(() => null),
-  };
-}
 
 const refKey = (r: SessionRef): string => `${r.sessionUid}/${r.weekendId}`;
 const refOf = (r: SessionRef): SessionRef => ({ sessionUid: r.sessionUid, weekendId: r.weekendId });
@@ -84,21 +84,6 @@ export function recordingGameVersion(path: string | null): string | null {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Bases of the rows (M11's fix round)
-
-/** The game's code of each actual compound (`actualCompoundFromCode` inverted). */
-const CODE_OF: ReadonlyMap<ActualCompound, number> = new Map(
-  Array.from({ length: 32 }, (_, code) => [actualCompoundFromCode(code), code] as const).filter(([compound]) => compound !== ActualCompound.unknown),
-);
-
-/** The game codes of every actual compound the session's laps and stints ran, in code order. */
-function compoundsOf(projection: Projection): number[] {
-  const codes = new Set<number>();
-  for (const record of [...projection.stints, ...projection.laps]) {
-    const code = CODE_OF.get(record.actualCompound);
-    if (code !== undefined) codes.add(code);
-  }
-  return [...codes].sort((a, b) => a - b);
-}
 
 /** The own weekend's earlier sessions of the row's seat (C62), for a final basis without a basis sidecar. */
 function earlierOf(repo: CheckRepository, row: StoredSessionRow): EarlierSession[] {
@@ -147,16 +132,6 @@ const numberSetting = (row: StoredSessionRow, name: string): Known<number> => {
   return typeof v === 'number' ? known(v, 0) : unknown('notReceived');
 };
 
-/** A session's slots as storage records them, by car id. */
-function slotsOf(row: StoredSessionRow, projection: Projection): StoredSlots {
-  const count = row.cars.length === 0 ? 0 : Math.max(...row.cars.map((c) => c.carId)) + 1;
-  const cars = Array.from({ length: count }, (_, slot) => {
-    const c = row.cars.find((x) => x.carId === slot);
-    return c === undefined ? null : { teamId: c.carKey.teamId, driverId: c.driverId };
-  });
-  return { trackId: row.trackId, cars, compounds: compoundsOf(projection) };
-}
-
 /**
  * The session's state: `current` when every complete feed of it that can be read is current; else why it is not read.
  * A feed whose rebuild cannot run (its recording missing) is left out; a session with none left is `noRecording`.
@@ -184,7 +159,8 @@ function bySession(o: ReadStoredSlicesOptions): Map<string, StoredSessionRow[]> 
  * its race-length setting (`linkedRaceLength`, R69, R75) and its recording's game version.
  */
 export async function readStoredSlices(o: ReadStoredSlicesOptions): Promise<StoredSliceSet> {
-  const association = o.association ?? ((_ref: SessionRef, slots: StoredSlots) => associationOf(slots));
+  const { dataDir } = o;
+  const association = o.association ?? storedAssociationWith(dataDir === undefined ? () => null : (ref) => readCorrection(dataDir, ref));
   const onTrack = (rows: readonly StoredSessionRow[]): boolean => o.trackId === undefined || rows.some((r) => r.trackId === o.trackId);
 
   let sessions = bySession(o);
@@ -276,7 +252,7 @@ export async function readStoredSlices(o: ReadStoredSlicesOptions): Promise<Stor
         raceLength: setting.raceLength,
       },
       track: o.track(row) as Known<DeepReadonly<TrackData>>,
-      association: association(plan.ref, slotsOf(row, projection)),
+      association: association(plan.ref, storedSlotsOf(row, projection), row.pwrecPath),
       gameVersion,
     }) as DeepReadonly<SessionSlice>;
     out.push({ ref: plan.ref, slice, round: plan.round, open: plan.open, gameVersion });

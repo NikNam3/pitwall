@@ -46,7 +46,9 @@ import { ProfileStore as ProfilesStore } from '../profiles/store.ts';
 import { seatNamings } from '../profiles/association/namings.ts';
 import { AssociationRouting } from '../profiles/association/routing.ts';
 import { SessionFeeds } from '../profiles/association/session-feeds.ts';
+import { storedAssociation } from '../profiles/basis/stored-association.ts';
 import { committedTrackFiles } from '../profiles/defaults.ts';
+import { recordedSnapshotOf } from '../profiles/snapshot/recorded.ts';
 import { publishProfiles } from '../profiles/publish.ts';
 import { storedIds } from '../profiles/stored-ids.ts';
 import { ratingsFor } from '../ratings-files/load.ts';
@@ -481,6 +483,8 @@ export async function serve(opts: ServeOptions): Promise<number> {
         sessions: calibrationRepo,
         // The round's profile snapshot: the same profile store the pipelines start their sessions on (C62c, C62d).
         profiles,
+        // The round's run snapshot and its sessions' final associations (C62d, contract change 9; review H1, I2).
+        ...(profileStore && associationNamings && { runSnapshot: { store: profileStore, association: storedAssociation(associationNamings.dataDir) } }),
         log: pipelineLog,
       });
       planning = new Planning({
@@ -531,7 +535,8 @@ export async function serve(opts: ServeOptions): Promise<number> {
       ...(opts.replay && { recordedProfiles: recordingProfiles(opts.replay.path, pipelineLog) }),
       // Live: each session preselects its basis (C62); a replay starts on its basis sidecar (C38), whose sessions are
       // made current before its first frame (C61).
-      ...(opts.storage && { basis: { rebuild: { ensureCurrent }, lastChoice } }),
+      // Each basis session enters with its final association, recorded in the basis sidecar (contract change 8).
+      ...(opts.storage && { basis: { rebuild: { ensureCurrent }, lastChoice, ...(associationNamings && { association: storedAssociation(associationNamings.dataDir) }) } }),
       ...(opts.replay && { recordedBasis: recordingBasis(opts.replay.path, pipelineLog) }),
       ...(opts.staleCheck && { staleCheck: opts.staleCheck }),
       ...(staleSweep && { staleSweep }),
@@ -546,6 +551,10 @@ export async function serve(opts: ServeOptions): Promise<number> {
       ...(profileStore && associationNamings && isLive && {
         association: { feeds: sessionFeeds, namings: () => seatNamings(associationNamings.dataDir, associationNamings.recordingsDir) },
       }),
+      // Live: each session's run snapshot from the race model's store (C62a, C76; review H1); a replay on its snapshot
+      // sidecar, never the store (C38, C59; review C1, I12).
+      ...(profileStore && isLive && { runSnapshot: { store: profileStore, ratingsFor, feeds: sessionFeeds } }),
+      ...(opts.replay && { recordedSnapshot: recordedSnapshotOf(opts.replay.path, pipelineLog) }),
       });
       // A replay's backward jump builds the feed's pipeline anew; the newest one takes the feed's demand and picks.
       pipelines.set(source.feedId, pipeline);

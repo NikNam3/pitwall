@@ -21,6 +21,7 @@ import {
   type ProfileSnapshot,
   type StoredSessionRef,
   type RunPriors,
+  type RunSnapshots,
   type SessionTime,
   type SessionUid,
   type TrackData,
@@ -40,8 +41,8 @@ import {
   type StepResult,
   type BasisContext,
 } from '@pitwall/engine';
-import { driversOf, priorsOf, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
-import type { TopicName } from '@pitwall/contracts';
+import { driversOf, priorsOf, profilesOf, situationAtEnd, type ChangeTag, type DeepReadonly, type EngineState, type EngineView, type LogLengths } from '@pitwall/engine/readers';
+import type { ProfilesActive, TopicName } from '@pitwall/contracts';
 import { peekHeader, type SessionPacket } from '@pitwall/protocol';
 import type { CalcStats } from '../dev/calc-stats.ts';
 import type { SlotIdentity } from '../drivers/store.ts';
@@ -107,7 +108,18 @@ export type SessionProcessorOptions = {
   onSeats?: (seats: Omit<LiveSeat, 'feedId'>[]) => void;
   /** `calibration.active` changed: at the start, and whenever the projection's newest pick does (a pick, its void). */
   onActive?: (value: CalibrationActiveValue) => void;
+  /**
+   * The run's snapshots (C62a as changed by contract changes 5 and 7, C38; race model Plan 2 Task M5): `atSlots` is
+   * asked once, on the first frame whose slots are known (its Participants applied), before the scheduler runs on it,
+   * with the snapshots handed over so far (`setSnapshots`, a replay's at its `startAt`); what it returns is
+   * `SchedulerInput.profiles` from that frame on (`setSnapshots` replaces it later). Before that frame, and without it,
+   * `view.profiles` is `notApplicable`.
+   */
+  snapshots?: { atSlots: (view: EngineView, placed: RunSnapshots | null) => RunSnapshots | null };
 };
+
+/** The race assumptions' live state of R78's final pass: a copy of the ended one, never the runner's (C8, C62d). */
+export type FinalPassLive = (ended: DeepReadonly<EngineState>) => DeepReadonly<EngineState>;
 
 /** The time `calibration.active` is known from: fixed, so its value stays equal from frame to frame and after a rewind (C33). */
 const ACTIVE_AT = 0;
@@ -156,6 +168,13 @@ export class SessionProcessor {
   #seats = '[]';
   /** The weekend phase at the session's end (`end`), before `finish` closed its span; `undefined` while it runs. */
   #endedPhase: WeekendPhase | undefined;
+  /** The run's snapshots (C62a): those handed over, `SchedulerInput.profiles` once `#snapshotsIn` (the slots known). */
+  #snapshots: RunSnapshots | null = null;
+  #snapshotsIn = false;
+  /** The projection's list lengths at the scheduler's last pass: where R78's final pass's delta starts (C31.3). */
+  #lastPass: LogLengths | undefined;
+  /** The change tags of `finish` (the closing spans), once the session ended. */
+  #finished: ReadonlySet<ChangeTag> | undefined;
 
   constructor(opts: SessionProcessorOptions) {
     this.#o = opts;
@@ -247,7 +266,11 @@ export class SessionProcessor {
    * ended, the ended run's view as of its end (`finish` applied), the planning round's base (`asOfEnded`, C62d).
    */
   get view(): EngineView {
-    const { state } = this.#runner;
+    return this.#viewOf(this.#runner.state);
+  }
+
+  /** The view of `state` as the scheduler builds it (C39), with no change, an empty delta and no outputs. */
+  #viewOf(state: StepResult['state']): EngineView {
     const lengths = projectionLengths(state.history);
     const input = this.#schedulerInput(state, new Set(), { before: lengths, after: lengths });
     return {
@@ -262,11 +285,61 @@ export class SessionProcessor {
       priors: priorsOf(input.history.decisions, input.priors),
       track: input.track,
       drivers: driversOf(input.drivers, input.live.cars.length),
-      // as the scheduler gives it (C62a): no run snapshot is in force until race-model Task M1 and M5
-      profiles: unknown('notApplicable'),
+      // as the scheduler gives it (C62a): the run snapshot in force once the slots are known
+      profiles: input.profiles === null ? unknown('notApplicable') : profilesOf(input.history.decisions, input.profiles),
       feed: input.feed,
       outputs: new Map(),
     };
+  }
+
+  /**
+   * The run's snapshots from now on (C62a, C76): a replay's sidecar at its `startAt`, a live run's as it grows by a
+   * mid-session snapshot. They reach the scheduler once the slots are known.
+   */
+  setSnapshots(snapshots: RunSnapshots): void {
+    this.#snapshots = snapshots;
+  }
+
+  /**
+   * `profiles.active` (C54, C62a): the fingerprint of the run snapshot in force (`null` without one) and the frame of the
+   * `snapshotChosen` decision that named it (`null`: the session-start one). It follows the projection (C27a, C33).
+   */
+  get profilesActive(): ProfilesActive {
+    const snapshots = this.#snapshotsIn ? this.#snapshots : null;
+    if (snapshots === null) return { snapshot: null, changedAtFrame: null };
+    const { decisions } = this.#runner.state.history;
+    const inForce = profilesOf(decisions, snapshots);
+    const chosen = decisions.findLast((d) => d.kind === 'snapshotChosen');
+    return { snapshot: inForce.known ? inForce.value.snapshot : null, changedAtFrame: chosen === undefined ? null : chosen.frame };
+  }
+
+  /**
+   * R78's final pass (C62d; review N1, O1, P1, P2): one scheduler pass on the ended session with `force` the read closure
+   * of the calculators `select` picks, on `live`'s copy of the ended live state (the race assumptions in place; the
+   * runner's state is never changed, C8), the situation at the session's end (`situationAtEnd`, as `asOfEnded` presents
+   * it) and the delta from the last pass's list lengths to now with `finish`'s change tags, so an accumulator stays
+   * equal to from scratch (C31.3). Nothing is appended, stored or published. Its outputs: every forced one that ran.
+   */
+  finalPass(o: { live: FinalPassLive; select: (id: CalculatorId) => boolean }): ReadonlyMap<CalculatorId, unknown> {
+    const { state } = this.#runner;
+    const { registry } = this.#o;
+    const force = new Set<CalculatorId>();
+    const add = (id: CalculatorId): void => {
+      const calc = registry.get(id);
+      if (calc === undefined || force.has(id)) return;
+      force.add(id);
+      for (const read of calc.reads) if (typeof read === 'object') add(read.calculator);
+    };
+    for (const calc of registry.order) if (o.select(calc.id)) add(calc.id);
+    const after = projectionLengths(state.history);
+    const base = this.#schedulerInput(state, new Set(this.#finished ?? []), { before: this.#lastPass ?? after, after });
+    const input: SchedulerInput = {
+      ...base,
+      live: o.live(state) as SchedulerInput['live'],
+      situation: { weekendPhase: this.weekendPhase, byMachine: situationAtEnd(state.history) },
+    };
+    const { outputs } = this.#scheduler.run(input, { force });
+    return new Map([...force].flatMap((id) => (outputs.has(id) ? [[id, outputs.get(id)] as const] : [])));
   }
 
   /** The newest applied frame's time on the engine's race clock (spec 3.3); undefined before the engine runs. */
@@ -359,6 +432,7 @@ export class SessionProcessor {
    */
   #onClosed(result: StepResult, interrupted: boolean): void {
     const { publisher, storage } = this.#o;
+    this.#finished = result.changed;
     storage?.finish(this.#row(), result.state.log, { interrupted });
     if (interrupted) return;
     const unpublished = [...publisher.publishSituations(this.#spansOf, result.changed), ...publisher.publishHistory(result.state.history, result.delta)];
@@ -421,7 +495,9 @@ export class SessionProcessor {
         unpublished.push(...publisher.resendInsights(rewound));
       }
       this.#o.calcStats?.atSessionTime(result.state.sessionTime);
+      this.#enterSnapshots(result.state);
       const scheduled = scheduler.run(this.#schedulerInput(result.state, result.changed, result.delta));
+      this.#lastPass = result.delta.after;
       // Each topic is published on its own: a failing feature binding never holds back the others.
       unpublished.push(
         ...publisher.publishOutputs(scheduled),
@@ -518,9 +594,25 @@ export class SessionProcessor {
       track: this.#track,
       // The run's profile snapshot (C62c), fixed once taken.
       drivers: this.#drivers ?? null,
-      // The run's snapshots (C62a): none until race-model Task M5 builds them.
-      profiles: null,
+      // The run's snapshots (C62a): none before the slots are known.
+      profiles: this.#snapshotsIn ? this.#snapshots : null,
     };
+  }
+
+  /**
+   * The first frame whose slots are known (its Participants applied): the run's snapshots enter (`snapshots.atSlots`),
+   * before the scheduler runs on it. A failure is logged and the run has none.
+   */
+  #enterSnapshots(state: StepResult['state']): void {
+    const { snapshots } = this.#o;
+    if (this.#snapshotsIn || snapshots === undefined || !state.cars.some((car) => car.updatedAt.participants !== undefined)) return;
+    this.#snapshotsIn = true;
+    try {
+      this.#snapshots = snapshots.atSlots(this.#viewOf(state), this.#snapshots);
+    } catch (error) {
+      this.#snapshots = null;
+      this.#o.log.error({ feedId: this.#o.feedId, sessionUid: this.#uid, err: error }, 'run snapshot failed: the run has no profiles');
+    }
   }
 
   /**
