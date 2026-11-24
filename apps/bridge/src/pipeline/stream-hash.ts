@@ -14,6 +14,7 @@ import { recordingDecisions } from './decision-sidecars.ts';
 import { FeedPipeline } from './feed-pipeline.ts';
 import { recordingBasis } from './basis-sidecar.ts';
 import { recordingProfiles } from './profile-sidecar.ts';
+import { recordedSnapshotOf } from '../profiles/snapshot/recorded.ts';
 
 /** Hands every packet on, then calls `after` with it: the hook that runs the hub's clock and ticks per packet. */
 class ObservedSource implements PacketSource {
@@ -72,19 +73,20 @@ const jobTopicsOf = (features: readonly Feature[]): ReadonlySet<TopicName> =>
  * recording may deliver them at other points of the stream.
  */
 export class StreamHash {
-  readonly #jobTopics: ReadonlySet<TopicName>;
+  readonly #left: ReadonlySet<TopicName>;
   readonly #hash: Hash = createHash('sha256');
 
-  constructor(jobTopics: ReadonlySet<TopicName>) {
-    this.#jobTopics = jobTopics;
+  /** `jobTopics` and the topics of `leaveOut` stay out of the hash. */
+  constructor(jobTopics: ReadonlySet<TopicName>, leaveOut: readonly TopicName[] = []) {
+    this.#left = new Set([...jobTopics, ...leaveOut]);
   }
 
   /** One message the client received, with the topic of its subscription. */
   add(topic: TopicName, message: ServerMessage): void {
-    if (!this.#jobTopics.has(topic)) this.#hash.update(`${encodeMessage(message)}\n`);
+    if (!this.#left.has(topic)) this.#hash.update(`${encodeMessage(message)}\n`);
   }
 
-  /** sha256, hex, of every message added so far that is no job topic's. */
+  /** sha256, hex, of every message added so far that is no job topic's nor left out. */
   digest(): string {
     return this.#hash.digest('hex');
   }
@@ -98,18 +100,18 @@ export class StreamHash {
  * Global topics stay out: the bridge shell publishes them, not the replay.
  *
  * Job topics are subscribed too, so their jobs run as in a session with a client, but `StreamHash` leaves their
- * messages out. `features` replaces the registered features (default `FEATURES`). The recording's config, track, priors,
- * decisions and profiles sidecars apply, as in a replay.
+ * messages out, and those of `leaveOut` (the run inputs `profiles.*`, say). `features` replaces the registered features
+ * (default `FEATURES`). The recording's config, track, priors, decisions, profiles, basis and snapshot sidecars apply, as
+ * in a replay (review I12).
  */
 export async function topicStreamHash(
   recordingPath: string,
-  // M5 (TEST-PHASE STUB, type only): `leaveOut`, feed topics whose messages stay out of the hash (the run inputs `profiles.*`)
-  { features = FEATURES }: { features?: readonly Feature[]; leaveOut?: readonly TopicName[] } = {},
+  { features = FEATURES, leaveOut = [] }: { features?: readonly Feature[]; leaveOut?: readonly TopicName[] } = {},
 ): Promise<string> {
   const id = feedId('hash');
   let nowMs = 0;
   const hub = new TopicHub({ now: () => nowMs });
-  const hash = new StreamHash(jobTopicsOf(features));
+  const hash = new StreamHash(jobTopicsOf(features), leaveOut);
   /** The topic of each subscription id of the hash client. */
   const topicOf = new Map<string, TopicName>();
   hub.addClient('hash', { send: (message) => hash.add(subscriptionTopic(topicOf, message), message), bufferedAmount: () => 0 });
@@ -140,6 +142,7 @@ export async function topicStreamHash(
     recorded: recordingDecisions(recordingPath, log),
     recordedProfiles: recordingProfiles(recordingPath, log),
     recordedBasis: recordingBasis(recordingPath, log),
+    recordedSnapshot: recordedSnapshotOf(recordingPath, log),
     log,
   });
   pipeline.start();
