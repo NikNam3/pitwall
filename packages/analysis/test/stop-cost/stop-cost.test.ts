@@ -1,0 +1,346 @@
+// `stop-cost` (race model Plan 2 Task C2; math §2.4; R41, R41b; C39, C43): a pit stop's cost per car and condition, for
+// the car's driver role at the frame (the open car-driver span, C17, C26), read from the refined outputs of `pit-loss`
+// and `pit-stop` (`<unit>-refined`, F8's `{ byProfile }`) per role through `profileFor` (C39). Fixture refined outputs
+// (C84); no profile file is read.
+//
+// What each StopCost field reads (entry keys; math §2.4):
+// - laneMs        `pit-loss.laneMs.<condition>` of the track (green, vsc, sc);
+// - inLapShare    `pit-loss.inLapShare` of the track;
+// - stationaryMs  `pit-stop.stopMs` of the car's driver role's profile (an unassigned human: `driver:defaults`, C62c);
+// - releaseGapMs  `pit-stop.releaseGapMs` of that profile.
+// `pit-stop.repairMs` enters no stop: none's policy says repair in Plan 2 (R41b).
+import { carId, known, unknown, type Association, type CarId, type EntryKey, type FrameNumber, type ProfileId, type ProfileValue, type ProfilesView, type StopCost } from '@pitwall/domain';
+import type { EngineView } from '@pitwall/engine/readers';
+import { describe, expect, it } from 'vitest';
+import { carState, engineView, RACING } from '../../../../test-support/builders/index.ts';
+import { guardedView } from '../../../engine/test/support/scheduler.ts';
+import type { SetValues } from '../../src/lap-model/from-profiles.ts';
+import { PIT_LOSS_REFINED } from '../../src/pit-loss/refined.ts';
+import { PIT_STOP_REFINED } from '../../src/pit-stop/refined.ts';
+import type { RefinedValues } from '../../src/shared/entries/refined.ts';
+import type { LapValues } from '../../src/shared/lap-formula/index.ts';
+import { doubleStackWaitMs, STOP_COST, stopCostCalculator, stopCostOverLaps } from '../../src/stop-cost/index.ts';
+
+/** A profile value (a learned value's shape; the spreads are not read here). */
+const pv = (value: number): ProfileValue => ({
+  value: known(value, 0),
+  total: 0,
+  own: 0,
+  df: 10,
+  spreadKind: 'parameter',
+  sensitivities: {},
+  source: { kind: 'declared', from: 'test' },
+  stale: false,
+});
+
+/**
+ * The cars: slot 3 an AI driver now (its human drove frames 10–99, a handover; the AI from frame 100, open); slot 4 a
+ * person (open human span); slot 5 a human unassigned (reads `driver:defaults`); slot 6 no car-driver span.
+ */
+const AI_CAR = carId(3);
+const HUMAN_CAR = carId(4);
+const UNASSIGNED = carId(5);
+const NO_ROLE = carId(6);
+const TRACK = 'track:15';
+const ASSOCIATION: Association = {
+  track: TRACK,
+  car: [null, null, null, 'car:5', 'car:5', 'car:7', 'car:7'],
+  tyre: { 18: 'tyre:18' },
+  aiDriver: [null, null, null, 'driver:ai:9', 'driver:ai:12', 'driver:ai:14', 'driver:ai:15'],
+  humanDriver: [null, null, null, 'driver:person:dr', 'driver:person:asym', null, null],
+};
+
+type Values = Record<ProfileId, Record<EntryKey, ProfileValue>>;
+const values = (o: Record<ProfileId, Record<EntryKey, number>>): Values =>
+  Object.fromEntries(Object.entries(o).map(([p, kv]) => [p, Object.fromEntries(Object.entries(kv).map(([k, v]) => [k, pv(v)]))]));
+
+const LANE = { green: 16_500, vsc: 19_100, sc: 16_300 } as const;
+const SHARE = 0.4;
+
+/** The refined outputs by unit (each one's own entries). Every driver's repair time is large, so a cost holding it shows. */
+const REFINED: Record<string, Values> = {
+  [PIT_LOSS_REFINED]: values({
+    [TRACK]: { 'pit-loss.laneMs.green': LANE.green, 'pit-loss.laneMs.vsc': LANE.vsc, 'pit-loss.laneMs.sc': LANE.sc, 'pit-loss.inLapShare': SHARE },
+  }),
+  [PIT_STOP_REFINED]: values({
+    'driver:ai:9': { 'pit-stop.stopMs': 3320, 'pit-stop.noiseMs': 250, 'pit-stop.repairMs': 5200, 'pit-stop.releaseGapMs': 2000 },
+    'driver:ai:12': { 'pit-stop.stopMs': 3310, 'pit-stop.noiseMs': 260, 'pit-stop.repairMs': 5200, 'pit-stop.releaseGapMs': 2100 },
+    'driver:ai:14': { 'pit-stop.stopMs': 3330, 'pit-stop.noiseMs': 240, 'pit-stop.repairMs': 5200, 'pit-stop.releaseGapMs': 2200 },
+    'driver:person:dr': { 'pit-stop.stopMs': 2490, 'pit-stop.noiseMs': 400, 'pit-stop.repairMs': 9000, 'pit-stop.releaseGapMs': 1400 },
+    'driver:person:asym': { 'pit-stop.stopMs': 2500, 'pit-stop.noiseMs': 500, 'pit-stop.repairMs': 9000, 'pit-stop.releaseGapMs': 1500 },
+    'driver:defaults': { 'pit-stop.stopMs': 2480, 'pit-stop.noiseMs': 450, 'pit-stop.repairMs': 9000, 'pit-stop.releaseGapMs': 1800 },
+  }),
+};
+
+/** The run snapshot's values: the learned values without the levels; each differs from its refined one. */
+const SNAPSHOT: Values = values({
+  [TRACK]: { 'pit-loss.laneMs.green': 20_000, 'pit-loss.laneMs.vsc': 12_000, 'pit-loss.laneMs.sc': 9_000, 'pit-loss.inLapShare': 0.5 },
+  'driver:ai:9': { 'pit-stop.stopMs': 3000, 'pit-stop.releaseGapMs': 1000 },
+  'driver:person:asym': { 'pit-stop.stopMs': 2000, 'pit-stop.releaseGapMs': 1000 },
+  'driver:defaults': { 'pit-stop.stopMs': 2000, 'pit-stop.releaseGapMs': 1000 },
+});
+
+const PROFILES: ProfilesView = { snapshot: 'snap', association: ASSOCIATION, values: SNAPSHOT };
+
+/** A car-driver span of `car`: `[start, end)`, open without `end` (C26). */
+const span = (car: CarId, id: number, kind: 'ai' | 'human', start: number, end?: number) => ({
+  machine: 'car-driver',
+  id,
+  carId: car,
+  kind,
+  start: start * 10,
+  confirmed: true,
+  detail: null,
+  startFrame: start as FrameNumber,
+  ...(end !== undefined && { end: end * 10, endFrame: end as FrameNumber }),
+});
+
+/** The refined outputs as the scheduler hands them over (`view.outputs`), `over` replacing a unit's. */
+const outputs = (over: Record<string, unknown> = {}): Map<string, unknown> =>
+  new Map<string, unknown>([...Object.entries(REFINED).map(([id, byProfile]): [string, unknown] => [id, known<RefinedValues>({ byProfile }, 0)]), ...Object.entries(over)]);
+
+function view({ out = outputs(), profiles = known(PROFILES, 0) }: { out?: Map<string, unknown>; profiles?: EngineView['profiles'] } = {}): EngineView {
+  return engineView({
+    cars: [AI_CAR, HUMAN_CAR, UNASSIGNED, NO_ROLE].map((id) => carState({ id })),
+    history: { spans: { 'car-driver': [span(AI_CAR, 0, 'human', 10, 100)] } } as never,
+    situation: {
+      ...RACING,
+      byMachine: { 'car-driver': [span(AI_CAR, 1, 'ai', 100), span(HUMAN_CAR, 0, 'human', 10), span(UNASSIGNED, 0, 'human', 10)] },
+    } as never,
+    outputs: out,
+    profiles,
+  });
+}
+
+const known$ = <T>(k: { known: boolean; value?: T }): T => {
+  expect(k.known, 'known').toBe(true);
+  return k.value as T;
+};
+
+type Costs = Readonly<Record<number, Readonly<Record<'green' | 'vsc' | 'sc', StopCost>>>>;
+const costs = (v: EngineView = view()): Costs => known$<Costs>(stopCostCalculator.compute(v));
+const costOf = (car: CarId, condition: 'green' | 'vsc' | 'sc' = 'green', v?: EngineView): StopCost => {
+  const c = costs(v)[car]?.[condition];
+  expect(c, `car ${car} ${condition}`).toBeDefined();
+  return c!;
+};
+
+describe('stop-cost: the calculator (C42: no topic)', () => {
+  it('is the unit `stop-cost`', () => {
+    expect(stopCostCalculator.id).toBe(STOP_COST);
+    expect(STOP_COST).toBe('stop-cost');
+  });
+
+  it('a human and an AI car in one session get 2.5 s and 3.3 s stationary from their roles', () => {
+    expect(known$(costOf(HUMAN_CAR).stationaryMs)).toBe(2500);
+    expect(known$(costOf(AI_CAR).stationaryMs)).toBe(3320);
+  });
+
+  it('the role is the one at the frame: after a handover the AI’s, never the human who drove before', () => {
+    expect(known$(costOf(AI_CAR).stationaryMs)).toBe(3320);
+    expect(known$(costOf(AI_CAR).releaseGapMs)).toBe(2000);
+  });
+
+  it('an unassigned human reads driver:defaults (C62c)', () => {
+    expect(known$(costOf(UNASSIGNED).stationaryMs)).toBe(2480);
+    expect(known$(costOf(UNASSIGNED).releaseGapMs)).toBe(1800);
+  });
+
+  it('the release gap is the role’s own', () => {
+    expect(known$(costOf(HUMAN_CAR).releaseGapMs)).toBe(1500);
+  });
+
+  it('SC stops use the SC lane loss; each condition its own lane loss, the track’s in-lap share', () => {
+    for (const condition of ['green', 'vsc', 'sc'] as const) {
+      for (const car of [AI_CAR, HUMAN_CAR, UNASSIGNED]) {
+        const c = costOf(car, condition);
+        expect(known$(c.laneMs), `${car} ${condition}`).toBe(LANE[condition]);
+        expect(known$(c.inLapShare)).toBeCloseTo(SHARE, 12);
+      }
+    }
+    expect(known$(costOf(AI_CAR, 'sc').laneMs)).toBe(16_300);
+  });
+
+  it('the stationary time and release gap do not depend on the condition', () => {
+    for (const car of [AI_CAR, HUMAN_CAR]) {
+      const green = costOf(car, 'green');
+      for (const condition of ['vsc', 'sc'] as const) {
+        expect(costOf(car, condition).stationaryMs).toEqual(green.stationaryMs);
+        expect(costOf(car, condition).releaseGapMs).toEqual(green.releaseGapMs);
+      }
+    }
+  });
+
+  it('reads the refined values, never the run snapshot’s (C43: the levels are inside them)', () => {
+    expect(known$(costOf(AI_CAR).laneMs)).toBe(16_500); // the snapshot holds 20 000
+    expect(known$(costOf(AI_CAR).stationaryMs)).toBe(3320); // the snapshot holds 3000
+    expect(known$(costOf(AI_CAR).inLapShare)).toBeCloseTo(0.4, 12); // the snapshot holds 0.5
+  });
+
+  it('the spread is a number, never negative', () => {
+    for (const car of [AI_CAR, HUMAN_CAR, UNASSIGNED]) for (const condition of ['green', 'vsc', 'sc'] as const) { const s = costOf(car, condition).spreadMs; expect(s.known).toBe(true); if (s.known) expect(s.value).toBeGreaterThanOrEqual(0); }
+  });
+
+  it('reads only what it declares (C41): the profiles, the car-driver spans, the two refined outputs', () => {
+    const reads = stopCostCalculator.reads;
+    expect(reads).toContainEqual({ calculator: PIT_LOSS_REFINED });
+    expect(reads).toContainEqual({ calculator: PIT_STOP_REFINED });
+    expect(reads).toContain('decisions');
+    expect(reads).toContain('spans:car-driver');
+    const guarded = known$<Costs>(stopCostCalculator.compute(guardedView(view(), reads, { unit: STOP_COST })));
+    expect(known$(guarded[AI_CAR]!.green.stationaryMs)).toBe(3320);
+    expect(known$(guarded[HUMAN_CAR]!.sc.laneMs)).toBe(16_300);
+  });
+});
+
+describe('no forecast stop carries repairMs (R41b)', () => {
+  it('a StopCost has no repair term', () => {
+    const c = costOf(HUMAN_CAR);
+    expect(Object.keys(c).sort()).toEqual(['inLapShare', 'laneMs', 'releaseGapMs', 'spreadMs', 'stationaryMs']);
+  });
+
+  it('a driver’s repair time changes no cost', () => {
+    const stops = REFINED[PIT_STOP_REFINED]!;
+    const byProfile = Object.fromEntries(Object.entries(stops).map(([p, kv]) => [p, { ...kv, 'pit-stop.repairMs': pv(19_000) }]));
+    const moved = view({ out: outputs({ [PIT_STOP_REFINED]: known({ byProfile }, 0) }) });
+    for (const car of [AI_CAR, HUMAN_CAR, UNASSIGNED]) expect(costs(moved)[car]).toEqual(costs()[car]);
+  });
+});
+
+describe('unknown → unknown (C3)', () => {
+  it('no run snapshot: the output is unknown', () => {
+    expect(stopCostCalculator.compute(view({ profiles: unknown('notApplicable') })).known).toBe(false);
+  });
+
+  it('a car without a driver role at the frame: its stationary time and release gap unknown, the track’s terms known', () => {
+    const c = costOf(NO_ROLE);
+    expect(c.stationaryMs.known).toBe(false);
+    expect(c.releaseGapMs.known).toBe(false);
+    expect(known$(c.laneMs)).toBe(LANE.green);
+  });
+
+  it('pit-loss’s refined output unknown: lane loss and in-lap share unknown', () => {
+    const c = costOf(AI_CAR, 'green', view({ out: outputs({ [PIT_LOSS_REFINED]: unknown('notApplicable') }) }));
+    expect(c.laneMs.known).toBe(false);
+    expect(c.inLapShare.known).toBe(false);
+    expect(known$(c.stationaryMs)).toBe(3320);
+  });
+
+  it('pit-stop’s refined output missing: stationary time and release gap unknown', () => {
+    const out = outputs();
+    out.delete(PIT_STOP_REFINED);
+    const c = costOf(HUMAN_CAR, 'green', view({ out }));
+    expect(c.stationaryMs.known).toBe(false);
+    expect(c.releaseGapMs.known).toBe(false);
+    expect(known$(c.laneMs)).toBe(LANE.green);
+  });
+
+  it('a value it reads unknown', () => {
+    const stops = REFINED[PIT_STOP_REFINED]!;
+    const byProfile = { ...stops, 'driver:ai:9': { ...stops['driver:ai:9'], 'pit-stop.stopMs': { ...pv(0), value: unknown('insufficientData') } } };
+    const c = costOf(AI_CAR, 'green', view({ out: outputs({ [PIT_STOP_REFINED]: known({ byProfile }, 0) }) }));
+    expect(c.stationaryMs.known).toBe(false);
+  });
+});
+
+/** A StopCost by hand (the AI role, green). */
+const COST: StopCost = { laneMs: known(16_500, 0), stationaryMs: known(3320, 0), releaseGapMs: known(2000, 0), inLapShare: known(0.4, 0), spreadMs: known(250, 0) };
+
+describe('doubleStackWaitMs: max(0, first car’s box exit + releaseGap − this car’s box arrival) (math §2.4)', () => {
+  it('a lone stop (the team’s other car not in the box) waits none', () => {
+    expect(known$(doubleStackWaitMs(COST, 50_000, null))).toBe(0);
+  });
+
+  it('a double stack: the first car leaves at 50 s, this car arrives at 51 s, release gap 2 s → 1 s', () => {
+    expect(known$(doubleStackWaitMs(COST, 51_000, 50_000))).toBe(1000);
+  });
+
+  it('this car arriving after the first car’s exit + the gap waits none (never negative)', () => {
+    expect(known$(doubleStackWaitMs(COST, 52_000, 50_000))).toBe(0);
+    expect(known$(doubleStackWaitMs(COST, 60_000, 50_000))).toBe(0);
+  });
+
+  it('this car arriving before the first car’s exit waits for the exit and the gap', () => {
+    expect(known$(doubleStackWaitMs(COST, 48_500, 50_000))).toBe(3500);
+  });
+
+  it('the gap is the StopCost’s own (the role’s)', () => {
+    expect(known$(doubleStackWaitMs({ ...COST, releaseGapMs: known(1500, 0) }, 51_000, 50_000))).toBe(500);
+  });
+
+  it('a double stack with an unknown release gap: unknown; a lone stop needs none', () => {
+    const gapUnknown = { ...COST, releaseGapMs: unknown('notApplicable') };
+    expect(doubleStackWaitMs(gapUnknown, 51_000, 50_000).known).toBe(false);
+    expect(known$(doubleStackWaitMs(gapUnknown, 51_000, null))).toBe(0);
+  });
+});
+
+/** Lap values (the AI role's, by hand). */
+const LAP: LapValues = {
+  baseMs: 96_600,
+  fieldLevel: 0,
+  evolution: -0.00005,
+  car: 0.005,
+  driver: 0.0037,
+  difficulty: -0.0009,
+  raceMode: 0.036,
+  freshOffset: 0.001,
+  lossPerPctMs: 45,
+  warmupMs: [-1200, -51],
+  fuelEffectMsPerKg: 20,
+};
+/** A set without tyre terms: no fresh offset, no warm-up. */
+const PLAIN: SetValues = { freshOffset: 0, warmupMs: [0, 0] };
+
+type OverLaps = { inLapMs: number; outLapMs: number; totalMs: number };
+const over = (c: StopCost = COST, newSet: SetValues = PLAIN, wait = 0, oldSet: SetValues = PLAIN): OverLaps => known$<OverLaps>(stopCostOverLaps(c, LAP, oldSet, newSet, wait));
+
+describe('stopCostOverLaps: the stop over its in-lap and out-lap (math §2.4)', () => {
+  it('the in-lap and out-lap parts sum to the total', () => {
+    for (const [newSet, wait] of [[PLAIN, 0], [{ freshOffset: -0.006, warmupMs: [900, 300] }, 1200]] as const) {
+      const r = over(COST, newSet, wait);
+      expect(r.inLapMs + r.outLapMs).toBeCloseTo(r.totalMs, 6);
+    }
+  });
+
+  it('without tyre terms the total is lane loss + stationary time + wait', () => {
+    expect(over().totalMs).toBeCloseTo(16_500 + 3320, 6);
+    expect(over(COST, PLAIN, 1000).totalMs).toBeCloseTo(16_500 + 3320 + 1000, 6);
+  });
+
+  it('a double stack adds the wait, a lone stop none', () => {
+    const lone = over(COST, PLAIN, 0).totalMs;
+    expect(over(COST, PLAIN, 1000).totalMs - lone).toBeCloseTo(1000, 6);
+    expect(over(COST, PLAIN, 3500).totalMs - lone).toBeCloseTo(3500, 6);
+  });
+
+  it('the in-lap share splits the lane loss at the timing line', () => {
+    const more = { ...COST, laneMs: known(18_500, 0) };
+    expect(over(more).inLapMs - over().inLapMs).toBeCloseTo(0.4 * 2000, 6);
+    expect(over(more).outLapMs - over().outLapMs).toBeCloseTo(0.6 * 2000, 6);
+  });
+
+  it('SC stops use the SC lane loss: the SC cost differs from the green one by the lane losses’ difference', () => {
+    const sc = { ...COST, laneMs: known(16_300, 0) };
+    expect(over(sc).totalMs - over().totalMs).toBeCloseTo(16_300 - 16_500, 6);
+  });
+
+  it('the new set’s lap-1 warm-up is on the out-lap, whole; its lap-2 warm-up on neither lap', () => {
+    const lap1 = over(COST, { freshOffset: 0, warmupMs: [900, 0] });
+    expect(lap1.outLapMs - over().outLapMs).toBeCloseTo(900, 6);
+    expect(lap1.inLapMs - over().inLapMs).toBeCloseTo(0, 6);
+    const lap2 = over(COST, { freshOffset: 0, warmupMs: [0, 300] });
+    expect(lap2.totalMs - over().totalMs).toBeCloseTo(0, 6);
+  });
+
+  it('the tyre part is the lap path’s only: the stationary time and release gap are not scaled by the lap', () => {
+    const slower = { ...COST, stationaryMs: known(4320, 0) };
+    expect(over(slower).totalMs - over().totalMs).toBeCloseTo(1000, 6);
+  });
+
+  it('unknown → unknown (C3)', () => {
+    for (const field of ['laneMs', 'stationaryMs', 'inLapShare'] as const) {
+      expect(stopCostOverLaps({ ...COST, [field]: unknown('notApplicable') }, LAP, PLAIN, PLAIN, 0).known, field).toBe(false);
+    }
+  });
+});
