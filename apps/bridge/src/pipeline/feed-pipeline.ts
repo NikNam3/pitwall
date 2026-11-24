@@ -39,6 +39,8 @@ import { SessionStorage, type StorageMode } from './session-storage.ts';
 import { StaleSweep } from './stale-sweep.ts';
 import type { PlanDecision, TeamFeeds } from './team-feeds.ts';
 import { TopicPublisher } from './topic-publisher.ts';
+import type { SeatNaming } from '../profiles/association/association.ts';
+import type { SessionFeeds } from '../profiles/association/session-feeds.ts';
 
 export type FeedPipelineOptions = {
   feedId: FeedId;
@@ -158,6 +160,16 @@ export type FeedPipelineOptions = {
    * team once the session's Participants name it.
    */
   teams?: TeamFeeds;
+  /**
+   * Live: the session's association (C62c, C76; race model Plan 2 Task M6). At the session's first frame with its slots
+   * known the pipeline builds the start association from `namings()` (`startAssociation`), publishes it as
+   * `profiles.association`, and joins `feeds` with its session uid: every `association` decision of the session reaches
+   * its engine with the next frame and its decisions sidecar with its record index, a human role's entry with the role's
+   * seat (team + race number) and the time it was committed (`RecordedDecision.seat`, `.committedAt`; R27); the newest
+   * per role committed before it joined is handed to it then. `profiles.association` follows each decision. It leaves
+   * at the session's end.
+   */
+  association?: { feeds: SessionFeeds; namings: () => readonly SeatNaming[] };
   /**
    * Live: the run's sweep of stale stored sessions (C59, C1a), shared by every feed of the run: the pipeline tells it its
    * first Session packet and asks it to sweep when a session starts that continues nothing. Unset, a pipeline that

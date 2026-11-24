@@ -6,8 +6,9 @@
 // without touching it (it resolves to declared defaults and rejects every change until the user fixes it).
 import { mkdirSync } from 'node:fs';
 import type { ProfileAction } from '@pitwall/contracts';
-import { profileKindOf, type EntryDeclaration, type EntryKey, type Profile, type ProfileId, type ProfileValue, type RatingsFile, type ZeroPoint } from '@pitwall/domain';
+import { profileKindOf, type EntryDeclaration, type EntryKey, type Profile, type ProfileId, type ProfileValue, type RatingsFile, type SessionRef, type ZeroPoint } from '@pitwall/domain';
 import type { Logger } from '../log.ts';
+import type { AssociationAction } from './association/routing.ts';
 import { ACTUAL_COMPOUNDS, declaredValue, defaultName, F1_TEAM_IDS, holds, POPULATION_IDS, type TrackFiles } from './defaults.ts';
 import { findProfileFiles, profilesDir, typeOfId, writeProfileFile } from './files.ts';
 import { isStaleValue, resolveValue, type ResolvedValue } from './resolve.ts';
@@ -203,6 +204,22 @@ export class ProfileStore {
     }
     if (changed.length > 0) this.#notify(changed);
     return flagged;
+  }
+
+  /**
+   * Flags every learned value resting on stored session `ref` (its `source.sessions` names it) stale (math §9.3: its
+   * association corrected); never drops it. Returns how many it flagged.
+   */
+  markStaleFrom(_ref: SessionRef): number {
+    throw new Error('M6');
+  }
+
+  /**
+   * The association actions' route (C62c, C76; M6's `AssociationRouting.apply`): `apply` hands it every valid
+   * `profiles.association.set|correct` and answers with its answer; without one they answer `notYet`.
+   */
+  routeAssociations(_route: (action: AssociationAction) => { ok: true } | { ok: false; reason: string }): void {
+    throw new Error('M6');
   }
 
   /** Creates any missing profile a session's slots name (track, teams, AI drivers, compounds); returns the ids it created. */
