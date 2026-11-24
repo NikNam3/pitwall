@@ -1,20 +1,7 @@
 // Resolution (C62a): an entry's value in one profile, per value and per spread independently: override, else learned,
 // else the declared default. Never a parent's value (C43). A learned value whose `against` names a zero point no longer
 // in force, or another reference-set version, resolves stale (math §9.3): flagged, never dropped.
-import {
-  isDeferred,
-  known,
-  profileAbove,
-  RACE_LENGTHS,
-  valueAt,
-  type EntryDeclaration,
-  type EntryKey,
-  type Profile,
-  type ProfileId,
-  type ProfileValue,
-  type RaceLength,
-  type ZeroPoint,
-} from '@pitwall/domain';
+import { known, type EntryDeclaration, type EntryKey, type Profile, type ProfileId, type ProfileValue, type ZeroPoint } from '@pitwall/domain';
 import { holds } from './defaults.ts';
 
 /** A resolved value (C62a) with what it came from: `override` whenever any part of it is overridden. */
@@ -71,50 +58,14 @@ export type ProfileResolution = {
   profile: (id: ProfileId) => Profile;
 };
 
-/** A per-setting key `<key>#<rl>` (R68) split into its pooled key and setting; `undefined` for any other key. */
-const SETTING_KEY = new RegExp(`^(.+)#(${RACE_LENGTHS.join('|')})$`);
-const settingOf = (key: EntryKey): { pooled: EntryKey; rl: RaceLength } | undefined => {
-  const m = SETTING_KEY.exec(key);
-  return m === null ? undefined : { pooled: m[1] as EntryKey, rl: m[2] as RaceLength };
-};
-
-/** Every entry profile `id` holds, each resolved alone (`resolveValue`). */
-function resolveEach(id: ProfileId, r: ProfileResolution): Record<EntryKey, ResolvedValue> {
+/**
+ * Every value of every entry profile `id` holds, resolved (C62a), the one rule of the store, the check and so the run
+ * snapshot: each key alone (`resolveValue`), per-setting keys `<key>#<rl>` included: override, else learned, else its
+ * declared default (the generator's R76 value at declaration time). Resolution reads no parent (C62a).
+ */
+export function resolveProfile(id: ProfileId, r: ProfileResolution): Record<EntryKey, ResolvedValue> {
   const profile = r.profile(id);
   const out: Record<EntryKey, ResolvedValue> = {};
   for (const entry of r.entries) if (holds(entry, id)) out[entry.key] = resolveValue(entry, profile, r.declared(entry, id), r.zeroPoints);
   return out;
-}
-
-/**
- * Every value of every entry profile `id` holds, resolved (C62a), the one rule of the store, the check and so the run
- * snapshot. A per-setting value `<key>#<rl>` neither learned nor overridden has no data of its own (R76, C86): it is
- * `valueAt`'s, its parent the pooled `<key>` as this profile resolves it, widened by the `<key>.raceLengthBetween` of
- * the role's own population (the profile itself where it holds one, else the profile above it: an AI driver's the AI
- * driver population's, a person's driver defaults'; review N3, N4). A deferred one keeps its declared default (R31, R57).
- */
-export function resolveProfile(id: ProfileId, r: ProfileResolution): Record<EntryKey, ResolvedValue> {
-  const values = resolveEach(id, r);
-  let above: Record<EntryKey, ResolvedValue> | undefined;
-  const betweenOf = (pooled: EntryKey): number | undefined => {
-    const key = `${pooled}.raceLengthBetween`;
-    let v = Object.hasOwn(values, key) ? values[key] : undefined;
-    if (v === undefined) {
-      const up = profileAbove(id);
-      if (up === null) return undefined;
-      above ??= resolveEach(up, r);
-      v = Object.hasOwn(above, key) ? above[key] : undefined;
-    }
-    return v !== undefined && v.value.known ? v.value.value : undefined;
-  };
-  for (const entry of r.entries) {
-    const setting = settingOf(entry.key);
-    const own = Object.hasOwn(values, entry.key) ? values[entry.key] : undefined;
-    if (setting === undefined || own === undefined || own.resolvedFrom !== 'declared' || isDeferred(entry, id, entry.key)) continue;
-    const pooled = Object.hasOwn(values, setting.pooled) ? values[setting.pooled] : undefined;
-    const between = betweenOf(setting.pooled);
-    if (pooled === undefined || between === undefined) continue;
-    values[entry.key] = { ...valueAt({ [setting.pooled]: pooled }, setting.pooled, setting.rl, between), resolvedFrom: pooled.resolvedFrom };
-  }
-  return values;
 }

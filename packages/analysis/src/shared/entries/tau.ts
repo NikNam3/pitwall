@@ -5,7 +5,8 @@
 //   the population (the spread of log τ between profiles; R61);
 // - `between` (a parent other than a root): `<key>.tauBetween` on the population;
 // - the race-length setting among its conditions (R68): `<key>#<rl>` for the six settings, each a copy of the pooled
-//   entry whose parent is the pooled key, with, for kind 1, its own round and session τ (R74); and one
+//   entry whose parent is the pooled key, declared R76's default (the pooled declared value ± √(spread² + declared
+//   raceLengthBetween²), C62a, P1 review fix 1), with, for kind 1, its own round and session τ (R74); and one
 //   `<key>.raceLengthBetween` on the population. The pooled key keeps its own τs (R77).
 // A driver population entry is held by the AI driver population and driver defaults (`holders`; review K9, N3) when the
 // entry acts on both kinds of frames, by the AI driver population alone when the game makes it AI-only. No `.ai` or
@@ -101,20 +102,36 @@ function levelTaus(entry: EntryDeclaration, declared: ReadonlySet<EntryKey>): En
   });
 }
 
+/** A declared default with another spread, its `from` of the same kind with another note. */
+const widened = <D extends EntryDeclaration['declared']>(d: D, spread: number, note: string): D => ({ ...d, spread, from: { ...d.from, note } });
+
 /** The per-setting values of `entry` (R68, R74) and its race-length spread. */
 function perSetting(entry: EntryDeclaration, declared: ReadonlySet<EntryKey>): EntryDeclaration[] {
   if (!isPerRaceLength(entry)) return [];
   const { expected: _expected, ...pooled } = entry;
-  const copies = RACE_LENGTHS.flatMap((rl): EntryDeclaration[] => {
-    const copy: EntryDeclaration = { ...pooled, key: `${entry.key}#${rl}`, between: false, conditions: entry.conditions.filter((c) => c !== 'raceLength') };
-    return [copy, ...levelTaus(copy, declared)];
-  });
   const spread = spreadEntry(entry, `${entry.key}.${RACE_LENGTH_BETWEEN}`, {
     unit: entry.unit,
     prior: ownUnitPrior(entry),
     scope: 'population',
     between: false,
     what: 'how a race-length setting’s value differs around the pooled value',
+  });
+  // R76 at declaration time (C62a; math §4.3): the pooled declared value, its spread widened by the declared
+  // raceLengthBetween, √(spread² + between²); resolution then reads no parent (P1 review fix 1).
+  const settingDeclared = widened(
+    entry.declared,
+    Math.hypot(entry.declared.spread, spread.declared.spread),
+    `${entry.key}'s declared default (${entry.declared.from.note}), widened by its declared ${RACE_LENGTH_BETWEEN} (R76)`,
+  );
+  const copies = RACE_LENGTHS.flatMap((rl): EntryDeclaration[] => {
+    const copy: EntryDeclaration = {
+      ...pooled,
+      key: `${entry.key}#${rl}`,
+      between: false,
+      conditions: entry.conditions.filter((c) => c !== 'raceLength'),
+      declared: settingDeclared,
+    };
+    return [copy, ...levelTaus(copy, declared)];
   });
   return [...copies, spread];
 }
@@ -136,10 +153,12 @@ export const isGeneratedSpread = (key: EntryKey): boolean => GENERATED.test(key)
 
 /**
  * A unit's neutral starts: its own entries' as given; every generated spread's from its declared prior (already
- * neutral); a per-setting value's the pooled key's.
+ * neutral); a per-setting value's R76's, as its declared default is: the pooled key's, its spread widened by the
+ * declared `<key>.raceLengthBetween` (√(spread² + between²)).
  */
 export function neutralWithTau(entries: readonly EntryDeclaration[], own: NeutralValues): NeutralValues {
   const out: Record<EntryKey, Neutral> = {};
+  const byKey = new Map(entries.map((e) => [e.key, e]));
   for (const e of entries) {
     if (Object.hasOwn(own, e.key)) continue;
     if (isGeneratedSpread(e.key)) {
@@ -147,8 +166,14 @@ export function neutralWithTau(entries: readonly EntryDeclaration[], own: Neutra
       continue;
     }
     const hash = e.key.indexOf('#');
-    const pooled = hash === -1 ? undefined : own[e.key.slice(0, hash)];
-    if (pooled !== undefined) out[e.key] = pooled;
+    if (hash === -1) continue;
+    const key = e.key.slice(0, hash);
+    const pooled = own[key];
+    if (pooled === undefined) continue;
+    const between = byKey.get(`${key}.${RACE_LENGTH_BETWEEN}`)?.declared.spread;
+    out[e.key] = 'gameStated' in pooled || between === undefined
+      ? pooled
+      : { value: pooled.value, spread: Math.hypot(pooled.spread, between), note: `${key}'s neutral start, widened by its declared ${RACE_LENGTH_BETWEEN} (R76)` };
   }
   return { ...out, ...own };
 }

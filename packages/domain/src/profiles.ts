@@ -177,7 +177,8 @@ export const isPerRaceLength = (e: EntryDeclaration): boolean => e.conditions.in
 /**
  * Review O3: a kind-1 entry's round and session τs at setting `rl`: `<key>#<rl>.tauRound|tauSession` for a known
  * setting (R74; absent → the population profile's same `<key>#<rl>` τ, its parent, R61; review P6), the pooled key's
- * for 'unknown' (R77).
+ * for 'unknown' (R77). Every τ a profile holds resolves (to its declared default at least), so the fallback serves only
+ * τs a population holds.
  */
 export const tausAt = (
   values: Readonly<Record<EntryKey, ProfileValue>>,
@@ -196,31 +197,17 @@ export const tausAt = (
 };
 
 /**
- * R68: the value a session with race-length `rl` reads: `<key>#<rl>`, else the pooled `<key>` ('unknown' reads the
- * pooled). Resolution: an absent per-setting value follows C86's rule for any value with no data of its own: its
- * parent, the pooled value, ± its `raceLengthBetween` (R76; review K1, L7, M10); the resolver, `valueAt` and
- * `decodeSnapshot` share this one rule. `between`: the role's own population's `raceLengthBetween` (R76; review N3,
- * N4).
+ * R68: the value a session with race-length `rl` reads: `<key>#<rl>` for a known setting, the pooled `<key>` for
+ * 'unknown'. No fallback (C62a; P1 review fix 1): resolution gives every held `<key>#<rl>` its override, learned value
+ * or declared default (R76's value at declaration time), and a key missing from a snapshot is `decodeSnapshot`'s case
+ * (its declared default). A missing value is a bug (C3): it throws.
  */
-export const valueAt = (
-  values: Readonly<Record<EntryKey, ProfileValue>>,
-  key: EntryKey,
-  rl: RaceLength | 'unknown',
-  between: number,
-): ProfileValue => {
-  const pooled = Object.hasOwn(values, key) ? values[key] : undefined;
-  if (pooled === undefined) throw new Error(`valueAt: no pooled value for ${key}`);
-  if (rl === 'unknown') return pooled;
-  const own = `${key}#${rl}`;
-  return (Object.hasOwn(values, own) ? values[own] : undefined) ?? widenedByBetween(pooled, between);
+export const valueAt = (values: Readonly<Record<EntryKey, ProfileValue>>, key: EntryKey, rl: RaceLength | 'unknown'): ProfileValue => {
+  const at = rl === 'unknown' ? key : `${key}#${rl}`;
+  const v = Object.hasOwn(values, at) ? values[at] : undefined;
+  if (v === undefined) throw new Error(`valueAt: no value for ${at}`);
+  return v;
 };
-
-/**
- * R76 (math §4.3): an absent per-setting value is a new group of its pooled value: the pooled value with its spreads
- * widened by the setting's spread around it, √(spread² + between²). The one rule the resolver and `valueAt` share.
- */
-const widenedByBetween =(pooled: ProfileValue, between: number): ProfileValue =>
-  pooled.value.known ? { ...pooled, total: Math.hypot(pooled.total, between), own: Math.hypot(pooled.own, between) } : pooled;
 
 /** Whether a run refines the entry through its levels: kind 1 only (population entries are never kind 1; design §10). */
 export const isRefined = (e: EntryDeclaration): boolean => e.kind === 1;
