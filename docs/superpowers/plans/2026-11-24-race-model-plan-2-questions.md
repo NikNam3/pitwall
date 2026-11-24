@@ -54,3 +54,11 @@ The robust duration estimators (`race-hazard.scLaps`, `.vscLaps`) need one perio
 - **C.** Each period as its own session.
 
 **Answer:** A (user, 2026-11-24).
+
+## Q5. How should a duration scatter treat races where every period lasted the same whole number of laps (E15)?
+
+A scatter of 0 made the Student-t log-scatter level unbounded (NaN).
+
+- **A.** Kind 3, no levels. **B.** Normal levels for the scatter. **C.** Model the measurement: a duration known to the lap carries rounding 1/12 lap² per period, so E[SS] = df·(σ² + 1/12).
+
+**Answer:** C (user, 2026-11-24): the whole-lap resolution is the measurement's known property, not a thin-data stand-in.
