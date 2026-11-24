@@ -17,4 +17,5 @@ export const RACE_INTERACTION = 'race-interaction';
 /** The output: the interaction parameters of the track and session. */
 export type RaceInteractionOutput = RaceInteraction;
 export * from './entries.ts';
+export { PASS_DIFFICULTY, RACE_INTERACTION_ESTIMATORS, RACE_INTERACTION_LIVE, RACECRAFT, type RaceInteractionLive } from './estimators.ts';
 export * from './refined.ts';

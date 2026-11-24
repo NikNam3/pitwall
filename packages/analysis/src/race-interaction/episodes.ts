@@ -36,8 +36,12 @@ import { median } from '../shared/stats.ts';
 import { RACE_INTERACTION_BEHAVIOUR } from './behaviour.ts';
 import type { RaceInteractionConfig } from './config.ts';
 
-/** One braking zone passed while following: its index in the track's braking zones, the pace advantage, and what happened. */
-export type EpisodeZone = { zone: number; advantageMs: number; drs: boolean; wet: boolean; passed: boolean };
+/**
+ * One braking zone passed while following: its index in the track's braking zones, the follower's lap it lies on (so a
+ * reader can tell which driver role drove it, by the frame that lap describes, C26), the pace advantage, and what
+ * happened.
+ */
+export type EpisodeZone = { zone: number; lap: number; advantageMs: number; drs: boolean; wet: boolean; passed: boolean };
 
 /** A follower held behind one leader, zone by zone. */
 export type FollowingEpisode = { follower: CarId; leader: CarId; zones: EpisodeZone[] };
@@ -374,6 +378,7 @@ export function episodesOf(
         const compound = lapOf(follower, lap)?.visualCompound;
         const zone: EpisodeZone = {
           zone: z,
+          lap,
           advantageMs,
           drs: drsAt(follower, lap, z),
           wet: compound === 'inter' || compound === 'wet',
