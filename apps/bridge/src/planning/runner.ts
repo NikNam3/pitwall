@@ -219,8 +219,8 @@ export function createPlanningRunner(o: PlanningRunnerOptions): PlanningRunner {
       const projection = (await o.sessions.projectionOf(keyOf(r))) ?? NO_PROJECTION;
       return { session: ref, association: rs.association(ref, storedSlotsOf(r, projection), r.pwrecPath) };
     };
-    const [qualifying, ...practice] = await Promise.all([row, ...practiceRows].map(finalOf));
-    return { snapshot: buildSnapshot(values, qualifying!.association), associations: practice };
+    const [qualifying, practice] = await Promise.all([finalOf(row), Promise.all(practiceRows.map(finalOf))]);
+    return { snapshot: buildSnapshot(values, qualifying.association), associations: practice };
   };
 
   const savedOf = (team: TeamId | undefined, trackId: TrackId | undefined): SavedPlanEntry[] =>

@@ -77,9 +77,12 @@ export class SnapshotRun {
       return this.#snapshots;
     }
     if (live === undefined) return null;
-    if (continued !== undefined) {
+    const start = continued?.snapshots[continued.start];
+    if (continued !== undefined && start !== undefined) {
+      // the first run's snapshots, in the order it added them: the newest last (C59)
+      const snapshots = Object.values(continued.snapshots);
       this.#snapshots = { ...continued, snapshots: { ...continued.snapshots } };
-      this.#book = openSessionBook(live.feeds, this.#o.sessionUid, continued.snapshots[continued.start]!, { snapshots: Object.values(continued.snapshots) });
+      this.#book = openSessionBook(live.feeds, this.#o.sessionUid, start, { snapshots, newest: snapshots.at(-1)?.fingerprint ?? start.fingerprint });
     } else {
       this.#ratings(live, known.gameVersion);
       live.store.ensureFor(known.profiles);
@@ -118,7 +121,8 @@ export class SnapshotRun {
    * sidecar, so the recording replays alone (C59). Returns the run's snapshots (`null` before the slots are known).
    */
   chosen(fingerprint: string): RunSnapshots | null {
-    const snapshot = this.#book?.snapshots.get(fingerprint) ?? sessionBook(this.#o.live!.feeds, this.#o.sessionUid)?.snapshots.get(fingerprint);
+    const feeds = this.#o.live?.feeds;
+    const snapshot = this.#book?.snapshots.get(fingerprint) ?? (feeds === undefined ? undefined : sessionBook(feeds, this.#o.sessionUid)?.snapshots.get(fingerprint));
     if (snapshot === undefined) {
       this.#o.log.warn({ feedId: this.#o.feedId, snapshot: fingerprint }, 'a snapshotChosen names no snapshot of the session');
       return this.#snapshots;

@@ -23,9 +23,9 @@ export type ReplayJob = {
   conditions: RaceConditions;
   profiles: ProfileSnapshot | null;
   /**
-   * M5 (C62d, contract change 9; review I2; TEST-PHASE STUB, type only): the current resolved run snapshot with the
-   * qualifying's final association as its start, in place of the qualifying's `.snapshot.json`; and each practice
-   * session's final association as of when the round opened, which `basisOf` only applies (the worker has no data dir).
+   * C62d, contract change 9 (review I2): the current resolved run snapshot with the qualifying's final association as its
+   * start, in place of the qualifying's `.snapshot.json` (none: declared defaults); and each practice session's final
+   * association as of when the round opened, which `basisOf` only applies (the worker has no data dir).
    */
   snapshot?: RunSnapshot | null;
   associations?: { session: SessionRef; association: Association }[];
