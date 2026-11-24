@@ -191,12 +191,12 @@ export const TYRE_PACE_ENTRIES: readonly EntryDeclaration[] = withTau([
     owner: 'tyre-pace',
     estimator: 'tyre-pace.loss-scale',
     unit: 'factor',
-    range: [0.3, 1.5],
+    range: [0.3, 3],
     scope: 'each',
     declared: {
       value: known(1, 0),
       spread: 0.3,
-      from: { kind: 'neutral', note: "R80: the measured over the game's stated tyre loss; 1 = the game is right; the spread covers research 27's 0.74 to 1.33" },
+      from: { kind: 'research', note: "R80: the measured over the game's stated tyre loss, starting at 1 (the game is right); the spread covers research 27's per-setting 0.74 to 1.33 (the 1.3 itself only as expected)" },
     },
     expected: { value: 1.3, spread: 0.1, source: 'research 27 (full races 1.29 ± 0.08; mediumLong 0.74 ± 0.28)' },
     // kind 3: learned without a level (R80): a property of the game's statement, constant within a session
@@ -217,5 +217,5 @@ export const TYRE_PACE_NEUTRAL: NeutralValues = neutralWithTau(TYRE_PACE_ENTRIES
   'tyre-pace.lossCurve.15': { value: 0, spread: 750, note: 'a loss: 0' },
   'tyre-pace.lossCurve.20': { value: 0, spread: 1000, note: 'a loss: 0' },
   'tyre-pace.lossCurve.30': { value: 0, spread: 1500, note: 'a loss: 0' },
-  'tyre-pace.lossScale': { value: 1, spread: 0.3, note: 'a factor: 1' },
+  'tyre-pace.lossScale': { value: 1, spread: 0.7, note: 'a factor: 1' },
 });
