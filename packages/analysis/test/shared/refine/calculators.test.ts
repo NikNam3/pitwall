@@ -29,6 +29,7 @@ import {
   openDriverSpan,
   ref,
   refineView,
+  seatOf,
   stored,
   toyDriverPace,
   toyField,
@@ -228,6 +229,16 @@ describe('basis frames by seat and profile (R47; contract change 8)', () => {
     const elsewhere = stored({ uid: 'fp2', laps: laps(0, 4, 0.02, 10), spans: [driverSpan(0, 'ai', 0, 300)], association: association({ aiDriver: ['driver:ai:6'] }) });
     const { round } = runBoth(any(toyDriverPace()), refineView({ kind: 'qualifying', assoc: NOW, values: D_VALUES, basis: [elsewhere] }));
     expect(round.observations[ref('driver:ai:6', 'driver-pace.offset')] ?? []).toEqual([]);
+  });
+
+  it('a live car whose seat (team + race number) is in no basis session takes no basis frames, even when a slot of the same index exists (C62, R47)', () => {
+    // slot 1 now carries seat {9, 99}: DAY's slot 1 is seat {1, 11}, where the association also names sam for the human frames
+    const moved = refineView({ kind: 'qualifying', assoc: NOW, values: D_VALUES, basis: [DAY], seats: [seatOf(0), { teamId: 9, raceNumber: 99 }] });
+    const { round } = runBoth(any(toyDriverPace()), moved);
+    expect(round.observations[ref('driver:person:sam', 'driver-pace.offset')] ?? []).toEqual([]);
+    expect(at(round.round, 'driver:person:sam', 'driver-pace.offset').value).toEqual(D_VALUES['driver:person:sam']!['driver-pace.offset']!.value);
+    // the seat that still matches (slot 0, {0, 10}) keeps its frames
+    expect((round.observations[ref('driver:ai:5', 'driver-pace.offset')] ?? []).length).toBe(1);
   });
 
   it("a basis session's car whose driver no role names leaves the reference (R49): its learned values are not in the view, never read around", () => {
