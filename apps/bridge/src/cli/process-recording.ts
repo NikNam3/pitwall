@@ -11,6 +11,7 @@ import { recordingBasis } from '../pipeline/basis-sidecar.ts';
 import { recordingDecisions } from '../pipeline/decision-sidecars.ts';
 import { FeedPipeline, type FeedPipelineOptions } from '../pipeline/feed-pipeline.ts';
 import { recordingProfiles } from '../pipeline/profile-sidecar.ts';
+import { recordedSnapshotOf } from '../profiles/snapshot/recorded.ts';
 import { StartupError } from '../startup-error.ts';
 import { recordingTrack, TRACKS_DIR } from '../track-files/load.ts';
 import type { Db } from '../storage/db.ts';
@@ -49,10 +50,11 @@ export function recordingPipeline(run: RecordingRun): FeedPipeline {
     config: run.config,
     log,
     tracks: (trackId) => recordingTrack(path, trackId, TRACKS_DIR, log),
-    // Reprocessing equals the live run (C38): the recording's priors, decisions, profiles and basis sidecars (C62, C62c, C76).
+    // Reprocessing equals the live run (C38): the recording's priors, decisions, profiles, basis and snapshot sidecars (C62, C62a, C62c, C76).
     recorded: recordingDecisions(path, log),
     recordedProfiles: recordingProfiles(path, log),
     recordedBasis: recordingBasis(path, log),
+    recordedSnapshot: recordedSnapshotOf(path, log),
     ...(run.storage && { storage: run.storage }),
   });
 }

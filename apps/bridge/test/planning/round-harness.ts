@@ -19,7 +19,7 @@ import { deserialize } from 'node:v8';
 import { expect, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { ActionOutcome, Computed, PlanningRoundState, ServerMessage, TopicName, UiAction } from '@pitwall/contracts';
-import { feedId, known, unknown, type ForecastSample, type ProfileSnapshot, type RaceFormat, type RoundRace, type SessionRef, type StrategyCar, type StrategyOutput, type TrackId } from '@pitwall/domain';
+import { feedId, IMPORTED, known, unknown, type ForecastSample, type ProfileSnapshot, type RaceFormat, type RoundRace, type SessionRef, type StrategyCar, type StrategyOutput, type TrackId } from '@pitwall/domain';
 import type { StrategyInput } from '@pitwall/analysis';
 import type { Job } from '@pitwall/engine/readers';
 import { processRecording } from '../../src/cli/process-recording.ts';
@@ -32,7 +32,7 @@ import { WorkerLimit } from '../../src/jobs/worker-limit.ts';
 import { createLogger } from '../../src/log.ts';
 import { createLastChoiceStore } from '../../src/pipeline/last-choice.ts';
 import { Planning, type PlanningAction } from '../../src/planning/planning.ts';
-import { createPlanningRunner } from '../../src/planning/runner.ts';
+import { createPlanningRunner, type PlanningRunnerOptions } from '../../src/planning/runner.ts';
 import { SavedPlanStore } from '../../src/planning/saved-plans.ts';
 import { dataDir, type DataDir } from '../../src/storage/data-dir.ts';
 import { openDatabase, type Db, type SessionKey } from '../../src/storage/db.ts';
@@ -55,6 +55,14 @@ export const TEAM = 0;
 export const OTHER_TEAM = 1;
 /** The race laps the bridge suggests on the track (the harness's `suggestedLaps`); few, so the job is short. */
 export const SUGGESTED = 5;
+/**
+ * The race assumptions a test about something else opens with: the defaults' laps, sets and conditions with the
+ * race-length setting entered (`'full'`). The defaults leave the setting empty, and while it is no planning job runs
+ * and no save is accepted (R73).
+ */
+export const RACE: RoundRace = { laps: SUGGESTED, sets: 'carried', conditions: IMPORTED, raceLength: 'full' };
+/** The defaults `plans.round.open` without `race` opens with: the suggested laps, `carried`, `IMPORTED`, no setting. */
+export const DEFAULTS: RoundRace = { laps: SUGGESTED, sets: 'carried', conditions: IMPORTED, raceLength: null };
 
 /** The qualifying's grid: slots 0–17 two per team 1…9 (race number 10 + slot), team 0's #64 in slot 18 and #2 in slot 19. */
 export const QUALIFYING_CARS: SyntheticSession['cars'] = Array.from({ length: 20 }, (_, i) =>
@@ -158,7 +166,7 @@ const PREVIEW_CARS = [18, 19] as const;
  * runs (a stale pick's rebuild seen while it runs). `profiles`: the profile store; default one with nobody linked
  * (`null`, as without a store).
  */
-export function planningOf(place: Place, o: { hold?: Promise<void>; profiles?: ProfilesFake } = {}) {
+export function planningOf(place: Place, o: { hold?: Promise<void>; profiles?: ProfilesFake; runSnapshot?: PlanningRunnerOptions['runSnapshot'] } = {}) {
   const real = createRebuildService({ db: place.db, dataDir: place.dirs, rulesVersion: RULES, log: silent });
   cleanup.push(() => real.close());
   const calls: Call[] = [];
@@ -195,6 +203,8 @@ export function planningOf(place: Place, o: { hold?: Promise<void>; profiles?: P
     lastChoice,
     sessions: new WeekendRepository(place.db, { rulesVersion: RULES }),
     profiles: o.profiles ?? { snapshotFor: () => null },
+    // race model M5 (C62d, contract change 9): the run snapshot and the stored associations the round carries
+    ...(o.runSnapshot !== undefined && { runSnapshot: o.runSnapshot }),
     log: silent,
   });
   const planning = new Planning({

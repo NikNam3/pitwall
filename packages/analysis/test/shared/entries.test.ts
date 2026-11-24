@@ -4,7 +4,7 @@
 // which Plan 2's estimators build against, in step with it both ways (its tables list every key but the per-setting
 // `<key>#<rl>` ones, which its rules describe). The generator's own rules are P1's tests. Committed reference files only
 // (C84): the track files and the ratings files.
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -443,7 +443,8 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     const withProfiles = view(known({ snapshot: 'fp', association: { track: 'track:3', car: [], tyre: {}, aiDriver: [], humanDriver: [] }, values }, 1234));
     for (const { unit, entries } of UNIT_ENTRIES) {
       // a unit with estimators has M8's refined calculator, pinned by its own refined tests (C82: ported, not dropped)
-      const estimators = (await import(`../../src/${unit}/estimators.ts`).catch(() => ({}))) as Record<string, unknown>;
+      const path = fileURLToPath(new URL(`../../src/${unit}/estimators.ts`, import.meta.url));
+      const estimators = (existsSync(path) ? await import(`../../src/${unit}/estimators.ts`) : {}) as Record<string, unknown>; // a failed import fails, never reads as a skeleton
       if (Object.values(estimators).some((v) => Array.isArray(v) && v.length > 0)) continue;
       const module = (await import(`../../src/${unit}/refined.ts`)) as Record<string, unknown>;
       const calc = Object.values(module).find((v): v is QuickCalculator<unknown> => typeof v === 'object' && v !== null && (v as Calculator).id === `${unit}-refined`);

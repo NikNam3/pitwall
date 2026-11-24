@@ -69,7 +69,7 @@ const decodeRef = (json: unknown): SessionRef | undefined => decodeBasis({ pract
 const isSlots = (json: unknown): json is (string | null)[] => Array.isArray(json) && json.every((p) => p === null || typeof p === 'string');
 
 /** An association's shape (C62c): the track's profile, per car slot the car's, AI driver's and human driver's profile or none, per compound its profile. */
-const decodeAssociation = (json: unknown): Association | undefined => {
+export const decodeAssociation = (json: unknown): Association | undefined => {
   if (!isRecord(json)) return undefined;
   const { track, car, tyre, aiDriver, humanDriver } = json;
   if (typeof track !== 'string' || !isSlots(car) || !isSlots(aiDriver) || !isSlots(humanDriver) || !isRecord(tyre)) return undefined;

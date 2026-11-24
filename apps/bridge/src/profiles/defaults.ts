@@ -34,8 +34,12 @@ export function committedTrackFiles(dir: string, load: (trackId: number, dir: st
   };
 }
 
-/** What the declared defaults are read from. */
-export type DefaultSources = { tracks: TrackFiles; ratings: RatingsFile };
+/**
+ * What the declared defaults are read from: the track files, the ratings file and, for the AI drivers' rating default
+ * (R70), the declared entries (`driver-pace.ratingGuess`'s declared value; without them an AI driver's push pace takes
+ * the entry's own declared value).
+ */
+export type DefaultSources = { tracks: TrackFiles; ratings: RatingsFile; entries?: readonly EntryDeclaration[] };
 
 /** The four population profiles and driver defaults (contract changes 2, 3), created by the bridge. */
 export const POPULATION_IDS: readonly ProfileId[] = ['track:population', 'car:population', 'tyre:population', 'driver:ai-population', 'driver:defaults'];
@@ -127,22 +131,54 @@ function fileValue(declared: { file: 'track' | 'ratings'; field: string }, id: P
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+/** The grid's mean of a ratings-file field over every driver the file rates in it (r_ref, R70; review L9); `undefined` with none. */
+function ratingsMean(field: 'pace', ratings: RatingsFile): number | undefined {
+  const rated = Object.values(ratings.drivers as Record<string, unknown>).flatMap((d) => {
+    const v = isRec(d) ? d[field] : undefined;
+    return typeof v === 'number' && Number.isFinite(v) ? [v] : [];
+  });
+  return rated.length === 0 ? undefined : rated.reduce((a, b) => a + b, 0) / rated.length;
+}
+
+/**
+ * The AI drivers' rating default (R60, R70): an AI driver's push pace `driver-pace.offset` defaults to
+ * `driver-pace.ratingGuess · (ratings.pace − ratings.paceRef)` from the ratings file, β_guess its declared value (never
+ * learned) and r_ref the grid's mean pace rating; it follows the file, a learned value does not.
+ */
+const RATING_DEFAULT = { key: 'driver-pace.offset', guess: 'driver-pace.ratingGuess', field: 'pace' } as const;
+
+/** An AI driver's rating default (`RATING_DEFAULT`); `undefined` when the file rates it not or no β_guess is declared. */
+function ratingDefault(id: ProfileId, sources: DefaultSources): number | undefined {
+  const guess = sources.entries?.find((e) => e.key === RATING_DEFAULT.guess)?.declared;
+  const beta = guess !== undefined && 'value' in guess && guess.value.known ? guess.value.value : undefined;
+  const pace = fileValue({ file: 'ratings', field: RATING_DEFAULT.field }, id, sources);
+  const ref = ratingsMean(RATING_DEFAULT.field, sources.ratings);
+  return beta === undefined || pace === undefined || ref === undefined ? undefined : beta * (pace - ref);
+}
+
 /**
  * The entry's declared default in profile `id` (C62a, C62b): its value ± its declared spread; a value no source holds
- * is `unknown('notApplicable')` with spreads 0 (C3). A declared default rests on no session: `df` 0.
+ * is `unknown('notApplicable')` with spreads 0 (C3). A declared default rests on no session: `df` 0. An AI driver's push
+ * pace is its rating default (R70), source "ratings file".
  */
 export function declaredValue(entry: EntryDeclaration, id: ProfileId, sources: DefaultSources): ProfileValue {
   const { declared } = entry;
+  const rating = entry.key === RATING_DEFAULT.key && profileKindOf(id) === 'aiDriver' ? ratingDefault(id, sources) : undefined;
+  const orUnknown = (v: number | undefined): Known<number> => (v === undefined ? unknown('notApplicable') : known(v, 0));
   const value: Known<number> =
-    'file' in declared
-      ? ((v) => (v === undefined ? unknown('notApplicable') : known(v, 0)))(fileValue(declared, id, sources))
-      : 'value' in declared
-        ? declared.value
-        : // M5: the grid's mean of the ratings file's pace (R70)
-          unknown('notApplicable');
+    rating !== undefined
+      ? known(rating, 0)
+      : 'file' in declared
+        ? orUnknown(fileValue(declared, id, sources))
+        : 'value' in declared
+          ? declared.value
+          : orUnknown(ratingsMean(declared.ratingsMean, sources.ratings));
   const spread = value.known ? declared.spread : 0;
+  const from = rating !== undefined
+    ? `ratings file: ${RATING_DEFAULT.guess} × (ratings.pace − ratings.paceRef) of ${sources.ratings.version} (R70)`
+    : `${declared.from.kind}: ${declared.from.note}`;
   return {
     value, total: spread, own: spread, df: 0, spreadKind: 'parameter', sensitivities: {},
-    source: { kind: 'declared', from: `${declared.from.kind}: ${declared.from.note}` }, stale: false,
+    source: { kind: 'declared', from }, stale: false,
   };
 }

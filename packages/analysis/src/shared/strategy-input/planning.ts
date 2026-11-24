@@ -31,8 +31,9 @@ export function planningInputFrom(asOf: AsOfView, round: PlanningRound): Strateg
   const { playerCar, teammateCar } = asOf.fixed;
   const cars = playerCar.known ? ourCars({ playerCar: playerCar.value, teammateCar: teammateCar.known ? teammateCar.value : undefined }) : [];
   const ours = new Set<CarId>(cars);
-  // the units run on the view as of its end, none of their outputs copied from elsewhere (C41)
-  const view: AsOfView = { ...asOf, outputs: new Map() };
+  // the units run on the view as of its end, with the outputs the replay's final pass gave (R78: the refined and round
+  // calculators the forecast units read; review O1); none copied from elsewhere (C41)
+  const view: AsOfView = { ...asOf, outputs: new Map(asOf.outputs) };
   const outputs = runAsOf(FORECAST_UNITS, view);
   const grid = gridOf(view);
   const start = grid.known

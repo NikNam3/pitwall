@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProfileSnapshot } from '@pitwall/domain';
 import type { SlotIdentity } from '../../src/drivers/store.ts';
 import { profilesSidecarPath } from '../../src/pipeline/profile-sidecar.ts';
-import { cleanUp, F, newPlace, planningOf, QUALIFYING_CARS, samplesOf, storeQualifying, SUGGESTED, TEAM, TRACK, type ProfilesFake } from './round-harness.ts';
+import { cleanUp, F, newPlace, planningOf, QUALIFYING_CARS, RACE, samplesOf, storeQualifying, SUGGESTED, TEAM, TRACK, type ProfilesFake } from './round-harness.ts';
 
 afterEach(cleanUp);
 
@@ -42,7 +42,7 @@ describe('the round\'s profiles (SP4.3f Task 3; C62c, C62d)', { timeout: 180_000
     const profiles = storeLinkingNumber2();
     const p = planningOf(place, { profiles });
 
-    expect(p.open({ qualifying: qualifying.ref, team: TEAM })).toEqual({ ok: true });
+    expect(p.open({ qualifying: qualifying.ref, team: TEAM, race: RACE })).toEqual({ ok: true });
     await p.settled(1);
 
     // asked once, for every car slot of the qualifying's row, with the row's ref (as a session start asks, C62c)
@@ -69,7 +69,7 @@ describe('the round\'s profiles (SP4.3f Task 3; C62c, C62d)', { timeout: 180_000
     const place = newPlace();
     const qualifying = await qualifyingWithSidecar(place);
     const p = planningOf(place, { profiles: storeLinkingNumber2() });
-    expect(p.open({ qualifying: qualifying.ref, team: TEAM })).toEqual({ ok: true });
+    expect(p.open({ qualifying: qualifying.ref, team: TEAM, race: RACE })).toEqual({ ok: true });
     const round = await p.settled(1);
     const imported = samplesOf(round);
 
@@ -81,7 +81,7 @@ describe('the round\'s profiles (SP4.3f Task 3; C62c, C62d)', { timeout: 180_000
 
     // entered conditions: the entered samples
     const entered = [imported[0]!, { ...imported[1]!, rainPct: 80 }];
-    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', raceLength: null, conditions: { kind: 'entered', samples: entered } })).toEqual({ ok: true });
+    expect(p.setRace({ laps: SUGGESTED, sets: 'carried', raceLength: 'full', conditions: { kind: 'entered', samples: entered } })).toEqual({ ok: true });
     await vi.waitFor(() => expect(p.replays()).toHaveLength(2), { timeout: 60_000 });
     await p.settled(2);
     expect(p.apply({ kind: 'plans.save', feedId: F, name: 'entered' })).toEqual({ ok: true });
