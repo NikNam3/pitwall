@@ -112,8 +112,8 @@ export function doubleStackWaitMs(c: DeepReadonly<StopCost>, arrivalMs: Ms, othe
  * rest of it, the stationary time and the wait (the timing line lies in the pit lane before the box; ruling Q1), and the
  * new set's tyre part outside the pit-exit stretch from C1's lap path only (`outLapRemainderMs`: its lap-1 warm-up whole
  * + `(1 − f) · T · freshOffset`). The old set adds nothing over the stretch (ruling Q3). `stretchEndFraction` is the
- * stretch's end as a fraction of the lap from the timing line, the caller's (ruling Q2); without it no fresh offset is
- * counted outside the stretch.
+ * stretch's end as a fraction of the lap from the timing line, the caller's (ruling Q2). Its type is ported in the CFIX
+ * test phase; the implement phase makes an unknown stretch end an unknown out-lap and total (C3).
  */
 export function stopCostOverLaps(
   c: DeepReadonly<StopCost>,
@@ -121,7 +121,7 @@ export function stopCostOverLaps(
   _oldSet: SetValues,
   newSet: SetValues,
   wait: Ms,
-  stretchEndFraction = 1,
+  stretchEndFraction: Known<number>,
 ): Known<{ inLapMs: Ms; outLapMs: Ms; totalMs: Ms }> {
   if (!c.laneMs.known) return c.laneMs;
   if (!c.stationaryMs.known) return c.stationaryMs;
@@ -129,7 +129,7 @@ export function stopCostOverLaps(
   const lane = c.laneMs.value;
   const share = c.inLapShare.value;
   const inLapMs = share * lane;
-  const outLapMs = (1 - share) * lane + c.stationaryMs.value + wait + outLapRemainderMs(lap, newSet, stretchEndFraction);
+  const outLapMs = (1 - share) * lane + c.stationaryMs.value + wait + outLapRemainderMs(lap, newSet, stretchEndFraction.known ? stretchEndFraction.value : 1);
   const at = Math.max(c.laneMs.at, c.stationaryMs.at, c.inLapShare.at);
   return known({ inLapMs, outLapMs, totalMs: inLapMs + outLapMs }, at);
 }

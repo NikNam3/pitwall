@@ -293,7 +293,9 @@ const LAP: LapValues = {
 const PLAIN: SetValues = { freshOffset: 0, warmupMs: [0, 0] };
 
 type OverLaps = { inLapMs: number; outLapMs: number; totalMs: number };
-const over = (c: StopCost = COST, newSet: SetValues = PLAIN, wait = 0, oldSet: SetValues = PLAIN): OverLaps => known$<OverLaps>(stopCostOverLaps(c, LAP, oldSet, newSet, wait));
+/** The stop over its laps; the pit-exit stretch ends at `f` of the lap (default: at the line, so no fresh offset outside it). */
+const over = (c: StopCost = COST, newSet: SetValues = PLAIN, wait = 0, oldSet: SetValues = PLAIN, f = 1): OverLaps =>
+  known$<OverLaps>(stopCostOverLaps(c, LAP, oldSet, newSet, wait, known(f, 0)));
 
 describe('stopCostOverLaps: the stop over its in-lap and out-lap (math §2.4)', () => {
   it('the in-lap and out-lap parts sum to the total', () => {
@@ -340,7 +342,25 @@ describe('stopCostOverLaps: the stop over its in-lap and out-lap (math §2.4)', 
 
   it('unknown → unknown (C3)', () => {
     for (const field of ['laneMs', 'stationaryMs', 'inLapShare'] as const) {
-      expect(stopCostOverLaps({ ...COST, [field]: unknown('notApplicable') }, LAP, PLAIN, PLAIN, 0).known, field).toBe(false);
+      expect(stopCostOverLaps({ ...COST, [field]: unknown('notApplicable') }, LAP, PLAIN, PLAIN, 0, known(1, 0)).known, field).toBe(false);
+    }
+  });
+
+  it('the new set’s fresh offset adds (1 − f)·T·freshOffset to the out-lap and nothing to the in-lap', () => {
+    const fresh: SetValues = { freshOffset: -0.006, warmupMs: [0, 0] };
+    for (const f of [0, 0.3, 0.85, 1]) {
+      const plain = over(COST, PLAIN, 0, PLAIN, f);
+      const r = over(COST, fresh, 0, PLAIN, f);
+      expect(r.outLapMs - plain.outLapMs, `f = ${f}`).toBeCloseTo((1 - f) * LAP.baseMs * fresh.freshOffset, 6);
+      expect(r.inLapMs - plain.inLapMs, `f = ${f}`).toBeCloseTo(0, 6);
+    }
+  });
+
+  it('an unknown stretch end gives an unknown out-lap and total (C3)', () => {
+    const fresh: SetValues = { freshOffset: -0.006, warmupMs: [900, 300] };
+    for (const newSet of [PLAIN, fresh]) {
+      const r = stopCostOverLaps(COST, LAP, PLAIN, newSet, 0, unknown('notApplicable'));
+      expect(r).toEqual(unknown('notApplicable'));
     }
   });
 });

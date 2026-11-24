@@ -41,4 +41,4 @@ export type { Situation } from './situations/situation.ts';
 // helper of the driver roles (no other code derives roles from the car-driver spans).
 export { chainOrder, defineEstimator } from './calc/estimators.ts';
 export { profilesOf, valueOf } from './calc/run-snapshot.ts';
-export { driverRoleAt, profileFor, roleFramesOf } from './calc/roles.ts';
+export { driverRoleAt, driverRoleNow, profileFor, roleFramesOf } from './calc/roles.ts';
