@@ -44,3 +44,13 @@ S2 (`docs/research/27-item-23-lap-delta-time.md`, scripts in `~/dev/personal/pit
 Recommendation: B is the smallest change that captures both the 1.3 and the setting difference while keeping the game's curve shape (S-shaped, which a linear learned loss would miss); A if you want the loss fully data-driven. Waiting on this: E3–E10's implement phases and C7. C1 (lap-model consumer) was merged before S2 by mistake; nothing calls it yet, and it is reworked if the answer changes its formula. Every other task goes on.
 
 **Answer:** B (user, 2026-11-24): keep the game's `lapDeltaTime` curve, learn one scale factor on it per race-length setting; the supervisor writes the spec revision for approval before E3–E10 implement.
+
+## Q4. How much does a single SC/VSC period's duration scatter around its session's typical duration (E15)?
+
+The robust duration estimators (`race-hazard.scLaps`, `.vscLaps`) need one period's noise scale; no spec, plan or entry gave one (a fixed ±½-lap rounding was too narrow: real periods scatter about 0.7 laps).
+
+- **A.** A learned entry per duration for that scatter (`race-hazard.scLaps.noise`, `.vscLaps.noise`) with its own estimator, like σ_stop (math §8.3, R62).
+- **B.** Estimated pooled inside the duration estimator.
+- **C.** Each period as its own session.
+
+**Answer:** A (user, 2026-11-24).
