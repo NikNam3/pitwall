@@ -68,3 +68,9 @@ A scatter of 0 made the Student-t log-scatter level unbounded (NaN).
 Each per-setting entry has a shared (pooled) value and six copies `<key>#<rl>` (R68); resolution never reads a parent (C62a, P1FIX), so an override on the shared value did not reach a race.
 
 **Answer:** A (user, 2026-11-24): the garage shows the shared value plus only the copies that have data of their own; an override on the shared value sets the shared value and all six copies at once, a single copy can still be overridden alone. Follow-up task M9b (garage view and the store's override action), after batch 5.
+
+## Q7. The tyre-loss curve above its last knot (30 %), and clearing a shared override
+
+R80 states the curve at knots 0–30 % only; M9b's `profiles.override.clear` on a per-setting entry's shared key.
+
+**Answer:** A (user, 2026-11-24): above 30 % the curve extends its last segment's slope (20 → 30 %); clear on the shared key clears the shared value and all six copies (the inverse of set) — fine.
