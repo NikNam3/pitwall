@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ConfigEffectiveValue, ProfilesActive, ProfilesAssociation } from '@pitwall/contracts';
-import { CAR_STATUS, carsInSessionOf, copyPlain, roleFramesOf, type BasisContext, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import { CAR_STATUS, carsInSessionOf, copyPlain, driverRoleNow, type BasisContext, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
 import { carId, carKeyOf, sessionUidString, toSessionTime, type Association, type RunSnapshots, type CalibrationActiveValue, type CarId, type CarKey, type DecisionRecord, type FeedId, type Known, type LiveSeat, type PriorsSnapshot, type ProfileSnapshot, type RunPriors, type SavedPlan, type SessionBasis, type SessionUid, type StoredSessionRef, type SessionTime, type TeamId, type TrackFile, type TrackId, type WeekendPhase } from '@pitwall/domain';
 import type { CalibrationStore } from '../calibration/store.ts';
 import type { ProfileStore, SlotIdentity } from '../drivers/store.ts';
@@ -1372,7 +1372,7 @@ export class FeedPipeline {
   /**
    * The running session at its first frame with slots known (C62c): its start association, its slots from the live
    * identity (a human slot's driver id, the game's 255, is none), each slot's frames human while its open car-driver span
-   * is (`roleFramesOf`), each actual compound of the session (every compound a car runs and the player's tyre sets'), and
+   * is (`driverRoleNow`, C39), each actual compound of the session (every compound a car runs and the player's tyre sets'), and
    * the namings made before `startedAt`, the session's start (C62c): never one of the session's own. With what
    * `ensureFor` makes sure exists (AI driver ids only), the record index and the game version for the run snapshot.
    */
@@ -1382,7 +1382,7 @@ export class FeedPipeline {
     const inSession = new Set<number>(carsInSessionOf(view.situation.byMachine[CAR_STATUS]));
     const cars = view.live.cars.slice(0, Math.max(-1, ...inSession) + 1);
     const known = cars.map((car, slot) => inSession.has(slot) && car.updatedAt.participants !== undefined);
-    const human = cars.map((car) => roleFramesOf(view, car.id).human.some((range) => range.to === undefined));
+    const human = cars.map((car) => driverRoleNow(view, car.id) === 'human');
     const slotCars = cars.map((car, slot) => (known[slot] ? { teamId: car.identity.teamId, driverId: car.identity.driverId === HUMAN_DRIVER_ID ? null : car.identity.driverId } : null));
     const slots: StartSlots = {
       trackId: session.trackId,
