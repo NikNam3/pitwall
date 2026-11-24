@@ -104,3 +104,13 @@ R80 made `tyre-pace.lossScale` kind 3 (no level). Research 27 shows it differs b
 - (C) Keep kind 3; the fit's own residual scale as noise, no between-race spread.
 
 **Answer:** (B) (user, 2026-11-24): `lossScale` becomes kind 1 (its session level holds the race-to-race spread) plus a lap-noise entry; amends R80 on this point.
+
+## Q11. A lap that is only partly under SC or VSC (E13 wear terms, E14 fuel)
+
+A lap with ≥ 2 s of SC or VSC (the lap classes' threshold) counts as neutralised. Today E14 lets it teach the SC/VSC burn factor as if neutralised all lap: an SC deployed mid-lap biases `fuel.sc` up (half a lap at 0.57 reads as 0.79). E13 was ruled (supervisor) to weight by the share on the log scale.
+
+- (A) Both units: the lap's burn (wear) as a mixture by the lap record's shares: base · (1 − s_sc − s_vsc + s_sc · k_sc + s_vsc · k_vsc) (burn and wear accumulate over the lap).
+- (B) Both units: only laps entirely under SC/VSC teach the factors; partial laps teach nothing.
+- (C) Keep as built: E14 the whole lap at its class; E13 share-weighted in logs.
+
+**Answer:** _open_
