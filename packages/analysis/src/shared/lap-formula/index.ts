@@ -103,7 +103,14 @@ export function progressLapsAt(laps: readonly DeepReadonly<LapRecord>[], at: Ms)
  * completion times) ÷ the field size.
  */
 export function progressLapsIndex(laps: readonly DeepReadonly<LapRecord>[]): (at: Ms) => number {
-  const current = currentLaps(laps as readonly LapRecord[]);
+  return progressLapsIndexOfCurrent(currentLaps(laps as readonly LapRecord[]));
+}
+
+/**
+ * `progressLapsIndex` for a caller already holding the current laps (`currentLaps(laps)`, C25): the same definition
+ * without the `currentLaps` pass (F6SUM).
+ */
+export function progressLapsIndexOfCurrent(current: readonly DeepReadonly<LapRecord>[]): (at: Ms) => number {
   const field = new Set(current.map((l) => l.carId)).size;
   if (field === 0) return () => 0;
   const times = current.map((l) => l.completedAt).sort((a, b) => a - b);
@@ -118,12 +125,6 @@ export function progressLapsIndex(laps: readonly DeepReadonly<LapRecord>[]): (at
     return lo / field;
   };
 }
-
-/**
- * `progressLapsIndex` for a caller already holding the current laps (`currentLaps(laps)`, C25): the same definition
- * without the `currentLaps` pass (F6SUM). Type-only stub of the test phase.
- */
-export declare function progressLapsIndexOfCurrent(current: readonly DeepReadonly<LapRecord>[]): (at: Ms) => number;
 
 /**
  * The one warm-up window (design §8, math §3.2; review F8): a set's laps 1 and 2 and every out-lap. The set is the car's
