@@ -53,24 +53,35 @@ export function currentCrossingPositions(list: readonly MiniSectorCrossing[], fr
   const lo = Math.max(0, from);
   const hi = Math.min(to, list.length);
   if (lo >= hi) return [];
+  // the segments as a mask by segment number (speed only: one array read per crossing)
+  let mask: Uint8Array | undefined;
+  if (segments !== undefined) {
+    mask = new Uint8Array(Math.max(0, ...segments) + 1);
+    for (const s of segments) if (s >= 0) mask[s] = 1;
+  }
   const kept: number[] = [];
-  const superseded = new Set<number>();
-  // each car seen in the window: the lap of its last crossing there, until a later crossing begins another lap
-  const lapOf = new Map<CarId, number>();
+  let superseded: Set<number> | undefined;
+  // each car seen in the window, by car id: the lap of its last crossing there (NaN once a later crossing begins
+  // another lap); `pending` the cars still on that lap
+  const lapOf: number[] = [];
+  let pending = 0;
   for (let i = lo; i < hi; i++) {
     const c = list[i] as MiniSectorCrossing;
-    if (segments === undefined || segments.has(c.segment)) kept.push(i);
-    if (c.supersedes !== undefined) superseded.add(c.supersedes.index);
-    lapOf.set(c.carId, c.lap);
+    if (mask === undefined || mask[c.segment] === 1) kept.push(i);
+    if (c.supersedes !== undefined) (superseded ??= new Set()).add(c.supersedes.index);
+    if (lapOf[c.carId] === undefined) pending += 1;
+    lapOf[c.carId] = c.lap;
   }
-  for (let i = hi; i < list.length && lapOf.size > 0; i++) {
+  for (let i = hi; i < list.length && pending > 0; i++) {
     const c = list[i] as MiniSectorCrossing;
-    const lap = lapOf.get(c.carId);
-    if (lap === undefined) continue;
-    if (lap !== c.lap) lapOf.delete(c.carId);
-    else if (c.supersedes !== undefined) superseded.add(c.supersedes.index);
+    const lap = lapOf[c.carId];
+    if (lap === undefined || Number.isNaN(lap)) continue;
+    if (lap !== c.lap) {
+      lapOf[c.carId] = Number.NaN;
+      pending -= 1;
+    } else if (c.supersedes !== undefined) (superseded ??= new Set()).add(c.supersedes.index);
   }
-  return superseded.size === 0 ? kept : kept.filter((p) => !superseded.has(p));
+  return superseded === undefined ? kept : kept.filter((p) => !(superseded as Set<number>).has(p));
 }
 
 /** The current crossings by car id, then lap number, then segment; slots may be empty. */
