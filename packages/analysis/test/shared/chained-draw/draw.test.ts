@@ -2,11 +2,12 @@
 // Layer 1 draws each learned value from its own spread and its sensitivities to the values drawn before it (a block
 // jointly); layer 2 draws each level from its posterior given those draws. Every moment is checked against
 // `chainCovariance` (M2b) or `sessionValue` (M8), the two closed forms the draw must agree with.
-import type { ChainedValue, ValueRef } from '@pitwall/domain';
+import type { ChainedValue, LevelDraw, ValueRef } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import { drawnRefs, drawRace, type ChainedInput } from '../../../src/shared/chained-draw/index.ts';
+import { levelPosterior } from '../../../src/shared/estimation/chain.ts';
 import { chainCovariance } from '../../../src/shared/estimation/index.ts';
-import { sessionValue } from '../../../src/shared/refine/index.ts';
+import { rateSessionValue, sessionValue } from '../../../src/shared/refine/index.ts';
 import { profileRng } from '../../../src/race-forecast/draws.ts';
 import { learned, NU_NORMAL } from '../refine/support.ts';
 import { covariance, drawMany, level, mean, of, quantile, sd, value } from './support.ts';
@@ -58,15 +59,24 @@ describe('drawRace: the draws equal the chain covariance (math §8.1, §12; R39)
     // a value without a level is centred on its learned value
     near(mean(of(draws, G)), 30, 3);
     // layer 2 conditions on the term (R81): the driver's term DRV + 2 · W, drawn first among the levels, is independent
-    // of every layer-1 draw, in chainCovariance's closed form and in the draws
+    // of every layer-1 value whose level reads no earlier level (G, W), in chainCovariance's closed form and in the draws
     const at = (r: ValueRef): number => refs.indexOf(r);
     const termSd = Math.sqrt((want[at(DRV)]?.[at(DRV)] as number) + 4 * (want[at(DRV)]?.[at(W)] as number) + 4 * (want[at(W)]?.[at(W)] as number));
     const term = Float64Array.from(of(draws, DRV), (d, i) => d + 2 * (of(draws, W)[i] as number));
-    for (const r of [G, CAR, W]) {
-      const closed = (want[at(DRV)]?.[at(r)] as number) + 2 * (want[at(W)]?.[at(r)] as number);
-      expect(Math.abs(closed)).toBeLessThan(1e-9 * termSd * Math.sqrt(want[at(r)]?.[at(r)] as number));
+    const closedWith = (r: ValueRef): number => (want[at(DRV)]?.[at(r)] as number) + 2 * (want[at(W)]?.[at(r)] as number);
+    for (const r of [G, W]) {
+      expect(Math.abs(closedWith(r))).toBeLessThan(1e-9 * termSd * Math.sqrt(want[at(r)]?.[at(r)] as number));
       near(covariance(term, of(draws, r)), 0, termSd * sd(of(draws, r)));
     }
+    // the car's level reads the driver's level drawn before it (sensitivity 0.5): the car's value carries g · 0.5 · D_DRV,
+    // g its level's gain on that observation, D_DRV the driver's term deviation (R35's posterior variance)
+    const layer1 = chainCovariance(input.values, [], refs);
+    const termVar1 = (layer1[at(DRV)]?.[at(DRV)] as number) + 4 * (layer1[at(DRV)]?.[at(W)] as number) + 4 * (layer1[at(W)]?.[at(W)] as number);
+    const varD = levelPosterior(input.levels[0] as LevelDraw, termVar1).variance;
+    const g = levelPosterior(input.levels[1] as LevelDraw, layer1[at(CAR)]?.[at(CAR)] as number).gains[0] as number;
+    const carCov = g * 0.5 * varD;
+    expect(Math.abs(closedWith(CAR) - carCov)).toBeLessThan(1e-9 * termSd * Math.sqrt(want[at(CAR)]?.[at(CAR)] as number));
+    near(covariance(term, of(draws, CAR)), carCov, termSd * sd(of(draws, CAR)));
   });
 
   it('drawnRefs: every value\'s ref, then every level\'s ref naming no value; one number per ref', () => {
@@ -156,6 +166,47 @@ describe('drawRace: integrated over layer 1, R35 (math §12; R35, R39)', () => {
     const low = term.filter((_, i) => (y[i] as number) < 2 - 4);
     near(mean(high), want.value.value, want.total, 0.1);
     near(mean(low), want.value.value, want.total, 0.1);
+  });
+
+  it("a count term's drawn value matches rateSessionValue's start and update (5 %)", () => {
+    // a count entry (R43): its level on the log-rate, R35 linearised as rateSessionValue (ruling C): D_log from rateLevel
+    // with prior P / v̂² + τ_round², the level D_log − Σ c δ_m / v̂; compared on the log-rate, where rateSessionValue's
+    // start and update live (its value exp(logMean), its total logSd · value)
+    const G: ValueRef = 'track:3|track-evolution.fuelEffect';
+    const X: ValueRef = 'driver:ai:5|incident-rates.bigMistake';
+    const rate = 0.02;
+    const termVar = 0.0016 * 0.0016 + 0.0001 * 0.0001 * 4 * 4;
+    const tau = { tauRound: 0.3, tauSession: 0.4, nu: NU_NORMAL };
+    const round = [
+      { session: 'b1', obs: { kind: 'counts' as const, events: 60, exposure: 2_000, sensitivities: {} } },
+      { session: 'live', obs: { kind: 'counts' as const, events: 40, exposure: 1_600, sensitivities: {} } },
+    ];
+    const want = rateSessionValue(learned(rate, Math.sqrt(termVar), { own: 0.0016 }), termVar, tau, round, 'live');
+    if (!want.value.known) throw new Error('rateSessionValue gave no value');
+    const logMean = Math.log(want.value.value);
+    const logSd = want.total / want.value.value;
+    const countLevel: LevelDraw = {
+      ref: X,
+      target: 'live',
+      ...tau,
+      rate: true,
+      members: [{ ref: X, c: 1 }],
+      observations: round.map((o) => ({
+        session: o.session,
+        value: Math.log(Math.max(o.obs.events, 0.5) / o.obs.exposure) - Math.log(rate),
+        variance: 1 / o.obs.events,
+        events: o.obs.events,
+        exposure: o.obs.exposure,
+        sensitivities: { [X]: -1 },
+      })),
+    };
+    const draws = drawMany({ values: [value(G, 30, 4), value(X, rate, 0.0016, { [G]: 0.0001 })], levels: [countLevel] }, N);
+    const logTerm = of(draws, X).map((x) => Math.log(x));
+    near(mean(logTerm), logMean, logSd);
+    near(sd(logTerm), logSd, logSd);
+    // whatever layer 1 drew: uncorrelated with the value it reads
+    const g = of(draws, G);
+    near(covariance(logTerm, g), 0, logSd * sd(g));
   });
 });
 
