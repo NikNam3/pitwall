@@ -68,6 +68,14 @@ export function progressLapsAt(laps: readonly DeepReadonly<LapRecord>[], at: Ms)
 }
 
 /**
+ * The batched form of `progressLapsAt` (the same definition): built once over `laps`, then each call answers
+ * `progressLapsAt(laps, at)` (sorted completion times of the current laps ÷ field size, binary search). Stub (M8b test phase).
+ */
+export function progressLapsIndex(_laps: readonly DeepReadonly<LapRecord>[]): (at: Ms) => number {
+  throw new Error('progressLapsIndex: not implemented (M8b)');
+}
+
+/**
  * The one warm-up window (design §8, math §3.2; review F8): a set's laps 1 and 2 and every out-lap. The set is the car's
  * stint holding the lap; a lap after the car's last recorded stint belongs to the running set, which began on the lap
  * after that stint's last (on lap 1 with no stint recorded).

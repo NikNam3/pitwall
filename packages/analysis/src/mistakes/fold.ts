@@ -143,6 +143,11 @@ export const segmentEnd = (segment: number): number => (segment + 1) / MINI_SECT
 const isClean = (lap: DeepReadonly<LapRecord> | undefined): boolean =>
   lap !== undefined && lap.lapNumber > 1 && lap.valid.lap && !lap.inLap && !lap.outLap && !touchesNeutralisation(lap);
 
+/** F6's clean-lap rule, exported for every unit that needs it (C43). Stub (M8b test phase): `isClean` above is the rule. */
+export const isCleanLap = (_lap: DeepReadonly<LapRecord> | undefined): boolean => {
+  throw new Error('isCleanLap: not exported yet (M8b)');
+};
+
 /** The `q` quantile of the first `n` (at least one) of `values`, sorted ascending, linear between the order statistics. */
 function quantileOfSorted(values: readonly number[], n: number, q: number): number {
   const pos = (n - 1) * q;

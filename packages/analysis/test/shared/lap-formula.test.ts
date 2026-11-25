@@ -6,7 +6,8 @@
 import { carId, type LapRecord, type StintRecord } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import { field, lap } from '../../../../test-support/builders/index.ts';
-import { fullResidualMs, lapFormulaMs, progressLapsAt, statePartMs, warmupWindow, type LapState, type LapValues } from '../../src/shared/lap-formula/index.ts';
+import { longRace } from '../../../../test-support/builders/long-race.ts';
+import { fullResidualMs, lapFormulaMs, progressLapsAt, progressLapsIndex, statePartMs, warmupWindow, type LapState, type LapValues } from '../../src/shared/lap-formula/index.ts';
 
 /** Within 1 ms. */
 const within1Ms = (actual: number, expected: number): void => {
@@ -135,6 +136,29 @@ describe('progressLapsAt (R48)', () => {
     const laps = field({ cars: 4, laps: 12, paceMs: [100_000, 100_100, 100_200, 100_300] }).laps;
     // Lap 10 of the field starts between 900 s (car 0) and 902.7 s (car 3); at 903 s every car has completed 9 laps.
     expect(progressLapsAt(laps, 903_000)).toBeCloseTo(9, 9);
+  });
+});
+
+describe('progressLapsIndex: the batched form of progressLapsAt (R48; M8b)', () => {
+  it('equals progressLapsAt at every crossing of the long race, and just before and after each, provisional and confirmed laps included (C25)', () => {
+    const race = longRace();
+    const view = race.viewAt(race.lastFrame);
+    const laps = view.history.laps as readonly LapRecord[];
+    const index = progressLapsIndex(laps);
+    const times = new Set<number>([0, ...view.history.crossings.map((c) => c.at), ...laps.map((l) => l.completedAt)]);
+    expect(times.size).toBeGreaterThan(1000);
+    for (const t of times) {
+      for (const at of [t - 1, t, t + 1]) expect(index(at), `at ${at}`).toBe(progressLapsAt(laps, at));
+    }
+  });
+
+  it('equals progressLapsAt on a partial projection (a lap record not yet confirmed) and on none', () => {
+    const race = longRace();
+    const view = race.viewAt(race.framesOfLap(35)[3]!);
+    const laps = view.history.laps as readonly LapRecord[];
+    const index = progressLapsIndex(laps);
+    for (const c of view.history.crossings) expect(index(c.at)).toBe(progressLapsAt(laps, c.at));
+    expect(progressLapsIndex([])(1_000_000)).toBe(0);
   });
 });
 
