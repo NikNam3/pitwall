@@ -23,7 +23,7 @@ import { CAR_PACE_REFINED } from '../car-pace/refined.ts';
 import { DRIVER_PACE_REFINED } from '../driver-pace/refined.ts';
 import { SESSION_LEVELS_REFINED } from '../session-levels/refined.ts';
 import type { RefinedValues } from '../shared/entries/refined.ts';
-import { lapFormulaMs, type LapState, type LapValues } from '../shared/lap-formula/index.ts';
+import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, type LapState, type LapValues, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { TRACK_EVOLUTION_REFINED } from '../track-evolution/refined.ts';
 import { TYRE_PACE_REFINED } from '../tyre-pace/refined.ts';
 import { TYRE_WARMUP_REFINED } from '../tyre-warmup/refined.ts';
@@ -67,6 +67,16 @@ function valueOf(refined: Refined, profile: ProfileId, key: EntryKey, rl: RaceLe
   const v = valueAt(values as Readonly<Record<EntryKey, ProfileValue>>, key, rl).value;
   if (!v.known) throw new Missing(v.reason);
   return v.value;
+}
+
+/**
+ * Profile `profile`'s loss curve (`tyre-pace.lossCurve.<knot>`, R80): the game's stated loss, without the race-length
+ * condition, so the pooled keys (supervisor ruling Q2 a).
+ */
+function lossCurveOf(refined: Refined, profile: ProfileId): LossCurveMs {
+  const at = (knot: number): number => valueOf(refined, profile, `tyre-pace.lossCurve.${knot}`, 'unknown');
+  const [x3, x6, x9, x12, x15, x20, x30] = LOSS_CURVE_KNOTS_PCT;
+  return [at(x3), at(x6), at(x9), at(x12), at(x15), at(x20), at(x30)];
 }
 
 /** The profile a role names; `Missing` when none (an unassigned human reads `driver:defaults`, C62c). */
@@ -113,7 +123,8 @@ export function lapValuesOf(view: DeepReadonly<EngineView>, car: CarId, role: Dr
         difficulty: valueOf(drivers, driver, 'driver-pace.difficultySlope', 'unknown'),
         raceMode: valueOf(drivers, driver, 'driver-pace.raceMode', rl),
         freshOffset: valueOf(tyrePace, tyre, 'tyre-pace.freshOffset', 'unknown'),
-        lossPerPctMs: valueOf(tyrePace, tyre, 'tyre-pace.lossPerPct', rl),
+        lossCurveMs: lossCurveOf(tyrePace, tyre),
+        lossScale: valueOf(tyrePace, tyre, 'tyre-pace.lossScale', rl),
         warmupMs: [valueOf(warmup, tyre, 'tyre-warmup.lap1', 'unknown'), valueOf(warmup, tyre, 'tyre-warmup.lap2', 'unknown')],
         fuelEffectMsPerKg: valueOf(evolution, track, 'track-evolution.fuelEffect', rl),
       },

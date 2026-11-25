@@ -168,6 +168,12 @@ Compound qualifiers are the game's actual compound ids, as in `tyre:<id>`: 16 C5
 | `pit-loss.inLapShare.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-loss.inLapShare` | `pit-loss` | track | each | – | – | 3 | `pit-loss.in-lap-share` |
 | `pit-loss.inLapShare.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-loss.inLapShare` | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.in-lap-share` |
 | `pit-loss.inLapShare.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-loss.inLapShare` | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.in-lap-share` |
+| `pit-loss.inLapShare.noise` | one stop's scatter of its in-lap share around its session's share (E2 Q1 A, R62) | `pit-loss` | track | each | – | – | 1 | `pit-loss.in-lap-share-noise` |
+| `pit-loss.inLapShare.noise.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-loss.inLapShare.noise` | `pit-loss` | track | each | – | – | 3 | `pit-loss.in-lap-share-noise` |
+| `pit-loss.inLapShare.noise.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-loss.inLapShare.noise` | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.in-lap-share-noise` |
+| `pit-loss.inLapShare.noise.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-loss.inLapShare.noise` | `pit-loss` | track | each | – | – | 3 | `pit-loss.in-lap-share-noise` |
+| `pit-loss.inLapShare.noise.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-loss.inLapShare.noise` | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.in-lap-share-noise` |
+| `pit-loss.inLapShare.noise.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-loss.inLapShare.noise` | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.in-lap-share-noise` |
 | `pit-stop.stopMs` | stop time, stationary_d; `pit-loss.stopMs` of the dropped pilot (design §8, math §2.4) | `pit-stop` | driver | each | – | both | 1 | `pit-stop.stop-time` |
 | `pit-stop.stopMs.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.stopMs` | `pit-stop` | driver | each | – | both | 3 | `pit-stop.stop-time` |
 | `pit-stop.stopMs.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.stopMs` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.stop-time` |
@@ -509,6 +515,12 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `pit-loss.inLapShare.tauSession` | share | [0, 0.5] | 0.125 ± 0.125 (neutral) | 0.125 ± 0.125 | none known yet |
 | `pit-loss.inLapShare.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-loss.inLapShare.tauBetween` | share | [0, 0.5] | 0.125 ± 0.125 (neutral) | 0.125 ± 0.125 | none known yet |
+| `pit-loss.inLapShare.noise` | share | [0, 0.5] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `pit-loss.inLapShare.noise.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `pit-loss.inLapShare.noise.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-loss.inLapShare.noise.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `pit-loss.inLapShare.noise.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-loss.inLapShare.noise.tauBetween` | share | [0, 0.25] | 0.0625 ± 0.0625 (neutral) | 0.0625 ± 0.0625 | none known yet |
 | `pit-stop.stopMs` | ms | [1500, 8000] | 3320 ± 1000 (research) | 4750 ± 1625 | 3320 ± 9 (research 26 §2 (AI drivers); humans 2.48–2.52 s, research 23c) |
 | `pit-stop.stopMs.tauRound` | ms | [0, 3250] | 812.5 ± 812.5 (neutral) | 812.5 ± 812.5 | none known yet |
 | `pit-stop.stopMs.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
@@ -850,6 +862,12 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `pit-loss.inLapShare.tauSession` | track = track:population · same; trackPopulation = null |
 | `pit-loss.inLapShare.tauSession.tauBetween` | trackPopulation = null |
 | `pit-loss.inLapShare.tauBetween` | trackPopulation = null |
+| `pit-loss.inLapShare.noise` | track = track:population · same; trackPopulation = null |
+| `pit-loss.inLapShare.noise.tauRound` | track = track:population · same; trackPopulation = null |
+| `pit-loss.inLapShare.noise.tauRound.tauBetween` | trackPopulation = null |
+| `pit-loss.inLapShare.noise.tauSession` | track = track:population · same; trackPopulation = null |
+| `pit-loss.inLapShare.noise.tauSession.tauBetween` | trackPopulation = null |
+| `pit-loss.inLapShare.noise.tauBetween` | trackPopulation = null |
 | `pit-stop.stopMs` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `pit-stop.stopMs.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `pit-stop.stopMs.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
