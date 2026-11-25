@@ -26,11 +26,11 @@ import { rowOf } from './behaviour.ts';
 /** Events over exposure (laps driven). */
 export type Counts = { events: number; exposure: number };
 
-/** One session's counts per profile its roles name (zero exposure: named, no data), with its age weight (1 when measured). */
-export type SessionCounts = { ref: SessionRef; weight: number; byProfile: Readonly<Record<ProfileId, Counts>> };
+/** One session's counts per profile its roles name (zero exposure: named, no data), with its round (`SessionSlice.round`, C62) and age weight (1 when measured). */
+export type SessionCounts = { ref: SessionRef; round: string; weight: number; byProfile: Readonly<Record<ProfileId, Counts>> };
 
-/** One session's big-mistake sizes (ms) per profile its roles name, with its age weight. */
-export type SessionSizes = { ref: SessionRef; weight: number; byProfile: Readonly<Record<ProfileId, readonly number[]>> };
+/** One session's big-mistake sizes (ms) per profile its roles name, with its round (`SessionSlice.round`, C62) and age weight. */
+export type SessionSizes = { ref: SessionRef; round: string; weight: number; byProfile: Readonly<Record<ProfileId, readonly number[]>> };
 
 /** The session phase sub-machine of a race: its `finished` span opens at the chequered flag. */
 const SESSION_PHASE_RACE = 'session-phase-race';
@@ -84,7 +84,7 @@ const afterFinishOf = (slice: DeepReadonly<SessionSlice>): ((frame: number) => b
  */
 export function measureRetirements(slice: DeepReadonly<SessionSlice>): SessionCounts {
   const byProfile = zeroCounts(slice);
-  const out: SessionCounts = { ref: slice.ref, weight: 1, byProfile };
+  const out: SessionCounts = { ref: slice.ref, round: slice.round, weight: 1, byProfile };
   if (slice.kind !== 'race') return out;
   const roleOf = roleIndex(slice);
   const add = (profile: ProfileId | null, events: number, exposure: number): void => {
@@ -119,8 +119,8 @@ export function summariseMistakes(out: DeepReadonly<MistakesOutput>, slice: Deep
   const segments = new Map<ProfileId, number>(namedProfiles(slice).map((p) => [p, 0]));
   const events = new Map<ProfileId, number[]>(namedProfiles(slice).map((p) => [p, []]));
   const result = (): MistakeSummary => ({
-    counts: { ref: slice.ref, weight: 1, byProfile: Object.fromEntries([...segments].map(([p, n]) => [p, { events: (events.get(p) ?? []).length, exposure: n / MINI_SECTORS }])) },
-    sizes: { ref: slice.ref, weight: 1, byProfile: Object.fromEntries(events) },
+    counts: { ref: slice.ref, round: slice.round, weight: 1, byProfile: Object.fromEntries([...segments].map(([p, n]) => [p, { events: (events.get(p) ?? []).length, exposure: n / MINI_SECTORS }])) },
+    sizes: { ref: slice.ref, round: slice.round, weight: 1, byProfile: Object.fromEntries(events) },
   });
   if (slice.kind !== 'race') return result();
   const byCar = new Map(slice.roleFrames.map((r) => [r.car as number, r]));

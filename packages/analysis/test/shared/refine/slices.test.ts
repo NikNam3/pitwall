@@ -99,3 +99,34 @@ describe('basisSlices (R72; contract change 8)', () => {
     expect(basisSlices(refineView({ values: fieldValues() }))).toEqual([]);
   });
 });
+
+describe("the live and basis slices' round (B6FIX, C62 'Rounds': the round the session's basis defines, never a weekend id)", () => {
+  // this session of weekend 12 builds on a practice of weekend w1 and one of weekend w7: one round across three weekend ids
+  const view = refineView({
+    raceLength: 'full',
+    weekend: 12,
+    values: fieldValues(),
+    basis: [stored(PRACTICE_SPEC), stored({ ...PRACTICE_SPEC, uid: 'fp2', weekendId: 'w7' })],
+  });
+
+  it('the live slice and every basis slice carry one round id', () => {
+    const live = liveSlice(view);
+    const basis = basisSlices(view);
+    expect(basis).toHaveLength(2);
+    expect(typeof live.round).toBe('string');
+    expect(live.round).not.toBe('');
+    for (const b of basis) expect(b.round, `${b.ref.sessionUid}@${b.ref.weekendId}`).toBe(live.round);
+  });
+
+  it('that round is no weekend id', () => {
+    const round = liveSlice(view).round;
+    for (const weekendId of ['12', 'w1', 'w7']) expect(round).not.toBe(weekendId);
+  });
+
+  it('without a basis the session is a round of its own, still with its id', () => {
+    const alone = liveSlice(refineView({ weekend: 12, values: fieldValues() }));
+    expect(typeof alone.round).toBe('string');
+    expect(alone.round).not.toBe('');
+    expect(alone.round).not.toBe('12');
+  });
+});

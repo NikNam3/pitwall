@@ -28,7 +28,8 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
  * M5's test round 2 on the branch with batch 5 merged: round 1's value (`0d49a7d1…f0b5`) was taken on a base whose
  * `topicStreamHash` stub ignored `leaveOut`, so it hashed those topics too.
  */
-const REFERENCE = '33d8a6f08aef48fb2cb0ec7587b47f841e12b5046c06145960817694130fe100';
+// E14 (2026-11-24): the `fuel` feature registers FUEL_CONFIG (`fieldWindowMs`, C47), so the effective config carries a `fuel` key.
+const REFERENCE = '7401aae5bb859f8cd0902d14db8a66e2af6261d1202bd1bd2b80c3eabaa80c7b';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */

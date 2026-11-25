@@ -208,10 +208,12 @@ export const associationOf = (track: ProfileId, cars: readonly SimCar[] = CARS):
 });
 
 /** A planted race as a stored session's slice: session `uid` of weekend `weekend` (its round), on `track`. */
-export function raceSlice(o: RacePlan & { uid: string; weekend?: string; track?: ProfileId; kind?: 'race' | 'practice' | 'qualifying'; raceLength?: RaceLength | 'unknown' }): DeepReadonly<SessionSlice> {
+export function raceSlice(o: RacePlan & { uid: string; weekend?: string; round?: string; track?: ProfileId; kind?: 'race' | 'practice' | 'qualifying'; raceLength?: RaceLength | 'unknown' }): DeepReadonly<SessionSlice> {
   const cars = o.cars ?? CARS;
+  const weekendId = o.weekend ?? `w-${o.uid}`;
   return {
-    ref: { sessionUid: o.uid as SessionUid, weekendId: o.weekend ?? `w-${o.uid}` },
+    ref: { sessionUid: o.uid as SessionUid, weekendId },
+    round: o.round ?? `round:${weekendId}`,
     feedCar: carId(0),
     kind: o.kind ?? 'race',
     startedAt: '2026-11-01T12:00:00Z',

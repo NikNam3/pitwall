@@ -26,6 +26,7 @@ import {
   type ProfileValue,
   type RaceLength,
   type SessionKind,
+  type SessionRef,
   type ValueRef,
 } from '@pitwall/domain';
 import {
@@ -51,6 +52,7 @@ import { ALL_ENTRIES, entryOf } from '../entries/index.ts';
 import type { RefinedValues } from '../entries/refined.ts';
 import { chainCovariance, rateLevel, tUpdate } from '../estimation/index.ts';
 import { progressLapsAt, type LapState } from '../lap-formula/index.ts';
+import { roundIdOf } from '../slices/rounds.ts';
 import { sliceOf } from '../slices/slice.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -380,21 +382,31 @@ export function termMembers(
   return [...out].map(([ref, coef]) => ({ ref, coef }));
 }
 
-/** The chained values of `refs` and of every value their sensitivities reach, transitively (known values only). */
-const chainedClosure = (refs: Iterable<ValueRef>, values: ReadValue): ChainedValue[] => {
+/** A value as the chain covariance reads it; undefined where `values` holds no known value. */
+const chainedValue = (values: ReadValue, ref: ValueRef): ChainedValue | undefined => {
+  const [profile, key] = splitRef(ref);
+  const v = values(profile, key);
+  if (v === undefined || !v.value.known) return undefined;
+  return { ref, value: v.value.value, own: v.own, df: v.df, sensitivities: v.sensitivities, ...(v.block !== undefined && { block: v.block }) };
+};
+
+/** The chained values of `refs` and of every value their sensitivities reach, transitively (known values only), each from `lookup`. */
+const closureOf = (refs: Iterable<ValueRef>, lookup: (ref: ValueRef) => ChainedValue | undefined): ChainedValue[] => {
   const out = new Map<ValueRef, ChainedValue>();
   const queue = [...refs];
   while (queue.length > 0) {
     const ref = queue.pop() as ValueRef;
     if (out.has(ref)) continue;
-    const [profile, key] = splitRef(ref);
-    const v = values(profile, key);
-    if (v === undefined || !v.value.known) continue;
-    out.set(ref, { ref, value: v.value.value, own: v.own, df: v.df, sensitivities: v.sensitivities, ...(v.block !== undefined && { block: v.block }) });
-    for (const s of Object.keys(v.sensitivities) as ValueRef[]) if (!out.has(s)) queue.push(s);
+    const c = lookup(ref);
+    if (c === undefined) continue;
+    out.set(ref, c);
+    for (const s of Object.keys(c.sensitivities) as ValueRef[]) if (!out.has(s)) queue.push(s);
   }
   return [...out.values()];
 };
+
+/** The chained values of `refs` and of every value their sensitivities reach, transitively (known values only). */
+const chainedClosure = (refs: Iterable<ValueRef>, values: ReadValue): ChainedValue[] => closureOf(refs, (ref) => chainedValue(values, ref));
 
 /** The variance of Σ coef · value over the members, by chainCovariance over the values `values` gives (and every value they read). */
 export function termVariance(members: readonly Member[], values: ReadValue): number {
@@ -438,13 +450,24 @@ const associationOf = (view: EngineView): Association => {
   return view.profiles.value.association as Association;
 };
 
-/** This session as a slice (review H8, I14): weekend id `String(session.link.weekend)`, no game version, no start time (C2); its role frames from the closed and open car-driver spans. */
+/** This session's ref: weekend id `String(session.link.weekend)`. */
+const liveRef = (view: EngineView): SessionRef => ({ sessionUid: view.live.sessionUid, weekendId: String(view.live.session.link.weekend) });
+
+/**
+ * The round of this session and its basis sessions (C62 "Rounds"): the round its basis defines, its id by the stored
+ * rounds' rule (`roundIdOf`) over this session and every basis session; never a weekend id.
+ */
+const liveRoundOf = (view: EngineView): string =>
+  roundIdOf([liveRef(view), ...(view.basis?.sessions ?? []).map((b) => ({ sessionUid: b.sessionUid, weekendId: b.weekendId }))]);
+
+/** This session as a slice (review H8, I14): weekend id `String(session.link.weekend)`, no game version, no start time (C2); its role frames from the closed and open car-driver spans; its round its basis's. */
 export function liveSlice(view: EngineView): DeepReadonly<SessionSlice> {
   const s = view.live.session;
   const association = associationOf(view);
   const roleFrames = association.car.map((_, slot) => ({ car: slot as never, ...roleFramesOf(view, slot as never) }));
   return {
-    ref: { sessionUid: view.live.sessionUid, weekendId: String(s.link.weekend) },
+    ref: liveRef(view),
+    round: liveRoundOf(view),
     feedCar: view.live.playerCar,
     kind: sessionKindOf(view.situation.weekendPhase.kind),
     startedAt: '',
@@ -462,12 +485,15 @@ export function liveSlice(view: EngineView): DeepReadonly<SessionSlice> {
   } as DeepReadonly<SessionSlice>;
 }
 
-/** The basis's sessions as slices, oldest first: each with its recorded association, settings and start time, and this run's race-length setting (R72). */
+/** The basis's sessions as slices, oldest first: each with its recorded association, settings and start time, this run's race-length setting (R72) and this session's round. */
 export function basisSlices(view: EngineView): DeepReadonly<SessionSlice>[] {
   const rl = raceLengthOf(view);
-  return (view.basis?.sessions ?? []).map((b) =>
+  const sessions = view.basis?.sessions ?? [];
+  const round = sessions.length === 0 ? '' : liveRoundOf(view);
+  return sessions.map((b) =>
     sliceOf({
       ref: { sessionUid: b.sessionUid, weekendId: b.weekendId },
+      round,
       feedCar: b.playerCar,
       kind: sessionKindOf(b.projection.spans[weekendPhaseSpans.machine]?.[0]?.kind),
       startedAt: b.startedAt,
@@ -634,15 +660,24 @@ const termReadsState = (term: EntryKey): boolean => {
   return all.some((e) => e !== undefined && (e.unit === 'pctLapPerLap' || e.unit === 'msPerKg'));
 };
 
-/** The term's members and its start variance in the term entry's unit (ruling Q2: own total² where the term's coefficient is 0). */
-type Term = { members: Member[]; termVar: number };
+/**
+ * The term's members and its start variance in the term entry's unit (ruling Q2: own total² where the term's coefficient
+ * is 0); `key` its memo key where it reads no lap state (the same every pass of the snapshot), else null.
+ */
+type Term = { members: Member[]; termVar: number; key: string | null };
+
+/** A moving value's figures in one pass: its level draws (this session's, the next's), θ_live and the next session's value. */
+type Figures = { draw: LevelDraw; nextDraw: LevelDraw; live: ProfileValue; next: ProfileValue };
 
 /**
  * What a pass derives from the run snapshot alone (never from the projection, C31): per estimator, snapshot values,
  * association, race-length setting and AI difficulty, the moving values, the estimator's own values (`ownValues`) and
- * the terms that read no lap state. A pure memo: it holds for a pass whose view holds the same profile entries (the
- * same objects, as the run snapshot in force hands them every pass, C62a), the same association (by content) and the
- * same setting, so every pass answers what a fresh computation does. The newest few per estimator are kept.
+ * the terms that read no lap state, every value as the chain covariance reads it (shared by every moving value's
+ * closure, M8c), and the figures of a moving value no observation reaches (`quiet`: its terms read no lap state and its
+ * spread selects no upstream level, so they are the snapshot's alone, M8c). A pure memo: it holds for a pass whose view
+ * holds the same profile entries (the same objects, as the run snapshot in force hands them every pass, C62a), the same
+ * association (by content) and the same setting, so every pass answers what a fresh computation does. The newest few
+ * per estimator are kept.
  */
 type Memo = {
   values: Values;
@@ -652,6 +687,8 @@ type Memo = {
   moving: Moving[];
   base: Record<ProfileId, Record<EntryKey, ProfileValue>>;
   terms: Map<string, Term>;
+  chained: Map<ValueRef, ChainedValue | null>;
+  quiet: Map<string, Figures>;
 };
 const MEMOS_KEPT = 4;
 const memos = new WeakMap<Estimator<unknown>, Memo[]>();
@@ -681,10 +718,20 @@ const memoOf = (e: Estimator<unknown>, run: Run): Memo => {
   if (kept === undefined) memos.set(e, (kept = []));
   const hit = kept.find((m) => m.rl === run.rl && m.baseMs === run.baseMs && sameValues(m.values, run.values) && sameAssociation(m.association, run.association));
   if (hit !== undefined) return hit;
-  const memo: Memo = { values: run.values, association: run.association, rl: run.rl, baseMs: run.baseMs, moving: movingOf(e, run), base: ownValues(e, run.values), terms: new Map() };
+  const memo: Memo = { values: run.values, association: run.association, rl: run.rl, baseMs: run.baseMs, moving: movingOf(e, run), base: ownValues(e, run.values), terms: new Map(), chained: new Map(), quiet: new Map() };
   kept.unshift(memo);
   if (kept.length > MEMOS_KEPT) kept.pop();
   return memo;
+};
+
+/** A snapshot value as the chain covariance reads it, looked up once per snapshot. */
+const chainedOfMemo = (memo: Memo, ref: ValueRef): ChainedValue | undefined => {
+  let c = memo.chained.get(ref);
+  if (c === undefined) {
+    c = chainedValue((p, k) => held(memo.values, p, k), ref) ?? null;
+    memo.chained.set(ref, c);
+  }
+  return c ?? undefined;
 };
 
 const termOf = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind): Term => {
@@ -693,26 +740,27 @@ const termOf = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind): 
   const root = rootOf(m.key);
   // the state only where a coefficient reads it: evolution by progress, γ by the fuel load (R48)
   const stated = termReadsState(root);
-  if (stated) return termAt(e, m, run, kind, slot, difficulty, root, true);
+  if (stated) return termAt(e, m, run, kind, slot, difficulty, root, null);
   // a term reading no state is the same every pass of the snapshot, the association and the session's settings
   const terms = memoOf(e, run).terms;
   const key = `${m.ref}|${kind}|${difficulty}`;
   let term = terms.get(key);
   if (term === undefined) {
-    term = termAt(e, m, run, kind, slot, difficulty, root, false);
+    term = termAt(e, m, run, kind, slot, difficulty, root, key);
     terms.set(key, term);
   }
   return term;
 };
 
-/** `termOf`'s figures, computed. */
-const termAt = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind, slot: TermSlot, difficulty: number | null, root: EntryKey, stated: boolean): Term => {
+/** `termOf`'s figures, computed; `key` its memo key, null for a term reading the lap's state. */
+const termAt = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind, slot: TermSlot, difficulty: number | null, root: EntryKey, key: string | null): Term => {
+  const stated = key === null;
   const state: LapState = { progressLaps: stated ? run.progressLaps() : 0, fuelKg: stated ? run.fuelKg(slot.driver) : 0, setAgeLaps: 0, wearPct: 0, difficulty, race: kind === 'race' };
   const members = termMembers(ALL_ENTRIES, [e], root, slot, { kind, difficulty, raceLength: run.rl }, state, run.baseMs ?? 1);
   const own = members.find((x) => x.ref === m.ref)?.coef ?? 0;
   const read: ReadValue = (p, k) => held(run.values, p, k);
   const termVar = own === 0 ? m.learned.total * m.learned.total : termVariance(members, read) / (own * own);
-  return { members, termVar };
+  return { members, termVar, key };
 };
 
 /** A moving value's learned number (movingOf keeps known values only). */
@@ -943,18 +991,16 @@ const directSpread = (m: Moving, others: readonly Member[], termCoef: number, dr
  * and the upstream levels its observations read; `own` conditional on the reads (every value outside the term's members
  * at own spread 0, no upstream level). Without reads the two are the same and computed once.
  */
-const chainSpread = (members: readonly Member[], m: Moving, draws: readonly LevelDraw[], ownDraw: LevelDraw, run: Run): { total: number; own: number } => {
-  const termCoef = members.find((x) => x.ref === m.ref)?.coef ?? 0;
-  const others = termCoef === 0 ? [] : members.filter((x) => x.ref !== m.ref && x.coef !== 0);
+const chainSpread = (members: readonly Member[], m: Moving, draws: readonly LevelDraw[], ownDraw: LevelDraw, run: Run, memo: Memo): { total: number; own: number } => {
+  const { termCoef, others } = othersOf(members, m);
   const direct = directSpread(m, others, termCoef, draws, ownDraw, run);
   if (direct !== null) return direct;
-  const read: ReadValue = (p, k) => held(run.values, p, k);
   const keep = new Set<ValueRef>([m.ref, ...others.map((x) => x.ref)]);
   const refs = new Set<ValueRef>(keep);
   for (const o of ownDraw.observations) for (const r of Object.keys(o.sensitivities) as ValueRef[]) refs.add(r);
   const upstream = draws.filter((d) => d.ref !== m.ref && refs.has(d.ref));
   for (const l of upstream) for (const o of l.observations) for (const r of Object.keys(o.sensitivities) as ValueRef[]) refs.add(r);
-  const chained = chainedClosure(refs, read);
+  const chained = closureOf(refs, (ref) => chainedOfMemo(memo, ref));
   const present = new Set(chained.map((c) => c.ref));
   if (!present.has(m.ref)) return { total: 0, own: 0 };
   const sel = [{ ref: m.ref, c: 1 }, ...others.filter((x) => present.has(x.ref)).map((x) => ({ ref: x.ref, c: x.coef / termCoef }))];
@@ -971,6 +1017,30 @@ const chainSpread = (members: readonly Member[], m: Moving, draws: readonly Leve
   if (!reads) return { total, own: total };
   const fixed = chained.map((c) => (keep.has(c.ref) ? c : ({ ref: c.ref, value: c.value, own: 0, df: c.df, sensitivities: c.sensitivities } as ChainedValue)));
   return { total, own: Math.min(total, Math.sqrt(variance(fixed, [ownDraw]))) };
+};
+
+/** The term's other members `chainSpread` selects: none where the value's own coefficient is 0. */
+const othersOf = (members: readonly Member[], m: Moving): { termCoef: number; others: Member[] } => {
+  const termCoef = members.find((x) => x.ref === m.ref)?.coef ?? 0;
+  return { termCoef, others: termCoef === 0 ? [] : members.filter((x) => x.ref !== m.ref && x.coef !== 0) };
+};
+
+/** Whether `chainSpread` of an unobserved value reads an upstream level: a draw of one of the term's other members. */
+const selectsUpstream = (members: readonly Member[], m: Moving, draws: readonly LevelDraw[]): boolean => {
+  if (draws.length === 0) return false;
+  const { others } = othersOf(members, m);
+  return draws.some((d) => d.ref !== m.ref && others.some((x) => x.ref === d.ref));
+};
+
+/** A moving value's figures in one pass: its level draws, θ_live and the next session's value. */
+const valueFigures = (m: Moving, all: readonly RoundObservation[], name: string, here: Term, race: Term, upLevels: readonly LevelDraw[], memo: Memo, run: Run): Figures => {
+  const draw = levelDraw(m, all, name);
+  const nextDraw = levelDraw(m, all, 'new');
+  const v = valueIn(m, here.termVar, all, name);
+  const n = valueIn(m, race.termVar, all, 'new');
+  if (draw.rate) return { draw, nextDraw, live: v, next: n };
+  // θ_live's total: the chain covariance's diagonal; next: sessionValue's predictive form (math §3), the race's term
+  return { draw, nextDraw, live: { ...v, ...chainSpread(here.members, m, upLevels, draw, run, memo) }, next: n };
 };
 
 /** The refined part: this session's values, the next session's, the level draws (R35, R40, R44, R45). */
@@ -1033,27 +1103,24 @@ export function refinedCalculator(
       const next = new Map<ValueRef, ProfileValue>();
       const levels: LevelDraw[] = [];
       const nextLevels: LevelDraw[] = [];
+      const kind = run.kind === 'none' ? 'practice' : run.kind;
       for (const m of memo.moving) {
         const basisObs = (round.observations[m.ref] ?? []) as RoundObservation[];
         const own = inProvenance(m.learned, name) ? [] : (liveObs.get(m.ref) ?? []);
-        const all = [...basisObs, ...own];
-        const kind = run.kind === 'none' ? 'practice' : run.kind;
         const here = termOf(e, m, run, kind);
         const race = kind === 'race' ? here : termOf(e, m, run, 'race');
-        const draw = levelDraw(m, all, name);
-        const nextDraw = levelDraw(m, all, 'new');
-        levels.push(draw);
-        nextLevels.push(nextDraw);
-        const v = valueIn(m, here.termVar, all, name);
-        const n = valueIn(m, race.termVar, all, 'new');
-        if (draw.rate) {
-          live.set(m.ref, v);
-          next.set(m.ref, n);
-          continue;
+        // a value no observation reaches, whose terms read no lap state and whose spread selects no upstream level: its
+        // figures are the run snapshot's alone (C31), computed once and shared by every pass of the snapshot
+        const quiet = basisObs.length === 0 && own.length === 0 && here.key !== null && race.key !== null && !selectsUpstream(here.members, m, upLevels) ? `${here.key}|${race.key}|${name}` : null;
+        let got = quiet === null ? undefined : memo.quiet.get(quiet);
+        if (got === undefined) {
+          got = valueFigures(m, [...basisObs, ...own], name, here, race, upLevels, memo, run);
+          if (quiet !== null) memo.quiet.set(quiet, got);
         }
-        // θ_live's total: the chain covariance's diagonal; next: sessionValue's predictive form (math §3), the race's term
-        live.set(m.ref, { ...v, ...chainSpread(here.members, m, upLevels, draw, run) });
-        next.set(m.ref, n);
+        levels.push(got.draw);
+        nextLevels.push(got.nextDraw);
+        live.set(m.ref, got.live);
+        next.set(m.ref, got.next);
       }
       return known({ live: valuesWith(memo.base, live), next: valuesWith(memo.base, next), levels, nextLevels } as DeepReadonly<LiveOutput>, 0);
     },

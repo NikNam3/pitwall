@@ -106,6 +106,8 @@ export const assocOn = (track: ProfileId): Association => ({ track, car: ['car:0
 export const raceSlice = (o: {
   uid: string;
   weekend?: string;
+  /** Its round (C62; default `round:<weekend id>`). */
+  round?: string;
   track: ProfileId;
   laps: number;
   periods?: readonly Period[];
@@ -117,8 +119,10 @@ export const raceSlice = (o: {
     const f = framesOf(p);
     return periodSpan(p.kind, f.startFrame, f.endFrame, id, p.confirmed ?? true);
   });
+  const weekendId = o.weekend ?? `w-${o.uid}`;
   return sliceOf({
-    ref: { sessionUid: o.uid, weekendId: o.weekend ?? `w-${o.uid}` },
+    round: o.round ?? `round:${weekendId}`,
+    ref: { sessionUid: o.uid, weekendId },
     feedCar: carId(0),
     kind: o.kind ?? 'race',
     startedAt: '2026-11-01T00:00:00Z',

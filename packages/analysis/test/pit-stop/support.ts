@@ -167,6 +167,7 @@ export const raceSlice = (o: { ref: string; seats: readonly Seat[]; stops: reado
   };
   return sliceOf({
     ref: { sessionUid: o.ref as never, weekendId: `w-${o.ref}` },
+    round: `round:w-${o.ref}`,
     feedCar: carId(0),
     kind: 'race',
     startedAt: o.startedAt ?? '2026-11-20T10:00:00Z',
