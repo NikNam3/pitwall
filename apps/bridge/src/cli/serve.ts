@@ -25,7 +25,9 @@ import { BasisRouting, type BasisAction } from '../pipeline/basis-routing.ts';
 import { recordingBasis } from '../pipeline/basis-sidecar.ts';
 import { createLastChoiceStore } from '../pipeline/last-choice.ts';
 import type { LastChoiceStore, PlanChoice } from '../pipeline/last-choice-types.ts';
-import type { RebuildService } from '../storage/rebuild-service-types.ts';
+import type { RebuildEvents, RebuildService } from '../storage/rebuild-service-types.ts';
+import { LearnService, publishPreview } from '../profiles/learn/service.ts';
+import { workerRunner } from '../profiles/learn/worker.ts';
 import { StaleSweep } from '../pipeline/stale-sweep.ts';
 import { TeamFeeds } from '../pipeline/team-feeds.ts';
 import type { StorageMode } from '../pipeline/session-storage.ts';
@@ -101,7 +103,7 @@ type ServeBase = {
      * before `firstRead`, C61). Without it the basis goes through `rebuild`'s queue, one row at a time, and the planning
      * round through a rebuild service of its own.
      */
-    rebuildService?: Pick<RebuildService, 'ensureCurrent'> & Partial<Pick<RebuildService, 'replayToEnd'>>;
+    rebuildService?: Pick<RebuildService, 'ensureCurrent'> & Partial<Pick<RebuildService, 'replayToEnd'>> & Partial<RebuildEvents>;
     /**
      * Handed, once the pipelines' map exists, the sessions the feeds run now (read at every call): the rebuild service
      * behind `rebuild` checks them when a rebuild is asked for, when it starts and at its swap (C24, C59).
@@ -338,6 +340,22 @@ export async function serve(opts: ServeOptions): Promise<number> {
         o?.onProgress?.(++done, stale.length);
       }
     };
+    // Learning (C58, C62a; M7): a learn runs in its own worker thread over the stored sessions, its stale chosen sessions
+    // through the one rebuild service first (C61), its preview published as `profiles.preview`; a session's completed
+    // rebuild checks the values resting on it (math §9.3). Only a run that stores, over a database on disk.
+    if (profileStore && storage && calibrationRepo && opts.uiDir !== undefined && !storage.db.memory) {
+      const learning = new LearnService({
+        dataDir: dirname(opts.uiDir),
+        store: profileStore,
+        repo: calibrationRepo,
+        rebuild: { ensureCurrent, onRebuilt: (listener) => service?.onRebuilt?.(listener) ?? (() => {}) },
+        rulesVersion: storage.rulesVersion,
+        runner: workerRunner({ dbPath: storage.db.name, dataDir: dirname(opts.uiDir), rulesVersion: storage.rulesVersion }),
+        log: calibrationLog,
+      });
+      undo.push(() => learning.close());
+      undo.push(publishPreview(learning, hub));
+    }
     // The team's last confirmed choices (C62): bridge user state in `<data dir>/basis/`, so only a run with a data dir keeps them.
     const lastChoiceStore: LastChoiceStore | undefined = opts.uiDir === undefined ? undefined : createLastChoiceStore(dirname(opts.uiDir), cliLogger(io, 'warn'));
     const lastChoice: Pick<LastChoiceStore, 'read' | 'write'> = lastChoiceStore ?? { read: () => undefined, write: () => {} };
