@@ -17,9 +17,10 @@ import {
   type ProfileId,
   type SessionRef,
 } from '@pitwall/domain';
-import type { DeepReadonly, FrameRange, MembershipSource, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import type { DeepReadonly, FrameRange, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { touchesNeutralisation } from '../lap-classes/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
+import { membershipSourceOf } from '../shared/slices/membership.ts';
 import { GAME_USABLE_LIFE_WEAR_PCT } from '../shared/tyre-prior.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -187,7 +188,7 @@ export function wearStatOf(slice: DeepReadonly<SessionSlice>, wearLaps: readonly
     if (driver === null) continue;
     candidates.push({ lap, slot, role, driver, code, x });
   }
-  const dry = candidates.length === 0 ? [] : dryLaps(candidates.map((c) => c.lap), p.weather, { history: p } as unknown as MembershipSource);
+  const dry = candidates.length === 0 ? [] : dryLaps(candidates.map((c) => c.lap), p.weather, membershipSourceOf(slice));
   candidates.forEach((c, i) => {
     if (dry[i] !== true) return;
     // one row per slot, role and compound (compound ids < 100)

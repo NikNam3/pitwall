@@ -13,7 +13,7 @@
 import { ActualCompound, currentLaps, type EntryKey, type LapRecord, type ProfileId, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, SessionSlice } from '@pitwall/engine/readers';
 import { lossCurveAtMs, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
-import { cleanLap, dryLap } from '../shared/slices/index.ts';
+import { cleanLap, dryLap, membershipSourceOf } from '../shared/slices/index.ts';
 import { CURVE_KEYS, deferred, LAP_NOISE, namedDrivers, namedTyres, refOf, refOfSlice, roleAt, teaches, tyreProfileOf, type Role } from './common.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -53,8 +53,9 @@ export function measureRace(slice: DeepReadonly<SessionSlice>, teachesKey: strin
   // `dryLap` reads the laps only for cars on an inter or a wet: with none in the race it gets none, the same answer
   // without its pass over every lap per lap
   const anyWet = current.some((l) => l.actualCompound === ActualCompound.inter || l.actualCompound === ActualCompound.wet);
-  // (a source of no laps, not a copy of the projection: copying would read every list of it, C41)
-  const source = { history: anyWet ? projection : ({ laps: [] } as unknown as typeof projection) };
+  // with one, the slice's membership source (its open car-driver spans too, C20, C26); without, a source of no laps,
+  // not a copy of the projection: copying would read every list of it, C41
+  const source = anyWet ? membershipSourceOf(slice) : ({ history: { laps: [] } } as unknown as ReturnType<typeof membershipSourceOf>);
   // each compound's slick profile, once per race (null: no role, or deferred)
   const slick = new Map<ActualCompound, ProfileId | null>();
   const slickOf = (c: ActualCompound): ProfileId | null => {
