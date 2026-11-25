@@ -120,6 +120,38 @@ describe('runChain: per-setting count entries (R43, R68)', () => {
     }
   });
 
+  it('an older session moves a rate\'s τs less than a newer one with the same counts', () => {
+    // Round 3 ruling: the τ step's count likelihood weights each session's log-likelihood term by its age weight (as
+    // every other statistic is weighted), its events and exposure raw. Every track: six rounds of two full races at its
+    // planted rate; track:0 also one race with eight times its events, either as new as the rest or 730 days older.
+    const runWith = (outlierDaysOld: number): ChainResult => {
+      let uid = 1;
+      const sessions = TRACKS.flatMap((track, t) => {
+        const base = Array.from({ length: 12 }, (_, k) =>
+          toySession({ uid: uid++, round: `${track}/r${Math.floor(k / 2)}`, kind: 'race', raceLength: 'full', track, slots: [{ ai: AI[0] as ProfileId, laps: countLaps(40, 2 * factor(t)) }] }),
+        );
+        if (t !== 0) return base;
+        const outlier = toySession({ uid: uid++, round: `${track}/outlier`, daysOld: outlierDaysOld, kind: 'race', raceLength: 'full', track, slots: [{ ai: AI[0] as ProfileId, laps: countLaps(40, 16 * factor(t)) }] });
+        return [...base, outlier];
+      });
+      return runChain(chainInput({ estimators: [rateToy({ id: EST, key: KEY, log: [] })], sessions, entries: [rateEntry()] }));
+    };
+    const tauTotal = (r: ChainResult): number => {
+      const v = r.values[TRACKS[0] as ProfileId] ?? {};
+      return Math.hypot(num(v[`${KEY}#full.tauRound`]), num(v[`${KEY}#full.tauSession`]));
+    };
+    const newer = runWith(0);
+    const older = runWith(730);
+    // the same counts: the older outlier is the only difference, so it alone can lower track:0's level spread
+    expect(tauTotal(older)).toBeLessThan(tauTotal(newer));
+    // the pooled key's τs (R77) weight it the same way
+    const pooledTau = (r: ChainResult): number => {
+      const v = r.values[TRACKS[0] as ProfileId] ?? {};
+      return Math.hypot(num(v[`${KEY}.tauRound`]), num(v[`${KEY}.tauSession`]));
+    };
+    expect(pooledTau(older)).toBeLessThan(pooledTau(newer));
+  });
+
   it('a setting with no exposure is the pooled value ± √(total² + between²), noData', () => {
     // the short races hold no lap of the track: exposure 0
     const { result } = runRate([
