@@ -1,12 +1,13 @@
 // The two-layer Monte Carlo draw (race model Plan 2 Task C7; math §8.1, §12; R39, R43, R45, R60, R68; C2, C39, C41):
-// per simulated race, first the learned values (own spreads, sensitivities, blocks jointly), then each kind-1 level from
-// its posterior given those draws. `chainedInput` builds what a race draws from the view; `drawRace` draws one race from
-// its injected generator (C2). Its moments are `chainCovariance`'s (M2b) over both layers.
+// per simulated race, first the learned values (own spreads, sensitivities, blocks jointly), then each term's round and
+// session deviation from R35's posterior, its kind-1 level that deviation minus the term's drawn members (math §12 as
+// amended, R81). `chainedInput` builds what a race draws from the view; `drawRace` draws one race from its injected
+// generator (C2). Its moments are `chainCovariance`'s (M2b) over both layers.
 import { isPerRaceLength, known, type Association, type ChainedValue, type EntryKey, type Known, type LevelDraw, type ProfileId, type ProfileValue, type RaceLength, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Dependency, EngineView, Estimator, Rng } from '@pitwall/engine/readers';
 import { entryOf } from '../entries/index.ts';
+import { levelPosterior, termMembersOf } from '../estimation/chain.ts';
 import { rateLevel } from '../estimation/index.ts';
-import { invertSymmetric } from '../estimation/matrix.ts';
 import { refinedId, type LiveOutput } from '../refine/index.ts';
 
 /** What one race's draw reads: the learned values in chain order, then the levels (math §12). */
@@ -178,7 +179,7 @@ export function drawnRefs(input: ChainedInput): ValueRef[] {
   return planOf(input).refs;
 }
 
-/** A normal level's draw: `c + Σ a·d + sd · z`, d the values' deviations and the earlier levels' draws. */
+/** A normal level's draw: `c + Σ a·d + sd · z`, `d` its term members' deviations (`a` = −c_m) and the earlier levels' draws. */
 type NormalLevel = { rate: false; c: number; vIdx: Int32Array; vA: Float64Array; lIdx: Int32Array; lA: Float64Array; sd: number; nu: number };
 /** One count observation of a count level: `events` over its exposure at the base rate, shifted by its reads. */
 type RateObs = { events: number; logExposure: number; target: boolean; vIdx: Int32Array; vS: Float64Array; lIdx: Int32Array; lS: Float64Array };
@@ -241,24 +242,30 @@ const cholesky = (a: readonly number[][]): Float64Array => {
 };
 
 /**
- * A level's normal posterior of `u_round + u_session(target)` from its observations (math §12; chainCovariance's layer
- * 2): each observation's gain and the posterior variance; the target's session level at its Student-t predictive
- * variance τ_S² · ν / (ν − 2), as `sessionValue` widens it.
+ * `Var(Σ c δ_m)` over layer 1 (chainCovariance's, own² on the diagonal, a block's covariance among its members):
+ * `w = cᵀ (I − S)⁻¹` by back substitution in reverse chain order, then `wᵀ Σ_ε w`.
  */
-const levelPosterior = (l: LevelDraw): { gains: number[]; variance: number } => {
-  const w2 = l.tauRound * l.tauRound;
-  const s2 = l.tauSession * l.tauSession;
-  const t2 = s2 * tFactor(l.nu);
-  const prior = w2 + t2;
-  const obs = l.observations;
-  if (obs.length === 0) return { gains: [], variance: prior };
-  const isTarget = (session: string): boolean => l.target !== 'new' && session === l.target;
-  const cy = obs.map((a, i) => obs.map((c, j) => w2 + (a.session === c.session ? (isTarget(a.session) ? t2 : s2) : 0) + (i === j ? a.variance : 0)));
-  const cq = obs.map((o) => w2 + (isTarget(o.session) ? t2 : 0));
-  const inv = invertSymmetric(cy);
-  const gains = cq.map((_, k) => cq.reduce((s, c, m) => s + c * ((inv[m] as number[])[k] as number), 0));
-  const explained = gains.reduce((s, g, k) => s + g * (cq[k] as number), 0);
-  return { gains, variance: Math.max(0, prior - explained) };
+const memberVariance = (members: readonly { i: number; c: number }[], nv: number, order: Int32Array, sIdx: readonly Int32Array[], sVal: readonly Float64Array[], own: Float64Array, inBlock: Int32Array, blockCov: readonly { members: Int32Array; cov: number[][] }[]): number => {
+  const w = new Float64Array(nv);
+  for (const m of members) w[m.i] = (w[m.i] as number) + m.c;
+  for (let o = nv - 1; o >= 0; o--) {
+    const i = order[o] as number;
+    const wi = w[i] as number;
+    if (wi === 0) continue;
+    const idx = sIdx[i] as Int32Array;
+    const s = sVal[i] as Float64Array;
+    for (let k = 0; k < idx.length; k++) w[idx[k] as number] = (w[idx[k] as number] as number) + (s[k] as number) * wi;
+  }
+  let v = 0;
+  for (let i = 0; i < nv; i++) if (inBlock[i] === -1) v += (w[i] as number) * (w[i] as number) * (own[i] as number) * (own[i] as number);
+  for (const b of blockCov) {
+    for (let a = 0; a < b.members.length; a++) {
+      const wa = w[b.members[a] as number] as number;
+      if (wa === 0) continue;
+      for (let c = 0; c < b.members.length; c++) v += wa * ((b.cov[a] as number[])[c] as number) * (w[b.members[c] as number] as number);
+    }
+  }
+  return Math.max(0, v);
 };
 
 const compile = (input: ChainedInput): Plan => {
@@ -303,6 +310,7 @@ const compile = (input: ChainedInput): Plan => {
     byId.set(v.block.id, [...(byId.get(v.block.id) ?? []), i]);
   });
   const blocks: Plan['blocks'] = [];
+  const blockCov: { members: Int32Array; cov: number[][] }[] = [];
   for (const members of byId.values()) {
     const cov = members.map((i) =>
       members.map((j) => {
@@ -315,8 +323,9 @@ const compile = (input: ChainedInput): Plan => {
     const b = blocks.length;
     for (const i of members) inBlock[i] = b;
     blocks.push({ members: Int32Array.from(members), chol: cholesky(cov), df: (input.values[members[0] as number] as ChainedValue).df });
+    blockCov.push({ members: Int32Array.from(members), cov });
   }
-  // layer 2: a sensitivity's target is the level of a ref drawn before, else its value (chainCovariance's rule)
+  // a count level: a sensitivity's target is the level of a ref drawn before, else its value
   const split = (sens: Record<ValueRef, number>, k: number, weight: number, v: Map<number, number>, l: Map<number, number>): void => {
     for (const [ref, s] of Object.entries(sens) as [ValueRef, number][]) {
       const lj = levelIndex.get(ref);
@@ -354,15 +363,23 @@ const compile = (input: ChainedInput): Plan => {
         }),
       };
     }
-    const { gains, variance } = levelPosterior(l);
+    // the term's deviation D from R35's posterior (math §12 as amended, R81): its prior the members' layer-1 variance
+    // widened by the τs; its observations shifted only by earlier levels' draws (ruling Q1); the level D − Σ c δ_m
+    const members = termMembersOf(l, (ref) => valueIndex.has(ref)).map((x) => ({ i: valueIndex.get(x.ref) as number, c: x.c }));
+    const termVar = members.length === 0 ? 0 : memberVariance(members, nv, order, sIdx, sVal, own, inBlock, blockCov);
+    const { gains, variance } = levelPosterior(l, termVar);
     const v = new Map<number, number>();
     const lv = new Map<number, number>();
+    for (const m of members) v.set(m.i, (v.get(m.i) ?? 0) - m.c);
     let c = 0;
     l.observations.forEach((o, m) => {
       const g = gains[m] as number;
       if (g === 0) return;
       c += g * o.value;
-      split(o.sensitivities, k, g, v, lv);
+      for (const [ref, s] of Object.entries(o.sensitivities) as [ValueRef, number][]) {
+        const lj = levelIndex.get(ref);
+        if (lj !== undefined && lj < k) lv.set(lj, (lv.get(lj) ?? 0) + g * s);
+      }
     });
     return { rate: false, c, vIdx: Int32Array.from(v.keys()), vA: Float64Array.from(v.values()), lIdx: Int32Array.from(lv.keys()), lA: Float64Array.from(lv.values()), sd: Math.sqrt(variance), nu: l.nu };
   });
@@ -425,11 +442,12 @@ const sampler = (rng: Rng) => {
  * one (a count level multiplies: value × exp(level), R43; a level naming no value: the level's draw).
  *
  * Layer 1: `δ_i = Σ_j s_ij δ_j + σ_own,i · z_i` in chain order, `z` Student-t with its df (normal for df 0; ruling Q3:
- * `own` a Student-t scale), a block's noise jointly (its covariance's Cholesky factor, one t mixing factor). Layer 2:
- * each level from its posterior given the drawn values: prior 0 ± its round and session τ (never the total), its
- * observations shifted by their sensitivities to the drawn values and to earlier levels' draws; a normal level's draw
- * the posterior mean plus its posterior sd times a Student-t (its ν) of unit variance, so its moments are
- * `chainCovariance`'s; a count level on the log-rate through `rateLevel`.
+ * `own` a Student-t scale), a block's noise jointly (its covariance's Cholesky factor, one t mixing factor). Layer 2
+ * (math §12 as amended, R81): each term's (R45, `termMembersOf`) round and session deviation `D` from R35's posterior
+ * (`levelPosterior`: prior its members' layer-1 variance widened by its round and session τ, its observations shifted
+ * only by earlier levels' draws, ruling Q1), drawn as the posterior mean plus its posterior sd times a Student-t (its
+ * ν) of unit variance; the level `D − Σ c δ_m`, so the term's value is R35's draw whatever layer 1 drew and the moments
+ * are `chainCovariance`'s. A count level on the log-rate through `rateLevel`, given the drawn reads.
  */
 export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
   const p = planOf(input);

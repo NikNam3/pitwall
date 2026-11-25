@@ -11,13 +11,15 @@ import { invert } from './matrix.ts';
  * own covariance (`block.covariance`) between its members, so `Cov = (I − S)⁻¹ Σ_ε (I − S)⁻ᵀ`. A sensitivity to a ref no
  * value or level carries is to a fixed input and adds nothing.
  *
- * Layer 2 (math §12): a level's session value `u_round + u_session(target)` (`target` 'new' or a session without an
- * observation: its session level unobserved, `0 ± τ_session`), its prior 0 ± its round and session spread (their scales;
- * the target's session level at its Student-t predictive variance τ_session² · ν / (ν − 2), as `sessionValue`),
- * from its observations `value_k = u_round + u_session(session_k) + e_k` (e_k's variance `variance`), each shifted by
- * its sensitivities to the drawn values and to earlier levels (`value_k + Σ_j s_kj δ_j`): `δ_L = Σ_k g_k Σ_j s_kj δ_j + ε_L`,
- * `g` the posterior's gains, `ε_L` its posterior variance. A ref with both a value and a level is the term's session
- * value: their sum.
+ * Layer 2 (math §12 as amended, R81): each level's term (R45, `termMembersOf`) has its round and session deviation
+ * `D = δ_T + u_round + u_session(target)` drawn from R35's posterior (`levelPosterior`): its prior the members' layer-1
+ * variance `P = Var(Σ c δ_m)` widened by the round and session spread (their scales; the target's session level at its
+ * Student-t predictive variance τ_session² · ν / (ν − 2), as `sessionValue`; `target` 'new' or a session without an
+ * observation: its session level unobserved), from its observations `value_k = D_k + e_k` (e_k's variance `variance`),
+ * each shifted only by its sensitivities to earlier levels' draws (ruling Q1). The level is `D` minus the members'
+ * drawn deviations: `δ_L = Σ_k g_k Σ_j s_kj δ_Lj + ε_L − Σ_m c_m δ_m`, `g` the posterior's gains, `ε_L` its posterior
+ * variance; so the term `Σ c (value + level)` is `D`, independent of layer 1. A ref with both a value and a level is the
+ * term's session value: their sum.
  */
 export const chainCovariance = (values: readonly ChainedValue[], levels: readonly LevelDraw[], refs: readonly ValueRef[]): number[][] => {
   const nv = values.length;
@@ -32,13 +34,7 @@ export const chainCovariance = (values: readonly ChainedValue[], levels: readonl
     if (levelIndex.has(l.ref)) throw new Error(`chainCovariance: ${l.ref} twice among the levels`);
     levelIndex.set(l.ref, nv + k);
   });
-  /** A sensitivity's target: the level of a ref drawn before (layer 2), else its value. */
-  const targetOf = (ref: ValueRef, before: number): number | undefined => {
-    const l = levelIndex.get(ref);
-    if (l !== undefined && l < before) return l;
-    return valueIndex.get(ref);
-  };
-  const b = Array.from({ length: n }, () => Array.from({ length: n }, () => 0));
+  const b = Array.from({ length: nv }, () => Array.from({ length: nv }, () => 0));
   const noise = Array.from({ length: n }, () => Array.from({ length: n }, () => 0));
   values.forEach((v, i) => {
     for (const [ref, s] of Object.entries(v.sensitivities) as [ValueRef, number][]) {
@@ -55,28 +51,52 @@ export const chainCovariance = (values: readonly ChainedValue[], levels: readonl
       }
     }
   });
-  levels.forEach((l, k) => {
-    const row = nv + k;
-    const { gains, variance } = levelPosterior(l);
-    (noise[row] as number[])[row] = variance;
-    l.observations.forEach((o, m) => {
-      const g = gains[m] as number;
-      if (g === 0) return;
-      for (const [ref, s] of Object.entries(o.sensitivities) as [ValueRef, number][]) {
-        const j = targetOf(ref, row);
-        if (j !== undefined) (b[row] as number[])[j] = ((b[row] as number[])[j] as number) + g * s;
-      }
-    });
-  });
-  // the noise's block entries symmetric (each member names the others); then Cov = M Σ Mᵀ, M = (I − B)⁻¹
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
+  // the values' noise block entries symmetric (each member names the others)
+  for (let i = 0; i < nv; i++) {
+    for (let j = i + 1; j < nv; j++) {
       const s = (((noise[i] as number[])[j] as number) + ((noise[j] as number[])[i] as number)) / 2;
       (noise[i] as number[])[j] = s;
       (noise[j] as number[])[i] = s;
     }
   }
-  const m = invert(b.map((row, i) => row.map((x, j) => (i === j ? 1 : 0) - x)));
+  /** `Σ r_a r_b Σ_ab` over the values' noise. */
+  const valueQuadratic = (r: readonly number[]): number => {
+    let v = 0;
+    for (let a = 0; a < nv; a++) {
+      const ra = r[a] as number;
+      if (ra === 0) continue;
+      const na = noise[a] as number[];
+      for (let c = 0; c < nv; c++) v += ra * (na[c] as number) * (r[c] as number);
+    }
+    return v;
+  };
+  // M = (I − B)⁻¹ row by row: the values' rows `(I − S)⁻¹`, then each level's by forward substitution over the rows before it
+  const m: number[][] = (nv === 0 ? [] : invert(b.map((row, i) => row.map((x, j) => (i === j ? 1 : 0) - x)))).map((row) => [...row, ...levels.map(() => 0)]);
+  const has = (ref: ValueRef): boolean => valueIndex.has(ref);
+  levels.forEach((l, k) => {
+    const row = nv + k;
+    const members = termMembersOf(l, has);
+    // the term's layer-1 deviation Σ c δ_m as a row of M, and its variance P
+    const term = Array.from({ length: n }, () => 0);
+    for (const x of members) {
+      const src = m[valueIndex.get(x.ref) as number] as number[];
+      for (let j = 0; j < nv; j++) term[j] = (term[j] as number) + x.c * (src[j] as number);
+    }
+    const { gains, variance } = levelPosterior(l, members.length === 0 ? 0 : valueQuadratic(term));
+    (noise[row] as number[])[row] = variance;
+    const out = Array.from({ length: n }, (_, j) => (j === row ? 1 : 0) - (term[j] as number));
+    l.observations.forEach((o, q) => {
+      const g = gains[q] as number;
+      if (g === 0) return;
+      for (const [ref, s] of Object.entries(o.sensitivities) as [ValueRef, number][]) {
+        const lj = levelIndex.get(ref);
+        if (lj === undefined || lj >= row) continue;
+        const src = m[lj] as number[];
+        for (let j = 0; j < lj + 1; j++) out[j] = (out[j] as number) + g * s * (src[j] as number);
+      }
+    });
+    m.push(out);
+  });
   // the selection of each ref: its value, its level, or both (the term's session value)
   const select = refs.map((ref) => {
     const picks = [valueIndex.get(ref), levelIndex.get(ref)].filter((x): x is number => x !== undefined);
@@ -155,6 +175,7 @@ export const chainSpreads = (chain: ((ref: ValueRef) => ChainedValue | undefined
       }
     };
     for (const s of part.sel) visit(s.ref);
+    for (const x of draw.members ?? []) visit(x.ref);
     // each observation's refs read once (the joint path reads them again); an observation over the same refs as the one
     // before it adds nothing
     const keys: ValueRef[][] = [];
@@ -171,7 +192,10 @@ export const chainSpreads = (chain: ((ref: ValueRef) => ChainedValue | undefined
       for (const r of ks) visit(r);
     });
     const up = upstream.filter((d) => d.ref !== draw.ref && (part.sel.some((s) => s.ref === d.ref) || draw.observations.some((o) => Object.hasOwn(o.sensitivities, d.ref))));
-    for (const l of up) for (const o of l.observations) for (const r in o.sensitivities) visit(r as ValueRef);
+    for (const l of up) {
+      for (const o of l.observations) for (const r in o.sensitivities) visit(r as ValueRef);
+      for (const x of l.members ?? []) visit(x.ref);
+    }
     // a value with no known value spreads nothing
     const ownId = index.ids.get(draw.ref);
     if (largest === undefined || ownId === undefined || stamp[ownId] !== mark) return;
@@ -188,7 +212,11 @@ export const chainSpreads = (chain: ((ref: ValueRef) => ChainedValue | undefined
       const keep = new Set<ValueRef>(part.sel.map((s) => s.ref));
       const refs = new Set<ValueRef>(keep);
       for (const o of part.draw.observations) for (const r in o.sensitivities) refs.add(r as ValueRef);
-      for (const l of up) for (const o of l.observations) for (const r in o.sensitivities) refs.add(r as ValueRef);
+      for (const x of part.draw.members ?? []) refs.add(x.ref);
+      for (const l of up) {
+        for (const o of l.observations) for (const r in o.sensitivities) refs.add(r as ValueRef);
+        for (const x of l.members ?? []) refs.add(x.ref);
+      }
       const chained = closureOf(refs, index.lookup);
       out[at] = perValueSpread(part, keep, chained, new Set(chained.map((c) => c.ref)), up);
       continue;
@@ -351,9 +379,10 @@ const jointOf = (chained: readonly ChainedValue[], nu: number): Joint => {
 /**
  * The joint path over a common closure (`joint`) and common upstream draws `up` (in `upstream`'s order). Rows of
  * `M = (I − B)⁻¹` (chainCovariance's layers): the values' `(I − S)⁻¹` once, each upstream level's row by forward
- * substitution once (its sensitivities to values and earlier upstream levels), each part's own draw a last row (its
- * sensitivities to values and upstream levels; without the reads to values only). Noise as chainCovariance's: the
- * values' own variances and block covariances, each level's posterior variance; without the reads only the part's
+ * substitution once (its sensitivities to earlier upstream levels, minus its term's members, R81), each part's own draw
+ * a last row (its sensitivities to the upstream levels minus its term's members; without the reads its members only).
+ * Noise as chainCovariance's: the values' own variances and block covariances, each level's posterior variance (R35's,
+ * its prior the term's variance: without the reads over the part's members alone); without the reads only the part's
  * members and its own draw carry noise.
  */
 const jointSpreads = (joint: Joint, up: readonly LevelDraw[], group: readonly { part: ChainPart; keys: readonly (readonly ValueRef[])[] }[]): ChainSpread[] => {
@@ -382,14 +411,11 @@ const jointSpreads = (joint: Joint, up: readonly LevelDraw[], group: readonly { 
     return row;
   };
   /**
-   * A level's sensitivities to its targets, dense: `withLevels` to an upstream level drawn before `before` where the ref
-   * has one, else to its value; `values` (when given) to the values only.
+   * A level's sensitivities to the upstream levels drawn before `before`, dense, into `b` (an observation is shifted only
+   * by earlier levels' draws: math §12 as amended, ruling Q1).
    */
-  // each ref's value and upstream level (−1: none), one lookup
-  const targets = new Map<ValueRef, readonly [number, number]>();
-  for (const [ref, v] of valueIndex) targets.set(ref, [v, levelIndex.get(ref) ?? -1]);
-  for (const [ref, lv] of levelIndex) if (!targets.has(ref)) targets.set(ref, [-1, lv]);
-  const targetsOf = (l: LevelDraw, keys: readonly (readonly ValueRef[])[] | null, gains: readonly number[], before: number, withLevels: Float64Array, values: Float64Array | null): void => {
+  const targetsOf = (l: LevelDraw, keys: readonly (readonly ValueRef[])[] | null, gains: readonly number[], before: number, b: Float64Array): void => {
+    if (nu === 0) return;
     const obs = l.observations;
     obs.forEach((o, m) => {
       const sens = o.sensitivities;
@@ -399,24 +425,12 @@ const jointSpreads = (joint: Joint, up: readonly LevelDraw[], group: readonly { 
       for (let q = m + 1; q < obs.length && (obs[q] as LevelDraw['observations'][number]).sensitivities === sens; q++) g += gains[q] as number;
       if (g === 0) return;
       for (const ref of keys?.[m] ?? (Object.keys(sens) as ValueRef[])) {
-        const t = targets.get(ref);
-        if (t === undefined) continue;
-        const gs = g * (sens[ref] as number);
-        const [v, lv] = t;
-        const j = lv >= 0 && lv < before ? lv : v;
-        if (j >= 0) withLevels[j] = (withLevels[j] as number) + gs;
-        if (values !== null && v >= 0) values[v] = (values[v] as number) + gs;
+        const lv = levelIndex.get(ref);
+        if (lv === undefined || lv >= before) continue;
+        b[lv] = (b[lv] as number) + g * (sens[ref] as number);
       }
     });
   };
-  up.forEach((l, k) => {
-    const at = nv + k;
-    const { gains, variance } = levelPosterior(l);
-    diag[at] = variance;
-    const b = new Float64Array(n);
-    targetsOf(l, null, gains, at, b, null);
-    rows.push(rowOf(at, b));
-  });
   /** `Σ r_a r_b Σ_ab` over the noise; `keep` (when given) marks the only values carrying it, the upstream levels none then. */
   const quadratic = (r: Float64Array, keep: Uint8Array | null): number => {
     let v = 0;
@@ -428,6 +442,33 @@ const jointSpreads = (joint: Joint, up: readonly LevelDraw[], group: readonly { 
     if (keep === null) for (let k = nv; k < own; k++) v += (r[k] as number) * (r[k] as number) * (diag[k] as number);
     return v + (r[own] as number) * (r[own] as number) * (diag[own] as number);
   };
+  const has = (ref: ValueRef): boolean => valueIndex.has(ref);
+  /** A level's term (R45, R81) as a row over the values, `Σ c (I − S)⁻¹` rows of its members, into `term`. */
+  const termRow = (l: LevelDraw, term: Float64Array): Float64Array => {
+    term.fill(0);
+    for (const x of termMembersOf(l, has)) {
+      const src = rows[valueIndex.get(x.ref) as number] as Float64Array;
+      for (let j = 0; j < nv; j++) term[j] = (term[j] as number) + x.c * (src[j] as number);
+    }
+    return term;
+  };
+  /** The level's row: `e_at + Σ b_j row_j − term`, into `row`. */
+  const levelRow = (at: number, b: Float64Array, term: Float64Array, row: Float64Array): Float64Array => {
+    rowOf(at, b, row);
+    for (let j = 0; j < nv; j++) row[j] = (row[j] as number) - (term[j] as number);
+    return row;
+  };
+  const term = new Float64Array(n);
+  up.forEach((l, k) => {
+    const at = nv + k;
+    termRow(l, term);
+    const members = termMembersOf(l, has).length;
+    const { gains, variance } = levelPosterior(l, members === 0 ? 0 : quadratic(term, null));
+    diag[at] = variance;
+    const b = new Float64Array(n);
+    targetsOf(l, null, gains, at, b);
+    rows.push(levelRow(at, b, term, new Float64Array(n)));
+  });
   /** `Σ c · (value row + level row)` over `sel` into `r`; the own draw's row `drawRow`, the upstream levels' rows where `levels`. */
   const selRow = (sel: readonly { ref: ValueRef; c: number }[], drawRef: ValueRef, drawRow: Float64Array, levels: boolean, r: Float64Array): Float64Array => {
     r.fill(0);
@@ -445,7 +486,7 @@ const jointSpreads = (joint: Joint, up: readonly LevelDraw[], group: readonly { 
   // scratch shared by the parts (each part's figures computed before the next one starts)
   const keep = new Uint8Array(nv);
   const bTotal = new Float64Array(n);
-  const bValues = new Float64Array(n);
+  const none = new Float64Array(n);
   const drawRow = new Float64Array(n);
   const fixedRow = new Float64Array(n);
   const rTotal = new Float64Array(n);
@@ -462,18 +503,20 @@ const jointSpreads = (joint: Joint, up: readonly LevelDraw[], group: readonly { 
         kept++;
       }
     }
-    const { gains, variance } = levelPosterior(draw);
-    diag[own] = variance;
+    termRow(draw, term);
+    const members = termMembersOf(draw, has).length;
+    const withReads = levelPosterior(draw, members === 0 ? 0 : quadratic(term, null));
+    diag[own] = withReads.variance;
     bTotal.fill(0);
-    // without upstream levels the draw's targets are the values either way
-    const bOwn = nu === 0 ? null : bValues.fill(0);
-    targetsOf(draw, keys, gains, own, bTotal, bOwn);
-    const r = selRow(sel, draw.ref, rowOf(own, bTotal, drawRow), true, rTotal);
+    targetsOf(draw, keys, withReads.gains, own, bTotal);
+    const r = selRow(sel, draw.ref, levelRow(own, bTotal, term, drawRow), true, rTotal);
     const total = Math.sqrt(Math.max(0, quadratic(r, null)));
     const reads = nu > 0 || kept < nv;
     if (!reads) return { total, own: total };
-    // without the reads: the draw's sensitivities to the values only, no upstream level selected
-    const rf = bOwn === null ? r : selRow(sel, draw.ref, rowOf(own, bOwn, fixedRow), false, rOwn);
+    // without the reads: every value outside the part's members fixed (the term's prior from the kept values only), no upstream level
+    const alone = levelPosterior(draw, members === 0 ? 0 : quadratic(term, keep));
+    diag[own] = alone.variance;
+    const rf = selRow(sel, draw.ref, levelRow(own, none, term, fixedRow), false, rOwn);
     return { total, own: Math.min(total, Math.sqrt(Math.max(0, quadratic(rf, keep)))) };
   });
 };
@@ -482,10 +525,15 @@ const jointSpreads = (joint: Joint, up: readonly LevelDraw[], group: readonly { 
  * `Var(Σ c · (value + level))` over `sel` where the chain covariance is diagonal: every value independent (no
  * sensitivity, no block) and every level unobserved (its prior, τ_W² + τ_S² · ν / (ν − 2), as chainCovariance's level
  * posterior without observations). Each ref's diagonal is its value's own² plus its level's prior; the sum runs in
- * chainCovariance's order, so the figure is the same to the bit. Null where the covariance is not diagonal.
+ * chainCovariance's order, so the figure is the same to the bit. A level whose term holds other members (R81) takes
+ * `termsDiagonal`. Null where the covariance is not diagonal.
  */
 export const diagonalVariance = (values: readonly ChainedValue[], levels: readonly LevelDraw[], sel: readonly { ref: ValueRef; c: number }[]): number | null => {
-  for (const l of levels) if (l.observations.length > 0) return null;
+  let ownTermsOnly = true;
+  for (const l of levels) {
+    if (l.observations.length > 0) return null;
+    if (l.members !== undefined && !(l.members.length === 1 && l.members[0]?.ref === l.ref && l.members[0].c === 1)) ownTermsOnly = false;
+  }
   const ownOf = new Map<ValueRef, number>();
   for (const c of values) {
     if (c.block !== undefined || !Number.isFinite(c.own)) return null;
@@ -494,6 +542,7 @@ export const diagonalVariance = (values: readonly ChainedValue[], levels: readon
   }
   const priorOf = new Map<ValueRef, number>();
   for (const l of levels) priorOf.set(l.ref, l.tauRound * l.tauRound + l.tauSession * l.tauSession * tFactor(l.nu));
+  if (!ownTermsOnly) return termsDiagonal(ownOf, priorOf, levels, sel);
   let v = 0;
   for (const s of sel) {
     const own = ownOf.get(s.ref);
@@ -505,24 +554,63 @@ export const diagonalVariance = (values: readonly ChainedValue[], levels: readon
   return Math.max(0, v);
 };
 
+/**
+ * `diagonalVariance` where a level's term holds other members than its own value (R81): each level `D_k − Σ c_km δ_m`,
+ * `D_k` independent at `P_k + prior_k` (`P_k = Σ c_km² own_m²`), so the selection is `Σ_m a_m δ_m + Σ_k b_k D_k`.
+ */
+const termsDiagonal = (ownOf: ReadonlyMap<ValueRef, number>, priorOf: ReadonlyMap<ValueRef, number>, levels: readonly LevelDraw[], sel: readonly { ref: ValueRef; c: number }[]): number => {
+  const byRef = new Map(levels.map((l) => [l.ref, l]));
+  const a = new Map<ValueRef, number>();
+  const b = new Map<ValueRef, number>();
+  for (const s of sel) {
+    const hasValue = ownOf.has(s.ref);
+    const l = byRef.get(s.ref);
+    if (!hasValue && l === undefined) throw new Error(`chainCovariance: ${s.ref} has no value and no level`);
+    if (hasValue) a.set(s.ref, (a.get(s.ref) ?? 0) + s.c);
+    if (l !== undefined) b.set(s.ref, (b.get(s.ref) ?? 0) + s.c);
+  }
+  let v = 0;
+  for (const [ref, bk] of b) {
+    const l = byRef.get(ref) as LevelDraw;
+    let p = 0;
+    for (const x of termMembersOf(l, (r) => ownOf.has(r))) {
+      p += x.c * x.c * (ownOf.get(x.ref) as number);
+      a.set(x.ref, (a.get(x.ref) ?? 0) - bk * x.c);
+    }
+    v += bk * bk * (p + (priorOf.get(ref) as number));
+  }
+  for (const [ref, am] of a) v += am * am * (ownOf.get(ref) as number);
+  return Math.max(0, v);
+};
+
 /** The Student-t's predictive variance factor ν / (ν − 2) (math §3.2); 1 for ν ≤ 2 or ν = ∞. */
 const tFactor = (nu: number): number => (Number.isFinite(nu) && nu > 2 ? nu / (nu - 2) : 1);
 
 /**
- * A level's normal posterior of `u_round + u_session(target)` from its observations: the gains of each observation and
- * the posterior variance (the round and session spreads as variances, their scales squared).
+ * A level's term members (R45; math §12 as amended, R81): its `members`, else its own value alone at `c` 1; a member
+ * `has` gives no value (a fixed input) or at `c` 0 dropped.
  */
-const levelPosterior = (l: LevelDraw): { gains: number[]; variance: number } => {
-  const w2 = l.tauRound * l.tauRound;
+export const termMembersOf = (l: LevelDraw, has: (ref: ValueRef) => boolean): { ref: ValueRef; c: number }[] => (l.members ?? [{ ref: l.ref, c: 1 }]).filter((x) => x.c !== 0 && has(x.ref));
+
+/**
+ * R35's posterior of a term's round and session deviation `D = δ_T + u_round + u_session(target)` from its
+ * observations (math §12 as amended, R81): its prior the term's layer-1 variance `termVar` (its members' chain
+ * covariance; 0: the level alone) widened by the round and session spreads (their scales squared; the target's session
+ * level at its Student-t predictive variance τ_S² · ν / (ν − 2), as sessionValue widens it, math §3.2); each
+ * observation `D_k + e_k`. The gains of each observation and the posterior variance.
+ */
+export const levelPosterior = (l: LevelDraw, termVar = 0): { gains: number[]; variance: number } => {
   const s2 = l.tauSession * l.tauSession;
-  // the target's session level at its Student-t predictive variance τ_S² · ν / (ν − 2), as sessionValue widens it (math §3.2)
   const t2 = s2 * tFactor(l.nu);
-  const prior = w2 + t2;
+  const prior = l.tauRound * l.tauRound + t2;
   const obs = l.observations;
-  if (obs.length === 0) return { gains: [], variance: prior };
+  // unobserved: the order diagonalVariance sums in (own² + τ prior), so the figure is the same to the bit
+  if (obs.length === 0) return { gains: [], variance: termVar === 0 ? prior : termVar + prior };
+  // the term's learned deviation is common to every session, as the round level is
+  const w2 = termVar + l.tauRound * l.tauRound;
   const n = obs.length;
   const isTarget = (session: string): boolean => l.target !== 'new' && session === l.target;
-  // Cov(y) = τ_W² 11ᵀ + τ_S² [same session] + diag(variance); Cov(q, y_k) = τ_W² + τ_S² [session_k = target]
+  // Cov(y) = (P + τ_W²) 11ᵀ + τ_S² [same session] + diag(variance); Cov(D, y_k) = P + τ_W² + τ_S² [session_k = target]
   const cy = new Float64Array(n * n);
   const cq = new Float64Array(n);
   for (let i = 0; i < n; i++) {
@@ -537,9 +625,28 @@ const levelPosterior = (l: LevelDraw): { gains: number[]; variance: number } => 
     for (let m = 0; m < n; m++) s = s + (cq[m] as number) * (inv[m * n + k] as number);
     gains.push(s);
   }
-  let explained = 0;
-  for (let k = 0; k < n; k++) explained = explained + (gains[k] as number) * (cq[k] as number);
-  return { gains, variance: Math.max(0, prior - explained) };
+  return { gains, variance: posteriorVariance(l, w2, s2, t2) };
+};
+
+/**
+ * The posterior variance of `A + u_target` (A the term's learned deviation with the round level, variance `w2`) in
+ * information form, without `prior − explained`'s cancellation when the data is strong (R35's own order: the round
+ * from every other session, each its session mean at variance τ_S² + 1/Σ(1/variance); widened by the target's session
+ * level `t2`; updated by the target's own observations).
+ */
+const posteriorVariance = (l: LevelDraw, w2: number, s2: number, t2: number): number => {
+  const isTarget = (session: string): boolean => l.target !== 'new' && session === l.target;
+  const precision = new Map<string, number>();
+  let own = 0;
+  for (const o of l.observations) {
+    if (isTarget(o.session)) own += 1 / o.variance;
+    else precision.set(o.session, (precision.get(o.session) ?? 0) + 1 / o.variance);
+  }
+  let info = 0;
+  for (const p of precision.values()) info += 1 / (s2 + 1 / p);
+  const round = w2 === 0 ? 0 : 1 / (1 / w2 + info);
+  const widened = round + t2;
+  return widened === 0 ? 0 : 1 / (1 / widened + own);
 };
 
 /**
