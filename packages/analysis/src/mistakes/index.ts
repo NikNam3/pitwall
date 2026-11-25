@@ -5,5 +5,7 @@ export * from './behaviour.ts';
 export * from './config.ts';
 export { isCleanLap } from './fold.ts';
 
+export type { LapLossSummary } from '@pitwall/domain';
+
 /** The calculator id. */
 export const MISTAKES = 'mistakes';
