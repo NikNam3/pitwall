@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T07:53+01:00",
+ "updated": "2026-11-25T08:28+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -199,8 +199,8 @@
     {
      "id": "M7a",
      "name": "Chain runner",
-     "state": "implement",
-     "updated": "2026-11-25T07:53+01:00"
+     "state": "test",
+     "updated": "2026-11-25T08:28+01:00"
     },
     {
      "id": "M5",
@@ -295,8 +295,8 @@
     {
      "id": "E12",
      "name": "wear-factors",
-     "state": "implement",
-     "updated": "2026-11-25T07:24+01:00"
+     "state": "test",
+     "updated": "2026-11-25T08:28+01:00"
     },
     {
      "id": "E13",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "08:00 Nov 25: 23 of 44 + M8B, M8C merged. Batch 7 ready (E17, E14, M13) waits for B6FIX. Running: E3 (impl r3), B6FIX, E12 (impl r3), M7a (impl). Next: E13, E18 r3, C7, M7. Batch 7 merge ~10:00; Plan 2 end ~night Nov 25"
+ "eta": "08:45 Nov 25: 23 of 44 + M8B, M8C merged. Batch 7 (E17, E14, M13, B6FIX) in its check. Running: E3 (impl r3), M8D (shared chain covariance), E12 (round 4 tests). Queued: M7a round 2, E13, E18 r3, C7, M7. Batch 7 merge ~09:30; Plan 2 end ~night Nov 25"
 }
