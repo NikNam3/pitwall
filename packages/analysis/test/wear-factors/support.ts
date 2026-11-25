@@ -213,6 +213,7 @@ export const wearSession = (o: {
 }): DeepReadonly<SessionSlice> =>
   sliceOf({
     ref: { sessionUid: o.uid as SessionUid, weekendId: o.weekend },
+    round: o.weekend,
     feedCar: carId(0),
     kind: o.kind ?? 'race',
     startedAt: '2026-11-20T10:00:00Z',
