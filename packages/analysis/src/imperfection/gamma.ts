@@ -24,22 +24,14 @@ export function trigamma(x0: number): number {
 export type GammaFit = { scale: number; shape: number; cov: { scale: number; shape: number; cross: number }; n: number; mean: number };
 
 /**
- * How the fit of `xs` moves when each value moves by `dx` (the same laps kept): with A the mean, B the mean log and
- * s = log A − B, the fit's equation log k − ψ(k) = s gives dk = ds / (1/k − ψ′(k)), and θ = A / k gives
- * dθ = dA / k − A dk / k².
+ * The fit's small-sample bias-corrected shape and scale (round-2 ruling Q1 (c): `estimate` only, `observe` stays
+ * maximum likelihood). The maximum-likelihood shape's first-order bias is E[k̂] − k ≈ (3k − 2/3) / n (Bowman and
+ * Shenton; the term behind Anderson and Ray's k̂ (n − 3)/n + 2/(3n)); solved for k instead of evaluated at k̂, it gives
+ * k* = (n k̂ + 2/3) / (n + 3), positive for every n; the scale keeps the mean: θ* = x̄ / k*.
  */
-export function gammaFitSlope(fit: GammaFit, xs: readonly number[], dx: readonly { lap: number; d: number }[]): { scale: number; shape: number } {
-  let dA = 0;
-  let dB = 0;
-  for (const { lap, d } of dx) {
-    dA += d;
-    dB += d / (xs[lap] as number);
-  }
-  dA /= fit.n;
-  dB /= fit.n;
-  const k = fit.shape;
-  const dk = (dA / fit.mean - dB) / (1 / k - trigamma(k));
-  return { scale: dA / k - (fit.mean * dk) / (k * k), shape: dk };
+export function biasCorrected(fit: GammaFit): { scale: number; shape: number } {
+  const shape = (fit.n * fit.shape + 2 / 3) / (fit.n + 3);
+  return { scale: fit.mean / shape, shape };
 }
 
 /** Newton's steps on k at most; it stops once a step moves k by less than `TOL` relative. */

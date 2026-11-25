@@ -15,9 +15,9 @@ import { AI_POPULATION, combineSessions, discountSessions, DRIVER_DEFAULTS, drop
 import { MISTAKES } from '../mistakes/index.ts';
 import { IMPERFECTION_BLOCKS } from './entries.ts';
 import { epsilonsOf, type SessionEpsilons } from './epsilon.ts';
-import { gammaFit, gammaFitSlope, type GammaFit } from './gamma.ts';
+import { biasCorrected, gammaFit, type GammaFit } from './gamma.ts';
 import { fitGroup, type PooledMember } from './pooling.ts';
-import { epsilonSecants, epsilonsAt, prepare, STATE_SUBTRACTS, type Prepared } from './state.ts';
+import { epsilonsAt, epsilonsMoved, prepare, STATE_SUBTRACTS, type Prepared } from './state.ts';
 
 /** How an estimator's refined calculator reads this session (M8's `refinedCalculator` spec): its live triggers and `liveFrom` `mistakes`. */
 export type ImperfectionLive = {
@@ -34,10 +34,19 @@ export type DistributionStat = readonly SessionEpsilons[];
 
 /**
  * The pace chain it reads (plan row E18, design §8 "pace", review F8): `driver-pace.offset` and its reads (E11's row:
- * `car-pace.offset`, E3's two tyre-pace estimators, `track-evolution.fuel-evolution`). The car, driver and race-mode
- * terms are one session's constants and cancel between a lap and its reference laps; the state part does not.
+ * `car-pace.offset`, every tyre-pace estimator: E3's two and R80's loss curve and loss scale, which the state part
+ * reads; `track-evolution.fuel-evolution`). The car, driver and race-mode terms are one session's constants and cancel
+ * between a lap and its reference laps; the state part does not.
  */
-const PACE_CHAIN: readonly EstimatorId[] = ['driver-pace.offset', 'car-pace.offset', 'tyre-pace.fresh-offset', 'tyre-pace.loss-per-pct', 'track-evolution.fuel-evolution'];
+const PACE_CHAIN: readonly EstimatorId[] = [
+  'driver-pace.offset',
+  'car-pace.offset',
+  'tyre-pace.fresh-offset',
+  'tyre-pace.loss-per-pct',
+  'tyre-pace.loss-curve',
+  'tyre-pace.loss-scale',
+  'track-evolution.fuel-evolution',
+];
 
 /**
  * Entry-keys §3: the value and each profile's τs pull toward the same key of their population (an AI driver's the AI
@@ -69,29 +78,33 @@ const namedOf = (s: DistributionStat): Set<ProfileId> => {
 };
 
 /** The fit of a profile's laps at the table's values. */
-const fitAt = (p: Prepared): GammaFit | undefined => gammaFit(epsilonsAt(p).xs);
+const fitAt = (p: Prepared): GammaFit | undefined => gammaFit(epsilonsAt(p));
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The observation: one block per driver role (Q6)
 
 /**
- * The block of `profile`'s scale and shape, their covariance, and their sensitivities to each value read: each lap's
- * ε's secant in the value (`epsilonSecants`), carried through the fit's equations (`gammaFitSlope`).
+ * The block of `profile`'s scale and shape, their covariance, and their sensitivities to each value read: the fit's
+ * central secant in the value (`epsilonsMoved`; ruling Q5), so the fit's curvature and a lap crossing ε = 0 within the
+ * step are in it as in the fit; a value at which one side has no fit gives none.
  */
 function blockOf(sessions: readonly SessionEpsilons[], profile: ProfileId, read: ReadValue): BlockObservation | undefined {
   const p = prepare(sessions, profile, read);
-  const { xs, laps } = epsilonsAt(p);
-  const fit = gammaFit(xs);
+  const fit = fitAt(p);
   if (fit === undefined) return undefined;
   const scaleRef = refOf(profile, SCALE);
   const shapeRef = refOf(profile, SHAPE);
   const dScale: Record<ValueRef, number> = {};
   const dShape: Record<ValueRef, number> = {};
-  for (const [j, dx] of epsilonSecants(p, laps)) {
-    const slope = gammaFitSlope(fit, xs, dx);
-    const ref = p.refs[j] as ValueRef;
-    dScale[ref] = slope.scale;
-    dShape[ref] = slope.shape;
+  for (const m of epsilonsMoved(p)) {
+    const up = gammaFit(m.up);
+    const down = gammaFit(m.down);
+    if (up === undefined || down === undefined) continue;
+    const ref = p.refs[m.index] as ValueRef;
+    const scale = (up.scale - down.scale) / (2 * m.step);
+    const shape = (up.shape - down.shape) / (2 * m.step);
+    if (scale !== 0) dScale[ref] = scale;
+    if (shape !== 0) dShape[ref] = shape;
   }
   return {
     kind: 'normalBlock',
@@ -138,9 +151,11 @@ const distribution: Estimator<DistributionStat> = {
           const fit = fitAt(prepare([e], id, read));
           if (fit === undefined) continue;
           const session = { weight: e.weight, round: `${e.ref.sessionUid}@${e.ref.weekendId}`, ref: e.ref };
-          // on the log (the entries' levelUnit), its se by the delta method
-          scale.sessions.push({ ...session, centre: { value: Math.log(fit.scale), se: Math.sqrt(fit.cov.scale) / fit.scale } });
-          shape.sessions.push({ ...session, centre: { value: Math.log(fit.shape), se: Math.sqrt(fit.cov.shape) / fit.shape } });
+          // the bias-corrected shape and scale (round-2 ruling Q1 (c)) on the log (the entries' levelUnit), each se by
+          // the delta method from the fit's Fisher information
+          const c = biasCorrected(fit);
+          scale.sessions.push({ ...session, centre: { value: Math.log(c.scale), se: Math.sqrt(fit.cov.scale) / fit.scale } });
+          shape.sessions.push({ ...session, centre: { value: Math.log(c.shape), se: Math.sqrt(fit.cov.shape) / fit.shape } });
         }
         if (scale.sessions.length > 0) {
           members[SCALE].push(scale);
@@ -167,5 +182,6 @@ export const IMPERFECTION_ESTIMATORS: readonly Estimator<unknown>[] = [distribut
 
 /** Per estimator, its refined calculator's spec: it reruns on the mini-sectors and reads this session from `mistakes`' output (C43). */
 export const IMPERFECTION_LIVE: Readonly<Record<EstimatorId, ImperfectionLive>> = {
-  [DISTRIBUTION]: { live: ['miniSectors'], liveFrom: { unit: MISTAKES, statistic: (output, slice) => [epsilonsOf(output as DeepReadonly<MistakesOutput>, slice)] } },
+  // the weather list: `dryLap` reads it (round-2 ruling Q4; C41)
+  [DISTRIBUTION]: { live: ['miniSectors', 'weather'], liveFrom: { unit: MISTAKES, statistic: (output, slice) => [epsilonsOf(output as DeepReadonly<MistakesOutput>, slice)] } },
 };
