@@ -21,6 +21,7 @@ import {
   sessionValue,
   settingPool,
   settingPoolBlock,
+  settingPoolRate,
   termMembers,
   termVariance,
   type LapState,
@@ -46,7 +47,7 @@ import {
 } from '@pitwall/domain';
 import { chainOrder, type DeepReadonly, type Estimator, type EstimatorCtx, type EstimatorId, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
 import { isNoData, parentOf } from './identify.ts';
-import { chainTotals, fingerprint, logPrior, nestedLogLik, tauNumbers, valueFingerprint, type LevelGroup } from './spreads.ts';
+import { chainTotals, countLaplace, countLogLik, fingerprint, logPrior, nestedLogLik, tauNumbers, valueFingerprint, type CountSession, type LevelGroup } from './spreads.ts';
 
 /**
  * One stored session as the chain reads it: M12's `StoredSlice` (`readStoredSlices`, one feed per session, R29), declared
@@ -382,22 +383,39 @@ function perSettingFitter(
   const tausBy = new Map<RaceLength, Record<ValueRef, { round: number; session: number }>>();
   const kind1 = roots.filter((d) => d.kind === 1);
   if (kind1.length > 0) {
-    const observed = weighted.map((w) => ({ w, obs: normalObservations(e.observe(w.stat, read, ctx)) }));
+    const observed = weighted.map((w) => {
+      const o = e.observe(w.stat, read, ctx);
+      const counts = (Object.entries(o.values) as [ValueRef, Observation][]).flatMap(([ref, x]) => (x.kind === 'counts' ? [[ref, x] as const] : []));
+      return { w, obs: normalObservations(o), counts };
+    });
     const learnTaus = (d: EntryDeclaration, at: EntryKey, members: typeof observed): Record<ProfileId, { round: number; session: number }> => {
       const pop = populationOf(d, stage);
+      const mine = (ref: ValueRef): ProfileId | null => {
+        const [profile, key] = splitRef(ref);
+        return key !== d.key || (stage === 'human') !== isHumanProfile(profile) ? null : profile;
+      };
       const groups = new Map<ProfileId, LevelGroup[]>();
-      for (const { w, obs } of members) {
+      // a count level on the log-rate (R43): each session's counts, a session without exposure telling nothing
+      const countGroups = new Map<ProfileId, (CountSession & { round: string })[]>();
+      for (const { w, obs, counts } of members) {
         for (const [ref, o] of obs) {
-          const [profile, key] = splitRef(ref);
-          if (key !== d.key || (stage === 'human') !== isHumanProfile(profile)) continue;
-          groups.set(profile, [...(groups.get(profile) ?? []), { y: o.value, v: o.variance, round: w.s.round }]);
+          const profile = mine(ref);
+          if (profile !== null) groups.set(profile, [...(groups.get(profile) ?? []), { y: o.value, v: o.variance, round: w.s.round }]);
+        }
+        for (const [ref, o] of counts) {
+          const profile = mine(ref);
+          if (profile === null || !(o.exposure > 0)) continue;
+          countGroups.set(profile, [...(countGroups.get(profile) ?? []), { events: o.events, exposure: o.exposure, weight: 1, round: w.s.round }]);
         }
       }
-      if (groups.size === 0) return {};
+      if (groups.size > 0 && countGroups.size > 0) throw new Error(`${at}: normal and count observations of one entry`);
+      if (groups.size === 0 && countGroups.size === 0) return {};
       const declared = (k: EntryKey) => run.i.declared(pop, k);
-      const ids = [...groups.keys()].sort();
+      const ids = [...(countGroups.size > 0 ? countGroups : groups).keys()].sort();
+      const logLikOf = (id: ProfileId) =>
+        countGroups.size > 0 ? countLogLik(countGroups.get(id) as (CountSession & { round: string })[], run.i.hyper.nu) : nestedLogLik(groups.get(id) as LevelGroup[]);
       const taus = profileTaus(
-        ids.map((id) => ({ id, logLik: nestedLogLik(groups.get(id) as LevelGroup[]) })),
+        ids.map((id) => ({ id, logLik: logLikOf(id) })),
         { round: logPrior(declared(`${at}.tauRound`)), session: logPrior(declared(`${at}.tauSession`)) },
         logPrior(declared(`${at}.tauSession.tauBetween`)),
       );
@@ -453,7 +471,28 @@ function perSettingFitter(
     // each profile's data-only estimate per setting, by pooled ref
     const scalar = new Map<ValueRef, { rl: RaceLength; value: number; se: number }[]>();
     const blocks = new Map<string, { refs: ValueRef[]; bySetting: { rl: RaceLength; value: number[]; cov: number[][] }[] }>();
+    // a rate's groups (R43): each setting's per-session counts at its τs, and its data-only penalised log-rate ± se
+    type RateGroup = { rl: RaceLength; sessions: readonly CountSession[]; tau: { round: number; session: number } };
+    const rateGroups = new Map<ValueRef, RateGroup[]>();
+    const rateDataOnly = new Map<ValueRef, { rl: RaceLength; value: number; se: number }[]>();
     for (const [rl, out] of bySetting) {
+      for (const [ref, sessions] of Object.entries(out.rates ?? {}) as [ValueRef, readonly CountSession[]][]) {
+        if (!owned.has(splitRef(ref)[1])) continue;
+        // a setting without exposure tells nothing: it is a setting without data (R63, R76)
+        const exposed = sessions.filter((s) => s.exposure > 0);
+        if (exposed.length === 0) continue;
+        const tau = tausBy.get(rl)?.[ref];
+        if (tau === undefined) throw new Error(`${ref}#${rl}: a rate's setting group without its τs (a per-setting rate entry is kind 1)`);
+        // M2b's settingPoolRate likelihood: each session's level at √(τ_round² + τ_session²)
+        const dataOnly = countLaplace(
+          exposed.map((s) => [s]),
+          0,
+          Math.hypot(tau.round, tau.session),
+          run.i.hyper.nu,
+        );
+        rateGroups.set(ref, [...(rateGroups.get(ref) ?? []), { rl, sessions, tau }]);
+        rateDataOnly.set(ref, [...(rateDataOnly.get(ref) ?? []), { rl, value: dataOnly.theta, se: dataOnly.sd }]);
+      }
       for (const [ref, x] of Object.entries(out.values) as [ValueRef, { value: number; se: number }][]) {
         if (!owned.has(splitRef(ref)[1])) continue;
         scalar.set(ref, [...(scalar.get(ref) ?? []), { rl, value: x.value, se: x.se }]);
@@ -464,11 +503,10 @@ function perSettingFitter(
         entry.bySetting.push({ rl, value: b.value, cov: b.cov });
         blocks.set(key, entry);
       }
-      // a rate entry's per-setting pooling waits for its raceLengthBetween rule (report: open question)
     }
-    // 3. raceLengthBetween once per key over every profile, then the parent once
+    // 3. raceLengthBetween once per key over every profile (a rate's on the log-rate, R43), then the parent once
     const groupsByKey = new Map<EntryKey, { rl: RaceLength; value: number; se: number }[][]>();
-    for (const [ref, gs] of scalar) {
+    for (const [ref, gs] of [...scalar, ...rateDataOnly]) {
       const key = splitRef(ref)[1];
       groupsByKey.set(key, [...(groupsByKey.get(key) ?? []), gs]);
     }
@@ -542,7 +580,26 @@ function perSettingFitter(
         write(profile, key, { value: r2.pooled.value[k] as number, sd: Math.sqrt((r2.pooled.cov[k] as number[])[k] as number) }, settings);
       });
     }
-    // a setting without sessions: the pooled value ± √(total² + raceLengthBetween²), flagged noData (R63, R76; P1FIX)
+    // a rate on the log-rate (R43; ruling on implement round 1's Q1 a): stored value exp(logMean), its spread logSd · value,
+    // the declared parent's logSd = spread / value (`rateSessionValue`'s convention)
+    const rateKeys = new Set<EntryKey>();
+    for (const [ref, gs] of rateGroups) {
+      const [profile, key] = splitRef(ref);
+      rateKeys.add(key);
+      if ((stage === 'human') !== isHumanProfile(profile)) continue;
+      const prior = priorOf(profile, key);
+      if (!(prior.mean > 0)) throw new Error(`settingPoolRate: ${ref}'s parent ${prior.mean} is no positive rate`);
+      const r2 = settingPoolRate(gs, { logMean: Math.log(prior.mean), logSd: prior.sd / prior.mean }, between.get(key) as number, run.i.hyper.nu);
+      const onScale = (x: { logMean: number; logSd: number }) => {
+        const value = Math.exp(x.logMean);
+        return { value, sd: x.logSd * value };
+      };
+      const settings: Partial<Record<RaceLength, { value: number; sd: number }>> = {};
+      for (const [rl, s] of Object.entries(r2.bySetting) as [RaceLength, { logMean: number; logSd: number }][]) settings[rl] = onScale(s);
+      write(profile, key, onScale(r2.pooled), settings);
+    }
+    // a setting without sessions: the pooled value ± √(total² + raceLengthBetween²), flagged noData (R63, R76; P1FIX);
+    // a rate's on the log-rate (its own spread value · raceLengthBetween, R43)
     for (const [profile, byKey] of Object.entries(values)) {
       for (const key of owned) {
         const pooled = byKey[key];
@@ -550,10 +607,11 @@ function perSettingFitter(
         if (pooled === undefined || b === undefined) continue;
         const d = run.byKey.get(key) as EntryDeclaration;
         const bRef = refOf(populationOf(d, stage), `${key}.raceLengthBetween`);
+        const value = pooled.value.known ? pooled.value.value : Number.NaN;
         for (const rl of RACE_LENGTHS) {
           if (byKey[`${key}#${rl}`] !== undefined) continue;
           byKey[`${key}#${rl}`] = {
-            ...plain(pooled.value.known ? pooled.value.value : Number.NaN, b),
+            ...plain(value, rateKeys.has(key) ? value * b : b),
             sensitivities: { [refOf(profile, key)]: 1 },
             source: { ...learnedSource(), noData: true, used: { [refOf(profile, key)]: '', [bRef]: '' } },
           };
