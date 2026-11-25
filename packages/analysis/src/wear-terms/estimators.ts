@@ -29,7 +29,7 @@ import { entryOf } from '../shared/entries/index.ts';
 import { perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { greenWearPct, WEAR_FACTORS_ESTIMATORS } from '../wear-factors/index.ts';
-import { compoundCode, meanWearPctOf, NOISE_KEY, SLICK_CODES, teachesWear, usableLifeOf } from '../wear-factors/wear.ts';
+import { compoundCode, greenLapOf, meanWearPctOf, NOISE_KEY, SLICK_CODES, teachesWear, usableLifeOf } from '../wear-factors/wear.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys and ids
@@ -193,7 +193,7 @@ function fitLaps(s: SessionN, code: number, tyre: ProfileId, stage: Stage, read:
       if (x !== undefined) factors.push({ ref: refOf(profile, key), x });
       return v;
     };
-    const lapIn = { actualCompound: actualCompoundFromCode(code), usableLifeLaps: l.life };
+    const lapIn = greenLapOf(actualCompoundFromCode(code), l.life);
     const green = greenWearPct(lapIn, recording, { track: s.track, tyre, driver: l.driver });
     if (!green.known || !(green.value > 0) || factors.some((f) => !(f.x > 0))) continue;
     out.push({ y: l.x - Math.log(green.value), s: l.s, t: l.t, w: 1 / (sigma * sigma), sigma, sigmaRef: refOf(l.driver, NOISE_KEY), factors });

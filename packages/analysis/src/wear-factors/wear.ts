@@ -60,6 +60,12 @@ export function wearFactorsOf(code: number, read: ReadValue, roles: WearRoles): 
   return { tyre, track, driver };
 }
 
+/** `greenWearPct`'s lap: its actual compound and its fitted set's usable life (`usableLifeOf`). */
+export type GreenLap = { actualCompound: ActualCompound; usableLifeLaps: number };
+
+/** The lap `greenWearPct` reads, from a compound and a usable life a caller got from `usableLifeOf` (E13 Q1 a). */
+export const greenLapOf = (actualCompound: ActualCompound, life: number): GreenLap => ({ actualCompound, usableLifeLaps: life });
+
 /**
  * The green wear prediction of one lap in % (the mean of the four corners; math §2.2): 70 / usableLife ×
  * `wear-factors.tyre` × `wear-factors.trackCorrection.<compound>` × `wear-factors.driver`, from the values `read` gives
@@ -67,7 +73,7 @@ export function wearFactorsOf(code: number, read: ReadValue, roles: WearRoles): 
  * its fitted set's usable life (as TyreSets gives it). Unknown for a compound the unit does not learn (the inter and the
  * wet are deferred, R31) or a factor the read holds none of (C3).
  */
-export function greenWearPct(lap: { actualCompound: ActualCompound; usableLifeLaps: number }, read: ReadValue, roles: WearRoles): Known<number> {
+export function greenWearPct(lap: GreenLap, read: ReadValue, roles: WearRoles): Known<number> {
   const code = compoundCode(lap.actualCompound);
   if (code === undefined || !SLICKS.has(code) || !(lap.usableLifeLaps > 0)) return unknown('notApplicable');
   const f = wearFactorsOf(code, read, roles);
