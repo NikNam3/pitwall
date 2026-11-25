@@ -64,7 +64,7 @@ export type Segment = {
 };
 
 /** A car's last crossing, from which its next mini-sector runs. */
-type Crossing = { lap: number; segment: number; at: SessionTime; frame: FrameNumber; traffic: boolean };
+type Crossing = { lap: number; segment: number; at: SessionTime; frame: FrameNumber; traffic: boolean; /** `progressOf` of it. */ progress: number };
 
 type CarFold = {
   /** In crossing order, so in frame order. */
@@ -111,6 +111,9 @@ export const emptyMistakes = (): MistakesAcc => ({
 });
 
 const emptyCar = (): CarFold => ({ segments: [], last: null, durations: [], clean: [], contacts: [], jumps: 0, closed: {} });
+
+/** F5's crossing progress (`progressOf`), bound once: the crossing fold calls it per crossing. */
+const progressAt = progressOf;
 
 /** The car-scoped sub-machines of `SPAN_MACHINES`: a car's own closed spans (`CarFold.closed`). */
 const CAR_MACHINES: readonly MachineId[] = ['car-location', 'car-status'];
@@ -219,6 +222,9 @@ function insertSorted(list: number[], value: number): void {
   list.splice(i, 0, value);
 }
 
+/** A mini-sector's yellow zones while it has none: one shared list, replaced by its own on its first zone (never written). */
+const NO_ZONES: number[] = [];
+
 /** What a span covering the mini-sector says about it: its row marks it; a yellow only in the zone it flags. */
 function applyEffect(machine: MachineId, span: DeepReadonly<OpenSpan>, seg: Segment): void {
   const effect = rowOf(machine, span.kind);
@@ -228,7 +234,10 @@ function applyEffect(machine: MachineId, span: DeepReadonly<OpenSpan>, seg: Segm
     else {
       // a zone whose start is unknown places no yellow
       const start = zoneStartOf(span);
-      if (span.zone !== undefined && start !== undefined && segmentEnd(seg.segment) > start && !seg.yellowZones.includes(span.zone)) insertSorted(seg.yellowZones, span.zone);
+      if (span.zone !== undefined && start !== undefined && segmentEnd(seg.segment) > start && !seg.yellowZones.includes(span.zone)) {
+        if (seg.yellowZones === NO_ZONES) seg.yellowZones = [];
+        insertSorted(seg.yellowZones, span.zone);
+      }
     }
   }
 }
@@ -242,13 +251,15 @@ function applyClosed(machine: MachineId, list: readonly DeepReadonly<Span>[] = [
 /** Whether the car was within `trafficGapMs` behind another car at its crossing of the boundary; notes its crossing. */
 function trafficAt(acc: MistakesAcc, c: DeepReadonly<MiniSectorCrossing>, trafficGapMs: Ms): boolean {
   const last = (acc.boundaries[c.segment] ??= []);
+  const self = c.carId as number;
+  const now = c.at;
   let ahead = Number.NEGATIVE_INFINITY;
-  for (let id = 0; id < last.length; id++) {
+  for (let id = 0, n = last.length; id < n; id++) {
     const at = last[id];
-    if (at !== undefined && id !== c.carId && at <= c.at && at > ahead) ahead = at;
+    if (at !== undefined && at <= now && at > ahead && id !== self) ahead = at;
   }
-  last[c.carId] = c.at;
-  return c.at - ahead <= trafficGapMs;
+  last[self] = now;
+  return now - ahead <= trafficGapMs;
 }
 
 /** A crossing of a restarted lap (it supersedes an earlier one, C25): the car's mini-sectors from its point on never were. */
@@ -263,24 +274,26 @@ function restart(car: CarFold, progress: number): void {
 function foldCrossing(acc: MistakesAcc, c: DeepReadonly<MiniSectorCrossing>, config: FoldConfig): void {
   if (c.lap < 1) return;
   const car = (acc.cars[c.carId] ??= emptyCar());
-  const progress = progressOf(c);
+  const progress = progressAt(c);
   if (c.supersedes !== undefined) restart(car, progress);
   const traffic = trafficAt(acc, c, config.trafficGapMs);
   const from = car.last;
   if (from === null) {
-    car.last = { lap: c.lap, segment: c.segment, at: c.at, frame: c.frame, traffic };
+    car.last = { lap: c.lap, segment: c.segment, at: c.at, frame: c.frame, traffic, progress };
     return;
   }
   const { lap, segment, at, frame } = from;
   const fromTraffic = from.traffic;
+  const fromProgress = from.progress;
   // the car's last crossing is now this one
   from.lap = c.lap;
   from.segment = c.segment;
   from.at = c.at;
   from.frame = c.frame;
   from.traffic = traffic;
+  from.progress = progress;
   // a gap in the crossings (a skipped boundary, a restart) is no mini-sector
-  if (progress !== progressOf({ lap, segment }) + 1) return;
+  if (progress !== fromProgress + 1) return;
   const durationMs = c.at - at;
   (car.durations[lap] ??= [])[segment] = durationMs;
   const seg: Segment = {
@@ -295,7 +308,7 @@ function foldCrossing(acc: MistakesAcc, c: DeepReadonly<MiniSectorCrossing>, con
     contact: false,
     neutralised: false,
     excluded: false,
-    yellowZones: [],
+    yellowZones: NO_ZONES,
   };
   seg.lossMs = lossOf(car, seg);
   for (let i = car.contacts.length - 1; i >= 0 && (car.contacts[i] as number) >= seg.startFrame; i--) {

@@ -102,13 +102,15 @@ function output(acc: MistakesAcc, view: EngineView): MistakesOutput {
     referenceLaps.push(referenceLapsOf(acc, carId));
     if (car === undefined) continue;
     const overlay = openOverlay(car, carId, effects, zoneEnd);
-    car.segments.forEach((seg, i) => {
-      const open = overlay.get(i);
-      if (seg.lossMs === null || seg.excluded || open === 'excluded') return;
-      const yellow = seg.yellowZones.some((zone) => segmentStart(seg.segment) < zoneEnd(zone));
+    const segments = car.segments;
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i] as Segment;
+      const open = overlay.size === 0 ? undefined : overlay.get(i);
+      if (seg.lossMs === null || seg.excluded || open === 'excluded') continue;
+      const yellow = seg.yellowZones.length > 0 && seg.yellowZones.some((zone) => segmentStart(seg.segment) < zoneEnd(zone));
       const kind = seg.neutralised || yellow || open === 'neutralised' ? 'neutralised' : seg.contact ? 'contact' : seg.traffic ? 'traffic' : 'own';
       entries.push({ carId, lap: seg.lap, segment: seg.segment, at: seg.endAt, frame: seg.endFrame, lossMs: seg.lossMs, kind, big: seg.lossMs > bigLossMs });
-    });
+    }
   }
   return { byCar, referenceLaps };
 }

@@ -639,26 +639,51 @@ type Term = { members: Member[]; termVar: number };
 
 /**
  * What a pass derives from the run snapshot alone (never from the projection, C31): per estimator, snapshot values,
- * association and race-length setting, the moving values, the estimator's own values (`ownValues`) and the terms that
- * read no lap state. A pure memo: keyed by the snapshot's objects, which are fixed for the run (C62a), so a new snapshot
- * or association is a new key and every pass answers what a fresh computation does.
+ * association, race-length setting and AI difficulty, the moving values, the estimator's own values (`ownValues`) and
+ * the terms that read no lap state. A pure memo: it holds for a pass whose view holds the same profile entries (the
+ * same objects, as the run snapshot in force hands them every pass, C62a), the same association (by content) and the
+ * same setting, so every pass answers what a fresh computation does. The newest few per estimator are kept.
  */
-type Memo = { moving: Moving[]; base: Record<ProfileId, Record<EntryKey, ProfileValue>>; terms: Map<string, Term> };
-const memos = new WeakMap<Values, WeakMap<Association, WeakMap<Estimator<unknown>, Map<string, Memo>>>>();
+type Memo = {
+  values: Values;
+  association: Association;
+  rl: RaceLength | 'unknown';
+  baseMs: number | null;
+  moving: Moving[];
+  base: Record<ProfileId, Record<EntryKey, ProfileValue>>;
+  terms: Map<string, Term>;
+};
+const MEMOS_KEPT = 4;
+const memos = new WeakMap<Estimator<unknown>, Memo[]>();
+
+/** The same profile entries: every profile's entries the same object. */
+const sameValues = (a: Values, b: Values): boolean => {
+  if (a === b) return true;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  for (const k of keys) if (!Object.hasOwn(b, k) || a[k] !== b[k]) return false;
+  return true;
+};
+
+const sameList = (a: readonly (string | null)[], b: readonly (string | null)[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** The same association, by content. */
+const sameAssociation = (a: Association, b: Association): boolean => {
+  if (a === b) return true;
+  if (a.track !== b.track || !sameList(a.car, b.car) || !sameList(a.aiDriver, b.aiDriver) || !sameList(a.humanDriver, b.humanDriver)) return false;
+  const ta = Object.keys(a.tyre);
+  const tb = Object.keys(b.tyre);
+  return ta.length === tb.length && ta.every((k) => (a.tyre as Record<string, unknown>)[k] === (b.tyre as Record<string, unknown>)[k]);
+};
 
 const memoOf = (e: Estimator<unknown>, run: Run): Memo => {
-  let byAssociation = memos.get(run.values);
-  if (byAssociation === undefined) memos.set(run.values, (byAssociation = new WeakMap()));
-  let byEstimator = byAssociation.get(run.association);
-  if (byEstimator === undefined) byAssociation.set(run.association, (byEstimator = new WeakMap()));
-  let bySetting = byEstimator.get(e);
-  if (bySetting === undefined) byEstimator.set(e, (bySetting = new Map()));
-  const key = `${run.rl}|${run.baseMs}`;
-  let memo = bySetting.get(key);
-  if (memo === undefined) {
-    memo = { moving: movingOf(e, run), base: ownValues(e, run.values), terms: new Map() };
-    bySetting.set(key, memo);
-  }
+  let kept = memos.get(e);
+  if (kept === undefined) memos.set(e, (kept = []));
+  const hit = kept.find((m) => m.rl === run.rl && m.baseMs === run.baseMs && sameValues(m.values, run.values) && sameAssociation(m.association, run.association));
+  if (hit !== undefined) return hit;
+  const memo: Memo = { values: run.values, association: run.association, rl: run.rl, baseMs: run.baseMs, moving: movingOf(e, run), base: ownValues(e, run.values), terms: new Map() };
+  kept.unshift(memo);
+  if (kept.length > MEMOS_KEPT) kept.pop();
   return memo;
 };
 
