@@ -113,4 +113,4 @@ A lap with ≥ 2 s of SC or VSC (the lap classes' threshold) counts as neutralis
 - (B) Both units: only laps entirely under SC/VSC teach the factors; partial laps teach nothing.
 - (C) Keep as built: E14 the whole lap at its class; E13 share-weighted in logs.
 
-**Answer:** _open_
+**Answer:** (A) (user, 2026-11-25): both units model a partly neutralised lap as a mixture by the lap record's shares, base · (1 − s_sc − s_vsc + s_sc · k_sc + s_vsc · k_vsc).
