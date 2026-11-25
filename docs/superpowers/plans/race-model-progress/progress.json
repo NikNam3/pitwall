@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T12:52+01:00",
+ "updated": "2026-11-25T15:38+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -379,14 +379,14 @@
     {
      "id": "M7",
      "name": "Learning in the bridge",
-     "state": "test",
-     "updated": "2026-11-25T12:23+01:00"
+     "state": "implement",
+     "updated": "2026-11-25T15:38+01:00"
     },
     {
      "id": "M10",
      "name": "Score with given profiles",
      "state": "test",
-     "updated": "2026-11-25T12:23+01:00"
+     "updated": "2026-11-25T15:38+01:00"
     },
     {
      "id": "X1",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "13:00 Nov 25: 29 of 44 merged. Ready: E13, F6SUM. Running: M7 (test), B8FIX (impl), C7 (impl r2: the draw matches R35), E18 (impl r4). Queued: M10 impl after M7, batch 9, X1, M9p, H3, H4. Plan 2 end ~night Nov 25"
+ "eta": "15:40 Nov 25: 29 of 44 merged. Batch 9 (E13, F6SUM, B8FIX) in its check. Running: C7 (impl r2), E18 (impl r4), M7 (impl), PROV1 (provenance per profile). Queued: M10 impl, X1, M9p, H3, H4. Plan 2 end ~night Nov 25 / morning Nov 26"
 }
