@@ -1,28 +1,515 @@
-// The two-layer Monte Carlo draw (race model Plan 2 Task C7; math §8.1, §12; R39, R45; C2, C39, C41): per simulated race,
-// first the learned values (own spreads, sensitivities, blocks jointly), then each kind-1 level from its posterior given
-// those draws. Test-phase stub: types only; the implement phase fills it.
-import type { ChainedValue, Known, LevelDraw, ValueRef } from '@pitwall/domain';
-import type { DeepReadonly, EngineView, Estimator, Rng } from '@pitwall/engine/readers';
+// The two-layer Monte Carlo draw (race model Plan 2 Task C7; math §8.1, §12; R39, R43, R45, R60, R68; C2, C39, C41):
+// per simulated race, first the learned values (own spreads, sensitivities, blocks jointly), then each kind-1 level from
+// its posterior given those draws. `chainedInput` builds what a race draws from the view; `drawRace` draws one race from
+// its injected generator (C2). Its moments are `chainCovariance`'s (M2b) over both layers.
+import { isPerRaceLength, known, type Association, type ChainedValue, type EntryKey, type Known, type LevelDraw, type ProfileId, type ProfileValue, type RaceLength, type ValueRef } from '@pitwall/domain';
+import type { DeepReadonly, Dependency, EngineView, Estimator, Rng } from '@pitwall/engine/readers';
+import { entryOf } from '../entries/index.ts';
+import { rateLevel } from '../estimation/index.ts';
+import { invertSymmetric } from '../estimation/matrix.ts';
+import { refinedId, type LiveOutput } from '../refine/index.ts';
 
 /** What one race's draw reads: the learned values in chain order, then the levels (math §12). */
 export type ChainedInput = { values: ChainedValue[]; levels: LevelDraw[] };
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The input from the view
+
+type Values = DeepReadonly<Record<ProfileId, Record<EntryKey, ProfileValue>>>;
+
+/** The generated spreads' suffixes (a τ, a between spread, a race-length spread): spreads of a value, never drawn. */
+const GENERATED = /\.(tauRound|tauSession|tauBetween|raceLengthBetween)$/;
+
+const splitRef = (ref: ValueRef): [ProfileId, EntryKey] => {
+  const at = ref.indexOf('|');
+  return [ref.slice(0, at), ref.slice(at + 1)];
+};
+
+/** The entry a held key belongs to: its key without `#<rl>`. */
+const rootOf = (key: EntryKey): EntryKey => {
+  const hash = key.indexOf('#');
+  return hash < 0 ? key : key.slice(0, hash);
+};
+
+/** Whether a session at setting `rl` reads held key `key` (R68; review L7): a per-setting entry's `#<rl>` copy, else the pooled key. */
+const readsKey = (key: EntryKey, rl: RaceLength | 'unknown'): boolean => {
+  if (GENERATED.test(key)) return false;
+  const root = rootOf(key);
+  const e = entryOf(root);
+  if (e === undefined || !isPerRaceLength(e) || rl === 'unknown') return key === root;
+  return key === `${root}#${rl}`;
+};
+
+/** The ref a read of `ref` resolves to at setting `rl` (R68: as refinement's reads resolve it, `<key>#<rl>` for a per-setting entry). */
+const refAt = (ref: ValueRef, rl: RaceLength | 'unknown'): ValueRef => {
+  if (rl === 'unknown') return ref;
+  const [profile, key] = splitRef(ref);
+  if (key.includes('#')) return ref;
+  const e = entryOf(key);
+  return e !== undefined && isPerRaceLength(e) ? `${profile}|${key}#${rl}` : ref;
+};
+
+/** The profiles the roles name (C62c): the track, every car, compound and driver; an unassigned human role reads driver defaults. */
+const roleProfiles = (a: DeepReadonly<Association>): ProfileId[] => {
+  const out = new Set<ProfileId>([a.track]);
+  for (const c of a.car) if (c !== null) out.add(c);
+  for (const t of Object.values(a.tyre)) if (t !== null && t !== undefined) out.add(t);
+  for (const d of a.aiDriver) if (d !== null) out.add(d);
+  for (const d of a.humanDriver) out.add(d ?? 'driver:defaults');
+  return [...out];
+};
+
+/** A held known value as the draw reads it; undefined where the snapshot holds none. */
+const chainedOf = (values: Values, ref: ValueRef): ChainedValue | undefined => {
+  const [profile, key] = splitRef(ref);
+  const byKey = Object.hasOwn(values, profile) ? values[profile] : undefined;
+  const v = byKey !== undefined && Object.hasOwn(byKey, key) ? byKey[key] : undefined;
+  if (v === undefined || !v.value.known) return undefined;
+  return {
+    ref,
+    value: v.value.value,
+    own: v.own,
+    df: v.df,
+    sensitivities: { ...v.sensitivities },
+    ...(v.block !== undefined && { block: { id: v.block.id, covariance: { ...v.block.covariance } } }),
+  };
+};
+
+/** A level with its observations' reads resolved at the race's setting (as refinement's `readWith` resolved them). */
+const levelAt = (l: DeepReadonly<LevelDraw>, rl: RaceLength | 'unknown'): LevelDraw => ({
+  ref: l.ref,
+  target: l.target,
+  tauRound: l.tauRound,
+  tauSession: l.tauSession,
+  nu: l.nu,
+  rate: l.rate,
+  observations: l.observations.map((o) => {
+    const sensitivities: Record<ValueRef, number> = {};
+    for (const [r, s] of Object.entries(o.sensitivities) as [ValueRef, number][]) {
+      const at = refAt(r, rl);
+      sensitivities[at] = (sensitivities[at] ?? 0) + s;
+    }
+    return { session: o.session, value: o.value, variance: o.variance, ...(o.events !== undefined && { events: o.events }), ...(o.exposure !== undefined && { exposure: o.exposure }), sensitivities };
+  }),
+});
+
+/** `values` in chain order: every value after each value its sensitivities name (stable otherwise); a cycle is a bug. */
+const chainOrder = (values: readonly ChainedValue[]): ChainedValue[] => {
+  const byRef = new Map(values.map((v) => [v.ref, v]));
+  const state = new Map<ValueRef, 1 | 2>();
+  const out: ChainedValue[] = [];
+  const visit = (v: ChainedValue): void => {
+    const s = state.get(v.ref);
+    if (s === 2) return;
+    if (s === 1) throw new Error(`chainedInput: the sensitivities of ${v.ref} form a cycle`);
+    state.set(v.ref, 1);
+    for (const r of Object.keys(v.sensitivities) as ValueRef[]) {
+      const w = byRef.get(r);
+      if (w !== undefined && r !== v.ref) visit(w);
+    }
+    state.set(v.ref, 2);
+    out.push(v);
+  };
+  for (const v of values) visit(v);
+  return out;
+};
+
+/** The reads a unit calling `chainedInput` declares (C41): each estimator's refined output, the decisions (profiles) and the session (its setting). */
+export const chainedReads = (estimators: readonly Estimator<unknown>[]): Dependency[] => [...estimators.map((e) => ({ calculator: refinedId(e.id) })), 'decisions', 'session'];
+
 /**
- * The draw's inputs from the view: the run snapshot's values of the profiles the roles name and every value any of them
- * reads (population values included), at the race's setting (`valueAt`, τs through `tausAt`), in chain order; the levels
- * from each estimator's refined output (`refined:<id>`): `levels` for this session (`'live'`), `nextLevels` for the next
- * one (`'next'`, the planning pass; review P3). A unit calling it declares `refinedId(e)` of each estimator in its reads.
+ * The draw's inputs from the view (math §12; R39, R45, R60, R68; review C8, F7, L7, M6, O3, P3): the run snapshot's
+ * values of the profiles the roles name at the race's setting (`<key>#<rl>` for a per-setting entry, the pooled key at an
+ * unknown setting; spreads never), and every value any of them, a block or a level's observation reads, transitively
+ * (population values included, as `δ_diff` and `driver-pace.ratingGuess`), in chain order. A term's members (R45,
+ * `termMembers`) are values of these profiles, so all of them are drawn. The levels: each estimator's refined output
+ * (`refined:<id>`), `levels` for this session (`'live'`), `nextLevels` for the next one (`'next'`, the planning pass;
+ * review P3), their observations' reads at the race's setting. A unit calling it declares `chainedReads(estimators)`.
  */
-export function chainedInput(_view: DeepReadonly<EngineView>, _estimators: readonly Estimator<unknown>[], _target: 'live' | 'next' = 'live'): Known<ChainedInput> {
-  throw new Error('chainedInput: not implemented (C7 test phase)');
+export function chainedInput(view: DeepReadonly<EngineView>, estimators: readonly Estimator<unknown>[], target: 'live' | 'next' = 'live'): Known<ChainedInput> {
+  if (!view.profiles.known) return view.profiles;
+  const values = view.profiles.value.values as Values;
+  const rl = view.live.session.settings.raceLength;
+  const levels: LevelDraw[] = [];
+  const levelRefs = new Set<ValueRef>();
+  for (const e of estimators) {
+    const out = view.outputs.get(refinedId(e.id)) as Known<DeepReadonly<LiveOutput>> | undefined;
+    if (out === undefined) return { known: false, reason: 'notApplicable' } as Known<ChainedInput>;
+    if (!out.known) return out;
+    for (const l of target === 'live' ? out.value.levels : out.value.nextLevels) {
+      if (levelRefs.has(l.ref)) throw new Error(`chainedInput: ${l.ref} has two levels`);
+      levelRefs.add(l.ref);
+      levels.push(levelAt(l, rl));
+    }
+  }
+  // the role profiles' values at the setting, then everything they, their blocks and the levels' observations read
+  const queue: ValueRef[] = [];
+  for (const profile of roleProfiles(view.profiles.value.association)) {
+    const byKey = Object.hasOwn(values, profile) ? values[profile] : undefined;
+    if (byKey === undefined) continue;
+    for (const key of Object.keys(byKey)) if (readsKey(key, rl)) queue.push(`${profile}|${key}`);
+  }
+  for (const l of levels) {
+    queue.push(l.ref);
+    for (const o of l.observations) queue.push(...(Object.keys(o.sensitivities) as ValueRef[]));
+  }
+  const found = new Map<ValueRef, ChainedValue>();
+  const missing = new Set<ValueRef>();
+  for (let i = 0; i < queue.length; i++) {
+    const ref = queue[i] as ValueRef;
+    if (found.has(ref) || missing.has(ref)) continue;
+    const c = chainedOf(values, ref);
+    if (c === undefined) {
+      missing.add(ref);
+      continue;
+    }
+    found.set(ref, c);
+    queue.push(...(Object.keys(c.sensitivities) as ValueRef[]));
+    if (c.block !== undefined) queue.push(...(Object.keys(c.block.covariance) as ValueRef[]));
+  }
+  return known({ values: chainOrder([...found.values()]), levels }, 0);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The draw
 
 /** The refs `drawRace`'s array holds, in its order: every value's ref, then every level's ref that names no value. */
-export function drawnRefs(_input: ChainedInput): ValueRef[] {
-  throw new Error('drawnRefs: not implemented (C7 test phase)');
+export function drawnRefs(input: ChainedInput): ValueRef[] {
+  return planOf(input).refs;
 }
 
-/** One race's values (math §12): per ref of `drawnRefs(input)`, its drawn value, plus its level's draw where it has one. */
-export function drawRace(_input: ChainedInput, _rng: Rng): Float64Array {
-  throw new Error('drawRace: not implemented (C7 test phase)');
+/** A normal level's draw: `c + Σ a·d + sd · z`, d the values' deviations and the earlier levels' draws. */
+type NormalLevel = { rate: false; c: number; vIdx: Int32Array; vA: Float64Array; lIdx: Int32Array; lA: Float64Array; sd: number; nu: number };
+/** One count observation of a count level: `events` over its exposure at the base rate, shifted by its reads. */
+type RateObs = { events: number; logExposure: number; target: boolean; vIdx: Int32Array; vS: Float64Array; lIdx: Int32Array; lS: Float64Array };
+/** A count level (R43): on the log-rate, its posterior through `rateLevel` given the drawn reads. */
+type RateLevel = { rate: true; obs: RateObs[]; tauRound: number; tauSession: number; nu: number };
+
+type Plan = {
+  refs: ValueRef[];
+  nv: number;
+  mean: Float64Array;
+  order: Int32Array;
+  sIdx: Int32Array[];
+  sVal: Float64Array[];
+  own: Float64Array;
+  df: Float64Array;
+  inBlock: Int32Array;
+  blocks: { members: Int32Array; chol: Float64Array; df: number }[];
+  levels: (NormalLevel | RateLevel)[];
+  /** Per output ref: its value's index (−1: none), its level's index (−1: none), whether its level is a count level. */
+  outValue: Int32Array;
+  outLevel: Int32Array;
+};
+
+const plans = new WeakMap<ChainedInput, Plan>();
+
+const planOf = (input: ChainedInput): Plan => {
+  let p = plans.get(input);
+  if (p === undefined) {
+    p = compile(input);
+    plans.set(input, p);
+  }
+  return p;
+};
+
+/** The Student-t's predictive variance factor ν / (ν − 2) (math §3.2); 1 for ν ≤ 2 or ν = ∞. */
+const tFactor = (nu: number): number => (Number.isFinite(nu) && nu > 2 ? nu / (nu - 2) : 1);
+
+/** A pinned session deviation for the count level's own-session step (as refinement's `rateSessionValue`). */
+const PINNED_SCALE = 1e-6;
+
+/** The Cholesky factor of a positive semi-definite matrix (row-major, lower); a pivot below 1e-12 of the largest diagonal is a tie (Σ C_c = 0) and draws nothing. */
+const cholesky = (a: readonly number[][]): Float64Array => {
+  const n = a.length;
+  const l = new Float64Array(n * n);
+  let maxDiag = 0;
+  for (let i = 0; i < n; i++) maxDiag = Math.max(maxDiag, (a[i] as number[])[i] as number);
+  for (let j = 0; j < n; j++) {
+    let d = (a[j] as number[])[j] as number;
+    for (let k = 0; k < j; k++) d -= (l[j * n + k] as number) ** 2;
+    if (d <= 1e-12 * maxDiag) continue;
+    const ljj = Math.sqrt(d);
+    l[j * n + j] = ljj;
+    for (let i = j + 1; i < n; i++) {
+      let s = (a[i] as number[])[j] as number;
+      for (let k = 0; k < j; k++) s -= (l[i * n + k] as number) * (l[j * n + k] as number);
+      l[i * n + j] = s / ljj;
+    }
+  }
+  return l;
+};
+
+/**
+ * A level's normal posterior of `u_round + u_session(target)` from its observations (math §12; chainCovariance's layer
+ * 2): each observation's gain and the posterior variance; the target's session level at its Student-t predictive
+ * variance τ_S² · ν / (ν − 2), as `sessionValue` widens it.
+ */
+const levelPosterior = (l: LevelDraw): { gains: number[]; variance: number } => {
+  const w2 = l.tauRound * l.tauRound;
+  const s2 = l.tauSession * l.tauSession;
+  const t2 = s2 * tFactor(l.nu);
+  const prior = w2 + t2;
+  const obs = l.observations;
+  if (obs.length === 0) return { gains: [], variance: prior };
+  const isTarget = (session: string): boolean => l.target !== 'new' && session === l.target;
+  const cy = obs.map((a, i) => obs.map((c, j) => w2 + (a.session === c.session ? (isTarget(a.session) ? t2 : s2) : 0) + (i === j ? a.variance : 0)));
+  const cq = obs.map((o) => w2 + (isTarget(o.session) ? t2 : 0));
+  const inv = invertSymmetric(cy);
+  const gains = cq.map((_, k) => cq.reduce((s, c, m) => s + c * ((inv[m] as number[])[k] as number), 0));
+  const explained = gains.reduce((s, g, k) => s + g * (cq[k] as number), 0);
+  return { gains, variance: Math.max(0, prior - explained) };
+};
+
+const compile = (input: ChainedInput): Plan => {
+  const nv = input.values.length;
+  const valueIndex = new Map<ValueRef, number>();
+  input.values.forEach((v, i) => {
+    if (valueIndex.has(v.ref)) throw new Error(`drawRace: ${v.ref} twice among the values`);
+    valueIndex.set(v.ref, i);
+  });
+  const levelIndex = new Map<ValueRef, number>();
+  input.levels.forEach((l, k) => {
+    if (levelIndex.has(l.ref)) throw new Error(`drawRace: ${l.ref} twice among the levels`);
+    levelIndex.set(l.ref, k);
+  });
+  // layer 1: each value's sensitivities to the values (a ref no value carries is a fixed input), in chain order
+  const sIdx: Int32Array[] = [];
+  const sVal: Float64Array[] = [];
+  const own = new Float64Array(nv);
+  const df = new Float64Array(nv);
+  const mean = new Float64Array(nv);
+  input.values.forEach((v, i) => {
+    const idx: number[] = [];
+    const s: number[] = [];
+    for (const [ref, x] of Object.entries(v.sensitivities) as [ValueRef, number][]) {
+      const j = valueIndex.get(ref);
+      if (j === undefined || j === i || x === 0) continue;
+      idx.push(j);
+      s.push(x);
+    }
+    sIdx.push(Int32Array.from(idx));
+    sVal.push(Float64Array.from(s));
+    own[i] = v.own;
+    df[i] = v.df;
+    mean[i] = v.value;
+  });
+  const order = Int32Array.from(chainOrder(input.values).map((v) => valueIndex.get(v.ref) as number));
+  // blocks: their members' noise jointly (the Cholesky factor of the block's covariance, symmetrised)
+  const inBlock = new Int32Array(nv).fill(-1);
+  const byId = new Map<string, number[]>();
+  input.values.forEach((v, i) => {
+    if (v.block === undefined) return;
+    byId.set(v.block.id, [...(byId.get(v.block.id) ?? []), i]);
+  });
+  const blocks: Plan['blocks'] = [];
+  for (const members of byId.values()) {
+    const cov = members.map((i) =>
+      members.map((j) => {
+        const a = input.values[i] as ChainedValue;
+        const b = input.values[j] as ChainedValue;
+        if (i === j) return a.block?.covariance[a.ref] ?? a.own * a.own;
+        return ((a.block?.covariance[b.ref] ?? 0) + (b.block?.covariance[a.ref] ?? 0)) / 2;
+      }),
+    );
+    const b = blocks.length;
+    for (const i of members) inBlock[i] = b;
+    blocks.push({ members: Int32Array.from(members), chol: cholesky(cov), df: (input.values[members[0] as number] as ChainedValue).df });
+  }
+  // layer 2: a sensitivity's target is the level of a ref drawn before, else its value (chainCovariance's rule)
+  const split = (sens: Record<ValueRef, number>, k: number, weight: number, v: Map<number, number>, l: Map<number, number>): void => {
+    for (const [ref, s] of Object.entries(sens) as [ValueRef, number][]) {
+      const lj = levelIndex.get(ref);
+      if (lj !== undefined && lj < k) l.set(lj, (l.get(lj) ?? 0) + weight * s);
+      else {
+        const vj = valueIndex.get(ref);
+        if (vj !== undefined) v.set(vj, (v.get(vj) ?? 0) + weight * s);
+      }
+    }
+  };
+  const levels = input.levels.map((l, k): NormalLevel | RateLevel => {
+    const counts = l.observations.filter((o) => o.events !== undefined && o.exposure !== undefined);
+    if (l.rate && counts.length > 0) {
+      return {
+        rate: true,
+        tauRound: l.tauRound,
+        tauSession: l.tauSession,
+        nu: l.nu,
+        obs: counts.map((o) => {
+          const v = new Map<number, number>();
+          const lv = new Map<number, number>();
+          split(o.sensitivities, k, 1, v, lv);
+          const events = o.events as number;
+          // the base rate the observation was measured against: log(max(events, ½) / exposure) − value
+          const logBase = Math.log(Math.max(events, 0.5) / (o.exposure as number)) - o.value;
+          return {
+            events,
+            logExposure: Math.log(o.exposure as number) + logBase,
+            target: l.target !== 'new' && o.session === l.target,
+            vIdx: Int32Array.from(v.keys()),
+            vS: Float64Array.from(v.values()),
+            lIdx: Int32Array.from(lv.keys()),
+            lS: Float64Array.from(lv.values()),
+          };
+        }),
+      };
+    }
+    const { gains, variance } = levelPosterior(l);
+    const v = new Map<number, number>();
+    const lv = new Map<number, number>();
+    let c = 0;
+    l.observations.forEach((o, m) => {
+      const g = gains[m] as number;
+      if (g === 0) return;
+      c += g * o.value;
+      split(o.sensitivities, k, g, v, lv);
+    });
+    return { rate: false, c, vIdx: Int32Array.from(v.keys()), vA: Float64Array.from(v.values()), lIdx: Int32Array.from(lv.keys()), lA: Float64Array.from(lv.values()), sd: Math.sqrt(variance), nu: l.nu };
+  });
+  const refs = [...input.values.map((v) => v.ref), ...input.levels.filter((l) => !valueIndex.has(l.ref)).map((l) => l.ref)];
+  return {
+    refs,
+    nv,
+    mean,
+    order,
+    sIdx,
+    sVal,
+    own,
+    df,
+    inBlock,
+    blocks,
+    levels,
+    outValue: Int32Array.from(refs.map((r) => valueIndex.get(r) ?? -1)),
+    outLevel: Int32Array.from(refs.map((r) => levelIndex.get(r) ?? -1)),
+  };
+};
+
+/** Above this ν (or df) the Student-t is the normal to the draw's precision. */
+const NORMAL_NU = 1e4;
+
+/** The draws of one race from its generator: standard normals (Box–Muller, the pair's second kept), gammas, Student-t. */
+const sampler = (rng: Rng) => {
+  let spare = Number.NaN;
+  const normal = (): number => {
+    if (!Number.isNaN(spare)) {
+      const z = spare;
+      spare = Number.NaN;
+      return z;
+    }
+    const r = Math.sqrt(-2 * Math.log(1 - rng.next()));
+    const a = 2 * Math.PI * rng.next();
+    spare = r * Math.sin(a);
+    return r * Math.cos(a);
+  };
+  /** Gamma(shape, 1), Marsaglia–Tsang (shape < 1 by the boost). */
+  const gamma = (shape: number): number => {
+    if (shape < 1) return gamma(shape + 1) * Math.pow(1 - rng.next(), 1 / shape);
+    const d = shape - 1 / 3;
+    const c = 1 / Math.sqrt(9 * d);
+    for (;;) {
+      const x = normal();
+      let v = 1 + c * x;
+      if (v <= 0) continue;
+      v = v * v * v;
+      const u = rng.next();
+      if (u < 1 - 0.0331 * x * x * x * x || Math.log(u) < 0.5 * x * x + d * (1 - v + Math.log(v))) return d * v;
+    }
+  };
+  /** The Student-t's mixing factor √(ν / χ²_ν): a normal times it is t_ν; 1 for df 0 (the normal) or a large ν. */
+  const tScale = (nu: number): number => (nu > 0 && nu < NORMAL_NU ? Math.sqrt(nu / (2 * gamma(nu / 2))) : 1);
+  return { normal, tScale };
+};
+
+/**
+ * One race's values (math §12; R39): per ref of `drawnRefs(input)`, its drawn value plus its level's draw where it has
+ * one (a count level multiplies: value × exp(level), R43; a level naming no value: the level's draw).
+ *
+ * Layer 1: `δ_i = Σ_j s_ij δ_j + σ_own,i · z_i` in chain order, `z` Student-t with its df (normal for df 0; ruling Q3:
+ * `own` a Student-t scale), a block's noise jointly (its covariance's Cholesky factor, one t mixing factor). Layer 2:
+ * each level from its posterior given the drawn values: prior 0 ± its round and session τ (never the total), its
+ * observations shifted by their sensitivities to the drawn values and to earlier levels' draws; a normal level's draw
+ * the posterior mean plus its posterior sd times a Student-t (its ν) of unit variance, so its moments are
+ * `chainCovariance`'s; a count level on the log-rate through `rateLevel`.
+ */
+export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
+  const p = planOf(input);
+  const { normal, tScale } = sampler(rng);
+  const nv = p.nv;
+  const eps = new Float64Array(nv);
+  // layer 1's noise: blocks jointly, every other value its own
+  for (const b of p.blocks) {
+    const m = b.members.length;
+    const z = new Float64Array(m);
+    for (let i = 0; i < m; i++) z[i] = normal();
+    const t = tScale(b.df);
+    for (let i = 0; i < m; i++) {
+      let s = 0;
+      for (let k = 0; k <= i; k++) s += (b.chol[i * m + k] as number) * (z[k] as number);
+      eps[b.members[i] as number] = s * t;
+    }
+  }
+  for (let i = 0; i < nv; i++) {
+    if (p.inBlock[i] !== -1) continue;
+    const own = p.own[i] as number;
+    eps[i] = own === 0 ? 0 : own * normal() * tScale(p.df[i] as number);
+  }
+  const delta = new Float64Array(nv);
+  for (let o = 0; o < nv; o++) {
+    const i = p.order[o] as number;
+    let d = eps[i] as number;
+    const idx = p.sIdx[i] as Int32Array;
+    const s = p.sVal[i] as Float64Array;
+    for (let k = 0; k < idx.length; k++) d += (s[k] as number) * (delta[idx[k] as number] as number);
+    delta[i] = d;
+  }
+  // layer 2
+  const nl = p.levels.length;
+  const level = new Float64Array(nl);
+  for (let k = 0; k < nl; k++) {
+    const l = p.levels[k] as NormalLevel | RateLevel;
+    if (!l.rate) {
+      let x = l.c;
+      for (let j = 0; j < l.vIdx.length; j++) x += (l.vA[j] as number) * (delta[l.vIdx[j] as number] as number);
+      for (let j = 0; j < l.lIdx.length; j++) x += (l.lA[j] as number) * (level[l.lIdx[j] as number] as number);
+      if (l.sd > 0) {
+        // a Student-t of unit variance (ν > 2): its posterior variance stays chainCovariance's
+        const unit = l.nu > 2 && l.nu < NORMAL_NU ? Math.sqrt((l.nu - 2) / l.nu) : 1;
+        x += l.sd * normal() * tScale(l.nu) * unit;
+      }
+      level[k] = x;
+      continue;
+    }
+    level[k] = rateDraw(l, delta, level, normal);
+  }
+  const out = new Float64Array(p.refs.length);
+  for (let r = 0; r < out.length; r++) {
+    const vi = p.outValue[r] as number;
+    const li = p.outLevel[r] as number;
+    const v = vi === -1 ? 0 : (p.mean[vi] as number) + (delta[vi] as number);
+    if (li === -1) out[r] = v;
+    else if (vi === -1) out[r] = level[li] as number;
+    else out[r] = (p.levels[li] as NormalLevel | RateLevel).rate ? v * Math.exp(level[li] as number) : v + (level[li] as number);
+  }
+  return out;
 }
+
+/**
+ * A count level's draw on the log-rate (R43): each session's events over its exposure at the base rate it was measured
+ * against, shifted by its reads' draws; the round level from every session but the target's (`rateLevel`, prior
+ * 0 ± τ_round, each session's level t with τ_session), widened by the target's session level (its predictive variance),
+ * updated by the target's own counts; then drawn from that normal posterior.
+ */
+const rateDraw = (l: RateLevel, delta: Float64Array, level: Float64Array, normal: () => number): number => {
+  const others: { events: number; exposure: number; weight: number }[] = [];
+  const own: { events: number; exposure: number; weight: number }[] = [];
+  for (const o of l.obs) {
+    let shift = 0;
+    for (let j = 0; j < o.vIdx.length; j++) shift += (o.vS[j] as number) * (delta[o.vIdx[j] as number] as number);
+    for (let j = 0; j < o.lIdx.length; j++) shift += (o.lS[j] as number) * (level[o.lIdx[j] as number] as number);
+    (o.target ? own : others).push({ events: o.events, exposure: Math.exp(o.logExposure - shift), weight: 1 });
+  }
+  const round = rateLevel({ logMean: 0, logSd: l.tauRound }, { round: 0, session: l.tauSession }, l.nu, others);
+  const widened = { logMean: round.logMean, logSd: Math.sqrt(round.logSd * round.logSd + l.tauSession * l.tauSession * tFactor(l.nu)) };
+  const post = own.length === 0 ? widened : rateLevel(widened, { round: 0, session: PINNED_SCALE }, l.nu, own);
+  return post.logMean + post.logSd * normal();
+};

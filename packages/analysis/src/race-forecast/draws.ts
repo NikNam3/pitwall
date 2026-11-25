@@ -3,14 +3,18 @@
 // changes no other draw. Plain data and module functions (no closures per forecast, so the hot loop stays optimised).
 
 /** What a draw is for; part of its stream's key. */
-export const PURPOSE = { pace: 1, deg: 2, scatter: 3, mistake: 4, bigEvent: 5, retire: 6, pass: 7 } as const;
+export const PURPOSE = { pace: 1, deg: 2, scatter: 3, mistake: 4, bigEvent: 5, retire: 6, pass: 7, profiles: 8 } as const;
 
 /**
- * The seeded sub-stream of race index `race` under base seed `base` for the two-layer profile draw (C7; math §12, C2).
- * Test-phase stub: the implement phase keys it by `PURPOSE.profiles`.
+ * The seeded sub-stream of race index `race` under base seed `base` for the two-layer profile draw (C7; math §12, C2):
+ * the stream `PURPOSE.profiles` under the key (base, race); its k-th value is `uniformOf(stream, k)`. One race's draws
+ * so depend on (base, race) alone, never on another race's.
  */
-export function profileRng(_base: number, _race: number): { next(): number; int(min: number, max: number): number } {
-  throw new Error('profileRng: not implemented (C7 test phase)');
+export function profileRng(base: number, race: number): { next(): number; int(min: number, max: number): number } {
+  const stream = streamOf(mix(mix(0x811c9dc5, base), race), PURPOSE.profiles);
+  let k = 0;
+  const next = (): number => uniformOf(stream, k++);
+  return { next, int: (min, max) => min + Math.floor(next() * (max - min + 1)) };
 }
 
 /** One step of a 32-bit hash over one key part (murmur3's finaliser). */
