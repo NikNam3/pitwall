@@ -50,6 +50,7 @@ import {
 } from '@pitwall/engine/readers';
 import { ALL_ENTRIES, entryOf } from '../entries/index.ts';
 import type { RefinedValues } from '../entries/refined.ts';
+import { chainIndex, chainSpreads, diagonalVariance, type ChainIndex, type ChainPart, type ChainSpread } from '../estimation/chain.ts';
 import { chainCovariance, rateLevel, tUpdate } from '../estimation/index.ts';
 import { progressLapsAt, type LapState } from '../lap-formula/index.ts';
 import { roundIdOf } from '../slices/rounds.ts';
@@ -409,24 +410,42 @@ const closureOf = (refs: Iterable<ValueRef>, lookup: (ref: ValueRef) => ChainedV
 const chainedClosure = (refs: Iterable<ValueRef>, values: ReadValue): ChainedValue[] => closureOf(refs, (ref) => chainedValue(values, ref));
 
 /** The variance of Σ coef · value over the members, by chainCovariance over the values `values` gives (and every value they read). */
-export function termVariance(members: readonly Member[], values: ReadValue): number {
+export function termVariance(members: readonly Member[], values: ReadValue, covs?: Map<string, TermCov>): number {
+  // what the values alone give (the closure, the chain covariance over the used members), kept in `covs` by the members' refs
+  const key = covs === undefined ? '' : members.map((m) => (m.coef === 0 ? `${m.ref}\t0` : m.ref)).join('\n');
+  let tc = covs?.get(key);
+  if (tc === undefined) {
+    tc = termCovOf(members, values);
+    covs?.set(key, tc);
+  }
+  const { present, ownOf, cov } = tc;
+  const used = members.filter((m) => present.has(m.ref) && m.coef !== 0);
+  if (used.length === 0) return 0;
+  // independent values (no sensitivity, no block): the chain covariance is diag(own²)
+  if (ownOf !== null) return used.reduce((s, m) => s + m.coef * m.coef * (ownOf.get(m.ref) as number) ** 2, 0);
+  let v = 0;
+  used.forEach((a, i) => used.forEach((b, j) => (v += a.coef * b.coef * (((cov as number[][])[i] as number[])[j] as number))));
+  return Math.max(0, v);
+}
+
+/**
+ * A term's chain covariance from the values alone: the known values its members' closure holds (`present`), and either
+ * each one's own spread (`ownOf`, the values independent) or the chain covariance over the used members (present, at a
+ * coefficient other than 0), in the members' order (`cov`).
+ */
+type TermCov = { present: ReadonlySet<ValueRef>; ownOf: ReadonlyMap<ValueRef, number> | null; cov: number[][] | null };
+
+const termCovOf = (members: readonly Member[], values: ReadValue): TermCov => {
   const chained = chainedClosure(
     members.map((m) => m.ref),
     values,
   );
   const present = new Set(chained.map((c) => c.ref));
   const used = members.filter((m) => present.has(m.ref) && m.coef !== 0);
-  if (used.length === 0) return 0;
-  // independent values (no sensitivity, no block): the chain covariance is diag(own²)
-  if (chained.every((c) => c.block === undefined && Object.keys(c.sensitivities).length === 0)) {
-    const ownOf = new Map(chained.map((c) => [c.ref, c.own]));
-    return used.reduce((s, m) => s + m.coef * m.coef * (ownOf.get(m.ref) as number) ** 2, 0);
-  }
-  const cov = chainCovariance(chained, [], used.map((m) => m.ref));
-  let v = 0;
-  used.forEach((a, i) => used.forEach((b, j) => (v += a.coef * b.coef * ((cov[i] as number[])[j] as number))));
-  return Math.max(0, v);
-}
+  if (used.length === 0) return { present, ownOf: null, cov: null };
+  if (chained.every((c) => c.block === undefined && Object.keys(c.sensitivities).length === 0)) return { present, ownOf: new Map(chained.map((c) => [c.ref, c.own])), cov: null };
+  return { present, ownOf: null, cov: chainCovariance(chained, [], used.map((m) => m.ref)) };
+};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The sessions refinement reads
@@ -689,6 +708,10 @@ type Memo = {
   terms: Map<string, Term>;
   chained: Map<ValueRef, ChainedValue | null>;
   quiet: Map<string, Figures>;
+  /** The snapshot values as `chainSpreads` reads them, with what they alone give (closures, `(I − S)⁻¹`; M8d). */
+  chain: ChainIndex;
+  /** Each term's chain covariance over its members (`termVariance`), by its members' refs (M8d). */
+  termCovs: Map<string, TermCov>;
 };
 const MEMOS_KEPT = 4;
 const memos = new WeakMap<Estimator<unknown>, Memo[]>();
@@ -718,7 +741,20 @@ const memoOf = (e: Estimator<unknown>, run: Run): Memo => {
   if (kept === undefined) memos.set(e, (kept = []));
   const hit = kept.find((m) => m.rl === run.rl && m.baseMs === run.baseMs && sameValues(m.values, run.values) && sameAssociation(m.association, run.association));
   if (hit !== undefined) return hit;
-  const memo: Memo = { values: run.values, association: run.association, rl: run.rl, baseMs: run.baseMs, moving: movingOf(e, run), base: ownValues(e, run.values), terms: new Map(), chained: new Map(), quiet: new Map() };
+  const chained = new Map<ValueRef, ChainedValue | null>();
+  const memo: Memo = {
+    values: run.values,
+    association: run.association,
+    rl: run.rl,
+    baseMs: run.baseMs,
+    moving: movingOf(e, run),
+    base: ownValues(e, run.values),
+    terms: new Map(),
+    chained,
+    quiet: new Map(),
+    chain: chainIndex((ref) => chainedOfMemo(memo, ref)),
+    termCovs: new Map(),
+  };
   kept.unshift(memo);
   if (kept.length > MEMOS_KEPT) kept.pop();
   return memo;
@@ -759,7 +795,7 @@ const termAt = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind, s
   const members = termMembers(ALL_ENTRIES, [e], root, slot, { kind, difficulty, raceLength: run.rl }, state, run.baseMs ?? 1);
   const own = members.find((x) => x.ref === m.ref)?.coef ?? 0;
   const read: ReadValue = (p, k) => held(run.values, p, k);
-  const termVar = own === 0 ? m.learned.total * m.learned.total : termVariance(members, read) / (own * own);
+  const termVar = own === 0 ? m.learned.total * m.learned.total : termVariance(members, read, memoOf(e, run).termCovs) / (own * own);
   return { members, termVar, key };
 };
 
@@ -902,56 +938,59 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
   };
 }
 
-/** The level draw of a moving value (math §12): in the entry's unit (exact for pctLap, linearised at the learned value for log), a count level on the log-rate. */
-const levelDraw = (m: Moving, round: readonly RoundObservation[], target: string | 'new'): LevelDraw => {
+/**
+ * A moving value's level-draw observations (math §12): in the entry's unit (exact for pctLap, linearised at the learned
+ * value for log), a count level on the log-rate; the same for every target (this session's draw and the next's share them).
+ */
+const drawObservations = (m: Moving, round: readonly RoundObservation[]): LevelDraw['observations'] => {
   const x = learnedNumber(m);
-  const k =m.rate ? 1 : unitAt(m.levels.scale, x);
-  const observations = round.flatMap((o): LevelDraw['observations'] => {
+  const k = m.rate ? 1 : unitAt(m.levels.scale, x);
+  // the previous observation's sensitivities and their copy: an observation with the same ones (by content, at the same
+  // factor) shares that copy, as the chain covariance reads it the same (M8d)
+  let prev: { from: Readonly<Record<ValueRef, number>>; keys: readonly ValueRef[]; d: number; copy: Record<ValueRef, number> } | null = null;
+  const at = onScale(m.levels.scale, x, 0).x;
+  return round.flatMap((o): LevelDraw['observations'] => {
     if (o.obs.kind === 'counts') {
       const events = Math.max(o.obs.events, 0.5);
       return [{ session: o.session, value: Math.log(events / o.obs.exposure) - Math.log(x), variance: 1 / events, events: o.obs.events, exposure: o.obs.exposure, sensitivities: { ...o.obs.sensitivities, [m.ref]: -1 } }];
     }
     if (m.levels.scale.unit === 'log' && !(o.obs.value > 0)) return [];
     const y = onScale(m.levels.scale, o.obs.value, o.obs.variance);
-    const at = onScale(m.levels.scale, x, 0).x;
     const d = m.levels.scale.unit === 'log' ? x / o.obs.value : 1;
-    const sensitivities: Record<ValueRef, number> = {};
-    for (const [r, s] of Object.entries(o.obs.sensitivities) as [ValueRef, number][]) sensitivities[r] = s * d;
-    sensitivities[m.ref] = (sensitivities[m.ref] ?? 0) - 1;
+    const from = o.obs.sensitivities;
+    const keys = Object.keys(from) as ValueRef[];
+    let sensitivities: Record<ValueRef, number>;
+    if (prev !== null && prev.d === d && sameSensitivities(from, keys, prev.from, prev.keys)) sensitivities = prev.copy;
+    else {
+      // copied key by key: the fastest copy of an observation's (often dictionary-mode) sensitivities (M8d)
+      sensitivities = {};
+      for (let i = 0; i < keys.length; i++) sensitivities[keys[i] as ValueRef] = (from[keys[i] as ValueRef] as number) * d;
+      sensitivities[m.ref] = (sensitivities[m.ref] ?? 0) - 1;
+      prev = { from, keys, d, copy: sensitivities };
+    }
     return [{ session: o.session, value: (y.x - at) * k, variance: y.variance * k * k, sensitivities }];
   });
+};
+
+/** Whether two sensitivities hold the same refs, in the same order, at the same figures. */
+const sameSensitivities = (a: Readonly<Record<ValueRef, number>>, aKeys: readonly ValueRef[], b: Readonly<Record<ValueRef, number>>, bKeys: readonly ValueRef[]): boolean => {
+  if (a === b) return true;
+  if (aKeys.length !== bKeys.length) return false;
+  for (let i = 0; i < aKeys.length; i++) {
+    const r = aKeys[i] as ValueRef;
+    if (r !== bKeys[i] || !Object.is(a[r], b[r])) return false;
+  }
+  return true;
+};
+
+/** The level draw of a moving value for `target` over its observations (`drawObservations`). */
+const levelDrawAt = (m: Moving, round: readonly RoundObservation[], observations: LevelDraw['observations'], target: string | 'new'): LevelDraw => {
+  const k = m.rate ? 1 : unitAt(m.levels.scale, learnedNumber(m));
   return { ref: m.ref, target, tauRound: m.levels.tauRound * k, tauSession: m.levels.tauSession * k, nu: m.levels.nu, rate: m.rate || round.some((o) => o.obs.kind === 'counts'), observations };
 };
 
 /**
- * `Var(Σ c · (value + level))` over `sel` where the chain covariance is diagonal: every value independent (no
- * sensitivity, no block) and every level unobserved (its prior, τ_W² + τ_S² · ν / (ν − 2), as chainCovariance's level
- * posterior without observations). Each ref's diagonal is its value's own² plus its level's prior; the sum runs in
- * chainCovariance's order, so the figure is the same to the bit. Null where the covariance is not diagonal.
- */
-const diagonalVariance = (values: readonly ChainedValue[], levels: readonly LevelDraw[], sel: readonly { ref: ValueRef; c: number }[]): number | null => {
-  for (const l of levels) if (l.observations.length > 0) return null;
-  const ownOf = new Map<ValueRef, number>();
-  for (const c of values) {
-    if (c.block !== undefined || !Number.isFinite(c.own)) return null;
-    for (const _ in c.sensitivities) return null;
-    ownOf.set(c.ref, c.own * c.own);
-  }
-  const priorOf = new Map<ValueRef, number>();
-  for (const l of levels) priorOf.set(l.ref, l.tauRound * l.tauRound + l.tauSession * l.tauSession * tFactor(l.nu));
-  let v = 0;
-  for (const s of sel) {
-    const own = ownOf.get(s.ref);
-    const prior = priorOf.get(s.ref);
-    if (own === undefined && prior === undefined) throw new Error(`chainCovariance: ${s.ref} has no value and no level`);
-    const d = own === undefined ? (prior as number) : prior === undefined ? own : own + prior;
-    v += s.c * s.c * d;
-  }
-  return Math.max(0, v);
-};
-
-/**
- * `chainSpread` where its covariance is diagonal without building the closure: the term's own level unobserved, every
+ * `chainSpreads`' figures where its covariance is diagonal without building the closure: the term's own level unobserved, every
  * upstream level it selects unobserved, every member value independent (no sensitivity, no block), so the closure is
  * the members themselves and nothing outside them is read. The same figures as the general path (`diagonalVariance`);
  * null where any of that does not hold.
@@ -989,34 +1028,14 @@ const directSpread = (m: Moving, others: readonly Member[], termCoef: number, dr
 /**
  * The spread of Σ c · (value + level) over the term by the chain covariance (layer 1 and 2): `total` with every value
  * and the upstream levels its observations read; `own` conditional on the reads (every value outside the term's members
- * at own spread 0, no upstream level). Without reads the two are the same and computed once.
+ * at own spread 0, no upstream level). Either its figures at once (`directSpread`) or its part of the pass's one
+ * `chainSpreads` call (M8d: values whose closures coincide share one joint chain covariance).
  */
-const chainSpread = (members: readonly Member[], m: Moving, draws: readonly LevelDraw[], ownDraw: LevelDraw, run: Run, memo: Memo): { total: number; own: number } => {
+const spreadOrPart = (members: readonly Member[], m: Moving, draws: readonly LevelDraw[], ownDraw: LevelDraw, run: Run): ChainSpread | ChainPart => {
   const { termCoef, others } = othersOf(members, m);
   const direct = directSpread(m, others, termCoef, draws, ownDraw, run);
   if (direct !== null) return direct;
-  const keep = new Set<ValueRef>([m.ref, ...others.map((x) => x.ref)]);
-  const refs = new Set<ValueRef>(keep);
-  for (const o of ownDraw.observations) for (const r of Object.keys(o.sensitivities) as ValueRef[]) refs.add(r);
-  const upstream = draws.filter((d) => d.ref !== m.ref && refs.has(d.ref));
-  for (const l of upstream) for (const o of l.observations) for (const r of Object.keys(o.sensitivities) as ValueRef[]) refs.add(r);
-  const chained = closureOf(refs, (ref) => chainedOfMemo(memo, ref));
-  const present = new Set(chained.map((c) => c.ref));
-  if (!present.has(m.ref)) return { total: 0, own: 0 };
-  const sel = [{ ref: m.ref, c: 1 }, ...others.filter((x) => present.has(x.ref)).map((x) => ({ ref: x.ref, c: x.coef / termCoef }))];
-  const variance = (values: readonly ChainedValue[], levels: readonly LevelDraw[]): number => {
-    const diagonal = diagonalVariance(values, levels, sel);
-    if (diagonal !== null) return diagonal;
-    const cov = chainCovariance(values, levels, sel.map((s) => s.ref));
-    let v = 0;
-    sel.forEach((a, i) => sel.forEach((b, j) => (v += a.c * b.c * ((cov[i] as number[])[j] as number))));
-    return Math.max(0, v);
-  };
-  const total = Math.sqrt(variance(chained, [...upstream, ownDraw]));
-  const reads = upstream.length > 0 || chained.some((c) => !keep.has(c.ref));
-  if (!reads) return { total, own: total };
-  const fixed = chained.map((c) => (keep.has(c.ref) ? c : ({ ref: c.ref, value: c.value, own: 0, df: c.df, sensitivities: c.sensitivities } as ChainedValue)));
-  return { total, own: Math.min(total, Math.sqrt(variance(fixed, [ownDraw]))) };
+  return { draw: ownDraw, sel: [{ ref: m.ref, c: 1 }, ...others.map((x) => ({ ref: x.ref, c: x.coef / termCoef }))] };
 };
 
 /** The term's other members `chainSpread` selects: none where the value's own coefficient is 0. */
@@ -1032,15 +1051,21 @@ const selectsUpstream = (members: readonly Member[], m: Moving, draws: readonly 
   return draws.some((d) => d.ref !== m.ref && others.some((x) => x.ref === d.ref));
 };
 
-/** A moving value's figures in one pass: its level draws, θ_live and the next session's value. */
-const valueFigures = (m: Moving, all: readonly RoundObservation[], name: string, here: Term, race: Term, upLevels: readonly LevelDraw[], memo: Memo, run: Run): Figures => {
-  const draw = levelDraw(m, all, name);
-  const nextDraw = levelDraw(m, all, 'new');
+/**
+ * A moving value's figures in one pass: its level draws, θ_live and the next session's value; `part` where θ_live's
+ * spread waits for the pass's `chainSpreads` (its `live` then holds sessionValue's spread until it is filled in).
+ */
+const valueFigures = (m: Moving, all: readonly RoundObservation[], name: string, here: Term, race: Term, upLevels: readonly LevelDraw[], run: Run): { figures: Figures; part: ChainPart | null } => {
+  const observations = drawObservations(m, all);
+  const draw = levelDrawAt(m, all, observations, name);
+  const nextDraw = levelDrawAt(m, all, observations, 'new');
   const v = valueIn(m, here.termVar, all, name);
   const n = valueIn(m, race.termVar, all, 'new');
-  if (draw.rate) return { draw, nextDraw, live: v, next: n };
+  if (draw.rate) return { figures: { draw, nextDraw, live: v, next: n }, part: null };
   // θ_live's total: the chain covariance's diagonal; next: sessionValue's predictive form (math §3), the race's term
-  return { draw, nextDraw, live: { ...v, ...chainSpread(here.members, m, upLevels, draw, run, memo) }, next: n };
+  const spread = spreadOrPart(here.members, m, upLevels, draw, run);
+  if ('draw' in spread) return { figures: { draw, nextDraw, live: v, next: n }, part: spread };
+  return { figures: { draw, nextDraw, live: { ...v, ...spread }, next: n }, part: null };
 };
 
 /** The refined part: this session's values, the next session's, the level draws (R35, R40, R44, R45). */
@@ -1104,6 +1129,8 @@ export function refinedCalculator(
       const levels: LevelDraw[] = [];
       const nextLevels: LevelDraw[] = [];
       const kind = run.kind === 'none' ? 'practice' : run.kind;
+      // θ_live spreads still to compute: one chainSpreads call for the whole pass (M8d), then filled in
+      const pending: { ref: ValueRef; quiet: string | null; figures: Figures; part: ChainPart }[] = [];
       for (const m of memo.moving) {
         const basisObs = (round.observations[m.ref] ?? []) as RoundObservation[];
         const own = inProvenance(m.learned, name) ? [] : (liveObs.get(m.ref) ?? []);
@@ -1114,13 +1141,27 @@ export function refinedCalculator(
         const quiet = basisObs.length === 0 && own.length === 0 && here.key !== null && race.key !== null && !selectsUpstream(here.members, m, upLevels) ? `${here.key}|${race.key}|${name}` : null;
         let got = quiet === null ? undefined : memo.quiet.get(quiet);
         if (got === undefined) {
-          got = valueFigures(m, [...basisObs, ...own], name, here, race, upLevels, memo, run);
-          if (quiet !== null) memo.quiet.set(quiet, got);
+          const { figures, part } = valueFigures(m, [...basisObs, ...own], name, here, race, upLevels, run);
+          got = figures;
+          if (part !== null) pending.push({ ref: m.ref, quiet, figures, part });
+          else if (quiet !== null) memo.quiet.set(quiet, got);
         }
         levels.push(got.draw);
         nextLevels.push(got.nextDraw);
         live.set(m.ref, got.live);
         next.set(m.ref, got.next);
+      }
+      if (pending.length > 0) {
+        const spreads = chainSpreads(
+          memo.chain,
+          upLevels,
+          pending.map((p) => p.part),
+        );
+        pending.forEach((p, i) => {
+          const figures: Figures = { ...p.figures, live: { ...p.figures.live, ...(spreads[i] as ChainSpread) } };
+          live.set(p.ref, figures.live);
+          if (p.quiet !== null) memo.quiet.set(p.quiet, figures);
+        });
       }
       return known({ live: valuesWith(memo.base, live), next: valuesWith(memo.base, next), levels, nextLevels } as DeepReadonly<LiveOutput>, 0);
     },
