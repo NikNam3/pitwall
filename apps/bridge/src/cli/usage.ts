@@ -54,6 +54,7 @@ export const USAGE = `usage: pitwall <live|replay|tap|reprocess|import> …
                             <setting> is veryShort, short, medium, mediumLong, long or full (without it: not entered)
                             <session> is <sessionUid>/<weekendId>; --feed defaults to the bridge's only feed
   profiles check <estimatorId> [--leave session|round] [--track id] [--from-neutral] [--json <out.json>] [--against <today.json>]
+  profiles check --all [--leave session|round] [--track id] [--from-neutral] [--json <out.json>]
                             the held-out check of one estimator over the complete stored sessions; stores and publishes nothing
 
 The WebSocket server listens on 127.0.0.1 only. Ports, the UDP bind address and the data directory

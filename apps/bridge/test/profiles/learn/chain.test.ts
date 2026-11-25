@@ -352,7 +352,7 @@ describe('runChain: which sessions teach (design §9; R6, R58; C62a)', () => {
       toy({ id: 'toy-corr8', key: 'wear-factors.trackCorrection.8', who: 'track', log: [] }),
     ];
     const entries = [
-      entry('toy.tyre', 'tyre', { estimator: 'toy-tyre', value: 5, spread: 2 }),
+      entry('toy.tyre', 'tyre', { estimator: 'toy-tyre', value: 5, spread: 2000 }),
       entry('wear-factors.trackCorrection.7', 'track', { estimator: 'toy-corr7', value: 1, spread: 0.5 }),
       entry('wear-factors.trackCorrection.8', 'track', { estimator: 'toy-corr8', value: 1, spread: 0.5 }),
     ];
@@ -363,7 +363,7 @@ describe('runChain: which sessions teach (design §9; R6, R58; C62a)', () => {
     expect(compoundCode(ActualCompound.wet)).toBe(8);
     for (const p of ['tyre:7', 'tyre:8']) {
       for (const [key, v] of Object.entries(result.values[p] ?? {})) expect(v.source.kind, `${p}|${key}`).not.toBe('learned');
-      expect(keptDeclared(result.values[p]?.['toy.tyre'], 5, 2)).toBe(true);
+      expect(keptDeclared(result.values[p]?.['toy.tyre'], 5, 2000)).toBe(true);
     }
     expect(keptDeclared(result.values[TRACK]?.['wear-factors.trackCorrection.7'], 1, 0.5)).toBe(true);
     expect(keptDeclared(result.values[TRACK]?.['wear-factors.trackCorrection.8'], 1, 0.5)).toBe(true);
@@ -521,14 +521,14 @@ describe('runChain: no thin-data rules (R63, R64; math §9.5)', () => {
   it('an input that never varied gives its parent ± spread, flagged noData (R63)', () => {
     const at = (x: (j: number) => number) => {
       const e = toy({ id: 'toy-slope', key: 'toy.slope', who: 'track', log: [], slope: true });
-      const entries = [entry('toy.slope', 'track', { estimator: 'toy-slope', value: 0.3, spread: 0.2 })];
+      const entries = [entry('toy.slope', 'track', { estimator: 'toy-slope', value: 0.3, spread: 100 })];
       const slots: ToySlot[] = AI.map((ai) => ({ ai, laps: Array.from({ length: 6 }, (_, j) => ({ y: 1000 + 2 * x(j), x: x(j) })) }));
       return run({ estimators: [e], sessions: [toySession({ uid: 1, slots })], entries });
     };
     const flat = at(() => 5);
     const v = flat.values[TRACK]?.['toy.slope'];
     expect(num(v)).toBeCloseTo(0.3, 9);
-    expect(v?.total).toBeCloseTo(0.2, 9);
+    expect(v?.total).toBeCloseTo(100, 9);
     expect(v?.source.kind === 'learned' && v.source.noData).toBe(true);
     expect(flat.noData).toContain(ref(TRACK, 'toy.slope'));
     // an input that varied: learned, not flagged

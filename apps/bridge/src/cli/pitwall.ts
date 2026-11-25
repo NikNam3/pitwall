@@ -27,6 +27,7 @@ const OPTIONS = {
   leave: { type: 'string' },
   track: { type: 'string' },
   'from-neutral': { type: 'boolean' },
+  all: { type: 'boolean' },
   against: { type: 'string' },
   compare: { type: 'string' },
   runs: { type: 'string' },
