@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T08:28+01:00",
+ "updated": "2026-11-25T08:57+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -217,8 +217,8 @@
     {
      "id": "M13",
      "name": "Seat-link migration",
-     "state": "review",
-     "updated": "2026-11-25T07:53+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T08:57+01:00"
     },
     {
      "id": "M9",
@@ -295,8 +295,8 @@
     {
      "id": "E12",
      "name": "wear-factors",
-     "state": "test",
-     "updated": "2026-11-25T08:28+01:00"
+     "state": "implement",
+     "updated": "2026-11-25T08:57+01:00"
     },
     {
      "id": "E13",
@@ -307,8 +307,8 @@
     {
      "id": "E14",
      "name": "fuel",
-     "state": "review",
-     "updated": "2026-11-25T07:24+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T08:57+01:00"
     },
     {
      "id": "E15",
@@ -325,14 +325,14 @@
     {
      "id": "E17",
      "name": "race-interaction",
-     "state": "review",
-     "updated": "2026-11-25T07:24+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T08:57+01:00"
     },
     {
      "id": "E18",
      "name": "imperfection",
      "state": "implement",
-     "updated": "2026-11-25T07:24+01:00"
+     "updated": "2026-11-25T08:57+01:00"
     },
     {
      "id": "C1",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "08:45 Nov 25: 23 of 44 + M8B, M8C merged. Batch 7 (E17, E14, M13, B6FIX) in its check. Running: E3 (impl r3), M8D (shared chain covariance), E12 (round 4 tests). Queued: M7a round 2, E13, E18 r3, C7, M7. Batch 7 merge ~09:30; Plan 2 end ~night Nov 25"
+ "eta": "09:30 Nov 25: batch 7 merged (E14, E17, M13 + B6FIX; 26 of 44 + shared M8B, M8C). Its review: 4 fixable findings (B7FIX queued) + Q12 for the user. Running: E3 (impl r3), M7a (impl r2), M8D, E18 (impl r3). Queued: E12 (impl r4), B7FIX, E13, C7, M7. Plan 2 end ~night Nov 25"
 }
