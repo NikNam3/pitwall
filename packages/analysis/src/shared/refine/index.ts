@@ -635,12 +635,53 @@ const termReadsState = (term: EntryKey): boolean => {
 };
 
 /** The term's members and its start variance in the term entry's unit (ruling Q2: own total² where the term's coefficient is 0). */
-const termOf = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind): { members: Member[]; termVar: number } => {
+type Term = { members: Member[]; termVar: number };
+
+/**
+ * What a pass derives from the run snapshot alone (never from the projection, C31): per estimator, snapshot values,
+ * association and race-length setting, the moving values, the estimator's own values (`ownValues`) and the terms that
+ * read no lap state. A pure memo: keyed by the snapshot's objects, which are fixed for the run (C62a), so a new snapshot
+ * or association is a new key and every pass answers what a fresh computation does.
+ */
+type Memo = { moving: Moving[]; base: Record<ProfileId, Record<EntryKey, ProfileValue>>; terms: Map<string, Term> };
+const memos = new WeakMap<Values, WeakMap<Association, WeakMap<Estimator<unknown>, Map<string, Memo>>>>();
+
+const memoOf = (e: Estimator<unknown>, run: Run): Memo => {
+  let byAssociation = memos.get(run.values);
+  if (byAssociation === undefined) memos.set(run.values, (byAssociation = new WeakMap()));
+  let byEstimator = byAssociation.get(run.association);
+  if (byEstimator === undefined) byAssociation.set(run.association, (byEstimator = new WeakMap()));
+  let bySetting = byEstimator.get(e);
+  if (bySetting === undefined) byEstimator.set(e, (bySetting = new Map()));
+  const key = `${run.rl}|${run.baseMs}`;
+  let memo = bySetting.get(key);
+  if (memo === undefined) {
+    memo = { moving: movingOf(e, run), base: ownValues(e, run.values), terms: new Map() };
+    bySetting.set(key, memo);
+  }
+  return memo;
+};
+
+const termOf = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind): Term => {
   const slot = slotOf(m, run);
   const difficulty = slot.role === 'ai' ? run.difficulty : null;
   const root = rootOf(m.key);
   // the state only where a coefficient reads it: evolution by progress, γ by the fuel load (R48)
   const stated = termReadsState(root);
+  if (stated) return termAt(e, m, run, kind, slot, difficulty, root, true);
+  // a term reading no state is the same every pass of the snapshot, the association and the session's settings
+  const terms = memoOf(e, run).terms;
+  const key = `${m.ref}|${kind}|${difficulty}`;
+  let term = terms.get(key);
+  if (term === undefined) {
+    term = termAt(e, m, run, kind, slot, difficulty, root, false);
+    terms.set(key, term);
+  }
+  return term;
+};
+
+/** `termOf`'s figures, computed. */
+const termAt = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind, slot: TermSlot, difficulty: number | null, root: EntryKey, stated: boolean): Term => {
   const state: LapState = { progressLaps: stated ? run.progressLaps() : 0, fuelKg: stated ? run.fuelKg(slot.driver) : 0, setAgeLaps: 0, wearPct: 0, difficulty, race: kind === 'race' };
   const members = termMembers(ALL_ENTRIES, [e], root, slot, { kind, difficulty, raceLength: run.rl }, state, run.baseMs ?? 1);
   const own = members.find((x) => x.ref === m.ref)?.coef ?? 0;
@@ -750,7 +791,7 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
         ups.push((out as { value: DeepReadonly<RoundOutput> }).value);
       }
       const run = runOf(view, false);
-      const moving = movingOf(e, run);
+      const moving = memoOf(e, run).moving;
       const byRef = new Map(moving.map((m) => [m.ref, m]));
       const observations: Record<ValueRef, RoundObservation[]> = {};
       const names: string[] = [];
@@ -775,7 +816,7 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
         round.set(m.ref, roundValue(m, termVar, obs));
         for (const n of names) bySession.get(n)?.set(m.ref, valueIn(m, termVar, obs, n));
       }
-      const base = ownValues(e, run.values);
+      const base = memoOf(e, run).base;
       return known(
         {
           round: valuesWith(base, round),
@@ -810,6 +851,69 @@ const levelDraw = (m: Moving, round: readonly RoundObservation[], target: string
 };
 
 /**
+ * `Var(Σ c · (value + level))` over `sel` where the chain covariance is diagonal: every value independent (no
+ * sensitivity, no block) and every level unobserved (its prior, τ_W² + τ_S² · ν / (ν − 2), as chainCovariance's level
+ * posterior without observations). Each ref's diagonal is its value's own² plus its level's prior; the sum runs in
+ * chainCovariance's order, so the figure is the same to the bit. Null where the covariance is not diagonal.
+ */
+const diagonalVariance = (values: readonly ChainedValue[], levels: readonly LevelDraw[], sel: readonly { ref: ValueRef; c: number }[]): number | null => {
+  for (const l of levels) if (l.observations.length > 0) return null;
+  const ownOf = new Map<ValueRef, number>();
+  for (const c of values) {
+    if (c.block !== undefined || !Number.isFinite(c.own)) return null;
+    for (const _ in c.sensitivities) return null;
+    ownOf.set(c.ref, c.own * c.own);
+  }
+  const priorOf = new Map<ValueRef, number>();
+  for (const l of levels) priorOf.set(l.ref, l.tauRound * l.tauRound + l.tauSession * l.tauSession * tFactor(l.nu));
+  let v = 0;
+  for (const s of sel) {
+    const own = ownOf.get(s.ref);
+    const prior = priorOf.get(s.ref);
+    if (own === undefined && prior === undefined) throw new Error(`chainCovariance: ${s.ref} has no value and no level`);
+    const d = own === undefined ? (prior as number) : prior === undefined ? own : own + prior;
+    v += s.c * s.c * d;
+  }
+  return Math.max(0, v);
+};
+
+/**
+ * `chainSpread` where its covariance is diagonal without building the closure: the term's own level unobserved, every
+ * upstream level it selects unobserved, every member value independent (no sensitivity, no block), so the closure is
+ * the members themselves and nothing outside them is read. The same figures as the general path (`diagonalVariance`);
+ * null where any of that does not hold.
+ */
+const directSpread = (m: Moving, others: readonly Member[], termCoef: number, draws: readonly LevelDraw[], ownDraw: LevelDraw, run: Run): { total: number; own: number } | null => {
+  if (ownDraw.observations.length > 0) return null;
+  const values: ChainedValue[] = [];
+  const add = (ref: ValueRef): boolean => {
+    const [profile, key] = splitRef(ref);
+    const v = held(run.values, profile, key);
+    if (v === undefined || !v.value.known) return true;
+    if (v.block !== undefined) return false;
+    for (const _ in v.sensitivities) return false;
+    if (!values.some((c) => c.ref === ref)) values.push({ ref, value: v.value.value, own: v.own, df: v.df, sensitivities: v.sensitivities });
+    return true;
+  };
+  if (!add(m.ref)) return null;
+  for (const x of others) if (!add(x.ref)) return null;
+  if (!values.some((c) => c.ref === m.ref)) return { total: 0, own: 0 };
+  const upstream: LevelDraw[] = [];
+  for (const d of draws) {
+    if (d.ref === m.ref || !others.some((x) => x.ref === d.ref)) continue;
+    if (d.observations.length > 0 || upstream.some((u) => u.ref === d.ref)) return null;
+    upstream.push(d);
+  }
+  const sel = [{ ref: m.ref, c: 1 }, ...others.filter((x) => values.some((c) => c.ref === x.ref)).map((x) => ({ ref: x.ref, c: x.coef / termCoef }))];
+  const total = diagonalVariance(values, [...upstream, ownDraw], sel);
+  if (total === null) return null;
+  const t = Math.sqrt(total);
+  if (upstream.length === 0) return { total: t, own: t };
+  const own = diagonalVariance(values, [ownDraw], sel);
+  return own === null ? null : { total: t, own: Math.min(t, Math.sqrt(own)) };
+};
+
+/**
  * The spread of Σ c · (value + level) over the term by the chain covariance (layer 1 and 2): `total` with every value
  * and the upstream levels its observations read; `own` conditional on the reads (every value outside the term's members
  * at own spread 0, no upstream level). Without reads the two are the same and computed once.
@@ -817,6 +921,8 @@ const levelDraw = (m: Moving, round: readonly RoundObservation[], target: string
 const chainSpread = (members: readonly Member[], m: Moving, draws: readonly LevelDraw[], ownDraw: LevelDraw, run: Run): { total: number; own: number } => {
   const termCoef = members.find((x) => x.ref === m.ref)?.coef ?? 0;
   const others = termCoef === 0 ? [] : members.filter((x) => x.ref !== m.ref && x.coef !== 0);
+  const direct = directSpread(m, others, termCoef, draws, ownDraw, run);
+  if (direct !== null) return direct;
   const read: ReadValue = (p, k) => held(run.values, p, k);
   const keep = new Set<ValueRef>([m.ref, ...others.map((x) => x.ref)]);
   const refs = new Set<ValueRef>(keep);
@@ -828,6 +934,8 @@ const chainSpread = (members: readonly Member[], m: Moving, draws: readonly Leve
   if (!present.has(m.ref)) return { total: 0, own: 0 };
   const sel = [{ ref: m.ref, c: 1 }, ...others.filter((x) => present.has(x.ref)).map((x) => ({ ref: x.ref, c: x.coef / termCoef }))];
   const variance = (values: readonly ChainedValue[], levels: readonly LevelDraw[]): number => {
+    const diagonal = diagonalVariance(values, levels, sel);
+    if (diagonal !== null) return diagonal;
     const cov = chainCovariance(values, levels, sel.map((s) => s.ref));
     let v = 0;
     sel.forEach((a, i) => sel.forEach((b, j) => (v += a.c * b.c * ((cov[i] as number[])[j] as number))));
@@ -888,6 +996,7 @@ export function refinedCalculator(
         }
       }
       const run = runOf(view, true);
+      const memo = memoOf(e, run);
       const name = sessionName({ sessionUid: view.live.sessionUid, weekendId: String(view.live.session.link.weekend) });
       const slice = liveSlice(view);
       const stat = spec.liveFrom === undefined ? e.measure(slice, run.ctx) : spec.liveFrom.statistic(view.outputs.get(spec.liveFrom.unit), slice);
@@ -899,7 +1008,7 @@ export function refinedCalculator(
       const next = new Map<ValueRef, ProfileValue>();
       const levels: LevelDraw[] = [];
       const nextLevels: LevelDraw[] = [];
-      for (const m of movingOf(e, run)) {
+      for (const m of memo.moving) {
         const basisObs = (round.observations[m.ref] ?? []) as RoundObservation[];
         const own = inProvenance(m.learned, name) ? [] : (liveObs.get(m.ref) ?? []);
         const all = [...basisObs, ...own];
@@ -921,8 +1030,7 @@ export function refinedCalculator(
         live.set(m.ref, { ...v, ...chainSpread(here.members, m, upLevels, draw, run) });
         next.set(m.ref, n);
       }
-      const base = ownValues(e, run.values);
-      return known({ live: valuesWith(base, live), next: valuesWith(base, next), levels, nextLevels } as DeepReadonly<LiveOutput>, 0);
+      return known({ live: valuesWith(memo.base, live), next: valuesWith(memo.base, next), levels, nextLevels } as DeepReadonly<LiveOutput>, 0);
     },
   };
 }

@@ -20,7 +20,7 @@ import {
   type Span,
   type ZoneFlagDetail,
 } from '@pitwall/domain';
-import { spansOverlapping, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import { coverageOf, spansOverlapping, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
 import { progressOf } from '../gaps/gaps.ts';
 import { touchesNeutralisation } from '../lap-classes/index.ts';
 import { emptyDamageJumps, foldDamageJumps, type DamageJumpFold, type DamageJumpOptions } from '../shared/damage-jumps.ts';
@@ -156,22 +156,25 @@ function quantileOfSorted(values: readonly number[], n: number, q: number): numb
 
 /** The car's reference for segment `segment` of lap `lap`: over its last clean laps before it with a time of the segment; `null` without one. */
 function referenceOf(car: CarFold, lap: number, segment: number): Ms | null {
-  // the window's times, kept ascending while filled
-  const window: number[] = [];
-  for (let l = lap - 1; l >= 1 && window.length < REFERENCE_LAPS; l--) {
+  // the window's times, kept ascending while filled (a scratch buffer: filled and read within this call only)
+  const window = WINDOW;
+  let n = 0;
+  for (let l = lap - 1; l >= 1 && n < REFERENCE_LAPS; l--) {
     if (car.clean[l] !== true) continue;
     const ms = car.durations[l]?.[segment];
     if (ms === undefined) continue;
-    let i = window.length;
-    window.push(ms);
+    let i = n++;
     while (i > 0 && (window[i - 1] as number) > ms) {
       window[i] = window[i - 1] as number;
       i--;
     }
     window[i] = ms;
   }
-  return window.length === 0 ? null : quantileOfSorted(window, window.length, REFERENCE_QUANTILE);
+  return n === 0 ? null : quantileOfSorted(window, n, REFERENCE_QUANTILE);
 }
+
+/** `referenceOf`'s window: no call leaves anything in it that a later one reads. */
+const WINDOW: number[] = Array.from({ length: REFERENCE_LAPS }, () => 0);
 
 /** The car's clean laps its reference rests on now: its clean laps, at most `REFERENCE_LAPS`. */
 export function referenceLapsOf(acc: MistakesAcc, carId: CarId): number {
@@ -214,11 +217,6 @@ function insertSorted(list: number[], value: number): void {
   let i = list.length;
   while (i > 0 && (list[i - 1] as number) > value) i--;
   list.splice(i, 0, value);
-}
-
-/** A span with an effect on the mini-sector: its row marks it; a yellow only in the zone it flags. */
-function applySpan(machine: MachineId, span: DeepReadonly<Span>, seg: Segment): void {
-  if (covers(machine, span, seg)) applyEffect(machine, span, seg);
 }
 
 /** What a span covering the mini-sector says about it: its row marks it; a yellow only in the zone it flags. */
@@ -342,7 +340,11 @@ function foldSpan(acc: MistakesAcc, machine: MachineId, span: DeepReadonly<Span>
     else acc.session.push(span);
     cars = acc.cars.filter((car) => car !== undefined);
   }
-  for (const car of cars) for (const [, seg] of segmentsAround(car.segments, span.startFrame, span.endFrame)) applySpan(machine, span, seg);
+  // the span's coverage, built once by the projection module's query (C26), asked per mini-sector around it
+  const covered = coverageOf({ history: { spans: { [machine]: [span] } } }, machine);
+  for (const car of cars) {
+    for (const [, seg] of segmentsAround(car.segments, span.startFrame, span.endFrame)) if (covered(seg.startFrame, seg.endFrame)) applyEffect(machine, span, seg);
+  }
 }
 
 /** Folds the projection's entries after the folded ones into `acc` (mutated and returned). */
