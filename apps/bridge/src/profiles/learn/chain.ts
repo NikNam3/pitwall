@@ -359,6 +359,23 @@ function estimateFit(run: Run, e: Estimator<unknown>, list: readonly Weighted[],
 }
 
 /**
+ * A session's age weight per rate ref, as its estimator's own `discount` set it (round 3 ruling, Q1 a): the weights
+ * the `rates` of `estimateGroup` over that session's discounted statistic carry, exposure-weighted where it holds
+ * several records; an identity-discount estimator's stay 1 (R16). The τ step's count likelihood weights the session's
+ * term by it; its events and exposure stay raw.
+ */
+function countWeights(rates: Readonly<Record<ValueRef, readonly CountSession[]>> | undefined): Map<ValueRef, number> {
+  const out = new Map<ValueRef, number>();
+  for (const [ref, list] of Object.entries(rates ?? {}) as [ValueRef, readonly CountSession[]][]) {
+    if (list.length === 0) continue;
+    const exposure = list.reduce((a, x) => a + x.exposure, 0);
+    const weight = exposure > 0 ? list.reduce((a, x) => a + x.weight * x.exposure, 0) / exposure : list.reduce((a, x) => a + x.weight, 0) / list.length;
+    if (Number.isFinite(weight)) out.set(ref, weight);
+  }
+  return out;
+}
+
+/**
  * The per-setting path (R68, R69, R74, R77; review M1): 1. each setting's τs of a kind-1 entry (`profileTaus` over that
  * setting's sessions), 1b. the pooled key's τs over every linked session; then, for given reads, 2. each setting
  * group's data-only estimate (`estimateGroup` with those τs), 3. `raceLengthBetween` once per key over every profile
@@ -386,7 +403,7 @@ function perSettingFitter(
     const observed = weighted.map((w) => {
       const o = e.observe(w.stat, read, ctx);
       const counts = (Object.entries(o.values) as [ValueRef, Observation][]).flatMap(([ref, x]) => (x.kind === 'counts' ? [[ref, x] as const] : []));
-      return { w, obs: normalObservations(o), counts };
+      return { w, obs: normalObservations(o), counts, weights: counts.length > 0 ? countWeights(estimateGroup(w.stat, read, {}, ctx).rates) : new Map<ValueRef, number>() };
     });
     const learnTaus = (d: EntryDeclaration, at: EntryKey, members: typeof observed): Record<ProfileId, { round: number; session: number }> => {
       const pop = populationOf(d, stage);
@@ -397,7 +414,7 @@ function perSettingFitter(
       const groups = new Map<ProfileId, LevelGroup[]>();
       // a count level on the log-rate (R43): each session's counts, a session without exposure telling nothing
       const countGroups = new Map<ProfileId, (CountSession & { round: string })[]>();
-      for (const { w, obs, counts } of members) {
+      for (const { w, obs, counts, weights } of members) {
         for (const [ref, o] of obs) {
           const profile = mine(ref);
           if (profile !== null) groups.set(profile, [...(groups.get(profile) ?? []), { y: o.value, v: o.variance, round: w.s.round }]);
@@ -405,7 +422,7 @@ function perSettingFitter(
         for (const [ref, o] of counts) {
           const profile = mine(ref);
           if (profile === null || !(o.exposure > 0)) continue;
-          countGroups.set(profile, [...(countGroups.get(profile) ?? []), { events: o.events, exposure: o.exposure, weight: 1, round: w.s.round }]);
+          countGroups.set(profile, [...(countGroups.get(profile) ?? []), { events: o.events, exposure: o.exposure, weight: weights.get(ref) ?? 1, round: w.s.round }]);
         }
       }
       if (groups.size > 0 && countGroups.size > 0) throw new Error(`${at}: normal and count observations of one entry`);
