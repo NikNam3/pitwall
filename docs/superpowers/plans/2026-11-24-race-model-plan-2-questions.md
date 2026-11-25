@@ -124,3 +124,13 @@ C31.2: an accumulator is a pure fold over projection entries + config, holding n
 - (C) No contract change: the geometry enters each frame as an input of the fold (read from `view.track` per frame, never kept); the same cost question as (B), smaller.
 
 **Answer:** _open_
+
+## Q13. Math §12 contradicts itself on the race draw's levels (C7)
+
+§12 says layer 2 draws each level "given the drawn values" (prior 0 ± τ, never the total; M2b's `chainCovariance`), and also that "integrated over layer 1, a term's session value has exactly R35's start and update". Both hold only when a term's learned spread is small next to its τs: under R35 the data updates the whole term (learned spread + level); under the two-layer draw layer 1 never updates, so the data moves only the level. Worked: σ_own 3, τ 5 and 8 → draw mean 108.33 vs R35 108.60; the planning `next` draw: mean 0.00116, sd 0.00414 vs next's 0.00211, 0.00359.
+
+- (A) Keep the explicit rule (`chainCovariance`'s, built); strike "exactly R35" from §12; the two tests check the term against `chainCovariance`. No code change. Cost: where data is strong and the learned spread wide, the Monte Carlo term stays too wide and too near the learned value (biases the planning pass's `next` draw).
+- (B) Make the draw match R35: layer 2 draws the term's round deviation from R35's posterior (prior = learned term spread widened by τ), the level = that deviation minus the drawn members. Needs each term's member list in `LevelDraw`, a change to `chainCovariance`'s layer 2 (M2b) and test 1's update.
+- (C) Condition layer 1 on the observations too (the exact joint posterior): moves learned values during a run, against R24a.
+
+**Answer:** _open_
