@@ -5,8 +5,9 @@
 // jump in the segment), `traffic` (within `trafficGapMs` behind another car at its start), else `own`; `big` over
 // `bigLossMs`. A segment without a reference has no entry (C3), nor one with no racing pace (a pit visit: the behaviour
 // table's `excluded`). Incremental (C31): the accumulator folds the projection alone (`fold.ts`); `output` adds what the
-// open spans say (C20). A calculator: no topic (C42).
-import type { CarId, MachineId, MiniSectorLoss, MistakesOutput, OpenSpan } from '@pitwall/domain';
+// open spans say (C20), and per car and lap the summary of the lap's entries (`lapSummaries`, F6SUM), built in the same
+// pass as the entries, so equal to them by construction. A calculator: no topic (C42).
+import { MINI_SECTORS, type CarId, type LapLossSummary, type MachineId, type MiniSectorLoss, type MistakesOutput, type OpenSpan } from '@pitwall/domain';
 import { openSpansOf, type DeepReadonly, type EngineView, type IncrementalCalculator } from '@pitwall/engine/readers';
 import { DAMAGE_CONFIG } from '../damage/config.ts';
 import {
@@ -94,11 +95,15 @@ function output(acc: MistakesAcc, view: EngineView): MistakesOutput {
   const zoneEnd = zoneEndsOf(acc, view);
   const byCar: MiniSectorLoss[][] = [];
   const referenceLaps: number[] = [];
+  const lapSummaries: LapLossSummary[][] = [];
   for (let id = 0; id < acc.cars.length; id++) {
     const carId = id as CarId;
     const car = acc.cars[id];
     const entries: MiniSectorLoss[] = [];
+    const summaries: LapLossSummary[] = [];
+    const counts: number[] = [];
     byCar.push(entries);
+    lapSummaries.push(summaries);
     referenceLaps.push(referenceLapsOf(acc, carId));
     if (car === undefined) continue;
     const overlay = openOverlay(car, carId, effects, zoneEnd);
@@ -109,10 +114,33 @@ function output(acc: MistakesAcc, view: EngineView): MistakesOutput {
       if (seg.lossMs === null || seg.excluded || open === 'excluded') continue;
       const yellow = seg.yellowZones.length > 0 && seg.yellowZones.some((zone) => segmentStart(seg.segment) < zoneEnd(zone));
       const kind = seg.neutralised || yellow || open === 'neutralised' ? 'neutralised' : seg.contact ? 'contact' : seg.traffic ? 'traffic' : 'own';
-      entries.push({ carId, lap: seg.lap, segment: seg.segment, at: seg.endAt, frame: seg.endFrame, lossMs: seg.lossMs, kind, big: seg.lossMs > bigLossMs });
+      const big = seg.lossMs > bigLossMs;
+      entries.push({ carId, lap: seg.lap, segment: seg.segment, at: seg.endAt, frame: seg.endFrame, lossMs: seg.lossMs, kind, big });
+      summarise(summaries, counts, seg.lap, seg.endFrame, kind === 'own' && !big ? seg.lossMs : null);
     }
+    // all own only with an entry for every mini-sector of the lap (E18's rule)
+    for (let k = 0; k < summaries.length; k++) if (counts[k] !== MINI_SECTORS) (summaries[k] as LapLossSummary).allOwn = false;
   }
-  return { byCar, referenceLaps };
+  return { byCar, referenceLaps, lapSummaries };
+}
+
+/**
+ * Adds one entry of lap `lap` (on frame `frame`; `ownMs` its loss when `own` and not big, else `null`) to the car's
+ * summaries, `counts` holding each summary's number of entries (F6SUM). A car's entries come in frame order, so lap by
+ * lap: an entry of another lap than the last summary's starts a new one.
+ */
+function summarise(summaries: LapLossSummary[], counts: number[], lap: number, frame: LapLossSummary['firstFrame'], ownMs: number | null): void {
+  let last = summaries.at(-1);
+  if (last?.lap !== lap) {
+    last = { lap, ownLossMs: 0, allOwn: true, firstFrame: frame, lastFrame: frame };
+    summaries.push(last);
+    counts.push(0);
+  }
+  counts[counts.length - 1] = (counts.at(-1) as number) + 1;
+  if (ownMs === null) last.allOwn = false;
+  else last.ownLossMs += ownMs;
+  if (frame < last.firstFrame) last.firstFrame = frame;
+  if (frame > last.lastFrame) last.lastFrame = frame;
 }
 
 /** Per car its mini-sectors' losses against its own reference, by cause (F6). */
