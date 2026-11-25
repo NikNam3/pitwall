@@ -37,6 +37,8 @@ export const SLICK_CODES = [16, 17, 18, 19, 20, 21, 22] as const;
 /** The game's actual compound id of each actual compound the unit knows (the slicks, the inter, the wet). */
 const CODE_OF: ReadonlyMap<ActualCompound, number> = new Map([...SLICK_CODES, 7, 8].map((c) => [actualCompoundFromCode(c), c]));
 const SLICKS: ReadonlySet<number> = new Set(SLICK_CODES);
+const INTER = actualCompoundFromCode(7);
+const WET = actualCompoundFromCode(8);
 
 /** The game's actual compound id of `compound`, or none (an F2 or classic compound). */
 export const compoundCode = (compound: ActualCompound): number | undefined => CODE_OF.get(compound);
@@ -62,16 +64,16 @@ export function wearFactorsOf(code: number, read: ReadValue, roles: WearRoles): 
 /**
  * The green wear prediction of one lap in % (the mean of the four corners; math §2.2): 70 / usableLife ×
  * `wear-factors.tyre` × `wear-factors.trackCorrection.<compound>` × `wear-factors.driver`, from the values `read` gives
- * for the profiles `roles` names (a run's refined values, learning's stage before). `set`: the fitted set as TyreSets
- * gives it (its actual compound, its usable life). Unknown for a compound the unit does not learn (the inter and the wet
- * are deferred, R31) or a factor the read holds none of (C3).
+ * for the profiles `roles` names (a run's refined values, learning's stage before). `lap`: the lap's actual compound and
+ * its fitted set's usable life (as TyreSets gives it). Unknown for a compound the unit does not learn (the inter and the
+ * wet are deferred, R31) or a factor the read holds none of (C3).
  */
-export function greenWearPct(set: { actualCompound: ActualCompound; usableLifeLaps: number }, read: ReadValue, roles: WearRoles): Known<number> {
-  const code = compoundCode(set.actualCompound);
-  if (code === undefined || !SLICKS.has(code) || !(set.usableLifeLaps > 0)) return unknown('notApplicable');
+export function greenWearPct(lap: { actualCompound: ActualCompound; usableLifeLaps: number }, read: ReadValue, roles: WearRoles): Known<number> {
+  const code = compoundCode(lap.actualCompound);
+  if (code === undefined || !SLICKS.has(code) || !(lap.usableLifeLaps > 0)) return unknown('notApplicable');
   const f = wearFactorsOf(code, read, roles);
   if (f === undefined) return unknown('notApplicable');
-  return known((70 / set.usableLifeLaps) * f.tyre * f.track * f.driver, 0);
+  return known((70 / lap.usableLifeLaps) * f.tyre * f.track * f.driver, 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -99,29 +101,30 @@ export type SessionWear = {
 /** The statistic: the sessions in the order combined (raw values, math §8.2). */
 export type WearStat = readonly SessionWear[];
 
-const CORNERS = ['fl', 'fr', 'rl', 'rr'] as const;
+/** One corner's wear over the lap, or none when either end is unknown. */
+const cornerWear = (a: DeepReadonly<Known<number>>, b: DeepReadonly<Known<number>>): number | undefined => (a.known && b.known ? b.value - a.value : undefined);
 
 /** The lap's wear in the mean of the four corners (%), or none when a corner is unknown (realism hides a rival's, C8). */
 const meanWear = (start: DeepReadonly<Corners<Known<number>>>, end: DeepReadonly<Corners<Known<number>>>): number | undefined => {
-  let sum = 0;
-  for (const c of CORNERS) {
-    const a = start[c];
-    const b = end[c];
-    if (!a.known || !b.known) return undefined;
-    sum += b.value - a.value;
-  }
-  return sum / 4;
+  const fl = cornerWear(start.fl, end.fl);
+  const fr = cornerWear(start.fr, end.fr);
+  const rl = cornerWear(start.rl, end.rl);
+  const rr = cornerWear(start.rr, end.rr);
+  return fl === undefined || fr === undefined || rl === undefined || rr === undefined ? undefined : (fl + fr + rl + rr) / 4;
 };
 
 /** The usable life of the lap's fitted set of its own compound, or none. */
 const usableLife = (lap: DeepReadonly<LapRecord>): number | undefined => {
   if (!lap.tyreSets.known) return undefined;
-  const set = lap.tyreSets.value.find((s) => s.fitted && s.actualCompound === lap.actualCompound);
-  return set !== undefined && set.usableLifeLaps > 0 ? set.usableLifeLaps : undefined;
+  for (const s of lap.tyreSets.value) if (s.fitted && s.actualCompound === lap.actualCompound) return s.usableLifeLaps > 0 ? s.usableLifeLaps : undefined;
+  return undefined;
 };
 
 /** Whether `frame` lies in one of the role's frame ranges (the engine's role reader's output, C39). */
-const inRanges = (frame: number, ranges: readonly DeepReadonly<FrameRange>[]): boolean => ranges.some((r) => r.from <= frame && (r.to === undefined || frame < r.to));
+const inRanges = (frame: number, ranges: readonly DeepReadonly<FrameRange>[]): boolean => {
+  for (const r of ranges) if (r.from <= frame && (r.to === undefined || frame < r.to)) return true;
+  return false;
+};
 
 const byOrder = (a: CarWear, b: CarWear): number => a.slot - b.slot || (a.role === b.role ? 0 : a.role === 'ai' ? -1 : 1) || a.compound - b.compound;
 
@@ -134,13 +137,12 @@ export function measureWear(slice: DeepReadonly<SessionSlice>): WearStat {
   const p = slice.projection;
   const laps = currentLaps(p.laps as readonly LapRecord[]);
   // `dryLap` reads the laps only for a car on an inter or a wet; without one the weather alone decides, so it gets none
-  const wetAny = laps.some((l) => {
-    const c = compoundCode(l.actualCompound);
-    return c === 7 || c === 8;
-  });
+  let wetAny = false;
+  for (const l of laps) if (l.actualCompound === INTER || l.actualCompound === WET) wetAny = true;
   // (it reads the laps and the car-driver spans only: no other list is touched, C41)
   const drySource = { history: wetAny ? p : ({ laps: [], spans: p.spans } as unknown as typeof p) };
-  const rows = new Map<string, { slot: number; role: Role; driver: ProfileId; compound: number; laps: number[]; startAt: number[]; x: number[] }>();
+  const rows = new Map<number, { slot: number; role: Role; driver: ProfileId; compound: number; laps: number[]; startAt: number[]; x: number[] }>();
+  const framesByCar = new Map(slice.roleFrames.map((r) => [r.car as number, r]));
   for (const lap of laps) {
     if (lap.inLap || lap.outLap || touchesNeutralisation(lap)) continue;
     const code = compoundCode(lap.actualCompound);
@@ -150,7 +152,7 @@ export function measureWear(slice: DeepReadonly<SessionSlice>): WearStat {
     const life = usableLife(lap);
     if (life === undefined) continue;
     const slot = lap.carId as number;
-    const frames = slice.roleFrames.find((r) => r.car === lap.carId);
+    const frames = framesByCar.get(slot);
     if (frames === undefined) continue;
     const role: Role | null = inRanges(lap.frame, frames.ai) ? 'ai' : inRanges(lap.frame, frames.human) ? 'human' : null;
     if (role === null) continue;
@@ -158,7 +160,8 @@ export function measureWear(slice: DeepReadonly<SessionSlice>): WearStat {
     // an unassigned human role names no profile: no learned value, so its laps teach nothing and enter no reference (R49)
     if (driver === null) continue;
     if (!dryLap(lap, p.weather, drySource)) continue;
-    const k = `${slot}|${role}|${code}`;
+    // one row per slot, role and compound (compound ids < 100)
+    const k = (slot * 2 + (role === 'ai' ? 0 : 1)) * 100 + code;
     let row = rows.get(k);
     if (row === undefined) {
       row = { slot, role, driver, compound: code, laps: [], startAt: [], x: [] };
@@ -166,7 +169,8 @@ export function measureWear(slice: DeepReadonly<SessionSlice>): WearStat {
     }
     row.laps.push(lap.lapNumber);
     row.startAt.push(lap.completedAt - lap.lapTimeMs);
-    row.x.push(Math.log(wear) - Math.log(70 / life));
+    // log(wear / (70 / life))
+    row.x.push(Math.log((wear * life) / 70));
   }
   const drivers = new Map<string, { profile: ProfileId; role: Role }>();
   for (const role of ['ai', 'human'] as const) {

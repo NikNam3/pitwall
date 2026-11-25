@@ -122,13 +122,13 @@ export const compoundObs =
 // The driver: its laps against the leave-one-out field of its session and compound (R36, R42, R46)
 
 /** A car's laps with its full learned prediction (`wearFactorsOf`: the one formula) and lap noise; none without them (R49). */
-type Full = { row: CarWear; logPred: number; driverValue: number; sigma: number };
+type Full = { row: CarWear; logPred: number; driverValue: number; sigma: number; driverRef: ValueRef; noiseRef: ValueRef };
 
 const fullOf = (s: SessionWear, read: ReadValue, row: CarWear): Full | undefined => {
   const f = wearFactorsOf(row.compound, read, { track: s.track, tyre: tyreOf(s, row.compound), driver: row.driver });
   const sigma = positive(read, row.driver, NOISE_KEY);
   if (f === undefined || sigma === undefined || !(f.tyre > 0 && f.track > 0 && f.driver > 0)) return undefined;
-  return { row, logPred: Math.log(f.tyre) + Math.log(f.track) + Math.log(f.driver), driverValue: f.driver, sigma };
+  return { row, logPred: Math.log(f.tyre) + Math.log(f.track) + Math.log(f.driver), driverValue: f.driver, sigma, driverRef: refOf(row.driver, DRIVER_KEY), noiseRef: refOf(row.driver, NOISE_KEY) };
 };
 
 /**
@@ -176,34 +176,36 @@ export function driverObs(s: SessionWear, read: ReadValue): SessionObs[] {
     const aiOnly = role === 'ai';
     let n = 0;
     let sum = 0;
-    const byCompound: { n: number; others: { driver: ProfileId; k: number; sigma: number; value: number }[]; total: number }[] = [];
+    const byCompound: { n: number; others: readonly Full[]; total: number }[] = [];
     for (const m of mine) {
       const { pool, refs } = poolOf(m.row.compound, aiOnly);
       const others = pool.filter((f) => f.row.slot !== m.row.slot);
-      const total = others.reduce((t, f) => t + f.row.x.length, 0);
+      let total = 0;
+      for (const f of others) total += f.row.x.length;
       let k = 0;
-      m.row.x.forEach((x, i) => {
+      for (let i = 0; i < m.row.x.length; i++) {
         const r = refs.get(`${m.row.slot}/${m.row.laps[i] as number}`);
-        if (r === undefined) return;
-        sum += x - m.logPred - r.refMs;
+        if (r === undefined) continue;
+        sum += (m.row.x[i] as number) - m.logPred - r.refMs;
         k += 1;
-      });
+      }
       if (k === 0 || total === 0) continue;
       n += k;
-      byCompound.push({ n: k, total, others: others.map((f) => ({ driver: f.row.driver, k: f.row.x.length, sigma: f.sigma, value: f.driverValue })) });
+      byCompound.push({ n: k, total, others });
     }
     if (n === 0) continue;
     const dy: Record<ValueRef, number> = {};
     const dv: Record<ValueRef, number> = {};
     let v = (first.sigma * first.sigma) / n;
-    add(dv, refOf(first.row.driver, NOISE_KEY), (2 * first.sigma) / n);
+    add(dv, first.noiseRef, (2 * first.sigma) / n);
     for (const g of byCompound) {
       const share = g.n / n;
       for (const o of g.others) {
+        const k = o.row.x.length;
         // the reference's mean holds −log D_o for each of the other car's laps (R44: its full learned prediction)
-        add(dy, refOf(o.driver, DRIVER_KEY), (share * o.k) / g.total / o.value);
-        v += (share * share * o.k * o.sigma * o.sigma) / (g.total * g.total);
-        add(dv, refOf(o.driver, NOISE_KEY), (share * share * 2 * o.k * o.sigma) / (g.total * g.total));
+        add(dy, o.driverRef, (share * k) / g.total / o.driverValue);
+        v += (share * share * k * o.sigma * o.sigma) / (g.total * g.total);
+        add(dv, o.noiseRef, (share * share * 2 * k * o.sigma) / (g.total * g.total));
       }
     }
     out.push({ profile: first.row.driver, stage: role, y: Math.log(first.driverValue) + sum / n, v, df: n - 1, dy, dv });
