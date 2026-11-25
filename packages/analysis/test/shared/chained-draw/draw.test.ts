@@ -22,15 +22,22 @@ describe('drawRace: the draws equal the chain covariance (math §8.1, §12; R39)
   const G: ValueRef = 'track:3|track-evolution.fuelEffect';
   const CAR: ValueRef = 'car:0|car-pace.offset';
   const DRV: ValueRef = 'driver:ai:5|driver-pace.offset';
+  // a kind-2 value inside the driver's term (R45): the term is DRV + 2 · W
+  const W: ValueRef = 'driver:ai:5|driver-pace.difficultySlope';
   const input: ChainedInput = {
-    values: [value(G, 30, 3), value(CAR, 2, 2, { [G]: 0.5 }), value(DRV, 1, 1, { [G]: 0.2, [CAR]: 1.5 })],
+    values: [value(G, 30, 3), value(CAR, 2, 2, { [G]: 0.5 }), value(DRV, 1, 1, { [G]: 0.2, [CAR]: 1.5 }), value(W, 0.4, 0.5, { [G]: 0.1 })],
     levels: [
+      // layer 2 (math §12 as amended, R81): the term's deviation from R35's posterior, minus its members' drawn deviations
       level(DRV, {
         tauRound: 1.5,
         tauSession: 2,
+        members: [
+          { ref: DRV, c: 1 },
+          { ref: W, c: 2 },
+        ],
         observations: [
-          { session: 'b1', value: 0.8, variance: 1, sensitivities: { [DRV]: -1, [G]: 0.3 } },
-          { session: 'live', value: -0.5, variance: 0.5, sensitivities: { [DRV]: -1 } },
+          { session: 'b1', value: 0.8, variance: 1, sensitivities: { [DRV]: -1, [W]: -2, [G]: 0.3 } },
+          { session: 'live', value: -0.5, variance: 0.5, sensitivities: { [DRV]: -1, [W]: -2 } },
         ],
       }),
       // a later level reads the driver's level drawn before it
@@ -39,7 +46,7 @@ describe('drawRace: the draws equal the chain covariance (math §8.1, §12; R39)
   };
 
   it('the draws\' covariance equals chainCovariance over both layers (5 % over 20 000 draws)', () => {
-    const refs = [G, CAR, DRV];
+    const refs = [G, CAR, DRV, W];
     const want = chainCovariance(input.values, input.levels, refs);
     const draws = drawMany(input, N);
     refs.forEach((a, i) =>
@@ -50,13 +57,23 @@ describe('drawRace: the draws equal the chain covariance (math §8.1, §12; R39)
     );
     // a value without a level is centred on its learned value
     near(mean(of(draws, G)), 30, 3);
+    // layer 2 conditions on the term (R81): the driver's term DRV + 2 · W, drawn first among the levels, is independent
+    // of every layer-1 draw, in chainCovariance's closed form and in the draws
+    const at = (r: ValueRef): number => refs.indexOf(r);
+    const termSd = Math.sqrt((want[at(DRV)]?.[at(DRV)] as number) + 4 * (want[at(DRV)]?.[at(W)] as number) + 4 * (want[at(W)]?.[at(W)] as number));
+    const term = Float64Array.from(of(draws, DRV), (d, i) => d + 2 * (of(draws, W)[i] as number));
+    for (const r of [G, CAR, W]) {
+      const closed = (want[at(DRV)]?.[at(r)] as number) + 2 * (want[at(W)]?.[at(r)] as number);
+      expect(Math.abs(closed)).toBeLessThan(1e-9 * termSd * Math.sqrt(want[at(r)]?.[at(r)] as number));
+      near(covariance(term, of(draws, r)), 0, termSd * sd(of(draws, r)));
+    }
   });
 
   it('drawnRefs: every value\'s ref, then every level\'s ref naming no value; one number per ref', () => {
     const extra: ValueRef = 'track:3|session-levels.base';
     const withExtra: ChainedInput = { values: input.values, levels: [...input.levels, level(extra, { tauRound: 1, tauSession: 1 })] };
-    expect(drawnRefs(withExtra)).toEqual([G, CAR, DRV, extra]);
-    expect(drawRace(withExtra, profileRng(1, 0))).toHaveLength(4);
+    expect(drawnRefs(withExtra)).toEqual([G, CAR, DRV, W, extra]);
+    expect(drawRace(withExtra, profileRng(1, 0))).toHaveLength(5);
   });
 });
 
@@ -96,6 +113,49 @@ describe('drawRace: integrated over layer 1, R35 (math §12; R35, R39)', () => {
     const draws = of(drawMany(input, N), X);
     near(mean(draws), want.value.value, want.total);
     near(sd(draws), want.total, want.total);
+  });
+
+  it("a term's drawn value equals R35's draw whatever layer 1 drew (large learned spread, strong data)", () => {
+    // the term X + 0.5 · Y (R45): X its kind-1 value, reading G; Y a kind-2 value inside it; learned spread √44 ≫ the τs
+    const G: ValueRef = 'track:3|track-evolution.fuelEffect';
+    const X: ValueRef = 'driver:ai:5|driver-pace.offset';
+    const Y: ValueRef = 'driver:ai:5|driver-pace.difficultySlope';
+    const termVar = 0.5 * 0.5 * 4 * 4 + 6 * 6 + 0.5 * 0.5 * 4 * 4;
+    const tau = { tauRound: 1, tauSession: 1.5, nu: NU_NORMAL };
+    const round = [
+      { session: 'b1', obs: { kind: 'normal' as const, value: 112, variance: 1, df: 10, sensitivities: {} } },
+      { session: 'live', obs: { kind: 'normal' as const, value: 108, variance: 1, df: 10, sensitivities: {} } },
+    ];
+    const want = sessionValue(learned(100, Math.sqrt(termVar), { own: 6 }), termVar, { ...tau, scale: { unit: 'entry' } }, round, 'live');
+    if (!want.value.known) throw new Error('sessionValue gave no value');
+    const input: ChainedInput = {
+      values: [value(G, 30, 4), value(X, 100, 6, { [G]: 0.5 }), value(Y, 2, 4)],
+      levels: [
+        level(X, {
+          ...tau,
+          target: 'live',
+          members: [
+            { ref: X, c: 1 },
+            { ref: Y, c: 0.5 },
+          ],
+          observations: round.map((o) => ({ session: o.session, value: o.obs.value - 100, variance: o.obs.variance, sensitivities: { [X]: -1, [Y]: -0.5 } })),
+        }),
+      ],
+    };
+    const draws = drawMany(input, N);
+    const y = of(draws, Y);
+    const g = of(draws, G);
+    const term = Float64Array.from(of(draws, X), (x, i) => x + 0.5 * ((y[i] as number) - 2));
+    // R35's start and update
+    near(mean(term), want.value.value, want.total);
+    near(sd(term), want.total, want.total);
+    // whatever layer 1 drew: uncorrelated with every layer-1 draw, and the same mean where Y drew high or low
+    near(covariance(term, y), 0, want.total * sd(y));
+    near(covariance(term, g), 0, want.total * sd(g));
+    const high = term.filter((_, i) => (y[i] as number) > 2 + 4);
+    const low = term.filter((_, i) => (y[i] as number) < 2 - 4);
+    near(mean(high), want.value.value, want.total, 0.1);
+    near(mean(low), want.value.value, want.total, 0.1);
   });
 });
 

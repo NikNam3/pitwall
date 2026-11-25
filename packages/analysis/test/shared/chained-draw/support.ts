@@ -7,8 +7,11 @@ import { profileRng } from '../../../src/race-forecast/draws.ts';
 /** A learned value of the draw: `value`, own spread `own`, df `df` (0: normal), sensitivities. */
 export const value = (ref: ValueRef, v: number, own: number, sensitivities: Record<ValueRef, number> = {}, df = 0): ChainedValue => ({ ref, value: v, own, df, sensitivities });
 
-/** A level of the draw drawn for session `target`, normal (ν 10⁶) unless `nu` given. */
-export const level = (ref: ValueRef, o: { target?: string; tauRound: number; tauSession: number; nu?: number; observations?: LevelDraw['observations'] }): LevelDraw => ({
+/** A level of the draw drawn for session `target`, normal (ν 10⁶) unless `nu` given; `members` its term's (R45, R81), absent: its value alone. */
+export const level = (
+  ref: ValueRef,
+  o: { target?: string; tauRound: number; tauSession: number; nu?: number; observations?: LevelDraw['observations']; members?: LevelDraw['members'] },
+): LevelDraw => ({
   ref,
   target: o.target ?? 'live',
   tauRound: o.tauRound,
@@ -16,6 +19,7 @@ export const level = (ref: ValueRef, o: { target?: string; tauRound: number; tau
   nu: o.nu ?? 1e6,
   rate: false,
   observations: o.observations ?? [],
+  ...(o.members === undefined ? {} : { members: o.members }),
 });
 
 /** `n` races of `input` under base seed `seed` (races 0 … n − 1): per ref of `drawnRefs(input)` its draws. */
