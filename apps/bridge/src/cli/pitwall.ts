@@ -37,6 +37,8 @@ const OPTIONS = {
   sets: { type: 'string' },
   'race-length': { type: 'string' },
   team: { type: 'string' },
+  'data-dir': { type: 'string' },
+  apply: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const;
 
@@ -63,6 +65,7 @@ const COMMANDS: Record<string, () => Promise<{ run: Command }>> = {
   basis: () => import('./commands/basis.ts'),
   plans: () => import('./commands/plans.ts'),
   profiles: () => import('./commands/profiles.ts'),
+  migrate: () => import('./commands/migrate.ts'),
 };
 
 /** SQLite codes of a file that is not (or no longer) a database. */

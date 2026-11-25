@@ -10,9 +10,17 @@ import { tWeight } from '../shared/estimation/student.ts';
 /**
  * One session's observation of `θ + u_w + d_s`: counts over exposure (Poisson on the log-rate), a normal value, or a
  * scatter (`ss` the sum of squared deviations with `df` degrees of freedom, `ss ~ (σ² + rounding) χ²_df` on the
- * log-scatter η = log σ, `rounding` each value's known resolution as a variance; Q4 A ruling Q1 a, Q5 C).
+ * log-scatter η = log σ, `rounding` each value's known resolution as a variance; Q4 A ruling Q1 a, Q5 C). A counts
+ * observation's age weight `weight` (default 1) multiplies every precision of its session, as `rateLaplace`'s: its
+ * log-likelihood × weight, its session level's scale τ_session / √weight.
  */
-export type LevelObs = { kind: 'counts'; events: number; exposure: number } | { kind: 'normal'; y: number; v: number } | { kind: 'scatter'; ss: number; df: number; rounding: number };
+export type LevelObs =
+  | { kind: 'counts'; events: number; exposure: number; weight?: number }
+  | { kind: 'normal'; y: number; v: number }
+  | { kind: 'scatter'; ss: number; df: number; rounding: number };
+
+/** The session level's scale of one observation: τ_session, over √weight for a weighted counts observation. */
+const sessionTau = (o: LevelObs, tauSession: number): number => (o.kind === 'counts' && o.weight !== undefined && o.weight !== 1 ? tauSession / Math.sqrt(o.weight) : tauSession);
 
 /** A track's sessions grouped by round. */
 export type LevelRounds = readonly (readonly LevelObs[])[];
@@ -34,8 +42,9 @@ export const levelState = (rounds: LevelRounds, theta = 0): LevelState => ({
 /** One observation at η: its log-likelihood (up to a constant), its gradient and its curvature (−second derivative). */
 const at = (o: LevelObs, eta: number): { ll: number; g: number; h: number } => {
   if (o.kind === 'counts') {
-    const mu = o.exposure * Math.exp(eta);
-    return { ll: o.events * eta - mu, g: o.events - mu, h: mu };
+    const w = o.weight ?? 1;
+    const mu = w * o.exposure * Math.exp(eta);
+    return { ll: w * o.events * eta - mu, g: w * o.events - mu, h: mu };
   }
   if (o.kind === 'scatter') {
     // V = σ² + rounding; ll = −(df/2) log V − ss / (2V); a = σ² / V = ∂ log V / ∂(2η)
@@ -101,7 +110,7 @@ export function nestedLaplace(
       for (const o of round) {
         const ds = d[s] as number;
         const ob = at(o, th + uw + ds);
-        const lv = levelCurvature(ds, tauSession, nu);
+        const lv = levelCurvature(ds, sessionTau(o, tauSession), nu);
         const g = ob.g - lv.prec * ds;
         const D = ob.h + lv.curv;
         gd[s] = g;
@@ -151,9 +160,10 @@ export function nestedLaplace(
     for (const o of round) {
       const ds = d[s] as number;
       const ob = at(o, th + uw + ds);
-      const prec = tWeight(ds / tauSession, nu) / (tauSession * tauSession);
+      const ts = sessionTau(o, tauSession);
+      const prec = tWeight(ds / ts, nu) / (ts * ts);
       const D = ob.h + prec;
-      log += ob.ll + logStudent(ds, tauSession, nu);
+      log += ob.ll + logStudent(ds, ts, nu);
       logDet += Math.log(D);
       K += (ob.h * prec) / D;
       s++;
@@ -170,12 +180,10 @@ export function nestedLaplace(
 }
 
 /** θ's log-likelihood on an even grid `theta` (each point's levels integrated out, warm-started from the last). */
-export function thetaLogLik(rounds: LevelRounds, tauRound: number, tauSession: number, nu: number, theta: readonly number[]): Float64Array {
+export function thetaLogLik(rounds: LevelRounds, tauRound: number, tauSession: number, nu: number, theta: ArrayLike<number>): Float64Array {
   const state = levelState(rounds, theta[0] ?? 0);
   const out = new Float64Array(theta.length);
-  theta.forEach((t, j) => {
-    out[j] = nestedLaplace(rounds, tauRound, tauSession, nu, { fixed: t }, state).log;
-  });
+  for (let j = 0; j < theta.length; j++) out[j] = nestedLaplace(rounds, tauRound, tauSession, nu, { fixed: theta[j] as number }, state).log;
   return out;
 }
 

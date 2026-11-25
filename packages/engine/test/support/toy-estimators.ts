@@ -46,6 +46,7 @@ export const toySlice = (cars: readonly ToyCar[], i = 0): DeepReadonly<SessionSl
     track: unknown('notApplicable'),
     association,
     gameVersion: null,
+    round: 'round:toy',
     roleFrames: cars.map((c, slot) => ({ car: carId(slot), ai: c.ai === undefined ? [] : [{ from: 0 as FrameNumber }], human: c.human === undefined ? [] : [{ from: 0 as FrameNumber }] })),
   };
 };

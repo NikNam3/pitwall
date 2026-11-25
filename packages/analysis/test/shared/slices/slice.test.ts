@@ -51,6 +51,7 @@ function input(laps: LapRecord[] = []): SliceInput {
     track: unknown('notApplicable'),
     association: ASSOCIATION,
     gameVersion: null,
+    round: 'round:123@w1',
   };
 }
 

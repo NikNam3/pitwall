@@ -70,7 +70,7 @@ const isBoxStop = (kind: string): boolean => PIT_LOSS_BEHAVIOUR[ACTIVITY]?.[kind
 /** One routine stop's raw stretch values: its condition, its lane loss, its part before the line (stationary time out), the driver whose σ_stop sets its cutoff. */
 type StopValues = { condition: StopCondition; laneMs: number; inLapMs: number | null; driver: ProfileId };
 
-/** One race: its ref, its round (its weekend id), its age weight, its track and its routine stops. */
+/** One race: its ref, its round (`SessionSlice.round`, C62: never its weekend id), its age weight, its track and its routine stops. */
 type SessionStops = { ref: SessionRef; round: string; weight: number; track: ProfileId; stops: readonly StopValues[] };
 
 /** The statistic: the sessions in the order combined (raw values: mergeable where a median is not, math §8.2). */
@@ -138,14 +138,10 @@ function measureStops(slice: DeepReadonly<SessionSlice>): PitLossStat {
   const source = { history: { ...projection, laps: ownLaps, spans: { [ACTIVITY]: boxes } } };
   const classes = stopClasses(source, teamOf);
   const routine = classes.routine;
-  // each stop's box from `stopClasses` (its one owner, C43): the frame it closed on, by stop key `carId/lap`
-  const boxEnds = new Map<string, number>();
-  for (const stop of routine) {
-    const box = classes.boxes.get(stop);
-    if (box !== undefined) boxEnds.set(`${stop.carId}/${stop.lap}`, box.endFrame);
-  }
+  // each stop's box side of its line crossing from `stopClasses` (the box's one owner, C43), through the readers (C26);
   // F7 takes each lap number's current laps itself, only those its pace ratios read (C25)
-  const stretches = routine.length === 0 ? new Map<string, never>() : stopStretches(routine, projection.crossings, earlyLaps, boxEnds);
+  const stretches =
+    routine.length === 0 ? new Map<string, never>() : stopStretches(routine, projection.crossings, earlyLaps, (stop, line) => classes.boxBefore(stop, line.frame));
   // `stopCondition` reads of the laps only the stop's own in-lap and out-lap: each stop gets every version of those two
   // (in log order, so `currentLaps` resolves them as over the whole list)
   const lapsOfCar = new Map<CarId, (typeof ownLaps)[number][]>();
@@ -163,7 +159,7 @@ function measureStops(slice: DeepReadonly<SessionSlice>): PitLossStat {
     const own = (lapsOfCar.get(stop.carId) ?? []).filter((l) => l.lapNumber === stop.lap || l.lapNumber === stop.lap + 1);
     stops.push({ condition: stopCondition(stop, own), laneMs: s.laneMs, inLapMs, driver });
   }
-  return [{ ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.ref.weekendId, weight: 1, track: a.track, stops }];
+  return [{ ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.round, weight: 1, track: a.track, stops }];
 }
 
 /** The statistic's algebra (math §8.1): concatenation; `subtract` removes the last sessions; `discount` scales each session's age weight. */
