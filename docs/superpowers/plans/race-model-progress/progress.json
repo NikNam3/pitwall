@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T07:24+01:00",
+ "updated": "2026-11-25T07:53+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -199,8 +199,8 @@
     {
      "id": "M7a",
      "name": "Chain runner",
-     "state": "test",
-     "updated": "2026-11-25T07:24+01:00"
+     "state": "implement",
+     "updated": "2026-11-25T07:53+01:00"
     },
     {
      "id": "M5",
@@ -217,8 +217,8 @@
     {
      "id": "M13",
      "name": "Seat-link migration",
-     "state": "implement",
-     "updated": "2026-11-25T07:24+01:00"
+     "state": "review",
+     "updated": "2026-11-25T07:53+01:00"
     },
     {
      "id": "M9",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "07:40 Nov 25 (resumed after a usage-limit stop): 23 of 44 + shared M8B, M8C merged (reviews clean). Batch 7 (E17, E14 + B6FIX) waits for B6FIX. Running: E3 (impl r3), B6FIX, M7a (test), M13 (impl). Next: E12 r3, E13, E18 r3. Batch 7 merge ~10:00; Plan 2 end ~night Nov 25"
+ "eta": "08:00 Nov 25: 23 of 44 + M8B, M8C merged. Batch 7 ready (E17, E14, M13) waits for B6FIX. Running: E3 (impl r3), B6FIX, E12 (impl r3), M7a (impl). Next: E13, E18 r3, C7, M7. Batch 7 merge ~10:00; Plan 2 end ~night Nov 25"
 }
