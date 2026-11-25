@@ -278,7 +278,10 @@ describe('progressLapsIndex: the batched form of progressLapsAt (R48; M8b)', () 
     const view = race.viewAt(race.framesOfLap(35)[3]!);
     const laps = view.history.laps as readonly LapRecord[];
     const index = progressLapsIndex(laps);
-    for (const c of view.history.crossings) expect(index(c.at)).toBe(progressLapsAt(laps, c.at));
+    // every 40th crossing (progressLapsAt is O(laps) per call, no memo: C31; supervisor port)
+    const sample = view.history.crossings.filter((_, i) => i % 40 === 0);
+    expect(sample.length).toBeGreaterThan(25);
+    for (const c of sample) expect(index(c.at)).toBe(progressLapsAt(laps, c.at));
     expect(progressLapsIndex([])(1_000_000)).toBe(0);
   });
 });
