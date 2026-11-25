@@ -86,7 +86,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 const fmt = iso => { try { return new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); } catch { return iso; } };
 function render(d) {
   document.getElementById('meta').innerHTML =
-    `<span>Updated ${esc(fmt(d.updated))}</span><span>Branch <span class="mono">${esc(d.branch)}</span></span><span><a href="${esc(d.graph)}">Dependency graph</a></span>`;
+    `<span>Updated ${esc(fmt(d.updated))}</span><span>Branch <span class="mono">${esc(d.branch)}</span></span><span><a href="${esc(d.graph)}">Dependency graph</a></span>${d.eta ? `<span>ETA ${esc(d.eta)}</span>` : ''}`;
   const host = document.getElementById('plans');
   host.innerHTML = '';
   for (const p of d.plans) {

@@ -78,6 +78,26 @@ export const WEAR_FACTORS_ENTRIES: readonly EntryDeclaration[] = withTau([
     teaches: ['practice', 'race'],
     conditions: ['raceLength'],
   },
+  {
+    key: 'wear-factors.lapNoise',
+    type: 'driver',
+    owner: 'wear-factors',
+    estimator: 'wear-factors.lap-noise',
+    unit: 'dimensionless',
+    range: [0, 0.5],
+    scope: 'each',
+    frames: 'both',
+    declared: {
+      value: known(0.25, 0),
+      spread: 0.125,
+      from: { kind: 'neutral', note: "E12 Q1 (a) (supervisor, by the user's Q4 A precedent, 2026-11-24): one lap's log scatter of a driver's wear (mean of four corners) around its prediction, like σ_stop (math §8.3, R62); the middle of the range" },
+    },
+    kind: 1,
+    levelUnit: 'dimensionless',
+    between: true,
+    teaches: ['practice', 'race'],
+    conditions: [],
+  },
 ]);
 
 export const WEAR_FACTORS_NEUTRAL: NeutralValues = neutralWithTau(WEAR_FACTORS_ENTRIES, {
@@ -85,4 +105,5 @@ export const WEAR_FACTORS_NEUTRAL: NeutralValues = neutralWithTau(WEAR_FACTORS_E
   'wear-factors.trackCorrection': FACTOR_NEUTRAL,
   ...Object.fromEntries(ACTUAL_COMPOUND_IDS.map((c) => [`wear-factors.trackCorrection.${c}`, FACTOR_NEUTRAL])),
   'wear-factors.driver': FACTOR_NEUTRAL,
+  'wear-factors.lapNoise': { value: 0.25, spread: 0.125, note: 'the middle of the range' },
 });

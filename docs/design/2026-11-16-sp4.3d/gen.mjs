@@ -56,7 +56,10 @@ const TEXT = {
     saveTo: (s) => `save to ${s}`, saveAs: (s) => `save as ${s}`, cancel: 'cancel', addStop: '+ stop',
     active: '●',
     infeasibleHover: { stopLapPassed: 'its stop lap has passed: followed as far as it can be (box this lap)', noSetLeft: 'no set of that compound left' },
-    planningInputs: { grid: 'GRID', laps: 'LAPS', rain: 'RAIN', n: 'N' },
+    planningInputs: { grid: 'GRID', laps: 'LAPS', length: 'LENGTH', rain: 'RAIN', n: 'N' },
+    raceLength: { veryShort: 'very short', short: 'short', medium: 'medium', mediumLong: 'medium long', long: 'long', full: 'full', notSet: 'not set' },
+    raceLengthHover: "the game's race-length setting of this race; no plan is computed until it is set",
+    waitingLength: 'no plan · LENGTH',
     prefillHover: 'prefilled from the DP: accept to keep it',
     nHover: 'scenarios run',
   },
@@ -284,7 +287,11 @@ const PLAN_DP = [
 const START = { A: 'M', B: 'S', G1: 'M', [B.noStop]: 'H', [stopsText([[22, 'H']])]: 'M', [stopsText([[12, 'H'], [30, 'M']])]: 'S', [stopsText([[11, 'H'], [23, 'H'], [35, 'S']])]: 'S' };
 const pl = boardLines({ full: true, planning: true, slots: PLAN_SLOTS, dp: PLAN_DP, starts: START });
 const PI = B.planningInputs;
-const planInputs = ` ${span('f', PI.grid)} ${FMT.position(OUR_PLACE)}   ${span('f', PI.laps)} ${f('44', 'fld on')}   ${span('f', PI.rain)} 10%   ${span('f', PI.n)} 1200`;
+const RL = B.raceLength;
+const lengthField = (v, cls = 'fld') => span(cls + ' tip', ` ${v} ▾`, B.raceLengthHover);
+const planInputs = ` ${span('f', PI.grid)} ${FMT.position(OUR_PLACE)}   ${span('f', PI.laps)} ${f('44')}   ${span('f', PI.length)} ${lengthField(RL.full)}   ${span('f', PI.rain)} 10%   ${span('f', PI.n)} 1200`;
+const planInputsUnset = ` ${span('f', PI.grid)} ${FMT.position(OUR_PLACE)}   ${span('f', PI.laps)} ${f('44')}   ${span('f', PI.length)} ${lengthField(RL.notSet, 'fld on')}   ${span('f', PI.rain)} 10%   ${span('f', PI.n)} –`;
+const lengthMenu = ['veryShort', 'short', 'medium', 'mediumLong', 'long', 'full'].map((k) => `           ${span(k === 'medium' ? 'fld on' : 'fld', ` ${RL[k].padEnd(11)} `)}`);
 const g2Entry = ` G2  ${f('M')}    ${span('d', 'L')}${f('  ')} ${TEXT.arrow} ${f(' ')}  ${span('btn', B.addStop)}  ${span('btn', B.saveTo('G2'))}`;
 const PLAN_FULL = { cols: pl.width, rows: pl.lines.length + 3 };
 
@@ -301,6 +308,8 @@ page('plan-board.html', 'SP4.3d · plan-board (V17), round 1', `
 <div class="row">${fig(panel(B.title, { cols: 56, rows: 3, link: L1, state: 'B', lines: editLines }), 'laps and compounds only; nothing changes until saved; "save as C" keeps B and adds the edit as a new slot (improvising)')}${fig(panel(B.title, { cols: 56, rows: 3, link: L1, state: 'B', lines: editBad }), 'a rejected value (the bridge validates, C73): amber, the reason on hover; never stored')}</div>
 <h2>Planning round (after qualifying, panel option source: planning)</h2>
 <div class="row">${fig(panel(B.title + ' · race', { ...PLAN_FULL, link: L1, state: 'SPA', lines: [planInputs, '', ...pl.lines.slice(0, 4), g2Entry, ...pl.lines.slice(4)] }), 'the race inputs on the first line (grid place, the race laps you enter, the race\'s rain chance from qualifying\'s forecast, runs); START is part of each plan; A and B prefilled from the DP (dim) with <code>accept</code>; G1 entered; G2 being entered')}</div>
+<h2>Planning round: the race-length setting (Plan 2, U1)</h2>
+<div class="row">${fig(panel(B.title + ' · race', { cols: PLAN_FULL.cols, rows: 3, link: L1, state: span('w', B.waitingLength), lines: [planInputsUnset] }), 'the round opens with LENGTH not set (the game\'s race-length setting: very short … full): no planning job runs and the board holds no plan until it is set (R73); the header says what is missing')}${fig(panel(B.title + ' · race', { cols: 50, rows: 8, link: L1, state: span('w', B.waitingLength), lines: [planInputsUnset.slice(0, 0) + ` ${span('f', PI.length)} ${lengthField(RL.notSet, 'fld on')}`, ...lengthMenu] }), 'choosing: a select of the six settings; the choice is sent with the race inputs (plans.race.set) and the bridge validates it (C73)')}</div>
 <h2>Cold start and states</h2>
 <div class="row">${fig(panel(B.title, { cols: COLD.width, rows: COLD.lines.length, link: L1, state: `${FMT.lap(3)}/${FLAG} · N 400`, lines: COLD.lines }), 'L03 after a restart: wider ±, every number with its source badge (ᶜ calibration, ᵈ default)')}${fig(panel(B.title, { cols: 40, rows: 2, link: L1, state: span('f', TEXT.noDataYet), lines: [] }), 'computing, no result yet')}${fig(panel(B.title, { cols: 40, rows: 2, link: L1, lines: [span('f tip', ' ' + TEXT.unknownMark.notApplicable, TEXT.unknownReason.notApplicable)] }), 'notApplicable (not a race, no session)')}</div>
 `);

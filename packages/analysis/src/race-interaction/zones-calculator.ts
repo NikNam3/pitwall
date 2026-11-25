@@ -2,11 +2,12 @@
 // incremental calculator of this session's held braking zones, fed to both refined calculators through M8's `liveFrom`.
 // Its accumulator is the unit's one episode rule as a fold (`held-zones.ts`): each frame folds only its delta's new
 // laps, crossings and filter spans (C31.1); `init` is the same fold from scratch, and a rewind rebuilds it by `init`
-// (C30, C31.5); `output` reads the folded held zones. `measure` folds a stored race at once (`heldZonesOf`), so the
-// refined values read exactly what `measure` reads of the live slice (C43).
+// (C30, C31.5); `output` reads the folded held zones with the view's open spans applied (`heldZonesWithOpen`, C20,
+// C26), so the running race judges a lap as the same race stored does. `measure` folds a stored race at once
+// (`heldZonesOf`), so the refined values read exactly what `measure` reads of the same race stored (C43).
 import { carStatusSpans, sessionPhaseRaceSpans } from '@pitwall/domain';
 import type { CalculatorId, ChangeTag, DeepReadonly, EngineView, HistoryDelta, IncrementalCalculator, SessionSlice } from '@pitwall/engine/readers';
-import { emptyHeldZones, foldHeldZones, type HeldZone, type HeldZonesState } from './held-zones.ts';
+import { emptyHeldZones, foldHeldZones, heldZonesWithOpen, type HeldZone, type HeldZonesState } from './held-zones.ts';
 import { sessionZonesOf, type ZoneStat } from './zones.ts';
 
 /** The calculator id. */
@@ -30,7 +31,7 @@ const calculator: IncrementalCalculator<HeldZonesState, RaceInteractionZones> = 
   cadence: { onChange: READS },
   init,
   update,
-  output: (acc) => acc.held,
+  output: (acc, view) => heldZonesWithOpen(acc, view),
 };
 
 /** The held-zones calculator (see the file header); its accumulator is private (C31.4). */
