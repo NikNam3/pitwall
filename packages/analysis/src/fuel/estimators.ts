@@ -5,20 +5,26 @@
 // around its session's centre for that estimator's laps (`fuel.base-noise`, `fuel.sc-noise`, `fuel.vsc-noise`,
 // `fuel.burn-factor-noise`). Every entry is kind 1, its level on the log scale (levelUnit dimensionless).
 //
-// The chain: the four scatters first, each reading nothing (the track scatters net each lap by its driver's learned
-// burn factor, `subtracts`, R44); a session with one such lap gives no observation of one. Then `fuel.base`, reading its
-// scatter, and `fuel.sc-burn`, `fuel.vsc-burn`, `fuel.burn-factor`, reading the base and their own scatter. A session's
-// observation of a burn has variance σ² / n on the log scale (σ its learned scatter, n its laps); the burn factor's adds
-// the field reference's own (`fieldReference`'s SE).
+// The chain: the four scatters first, each reading nothing (every lap net of its driver's learned burn factor and, for
+// the SC and VSC scatters, of the learned base burn and the other neutralisation's factor: `subtracts`, R44); a session
+// with one such lap gives no observation of one. Then `fuel.base`, reading its scatter, and `fuel.sc-burn`,
+// `fuel.vsc-burn`, `fuel.burn-factor`, reading the base and their own scatter. A session's observation of a burn has
+// variance σ² / n on the log scale (σ its learned scatter, n its laps); an SC or VSC factor's σ² / Σ J_i² through the
+// mixture's derivative (`mixBurnOwn`); the burn factor's adds the field reference's own (`fieldReference`'s SE).
+//
+// An SC or VSC lap is a mixture by its record's shares (user Q11 A): a lap the lap classes call neutralised burns
+// base · f · (1 − s_sc − s_vsc + s_sc · k_sc + s_vsc · k_vsc); each factor's session value is its least-squares fit in
+// logs, net of the learned base, driver factor and other factor; a lap with both shares teaches both.
 //
 // One statistic shape for all eight (`measure`, quick: the raw log burns of the session's dry laps of the estimator's
 // class, per car with its driver role, no read value, C31). A lap counts when both its fuel readings are known (a
 // rival's fuel realism hides is skipped, never read as 0, C8), it burned fuel, it is no in- or out-lap, it is dry
-// (`dryLap`, R19, R31) and of the estimator's class (`lap-classes`: green below its neutralised threshold, else SC or
+// (`dryLaps`, R19, R31) and of the estimator's class (`lap-classes`: green below its neutralised threshold, else SC or
 // VSC by its shares, C43). The formation lap burns nothing: lap 1 starts with the loaded fuel (C29).
 //
-// Per stage `estimate` (tracks from AI-driven laps only; drivers: AI drivers, then persons with the AI stage fixed: the
-// cut, R44, R60):
+// In a run every car's laps refine the track values, each net of its driver's learned factor (E14 round 1 Q2 b, math
+// §3.2). Per stage `estimate` (tracks from AI-driven laps only; drivers: AI drivers, then persons with the AI stage
+// fixed: the cut, R44, R60):
 // 1. per profile and session its own observation on the level's scale (logs), pooled across sessions through
 //    `perSessionPooled` with each profile's round and session τ from `profileTaus`, pulled toward its population's (R61);
 // 2. the population's value from its profiles' data-only values (a normal–normal mean with the learned between spread
@@ -26,7 +32,6 @@
 // 3. each profile's value pulled toward its population's through `tShrink` (Student-t, R65); a profile the session
 //    names without data of its own is exactly its parent ± its between spread (R63, C86).
 import {
-  ActualCompound,
   currentLaps,
   known,
   type CarId,
@@ -40,11 +45,12 @@ import {
   type ValueRef,
 } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, MembershipSource, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
-import { isNeutralisedLap, LAP_CLASSES_CONFIG, lapNeutralisationKind } from '../lap-classes/index.ts';
+import { isNeutralisedLap, LAP_CLASSES_CONFIG, neutralisedMsByKind, type LapClassOptions } from '../lap-classes/index.ts';
 import { entryOf } from '../shared/entries/index.ts';
 import { perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
-import { fieldReference, type LapResidual } from '../shared/field-reference/index.ts';
-import { dryLap } from '../shared/slices/index.ts';
+import { fieldReferences, type LapResidual } from '../shared/field-reference/index.ts';
+// the batch form (one pass per session); `dryLap` is one lap of it
+import { dryLaps } from '../shared/slices/dry.ts';
 import { FUEL_CONFIG } from './config.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -78,13 +84,15 @@ type Role = 'ai' | 'human';
 /** Which laps an estimator reads: green, or under the SC or the VSC (`lap-classes`, C43). */
 type LapClassKind = 'green' | 'sc' | 'vsc';
 
-const WET_TYRES: ReadonlySet<ActualCompound> = new Set<ActualCompound>([ActualCompound.inter, ActualCompound.wet]);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The statistic
 
-/** One counted lap: its car slot, the driver role driving it at the frame it describes and that role's profile, its start on the race clock, its log burn. */
-type FuelLap = { car: number; lap: number; driver: ProfileId; role: Role; startAt: number; logBurn: number };
+/**
+ * One counted lap: its car slot, the driver role driving it at the frame it describes and that role's profile, its start
+ * on the race clock, its log burn, and its record's shares of the lap under the SC and the VSC (a mixture, user Q11 A).
+ */
+type FuelLap = { car: number; lap: number; driver: ProfileId; role: Role; startAt: number; logBurn: number; sc: number; vsc: number };
 
 /**
  * One driver role's counted laps in one session as sums of their log burns `x` around its first one `c` (exact, and
@@ -110,15 +118,23 @@ type SessionFuel = {
 /** The statistic: the sessions in the order combined (raw values: exact under combine, subtract and the folds, math §8.2). */
 export type FuelStat = readonly SessionFuel[];
 
-const covers = (r: { from: number; to?: number }, frame: number): boolean => r.from <= frame && (r.to === undefined || frame < r.to);
+const covers = (ranges: readonly { from: number; to?: number }[], frame: number): boolean => {
+  for (const r of ranges) if (r.from <= frame && (r.to === undefined || frame < r.to)) return true;
+  return false;
+};
 
-/** The driver role of `car` at `frame` with its profile (the slice's role frames, from the car-driver spans, C26); none for an unassigned role. */
-const roleAt = (slice: DeepReadonly<SessionSlice>, frames: DeepReadonly<SessionSlice>['roleFrames'][number] | undefined, car: CarId, frame: number): { profile: ProfileId; role: Role } | null => {
-  if (frames === undefined) return null;
-  const role: Role | null = frames.ai.some((r) => covers(r, frame)) ? 'ai' : frames.human.some((r) => covers(r, frame)) ? 'human' : null;
-  if (role === null) return null;
-  const profile = (role === 'ai' ? slice.association.aiDriver : slice.association.humanDriver)[car] ?? null;
-  return profile === null ? null : { profile, role };
+/**
+ * Car slot `car`'s driver role at a frame with its profile (the slice's role frames, from the car-driver spans, C26);
+ * none for an unassigned role. Each role's answer is built once per car.
+ */
+const roleAt = (slice: DeepReadonly<SessionSlice>, frames: DeepReadonly<SessionSlice>['roleFrames'][number], car: CarId): ((frame: number) => { profile: ProfileId; role: Role } | null) => {
+  const ofRole = (role: Role) => {
+    const profile = (role === 'ai' ? slice.association.aiDriver : slice.association.humanDriver)[car] ?? null;
+    return profile === null ? null : { profile, role };
+  };
+  const ai = ofRole('ai');
+  const human = ofRole('human');
+  return (frame) => (covers(frames.ai, frame) ? ai : covers(frames.human, frame) ? human : null);
 };
 
 /** Every driver role the association names (data or none), AI roles first, each once. */
@@ -136,11 +152,20 @@ const namedRoles = (slice: DeepReadonly<SessionSlice>): { profile: ProfileId; ro
 };
 
 /**
+ * Whether a lap is of class `cls` (`lap-classes`, C43): green below the neutralised threshold; else, by its record's
+ * shares, an SC lap where any of it ran under the SC and a VSC lap where any ran under the VSC (a lap with both shares
+ * is of both: the mixture, user Q11 A).
+ */
+const ofClass = (l: DeepReadonly<LapRecord>, cls: LapClassKind, opts: Pick<LapClassOptions, 'maxNeutralisedMs'>): boolean => {
+  if (!isNeutralisedLap(l, opts)) return cls === 'green';
+  if (cls === 'green') return false;
+  return neutralisedMsByKind(l)[cls] > 0;
+};
+
+/**
  * One session's counted laps of class `cls` (see the header): only sessions of a kind the estimator's entry `teaches`
- * count laps; every session names its track and driver roles. `perLap`: keep each lap (the field reference's window).
- * `dryLap` gets each lap, with its own car's previous lap and the session's inter or wet laps with theirs where the
- * session has any: everything it reads of the laps (the same answer at a fraction of the work; a long race holds
- * thousands of laps).
+ * count laps; every session names its track and driver roles. `perLap`: keep each lap (the field reference's window,
+ * an SC or VSC lap's shares; a green lap's are 0, read by nothing). One `dryLaps` pass over the session's candidate laps (a long race holds thousands of laps).
  */
 function measureFuel(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx, cls: LapClassKind, teaches: readonly SessionKind[], perLap: boolean): FuelStat {
   const session = {
@@ -152,40 +177,29 @@ function measureFuel(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx, cls: 
   };
   if (slice.kind === 'none' || !teaches.includes(slice.kind)) return [{ ...session, sums: [], laps: [] }];
   const opts = LAP_CLASSES_CONFIG.read({ config: ctx.config } as never);
-  // sorted by car, then lap number (C25): a lap's previous lap of its car is the one before it
-  const all = currentLaps(slice.projection.laps as readonly LapRecord[]);
-  const previous = (i: number): LapRecord | undefined => {
-    const p = all[i - 1];
-    return p !== undefined && p.carId === (all[i] as LapRecord).carId ? p : undefined;
-  };
-  const wet: LapRecord[] = [];
-  all.forEach((l, i) => {
-    if (!WET_TYRES.has(l.actualCompound)) return;
-    const p = previous(i);
-    if (p !== undefined) wet.push(p);
-    wet.push(l);
-  });
-  const weather = slice.projection.weather;
-  const source = { history: { laps: [] as LapRecord[], spans: slice.projection.spans } };
+  // each car slot's role frames and the two roles' profiles, looked up once
+  const roles = new Map(slice.roleFrames.map((r) => [r.car as number, roleAt(slice, r, r.car as CarId)]));
+  // the candidate laps, their log burns and roles (parallel arrays: a long race holds thousands of laps)
+  const ls: DeepReadonly<LapRecord>[] = [];
+  const xs: number[] = [];
+  const ats: { profile: ProfileId; role: Role }[] = [];
+  for (const l of currentLaps(slice.projection.laps as readonly LapRecord[])) {
+    if (l.inLap || l.outLap || !ofClass(l, cls, opts) || !l.fuelAtStartKg.known || !l.fuelAtEndKg.known) continue;
+    const burn = l.fuelAtStartKg.value - l.fuelAtEndKg.value;
+    if (!(burn > 0)) continue;
+    const at = roles.get(l.carId)?.(l.frame) ?? null;
+    if (at === null) continue;
+    ls.push(l);
+    xs.push(Math.log(burn));
+    ats.push(at);
+  }
+  const dry = ls.length === 0 ? [] : dryLaps(ls, slice.projection.weather, { history: slice.projection } as unknown as MembershipSource);
   const sums: Record<Role, Map<ProfileId, DriverSums>> = { ai: new Map(), human: new Map() };
   const laps: FuelLap[] = [];
-  // the role frames by car slot, looked up once
-  const frames = new Map(slice.roleFrames.map((r) => [r.car as number, r]));
-  all.forEach((l, i) => {
-    if (!l.fuelAtStartKg.known || !l.fuelAtEndKg.known || l.inLap || l.outLap) return;
-    const burn = l.fuelAtStartKg.value - l.fuelAtEndKg.value;
-    if (!(burn > 0)) return;
-    const kind: LapClassKind | null = isNeutralisedLap(l, opts) ? lapNeutralisationKind(l) : 'green';
-    if (kind !== cls) return;
-    const at = roleAt(slice, frames.get(l.carId), l.carId, l.frame);
-    if (at === null) return;
-    if (wet.length === 0) source.history.laps = [l];
-    else {
-      const p = previous(i);
-      source.history.laps = [...(p === undefined ? [] : [p]), l, ...wet];
-    }
-    if (!dryLap(l, weather, source as unknown as MembershipSource)) return;
-    const x = Math.log(burn);
+  ls.forEach((l, i) => {
+    if (dry[i] !== true) return;
+    const x = xs[i] as number;
+    const at = ats[i] as { profile: ProfileId; role: Role };
     const s = sums[at.role].get(at.profile);
     if (s === undefined) sums[at.role].set(at.profile, { driver: at.profile, role: at.role, n: 1, c: x, s1: 0, s2: 0 });
     else {
@@ -193,7 +207,10 @@ function measureFuel(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx, cls: 
       s.s1 += x - s.c;
       s.s2 += (x - s.c) ** 2;
     }
-    if (perLap) laps.push({ car: l.carId, lap: l.lapNumber, driver: at.profile, role: at.role, startAt: l.completedAt - l.lapTimeMs, logBurn: x });
+    if (!perLap) return;
+    // an SC or VSC lap's shares under each, through lap-classes (C43); a green lap's are read by nothing
+    const ms = cls === 'green' ? { sc: 0, vsc: 0 } : neutralisedMsByKind(l);
+    laps.push({ car: l.carId, lap: l.lapNumber, driver: at.profile, role: at.role, startAt: l.completedAt - l.lapTimeMs, logBurn: x, sc: ms.sc / l.lapTimeMs, vsc: ms.vsc / l.lapTimeMs });
   });
   return [{ ...session, sums: [...sums.ai.values(), ...sums.human.values()], laps }];
 }
@@ -239,7 +256,7 @@ const positive = (read: ReadValue, profile: ProfileId, key: EntryKey): number | 
 /** A session's own value of one entry for one profile (in the entry's unit, review F2), its spread, the refs it moves with. */
 type Own = { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number>; reads: readonly ValueRef[] };
 
-/** Which roles a session's observation concerns: a learning stage (the cut) or a run (`all`: every driver; the reference every car's, R46). */
+/** Which roles a session's observation concerns: a learning stage (the cut) or a run (`all`: every car's laps, the track values' included, E14 round 1 Q2 b; the reference every car's, R46). */
 type Mode = { stage: Role | 'all' };
 
 /** `read` gives the values the estimator reads and subtracts; `field` each other driver's burn factor in the field reference (R46, R49). */
@@ -253,20 +270,17 @@ const inStage = (role: Role, mode: Mode): boolean => mode.stage === 'all' || mod
  */
 type Netted = { sums: DriverSums; g: number; dg: Readonly<Record<ValueRef, number>> };
 
-/** A track's AI-driven laps (track values learn from AI frames only: the cut, R44, R60), each driver role's netted by its learned burn factor (R44) and, with `withBase`, the track's learned base burn. */
-const trackLaps = (s: SessionFuel, read: ReadValue, withBase: boolean): Netted[] => {
-  const track = s.track as ProfileId;
-  // a session without laps of its own reads nothing (its track may hold no learned values yet)
-  if (!s.sums.some((x) => x.role === 'ai')) return [];
-  const b = withBase ? readNumber(read, track, BASE).x : 1;
+/**
+ * A track's green laps of the mode's roles (in learning AI-driven laps only: the cut, R44, R60; in a run every car's,
+ * E14 round 1 Q2 b, math §3.2), each driver role's netted by its learned burn factor (R44).
+ */
+const trackLaps = (s: SessionFuel, mode: Mode, read: ReadValue): Netted[] => {
   const out: Netted[] = [];
   for (const sums of s.sums) {
-    if (sums.role !== 'ai') continue;
+    if (!inStage(sums.role, mode)) continue;
     const f = positive(read, sums.driver, BURN_FACTOR);
     if (f === undefined) continue;
-    const dg: Record<ValueRef, number> = { [refOf(sums.driver, BURN_FACTOR)]: 1 / f };
-    if (withBase) dg[refOf(track, BASE)] = 1 / b;
-    out.push({ sums, g: Math.log(f) + Math.log(b), dg });
+    out.push({ sums, g: Math.log(f), dg: { [refOf(sums.driver, BURN_FACTOR)]: 1 / f } });
   }
   return out;
 };
@@ -318,28 +332,167 @@ const scatterOwn = (xs: readonly Netted[]): Own | null => {
   return { value: sd, variance: (sd * sd) / (2 * df), df, sensitivities, reads: Object.keys(sensitivities) as ValueRef[] };
 };
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The SC and VSC laps: a mixture by the lap record's shares (user Q11 A)
+
+/**
+ * One SC or VSC lap of the estimator's own neutralisation: `y` its log burn net of the track's learned base burn and its
+ * driver's learned factor (R44), `s` its share under the own neutralisation, `t` under the other.
+ */
+type MixLap = { driver: ProfileId; f: number; y: number; s: number; t: number };
+
+/** A session's SC or VSC laps, with the learned values they are net of (the other factor read only where a lap has a share of it). */
+type MixData = { track: ProfileId; b: number; kOther: number | null; otherKey: EntryKey; laps: MixLap[] };
+
+/** The session's laps of neutralisation `cls` of the mode's roles (as `trackLaps`), net of the learned base and each driver's factor; none without such laps. */
+const mixData = (s: SessionFuel, mode: Mode, read: ReadValue, cls: 'sc' | 'vsc'): MixData | null => {
+  const track = s.track as ProfileId;
+  const factors = new Map<ProfileId, number | undefined>();
+  const kept: { l: FuelLap; f: number }[] = [];
+  for (const l of s.laps) {
+    if (!inStage(l.role, mode)) continue;
+    if (!factors.has(l.driver)) factors.set(l.driver, positive(read, l.driver, BURN_FACTOR));
+    const f = factors.get(l.driver);
+    if (f !== undefined) kept.push({ l, f });
+  }
+  // a session without laps of its own reads nothing (its track may hold no learned values yet)
+  if (kept.length === 0) return null;
+  const b = readNumber(read, track, BASE).x;
+  const otherKey = cls === 'sc' ? VSC : SC;
+  const share = (l: FuelLap, k: 'sc' | 'vsc'): number => (k === 'sc' ? l.sc : l.vsc);
+  const other = cls === 'sc' ? 'vsc' : 'sc';
+  const kOther = kept.some(({ l }) => share(l, other) > 0) ? readNumber(read, track, otherKey).x : null;
+  const logB = Math.log(b);
+  return { track, b, kOther, otherKey, laps: kept.map(({ l, f }) => ({ driver: l.driver, f, y: l.logBurn - logB - Math.log(f), s: share(l, cls), t: share(l, other) })) };
+};
+
+/** One lap at the fit: its mixture `r = a + s k`, `J = d log r / d log k = s k / r`, its residual `e = y − log r`. */
+type AtFit = { r: number; J: number; e: number };
+
+/**
+ * The session's own factor `k` by least squares on the log scale: `y_i = log(a_i + s_i k) + ε_i`, `a_i = 1 − s_i − t_i +
+ * t_i k_other` (user Q11 A), by Gauss–Newton in `u = log k` (exact in one step when every lap is wholly under it);
+ * none when it does not converge to a finite value.
+ */
+const fitMix = (d: MixData): { k: number; at: AtFit[] } | null => {
+  const ko = d.kOther ?? 0;
+  const a = d.laps.map((l) => 1 - l.s - l.t + l.t * ko);
+  // the start: the linear fit of the burns' ratios, else the mean log
+  let num = 0;
+  let den = 0;
+  let mean = 0;
+  d.laps.forEach((l, i) => {
+    num += l.s * (Math.exp(l.y) - (a[i] as number));
+    den += l.s * l.s;
+    mean += l.y;
+  });
+  let u = num > 0 && den > 0 ? Math.log(num / den) : mean / d.laps.length;
+  const atU = (uu: number): AtFit[] => {
+    const k = Math.exp(uu);
+    return d.laps.map((l, i) => {
+      const r = (a[i] as number) + l.s * k;
+      return { r, J: (l.s * k) / r, e: l.y - Math.log(r) };
+    });
+  };
+  for (let it = 0; it < 100; it++) {
+    let g = 0;
+    let h = 0;
+    for (const x of atU(u)) {
+      g += x.J * x.e;
+      h += x.J * x.J;
+    }
+    if (!(h > 0)) return null;
+    const step = g / h;
+    u += step;
+    if (!Number.isFinite(u)) return null;
+    if (Math.abs(step) < 1e-13) break;
+  }
+  const at = atU(u);
+  return at.every((x) => x.r > 0 && Number.isFinite(x.e)) ? { k: Math.exp(u), at } : null;
+};
+
+/**
+ * `fuel.sc-burn`, `fuel.vsc-burn`: the session's fitted factor `k` ± its learned scatter σ through the mixture's
+ * derivative, Var(log k) = σ² / Σ J_i² (J_i = s_i k / r_i; σ² / n when every lap is wholly under it; E14 round 2 Q3 a).
+ * Its sensitivities (math §8.1), exact by the implicit function of the fit's normal equation F(u) = Σ J_i e_i = 0:
+ * dF/du = Σ (J_i (1 − J_i) e_i − J_i²); dF/d b = −Σ J_i / b; dF/d f_d = −Σ_{i of d} J_i / f_d;
+ * dF/d k_other = −Σ J_i t_i (1 + e_i) / r_i; dk/dθ = −k (dF/dθ) / (dF/du).
+ */
+const mixBurnOwn = (d: MixData, noise: { x: number; df: number }, noiseRef: ValueRef): Own | null => {
+  const fit = fitMix(d);
+  if (fit === null) return null;
+  const { k, at } = fit;
+  let dFdu = 0;
+  let jj = 0;
+  let dFdb = 0;
+  let dFdko = 0;
+  const dFdf = new Map<ProfileId, number>();
+  d.laps.forEach((l, i) => {
+    const { r, J, e } = at[i] as AtFit;
+    dFdu += J * (1 - J) * e - J * J;
+    jj += J * J;
+    dFdb -= J / d.b;
+    dFdf.set(l.driver, (dFdf.get(l.driver) ?? 0) - J / l.f);
+    dFdko -= (J * l.t * (1 + e)) / r;
+  });
+  if (!(jj > 0) || dFdu === 0) return null;
+  const dk = (dF: number): number => (-k * dF) / dFdu;
+  const sensitivities: Record<ValueRef, number> = { [refOf(d.track, BASE)]: dk(dFdb) };
+  for (const [driver, v] of dFdf) sensitivities[refOf(driver, BURN_FACTOR)] = dk(v);
+  if (d.kOther !== null) sensitivities[refOf(d.track, d.otherKey)] = dk(dFdko);
+  return { value: k, variance: (k * k * noise.x * noise.x) / jj, df: noise.df, sensitivities, reads: [noiseRef, ...(Object.keys(sensitivities) as ValueRef[])] };
+};
+
+/**
+ * `fuel.sc-noise`, `fuel.vsc-noise`: the laps' scatter around the mixture at the session's own fitted k (E14 round 2
+ * Q1 a), sd = √(Σ e_i² / (n − 1)) ± sd / √(2 (n − 1)); none with fewer than two laps or no spread. Its sensitivities by
+ * the envelope of the fit (∂SS/∂u = 0): dSS/d b = −2 Σ e_i / b; dSS/d f_d = −2 Σ_{i of d} e_i / f_d;
+ * dSS/d k_other = −2 Σ e_i t_i / r_i; d sd = dSS / (2 (n − 1) sd).
+ */
+const mixScatterOwn = (d: MixData): Own | null => {
+  if (d.laps.length < 2) return null;
+  const fit = fitMix(d);
+  if (fit === null) return null;
+  let ss = 0;
+  let dSSdb = 0;
+  let dSSdko = 0;
+  const dSSdf = new Map<ProfileId, number>();
+  d.laps.forEach((l, i) => {
+    const { r, e } = fit.at[i] as AtFit;
+    ss += e * e;
+    dSSdb -= (2 * e) / d.b;
+    dSSdf.set(l.driver, (dSSdf.get(l.driver) ?? 0) - (2 * e) / l.f);
+    dSSdko -= (2 * e * l.t) / r;
+  });
+  const df = d.laps.length - 1;
+  const sd = Math.sqrt(ss / df);
+  if (!(sd > 0)) return null;
+  const dsd = (dSS: number): number => dSS / (2 * df * sd);
+  const sensitivities: Record<ValueRef, number> = { [refOf(d.track, BASE)]: dsd(dSSdb) };
+  for (const [driver, v] of dSSdf) sensitivities[refOf(driver, BURN_FACTOR)] = dsd(v);
+  if (d.kOther !== null) sensitivities[refOf(d.track, d.otherKey)] = dsd(dSSdko);
+  return { value: sd, variance: (sd * sd) / (2 * df), df, sensitivities, reads: Object.keys(sensitivities) as ValueRef[] };
+};
+
 /** A track estimator's observation (one profile: the session's track). */
 const forTrack =
-  (own: (s: SessionFuel, read: ReadValue) => Own | null): OwnOf =>
-  (s, _mode, read) => {
+  (own: (s: SessionFuel, mode: Mode, read: ReadValue) => Own | null): OwnOf =>
+  (s, mode, read) => {
     const out = new Map<ProfileId, Own>();
     if (s.track === null) return out;
-    const o = own(s, read);
+    const o = own(s, mode, read);
     if (o !== null) out.set(s.track, o);
     return out;
   };
 
-/** Each driver's laps in the session of the mode's roles. */
-const byDriver = (s: SessionFuel, mode: Mode): Map<ProfileId, FuelLap[]> => {
-  const out = new Map<ProfileId, FuelLap[]>();
-  for (const l of s.laps) {
-    if (!inStage(l.role, mode)) continue;
-    const list = out.get(l.driver);
-    if (list === undefined) out.set(l.driver, [l]);
-    else list.push(l);
-  }
-  return out;
-};
+/** A mixture estimator's observation: none without laps of its neutralisation. */
+const forMix = (cls: 'sc' | 'vsc', own: (d: MixData, read: ReadValue) => Own | null): OwnOf =>
+  forTrack((s, mode, read) => {
+    const d = mixData(s, mode, read, cls);
+    return d === null ? null : own(d, read);
+  });
+
+const noiseOf = (read: ReadValue, track: ProfileId, key: EntryKey) => readNumber(read, track, key);
 
 /** `fuel.burn-factor-noise`: each driver role's green laps around its own session centre (its base burn and factor constant within the session). */
 const driverScatter: OwnOf = (s, mode) => {
@@ -367,31 +520,46 @@ const burnFactorOwn: OwnOf = (s, mode, read, field, ctx) => {
   const b = readNumber(read, s.track, BASE).x;
   const logB = Math.log(b);
   const residuals: LapResidual[] = [];
-  // each driver's learned factor (as a log), read once
+  const of: FuelLap[] = [];
+  // each driver's learned factor (as a log), read once; a car's laps come together, so the last driver's is kept at hand
   const logF = new Map<ProfileId, number | null>();
+  let lastDriver: ProfileId | undefined;
+  let lf: number | null = null;
   for (const l of s.laps) {
-    let lf = logF.get(l.driver);
-    if (lf === undefined) {
-      const f = positive(field, l.driver, BURN_FACTOR);
-      lf = f === undefined ? null : Math.log(f);
-      logF.set(l.driver, lf);
+    if (l.driver !== lastDriver) {
+      lastDriver = l.driver;
+      const known = logF.get(l.driver);
+      if (known === undefined) {
+        const f = positive(field, l.driver, BURN_FACTOR);
+        lf = f === undefined ? null : Math.log(f);
+        logF.set(l.driver, lf);
+      } else lf = known;
     }
     if (lf === null) continue;
     residuals.push({ car: l.car as CarId, lap: l.lap, startAt: l.startAt, residualMs: l.logBurn - logB - lf, clean: true, ai: l.role === 'ai', warmup: false });
+    of.push(l);
   }
-  const refs = fieldReference(residuals, FUEL_CONFIG.read({ config: ctx.config } as never).fieldWindowMs, { aiOnly: mode.stage === 'ai' });
-  for (const [driver, laps] of byDriver(s, mode)) {
-    let sum = 0;
-    let fieldVar = 0;
-    let n = 0;
-    for (const l of laps) {
-      const r = refs.get(`${l.car}/${l.lap}`);
-      if (r === undefined || !Number.isFinite(r.se)) continue;
-      sum += l.logBurn - logB - r.refMs;
-      fieldVar += r.se * r.se;
-      n += 1;
+  const refs = fieldReferences(residuals, FUEL_CONFIG.read({ config: ctx.config } as never).fieldWindowMs, { aiOnly: mode.stage === 'ai' });
+  // each driver's laps of the mode's roles against their references, in one pass
+  const acc = new Map<ProfileId, { sum: number; fieldVar: number; n: number }>();
+  let a: { sum: number; fieldVar: number; n: number } | undefined;
+  let aDriver: ProfileId | undefined;
+  of.forEach((l, i) => {
+    const se = refs.se[i] as number;
+    if (refs.n[i] === 0 || !Number.isFinite(se) || !inStage(l.role, mode)) return;
+    if (l.driver !== aDriver || a === undefined) {
+      aDriver = l.driver;
+      a = acc.get(l.driver);
+      if (a === undefined) {
+        a = { sum: 0, fieldVar: 0, n: 0 };
+        acc.set(l.driver, a);
+      }
     }
-    if (n === 0) continue;
+    a.sum += l.logBurn - logB - (refs.refMs[i] as number);
+    a.fieldVar += se * se;
+    a.n += 1;
+  });
+  for (const [driver, { sum, fieldVar, n }] of acc) {
     const noise = readNumber(read, driver, BURN_FACTOR_NOISE);
     const value = Math.exp(sum / n);
     const logVar = (noise.x * noise.x) / n + fieldVar / n;
@@ -422,30 +590,32 @@ const SPECS: readonly Spec[] = [
     key: BASE_NOISE,
     type: 'track',
     cls: 'green',
-    isolatedBy: "the scatter of a session's green dry AI-driven laps' log burns, each net of its driver's learned burn factor (R44), around their own mean; a session with one such lap gives none",
+    isolatedBy: "the scatter of a session's green dry laps' log burns (AI-driven in learning, every car's in a run), each net of its driver's learned burn factor (R44), around their own mean; a session with one such lap gives none",
     reads: [],
     subtracts: [BURN_FACTOR],
-    own: forTrack((s, read) => scatterOwn(trackLaps(s, read, false))),
+    own: forTrack((s, mode, read) => scatterOwn(trackLaps(s, mode, read))),
   },
   {
     id: ID.scNoise,
     key: SC_NOISE,
     type: 'track',
     cls: 'sc',
-    isolatedBy: "the scatter of a race's dry AI-driven SC laps' log burns, each net of its driver's learned burn factor (R44), around their own mean; a race with one such lap gives none",
+    isolatedBy: "the scatter of a race's dry SC laps' log burns (AI-driven in learning, every car's in a run) around the mixture by each lap's shares at the race's own fitted SC factor, each net of the track's learned base burn, the learned VSC factor and its driver's learned burn factor (R44, user Q11 A); a race with one such lap gives none",
     reads: [],
-    subtracts: [BURN_FACTOR],
-    own: forTrack((s, read) => scatterOwn(trackLaps(s, read, false))),
+    subtracts: [BURN_FACTOR, BASE, VSC],
+    perLap: true,
+    own: forMix('sc', (d) => mixScatterOwn(d)),
   },
   {
     id: ID.vscNoise,
     key: VSC_NOISE,
     type: 'track',
     cls: 'vsc',
-    isolatedBy: "the scatter of a race's dry AI-driven VSC laps' log burns, each net of its driver's learned burn factor (R44), around their own mean; a race with one such lap gives none",
+    isolatedBy: "the scatter of a race's dry VSC laps' log burns (AI-driven in learning, every car's in a run) around the mixture by each lap's shares at the race's own fitted VSC factor, each net of the track's learned base burn, the learned SC factor and its driver's learned burn factor (R44, user Q11 A); a race with one such lap gives none",
     reads: [],
-    subtracts: [BURN_FACTOR],
-    own: forTrack((s, read) => scatterOwn(trackLaps(s, read, false))),
+    subtracts: [BURN_FACTOR, BASE, SC],
+    perLap: true,
+    own: forMix('vsc', (d) => mixScatterOwn(d)),
   },
   {
     id: ID.burnFactorNoise,
@@ -461,30 +631,32 @@ const SPECS: readonly Spec[] = [
     key: BASE,
     type: 'track',
     cls: 'green',
-    isolatedBy: "the field's burn on green dry AI-driven laps (lap-classes; lap 1 from the loaded fuel, the formation lap burns nothing), each net of its driver's learned burn factor (R44), in logs; its variance from the learned scatter",
+    isolatedBy: "the field's burn on green dry laps (lap-classes; AI-driven in learning, every car's in a run; lap 1 from the loaded fuel, the formation lap burns nothing), each net of its driver's learned burn factor (R44), in logs; its variance from the learned scatter",
     reads: [ID.baseNoise],
     subtracts: [BURN_FACTOR],
-    own: forTrack((s, read) => burnOwn(trackLaps(s, read, false), () => readNumber(read, s.track as ProfileId, BASE_NOISE), refOf(s.track as ProfileId, BASE_NOISE))),
+    own: forTrack((s, mode, read) => burnOwn(trackLaps(s, mode, read), () => noiseOf(read, s.track as ProfileId, BASE_NOISE), refOf(s.track as ProfileId, BASE_NOISE))),
   },
   {
     id: ID.sc,
     key: SC,
     type: 'track',
     cls: 'sc',
-    isolatedBy: "a race's dry AI-driven SC laps (lap-classes), each net of the track's learned base burn and its driver's learned burn factor (R44), in logs; its variance from the learned SC scatter",
+    isolatedBy: "a race's dry laps with an SC share (lap-classes; AI-driven in learning, every car's in a run), each a mixture by its shares, base · f · (1 − s_sc − s_vsc + s_sc · k_sc + s_vsc · k_vsc), net of the track's learned base burn, the learned VSC factor and its driver's learned burn factor (R44, user Q11 A); the race's k_sc by least squares in logs, its variance from the learned SC scatter",
     reads: [ID.base, ID.scNoise],
-    subtracts: [BURN_FACTOR],
-    own: forTrack((s, read) => burnOwn(trackLaps(s, read, true), () => readNumber(read, s.track as ProfileId, SC_NOISE), refOf(s.track as ProfileId, SC_NOISE))),
+    subtracts: [BURN_FACTOR, VSC],
+    perLap: true,
+    own: forMix('sc', (d, read) => mixBurnOwn(d, noiseOf(read, d.track, SC_NOISE), refOf(d.track, SC_NOISE))),
   },
   {
     id: ID.vsc,
     key: VSC,
     type: 'track',
     cls: 'vsc',
-    isolatedBy: "a race's dry AI-driven VSC laps (lap-classes), each net of the track's learned base burn and its driver's learned burn factor (R44), in logs; its variance from the learned VSC scatter",
+    isolatedBy: "a race's dry laps with a VSC share (lap-classes; AI-driven in learning, every car's in a run), each a mixture by its shares, base · f · (1 − s_sc − s_vsc + s_sc · k_sc + s_vsc · k_vsc), net of the track's learned base burn, the learned SC factor and its driver's learned burn factor (R44, user Q11 A); the race's k_vsc by least squares in logs, its variance from the learned VSC scatter",
     reads: [ID.base, ID.vscNoise],
-    subtracts: [BURN_FACTOR],
-    own: forTrack((s, read) => burnOwn(trackLaps(s, read, true), () => readNumber(read, s.track as ProfileId, VSC_NOISE), refOf(s.track as ProfileId, VSC_NOISE))),
+    subtracts: [BURN_FACTOR, SC],
+    perLap: true,
+    own: forMix('vsc', (d, read) => mixBurnOwn(d, noiseOf(read, d.track, VSC_NOISE), refOf(d.track, VSC_NOISE))),
   },
   {
     id: ID.burnFactor,
@@ -612,7 +784,8 @@ type Stage = 'track' | Role;
 
 const POPULATION_OF: Readonly<Record<Stage, ProfileId>> = { track: TRACK_POPULATION, ai: AI_POPULATION, human: DRIVER_DEFAULTS };
 
-const modeOf = (stage: Stage): Mode => ({ stage: stage === 'track' ? 'all' : stage });
+/** A learning stage's roles: a track's values learn from AI-driven laps only (the cut, R44, R60). */
+const modeOf = (stage: Stage): Mode => ({ stage: stage === 'track' ? 'ai' : stage });
 
 /** Every profile the stage names (data or none), sorted. */
 const namedIn = (s: FuelStat, stage: Stage): ProfileId[] => {
