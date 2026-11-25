@@ -160,6 +160,7 @@ export function raceSlice(race: SimRace): DeepReadonly<SessionSlice> {
   const laps = Math.max(1, ...race.cars.map((c) => c.laps));
   return sliceOf({
     ref: { sessionUid: (race.uid ?? 'sim') as never, weekendId: `w-${race.uid ?? 'sim'}` },
+    round: `w-${race.uid ?? 'sim'}`,
     feedCar: carId(0),
     kind: 'race',
     startedAt: '2026-11-20T18:00:00Z',
