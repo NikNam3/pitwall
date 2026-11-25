@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "03:35 Nov 25: batch 6 merged (23 of 44). Running: E17 (implement r2), M8B (shared speed), E14 (test r2), E12 (implement r2). Queued: E3 round 3, B6FIX and E18 round 2 after M8B, E13 after E12. Batch 7 merge ~07:30; Plan 2 end ~evening Nov 25"
+ "eta": "04:05 Nov 25: 23 of 44 merged. E17 done (racecraft budget re-time after M8B). Running: M8B, E12 (impl r2), E3 (test r3), E14 (impl r2). Queued: B6FIX, E18 r2 after M8B; E13 after E12. Batch 7 merge ~08:00; Plan 2 end ~evening Nov 25"
 }
