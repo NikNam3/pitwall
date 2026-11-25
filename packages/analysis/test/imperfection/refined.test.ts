@@ -11,7 +11,7 @@ import { imperfectionRefinedCalculator } from '../../src/imperfection/refined.ts
 import { refinedCalculator, refinedId, roundCalculator, roundId, sessionValue, type LiveOutput, type RoundOutput } from '../../src/shared/refine/index.ts';
 import { chain, raceOf, runAt, viewAt, type Delay, type Race } from '../mistakes/race.ts';
 import { association, learned, NU_NORMAL, num } from '../shared/refine/support.ts';
-import { C3_CODE, DISTRIBUTION, estimatorOf, paceChainValues, SCALE_KEY, SHAPE_KEY, TYRE } from './support.ts';
+import { C3_CODE, DISTRIBUTION, dryView, estimatorOf, paceChainValues, SCALE_KEY, SHAPE_KEY, TYRE } from './support.ts';
 
 const est = (): Estimator<unknown> => estimatorOf(IMPERFECTION_ESTIMATORS, DISTRIBUTION);
 const specOf = (): Parameters<typeof refinedCalculator>[1] => {
@@ -51,8 +51,12 @@ const VALUES: ProfileValues = (() => {
   return out;
 })();
 
-/** Small own losses (under F6's 5 s) of car 0 in every lap from 4: 1 s each, in different mini-sectors. */
-const OWN_LOSSES: Delay[] = [4, 5, 6, 7, 8, 9].map((lap) => ({ lap, segment: (lap * 7) % 50, ms: 1_000 }));
+/**
+ * Small own losses (under F6's 5 s) of car 0 in every lap from 4, in different mini-sectors: 0.3–2.6 s, varied so a
+ * gamma fit exists (equal losses have none; round-2 ruling Q2) and spread like a gamma of shape about 2, so the fit's
+ * scale (about 560 ms) lies well above the learned 250 ms (0.6–1.4 s would fit a shape near 12 and a scale near 80 ms).
+ */
+const OWN_LOSSES: Delay[] = [300, 1_800, 700, 2_600, 1_100, 500].map((ms, i) => ({ lap: 4 + i, segment: ((4 + i) * 7) % 50, ms }));
 
 /** A race of two AI cars (AI drivers 5 and 6, car-driver spans open), 45 s apart; car 0 loses `delays`. */
 const raceWith = (o: { laps?: number; delays?: readonly Delay[] } = {}): Race =>
@@ -64,9 +68,9 @@ const raceWith = (o: { laps?: number; delays?: readonly Delay[] } = {}): Race =>
     spans: [...chain('car-driver', { car: 0 }, [{ kind: 'ai', at: 0 }]), ...chain('car-driver', { car: 1 }, [{ kind: 'ai', at: 0 }])],
   });
 
-/** The race's view at `t` as a refined calculator sees it: the profiles (pooled setting), F6's output from scratch. */
+/** The race's view at `t` as a refined calculator sees it: a dry weather list, the profiles (pooled setting), F6's output from scratch. */
 const viewOf = (race: Race, t?: number, delta?: EngineView['delta']): EngineView => {
-  const v = viewAt(race, t, delta);
+  const v = dryView(viewAt(race, t, delta));
   const session = { ...v.live.session, settings: { ...v.live.session.settings, raceLength: 'unknown' as const } };
   const base = { ...v, live: { ...v.live, session }, profiles: known({ snapshot: 'S', association: association({ tyre: { [C3_CODE]: TYRE } }), values: VALUES }, 0) } as EngineView;
   return { ...base, outputs: new Map([['mistakes', runAt(base)]]) };
@@ -102,7 +106,7 @@ describe('with no basis and no live data the refined value is the learned value 
 });
 
 describe('this session moves the driver levels (R35; C43: F6 through liveFrom)', () => {
-  it("1 s own losses of AI driver 5 in every lap lift its scale above its learned 250 ms, and above AI driver 6's (no losses)", () => {
+  it("own losses of 0.3–2.6 s of AI driver 5 in every lap lift its scale above its learned 250 ms, and above AI driver 6's (no losses)", () => {
     const live = runBoth(est(), viewOf(raceWith({ delays: OWN_LOSSES }))).live.live;
     const five = num(at(live, 'driver:ai:5', SCALE_KEY));
     expect(five).toBeGreaterThan(num(LEARNED[SCALE_KEY].v));

@@ -5,6 +5,8 @@
 import fc from 'fast-check';
 import {
   carDriverSpans,
+  type Weather,
+  type WeatherRecord,
   carId,
   known,
   unknown,
@@ -27,6 +29,7 @@ import type { Simulated } from '../../../engine/test/support/estimator-propertie
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { normal } from '../../../engine/test/support/toy-estimators.ts';
 import { ALL_ENTRIES } from '../../src/shared/entries/index.ts';
+import { LOSS_CURVE_KNOTS_PCT } from '../../src/shared/lap-formula/index.ts';
 import { sliceOf } from '../../src/shared/slices/slice.ts';
 import { boundaryAt, chain, raceOf, scDetail, type CarRun, type Delay } from '../mistakes/race.ts';
 
@@ -36,9 +39,18 @@ export const SHAPE_KEY = 'imperfection.shape';
 
 /**
  * The pace chain E18 reads (plan row E18, design §8 "pace", review F8): `driver-pace.offset` and its reads (row E11:
- * `car-pace.offset`, `tyre-pace.*` (E3's two estimators), `track-evolution.fuel-evolution`).
+ * `car-pace.offset`, `tyre-pace.*` (every tyre-pace estimator: E3's two and R80's loss curve and loss scale, which the
+ * lap formula's state part now reads), `track-evolution.fuel-evolution`).
  */
-export const PACE_CHAIN = ['driver-pace.offset', 'car-pace.offset', 'tyre-pace.fresh-offset', 'tyre-pace.loss-per-pct', 'track-evolution.fuel-evolution'] as const;
+export const PACE_CHAIN = [
+  'driver-pace.offset',
+  'car-pace.offset',
+  'tyre-pace.fresh-offset',
+  'tyre-pace.loss-per-pct',
+  'tyre-pace.loss-curve',
+  'tyre-pace.loss-scale',
+  'track-evolution.fuel-evolution',
+] as const;
 
 export const AI5 = 'driver:ai:5';
 export const AI6 = 'driver:ai:6';
@@ -76,6 +88,8 @@ export type SimCar = {
 
 export type SimRace = {
   cars: readonly SimCar[];
+  /** The weather list (W1; `dryLap` reads it, R19): records by time (`frame = at`); default one `clear` record at 0. */
+  weather?: readonly { at: number; weather: Weather }[];
   association: Association;
   uid?: string;
   /** A safety car (the session phase `neutralised`) over these times. */
@@ -83,6 +97,15 @@ export type SimRace = {
   /** The chequered flag (the session phase `finished`); default: after the last crossing. */
   finishAt?: number;
 };
+
+/** A weather record at `at` (`frame = at`, as these races number frames). */
+export const weatherAt = (at: number, weather: Weather): WeatherRecord => ({ frame: at as never, at, weather: known(weather, at), trackTempC: known(30, at), airTempC: known(25, at) });
+
+/** One `clear` record at the session's start: every lap dry (`dryLap`, R19), what a test race without rain holds. */
+export const DRY: readonly WeatherRecord[] = [weatherAt(0, 'clear')];
+
+/** `view` with the dry weather list (`DRY`) in its history: F6's test races hold no weather of their own. */
+export const dryView = <V extends { history: object }>(view: V): V => ({ ...view, history: { ...view.history, weather: DRY } });
 
 /** The car as F6's race helper runs it. */
 const runOf = (c: SimCar): CarRun => ({
@@ -132,7 +155,8 @@ export function raceSlice(race: SimRace): DeepReadonly<SessionSlice> {
   const byMachine: Record<MachineId, Span[]> = {};
   for (const s of spans) (byMachine[s.machine] ??= []).push(s);
   for (const list of Object.values(byMachine)) list.sort((a, b) => a.endFrame - b.endFrame);
-  const projection = history({ crossings: built.crossings, laps: built.laps, events: built.events, spans: byMachine });
+  const weather = race.weather === undefined ? [...DRY] : race.weather.map((w) => weatherAt(w.at, w.weather));
+  const projection = history({ crossings: built.crossings, laps: built.laps, events: built.events, spans: byMachine, weather });
   const laps = Math.max(1, ...race.cars.map((c) => c.laps));
   return sliceOf({
     ref: { sessionUid: (race.uid ?? 'sim') as never, weekendId: `w-${race.uid ?? 'sim'}` },
@@ -161,15 +185,18 @@ export const C3_CODE = 18;
 export const TYRE = 'tyre:18';
 export const TRACK = 'track:3';
 
-/** The fuel effect, the loss per % of wear and T the state part of these tests' laps reads (`statePartMs`; ruling Q5). */
+/**
+ * The fuel effect, the loss per % of wear and T the state part of these tests' laps reads (`statePartMs`; ruling Q5):
+ * the loss per % as R80's loss curve, linear through 0 (each knot `LOSS_PER_PCT_MS` × its wear), at loss scale 1.
+ */
 export const FUEL_EFFECT_MS_PER_KG = 30;
 export const LOSS_PER_PCT_MS = 50;
 export const BASE_MS = 90_000;
 
 /**
- * The values the lap formula's state part reads (L1 `statePartMs`; ruling Q5): T, evolution and the fuel effect of the
- * track, the compound's fresh offset, loss per % of wear and warm-up. Explicit, so a lap's change in state since its
- * reference laps is known to the test.
+ * The values the lap formula's state part reads (L1 `statePartMs`; ruling Q5; R80): T, evolution and the fuel effect of
+ * the track, the compound's fresh offset, loss curve, loss scale and warm-up. Explicit, so a lap's change in state since
+ * its reference laps is known to the test.
  */
 export const STATE_VALUES: ProfileValues = {
   [TRACK]: {
@@ -179,7 +206,8 @@ export const STATE_VALUES: ProfileValues = {
   },
   [TYRE]: {
     'tyre-pace.freshOffset': pv(0, 0.01),
-    'tyre-pace.lossPerPct': pv(LOSS_PER_PCT_MS, 10),
+    ...Object.fromEntries(LOSS_CURVE_KNOTS_PCT.map((knot) => [`tyre-pace.lossCurve.${knot}`, pv(LOSS_PER_PCT_MS * knot, 10 * knot)])),
+    'tyre-pace.lossScale': pv(1, 0.1),
     'tyre-warmup.lap1': pv(0, 200),
     'tyre-warmup.lap2': pv(0, 200),
   },

@@ -2,8 +2,10 @@
 // C62a, C86): `imperfection.distribution`, the block of a driver role's small-mistake scale and shape (kind 1 both,
 // levels on the log), from F6's one detector (C43): per lap its ε, the signed sum of its own mini-sector losses against
 // the driver's own reference (ruling Q2; a lap with a neutralised, traffic, excluded or contact mini-sector or a big loss
-// gives none, Q2, Q4; ε ≤ 0 gives none, Q3), the lap formula's change in state since the reference laps subtracted
-// (`statePartMs`, Q5); per session a maximum-likelihood gamma fit (shape k, scale θ, Q1) with its Fisher covariance as
+// gives none, Q2, Q4; ε ≤ 0 gives none, Q3; a lap `dryLap` calls wet gives none, round-2 Q4), the lap formula's change
+// in state since the reference subtracted (`statePartMs`, Q5), the reference standing for the state at F6's 20 %
+// quantile position of its reference laps' states (round-2 Q1 (c)); per session a maximum-likelihood gamma fit (shape k,
+// scale θ, Q1; `estimate` with the small-sample bias-corrected shape, round-2 Q1 (c)) with its Fisher covariance as
 // a block (Q6), then `perSessionPooled` on the log. It reads the pace chain (review F8). Held to the declarations of
 // P0's catalogue and entry-keys §3, to `checkEstimator` on simulated races (gamma ε planted per lap, per driver role,
 // on laps whose state changes), and to the row's own rules: live through `liveFrom` `mistakes`, "no negative losses",
@@ -44,7 +46,10 @@ import {
   stateOver,
   TRACK,
   TYRE,
+  dryView,
+  LOSS_PER_PCT_MS,
   type SimCar,
+  type SimRace,
 } from './support.ts';
 
 const est = (): Estimator<unknown> => estimatorOf(IMPERFECTION_ESTIMATORS, DISTRIBUTION);
@@ -111,13 +116,17 @@ describe('the declarations (P0 catalogue; entry-keys §3; design §8)', () => {
 // The row's own rules: which of F6's losses enter (math §2.7; design §11)
 
 /** Car 0 (AI driver 5) and car 1 (AI driver 6), 10 laps each, 45 s apart; `over` changes car 0, `uid` names the session. */
-const twoCars = (over: Partial<SimCar> = {}, o: { sc?: { from: number; to: number }; finishAt?: number; uid?: string } = {}): DeepReadonly<SessionSlice> =>
+const twoCars = (
+  over: Partial<SimCar> = {},
+  o: { sc?: { from: number; to: number }; finishAt?: number; uid?: string; weather?: SimRace['weather'] } = {},
+): DeepReadonly<SessionSlice> =>
   raceSlice({
     cars: [{ car: 0, startAt: 1_000, laps: 10, ...over }, { car: 1, startAt: 46_000, laps: 10 }],
     association: associationOf([AI5, AI6]),
     uid: o.uid ?? 'same',
     ...(o.sc !== undefined && { sc: o.sc }),
     ...(o.finishAt !== undefined && { finishAt: o.finishAt }),
+    ...(o.weather !== undefined && { weather: o.weather }),
   });
 
 /** Small own losses (under F6's 5 s) of car 0 in laps 7–9. */
@@ -238,6 +247,29 @@ describe('per lap: a lap with a big loss, or a neutralised mini-sector, gives no
   });
 });
 
+describe('a wet lap gives no ε: laps through dryLap only (round-2 ruling Q4; R19, R31; L1)', () => {
+  // light rain from car 0's mini-sector 10 of lap 6 on: lap 6 and every later lap of both cars is not dry (`dryLap`)
+  const car0 = { car: 0, startAt: 1_000, laps: 10, delays: BASE_LOSSES };
+  const rain = [{ at: 0, weather: 'clear' as const }, { at: boundaryAt(car0, 6, 10), weather: 'lightRain' as const }];
+  /** Car 0 with the base losses and a further own loss of `ms` in lap 8, mini-sector 30. */
+  const withLap8 = (ms: number, weather?: SimRace['weather']): DeepReadonly<SessionSlice> =>
+    twoCars({ delays: [...BASE_LOSSES, { lap: 8, segment: 30, ms }] }, weather === undefined ? {} : { weather });
+
+  it("after the first rain, the size of a lap's own loss changes nothing (the dry laps before it still give their ε)", () => {
+    const a = fitOf(observe(withLap8(300, rain)), AI5);
+    expect(a).toBeDefined();
+    expect(closeTo(a, fitOf(observe(withLap8(900, rain)), AI5))).toBe(true);
+  });
+
+  it('control: on a dry track it does change it', () => {
+    expect(closeTo(fitOf(observe(withLap8(300)), AI5), fitOf(observe(withLap8(900)), AI5))).toBe(false);
+  });
+
+  it('a session without any weather record gives no ε (unknown weather is not dry, C3)', () => {
+    expect(fitOf(observe(withLap8(900, [])), AI5)).toBeUndefined();
+  });
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The state (ruling Q5): observe subtracts the lap formula's change in state between the reference laps and the lap
 
@@ -273,14 +305,80 @@ describe("a lap's ε less its change in state since its reference laps (statePar
     expect(closeTo(fitOf(observe(moved), AI5), a, 1e-6)).toBe(true);
   });
 
-  it('control: without the state values to subtract (fuel effect and loss per % at 0) it differs', () => {
-    const zero = without({ 'track-evolution.fuelEffect': 0, 'tyre-pace.lossPerPct': 0 });
+  it('control: without the state values to subtract (fuel effect and loss scale at 0) it differs', () => {
+    const zero = without({ 'track-evolution.fuelEffect': 0, 'tyre-pace.lossScale': 0 });
     expect(closeTo(fitOf(est().observe(est().measure(moved, CTX), zero, CTX), AI5), fitOf(observe(same), AI5), 1e-6)).toBe(false);
   });
 
   it('laps in one state: the state values change nothing of the observation', () => {
-    const other = without({ 'track-evolution.fuelEffect': 55, 'tyre-pace.lossPerPct': 90 });
+    const other = without({ 'track-evolution.fuelEffect': 55, 'tyre-pace.lossScale': 1.8 });
     expect(closeTo(fitOf(est().observe(est().measure(same, CTX), other, CTX), AI5), fitOf(observe(same), AI5), 1e-9)).toBe(true);
+  });
+});
+
+describe("the reference state is at F6's quantile position of its reference laps' states (round-2 ruling Q1 (c))", () => {
+  // Car 0's wear grows by 1 % a lap (fuel the same throughout), its time by the state part's change with it (50 ms a
+  // lap at STATE_VALUES' loss curve), and from lap 3 on it loses one own loss a lap, each in a mini-sector of its own.
+  // F6's reference of a mini-sector is the 20 % quantile of its times over the car's last clean laps (REFERENCE_LAPS),
+  // so the reference time stands for the state at that quantile position of those laps' states, not for their mean.
+  const LOSSES = [400, 1_300, 650, 2_100, 900, 500, 1_700, 750, 1_100, 350];
+  const LAPS = 12;
+  const wearOf = (lap: number): number => 10 + (lap - 1);
+  const race = raceOf({
+    runs: [
+      {
+        car: 0,
+        startAt: 1_000,
+        laps: LAPS,
+        paceOf: (lap) => PACE_MS + stateChangeMs(0, wearOf(lap) - wearOf(1)),
+        lapOver: (lap) => stateOver({ fuelKg: 80, wearPct: wearOf(lap), setAge: 10 + lap }),
+        delays: LOSSES.map((ms, i) => ({ lap: 3 + i, segment: ((3 + i) * 7) % 50, ms })),
+      },
+      { car: 1, startAt: 46_000, laps: LAPS },
+    ],
+    spans: [...chain('car-driver', { car: 0 }, [{ kind: 'ai', at: 0 }]), ...chain('car-driver', { car: 1 }, [{ kind: 'ai', at: 0 }])],
+  });
+  const view: EngineView = dryView({ ...viewAt(race), profiles: known({ snapshot: 'S', association: associationOf([AI5, AI6]), values: {} }, 0) });
+
+  /** Car 0's laps whose every mini-sector F6 measured `own` and none big: per lap number the signed sum of their losses. */
+  const rawByLap = (): Map<number, number> => {
+    const byLap = new Map<number, MistakesOutput['byCar'][number]>();
+    for (const e of runAt(view).byCar[0] ?? []) byLap.set(e.lap, [...(byLap.get(e.lap) ?? []), e]);
+    const out = new Map<number, number>();
+    for (const [lap, es] of byLap) if (es.length === MINI_SECTORS && es.every((e) => e.kind === 'own' && !e.big)) out.set(lap, es.reduce((a, e) => a + e.lossMs, 0));
+    return out;
+  };
+  /** F6's quantile rule (sorted ascending, linear between the order statistics) over `xs`. */
+  const quantile = (xs: readonly number[], q: number): number => {
+    const s = [...xs].sort((a, b) => a - b);
+    const pos = (s.length - 1) * q;
+    const lo = Math.floor(pos);
+    const hi = Math.min(lo + 1, s.length - 1);
+    return (s[lo] as number) + ((s[hi] as number) - (s[lo] as number)) * (pos - lo);
+  };
+  /** Each lap's ε less its change in wear since the reference state `at` gives of its reference laps' wear (laps 2 .. lap − 1, the last five); ε > 0 only. */
+  const epsilonsBy = (at: (wears: readonly number[]) => number): number[] =>
+    [...rawByLap()]
+      .map(([lap, raw]) => {
+        const refs = Array.from({ length: lap - 2 }, (_, i) => lap - 1 - i).slice(0, 5);
+        return raw - LOSS_PER_PCT_MS * (wearOf(lap) - at(refs.map(wearOf)));
+      })
+      .filter((x) => x > 0);
+
+  it("the block is the fit of each lap's ε less its change in state since the state at the reference's 20 % quantile position", () => {
+    expect(rawByLap().size).toBeGreaterThan(5);
+    const expected = gammaFit(epsilonsBy((ws) => quantile(ws, 0.2)));
+    const b = blockOf(est().observe(est().measure(liveSlice(view), CTX), declaredRead, CTX), AI5);
+    expect(b).toBeDefined();
+    const valueOf = (key: EntryKey): number | undefined => b?.values[b.refs.indexOf(ref(AI5, key) as ValueRef)];
+    expect(closeTo(valueOf(SCALE_KEY), expected.scale, 1e-6)).toBe(true);
+    expect(closeTo(valueOf(SHAPE_KEY), expected.shape, 1e-6)).toBe(true);
+  });
+
+  it("control: against the reference laps' mean state the fit differs (the test tells the two apart)", () => {
+    const atQuantile = gammaFit(epsilonsBy((ws) => quantile(ws, 0.2)));
+    const atMean = gammaFit(epsilonsBy((ws) => ws.reduce((a, b) => a + b, 0) / ws.length));
+    expect(closeTo([atQuantile.scale, atQuantile.shape], [atMean.scale, atMean.shape], 1e-3)).toBe(false);
   });
 });
 
@@ -340,7 +438,7 @@ describe("observe: per session the maximum-likelihood gamma fit of the laps' ε,
     ],
     spans: [...chain('car-driver', { car: 0 }, [{ kind: 'ai', at: 0 }]), ...chain('car-driver', { car: 1 }, [{ kind: 'ai', at: 0 }])],
   });
-  const view: EngineView = { ...viewAt(race), profiles: known({ snapshot: 'S', association: associationOf([AI5, AI6]), values: {} }, 0) };
+  const view: EngineView = dryView({ ...viewAt(race), profiles: known({ snapshot: 'S', association: associationOf([AI5, AI6]), values: {} }, 0) });
   const out = (): ReturnType<Estimator<unknown>['observe']> => est().observe(est().measure(liveSlice(view), CTX), declaredRead, CTX);
 
   for (const [car, profile] of [
@@ -463,7 +561,7 @@ describe("measure = F6's losses over the slice; live through liveFrom mistakes (
     spans: [...chain('car-driver', { car: 0 }, [{ kind: 'ai', at: 0 }]), ...chain('car-driver', { car: 1 }, [{ kind: 'ai', at: 0 }, { kind: 'human', at: 46_000 + 4 * PACE_MS }])],
   });
   const association = associationOf([AI5, AI6], [null, PERSON]);
-  const liveView = (t: number): EngineView => ({ ...viewAt(race, t), profiles: known({ snapshot: 'S', association, values: {} }, 0) });
+  const liveView = (t: number): EngineView => dryView({ ...viewAt(race, t), profiles: known({ snapshot: 'S', association, values: {} }, 0) });
   const times = [...new Set(race.crossings.map((c) => c.at))].filter((_, i) => i % 3 === 0).concat(endOf(race));
 
   it('statistic(mistakes\' output, the live slice) equals measure(the live slice) at every third crossing of a race', () => {

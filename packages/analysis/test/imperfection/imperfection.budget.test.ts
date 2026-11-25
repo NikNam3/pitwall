@@ -11,7 +11,7 @@ import { IMPERFECTION_ESTIMATORS, IMPERFECTION_LIVE } from '../../src/imperfecti
 import { mistakesCalculator } from '../../src/mistakes/calculator.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
 import { learned } from '../shared/refine/support.ts';
-import { C3_CODE, DISTRIBUTION, estimatorOf, paceChainValues, SCALE_KEY, SHAPE_KEY, TYRE } from './support.ts';
+import { C3_CODE, DISTRIBUTION, DRY, dryView, estimatorOf, paceChainValues, SCALE_KEY, SHAPE_KEY, TYRE } from './support.ts';
 
 const PASSES = 5;
 const REFINED_MS = 2;
@@ -40,7 +40,7 @@ const BASIS: BasisContext = {
       weekendId: 'w1',
       playerCar: 0 as never,
       cars: cars.map((c) => ({ carId: c as never, carKey: { teamId: c, raceNumber: 10 + c } })),
-      projection: PROJECTION,
+      projection: { ...PROJECTION, weather: [...DRY] },
       association: assoc,
       startedAt: '2026-11-20T10:00:00Z',
       settings: { aiDifficulty: known(90, 0), equalCars: known(false, 0), totalLaps: known(70, 0) },
@@ -64,9 +64,9 @@ const VALUES: ProfileValues = (() => {
   return out;
 })();
 
-/** The long race's view at `frame` with the profiles (pooled setting), the three basis sessions and `outputs`. */
+/** The long race's view at `frame` with a dry weather list (every lap counts, `dryLap`), the profiles (pooled setting), the three basis sessions and `outputs`. */
 const viewAt = (frame: number, outputs: ReadonlyMap<string, unknown> = new Map()): EngineView => {
-  const v = race.viewAt(frame, { outputs });
+  const v = dryView(race.viewAt(frame, { outputs }));
   const session = { ...v.live.session, settings: { ...v.live.session.settings, raceLength: 'unknown' as const } };
   return { ...v, live: { ...v.live, session }, basis: BASIS, profiles: known({ snapshot: 'S', association: assoc, values: VALUES }, 0) } as EngineView;
 };
