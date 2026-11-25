@@ -5,6 +5,14 @@
 /** What a draw is for; part of its stream's key. */
 export const PURPOSE = { pace: 1, deg: 2, scatter: 3, mistake: 4, bigEvent: 5, retire: 6, pass: 7 } as const;
 
+/**
+ * The seeded sub-stream of race index `race` under base seed `base` for the two-layer profile draw (C7; math §12, C2).
+ * Test-phase stub: the implement phase keys it by `PURPOSE.profiles`.
+ */
+export function profileRng(_base: number, _race: number): { next(): number; int(min: number, max: number): number } {
+  throw new Error('profileRng: not implemented (C7 test phase)');
+}
+
 /** One step of a 32-bit hash over one key part (murmur3's finaliser). */
 function mix(h: number, part: number): number {
   h = Math.imul(h ^ (part | 0), 0x9e3779b1);
