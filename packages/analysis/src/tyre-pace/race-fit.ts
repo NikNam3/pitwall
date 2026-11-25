@@ -3,10 +3,10 @@
 // set ages in the same laps,
 //   y_{c,l} − γ · fuel_{c,l} = α_c + β_l + δ_k + s_k · L_k(wear at the lap's middle) + e,
 // car (α) and lap (β) fixed effects, a compound offset (δ) and a free scale per compound (s) on the learned curve's
-// stated loss (L1's `lossCurveAtMs`), Huber's M-estimate (k = 1.345). `loss-scale` fits it at the learned lap noise of
-// each driver (its cutoff and standard error, Q10 B): its observation is s_k; `lap-noise` fits it with each driver's
-// scale unknown (Huber's proposal 2 on the leverage-adjusted residuals, jointly): its observation is each driver's scale.
-// A person's laps never enter the fit (the cut, R44, R60): `lap-noise` measures a person's scatter around the AI fit.
+// stated loss (L1's `lossCurveAtMs`). `loss-scale` fits it by Huber's M-estimate (k = 1.345) at the learned lap noise of
+// each driver (its cutoff and standard error, Q10 B): its observation is s_k; `lap-noise` fits it by feasible GLS with
+// each driver's variance unknown (REML, test round 3 Q1; `noise-fit.ts`): its observation is each driver's scale.
+// A person's laps never enter the fit (the cut, R44, R60).
 //
 // The lap effects form a diagonal block of the normal equations: they are eliminated per lap (Schur complement), so a
 // pass costs O(laps) plus the small dense block of cars, compounds and scales.
@@ -116,10 +116,7 @@ function erf(x: number): number {
   return (2 / Math.sqrt(Math.PI)) * sum;
 }
 
-/**
- * At the normal: `beta` = E[min(Z², k²)] (proposal 2's consistency factor), `scaleVar` = the asymptotic variance of
- * σ̂ / σ times n (proposal 2), `locVar` = E[ψ²] / E[ψ′]², the M-estimate's variance over the mean's.
- */
+/** At the normal: `locVar` = E[ψ²] / E[ψ′]², the M-estimate's variance over the mean's. */
 export const HUBER = (() => {
   const k = HUBER_K;
   const phi = Math.exp(-0.5 * k * k) / Math.sqrt(2 * Math.PI);
@@ -127,23 +124,22 @@ export const HUBER = (() => {
   const inside = 2 * cdf - 1;
   const tail = 2 * (1 - cdf);
   const m2 = inside - 2 * k * phi;
-  const m4 = 3 * inside - 2 * phi * (k ** 3 + 3 * k);
-  const beta = m2 + k * k * tail;
-  const chi2 = m4 + k ** 4 * tail - beta * beta;
-  return { beta, scaleVar: chi2 / (2 * m2) ** 2, locVar: beta / (inside * inside) };
+  const psi2 = m2 + k * k * tail;
+  return { locVar: psi2 / (inside * inside) };
 })();
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The design: lap effects (a diagonal block) and the rest (cars but the first, compounds but the first, the scales)
 
-type Row = { l: number; z: readonly (readonly [number, number])[]; y: number; sigma: number; lap: FitLap };
+/** One lap's row: its lap effect's index, its other columns (index into the rest, value), its response, its noise scale. */
+export type Row = { l: number; z: readonly (readonly [number, number])[]; y: number; sigma: number; lap: FitLap };
 
-type Design = { rows: Row[]; nLaps: number; q: number; scaleIndex: ReadonlyMap<ProfileId, number>; tyreIndex: ReadonlyMap<ProfileId, number>; lapIndex: ReadonlyMap<number, number> };
+export type Design = { rows: Row[]; nLaps: number; q: number; scaleIndex: ReadonlyMap<ProfileId, number>; tyreIndex: ReadonlyMap<ProfileId, number>; lapIndex: ReadonlyMap<number, number> };
 
-const sortedUnique = <T>(xs: readonly T[]): T[] => [...new Set(xs)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+export const sortedUnique = <T>(xs: readonly T[]): T[] => [...new Set(xs)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
 /** The design of `laps` with the stated loss `stated(lap)` and the noise scale `sigma(lap)` of each. */
-function designOf(laps: readonly FitLap[], stated: (l: FitLap) => number, sigma: (l: FitLap) => number, y: (l: FitLap) => number): Design {
+export function designOf(laps: readonly FitLap[], stated: (l: FitLap) => number, sigma: (l: FitLap) => number, y: (l: FitLap) => number): Design {
   const lapNumbers = sortedUnique(laps.map((l) => l.lap));
   const cars = sortedUnique(laps.map((l) => l.car));
   const tyres = sortedUnique(laps.map((l) => l.tyre));
@@ -164,16 +160,22 @@ function designOf(laps: readonly FitLap[], stated: (l: FitLap) => number, sigma:
   return { rows, nLaps: lapNumbers.length, q, scaleIndex, tyreIndex, lapIndex };
 }
 
-/** The sweep inverse of a symmetric non-negative definite matrix; a direction without information (pivot ≤ tol) is dropped (its row and column 0). */
-export function sweepInverse(m: number[][]): { inv: number[][]; free: boolean[] } {
+/**
+ * The sweep inverse of a symmetric non-negative definite matrix; a direction without information (pivot ≤ tol) is
+ * dropped (its row and column 0). `logDet` = the log of the product of the kept pivots (the determinant on the kept
+ * directions).
+ */
+export function sweepInverse(m: number[][]): { inv: number[][]; free: boolean[]; logDet: number } {
   const n = m.length;
   const a = m.map((r) => [...r]);
   const free = new Array<boolean>(n).fill(false);
   const scale = Math.max(1e-300, ...a.map((r, i) => Math.abs(r[i] as number)));
+  let logDet = 0;
   for (let k = 0; k < n; k++) {
     const d = (a[k] as number[])[k] as number;
     if (!(d > 1e-11 * scale)) continue;
     free[k] = true;
+    logDet += Math.log(d);
     const rk = a[k] as number[];
     for (let i = 0; i < n; i++) {
       if (i === k) continue;
@@ -188,7 +190,7 @@ export function sweepInverse(m: number[][]): { inv: number[][]; free: boolean[] 
   }
   // the sweep leaves −A⁻¹ on the swept block
   const inv = a.map((r, i) => r.map((v, j) => (free[i] && free[j] ? -v : 0)));
-  return { inv, free };
+  return { inv, free, logDet };
 }
 
 /** The normal equations' blocks at weights `w`: the lap block's diagonal, the coupling, the rest's block. */
@@ -247,22 +249,6 @@ function solveWith(d: Design, b: Blocks, bl: Float64Array, br: readonly number[]
     beta[l] = ((bl[l] as number) - cr) / dll;
   }
   return { beta, rest };
-}
-
-/** `x_iᵀ A⁻¹ x_i` of row `r` (the hat matrix's diagonal over its weight): 1/D_l + (u_l − z_i)ᵀ S⁻¹ (u_l − z_i). */
-function quadOf(r: Row, b: Blocks): number {
-  const dll = b.dl[r.l] as number;
-  if (!(dll > 0)) return 0;
-  const v = [...(b.u[r.l] as number[])];
-  for (const [j, x] of r.z) v[j] = (v[j] as number) - x;
-  let q = 0;
-  for (let j = 0; j < v.length; j++) {
-    const vj = v[j] as number;
-    if (vj === 0) continue;
-    const sj = b.sInv[j] as number[];
-    for (let k = 0; k < v.length; k++) q += vj * (sj[k] as number) * (v[k] as number);
-  }
-  return 1 / dll + q;
 }
 
 const fitted = (r: Row, beta: Float64Array, rest: readonly number[]): number => {
@@ -418,162 +404,6 @@ export function fitScales(race: RaceSession, reads: ScaleReads): Map<ProfileId, 
       for (const [jj, x] of r.z) gr[jj] = (gr[jj] as number) + a * x;
     });
     addSens(refOf(race.track, reads.gammaKey), gl, gr);
-  }
-  return out;
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// lap-noise's fit: each driver's scale, jointly with the fit
-
-/** One driver role's scatter in one race: its value, variance and degrees of freedom. */
-export type NoiseObs = { value: number; variance: number; df: number };
-
-const MAD_SD = 1.482602218505602;
-
-const medianOf = (xs: readonly number[]): number => {
-  const s = [...xs].sort((a, b) => a - b);
-  const n = s.length;
-  return n % 2 === 1 ? (s[(n - 1) / 2] as number) : ((s[n / 2 - 1] as number) + (s[n / 2] as number)) / 2;
-};
-
-/** Huber's proposal 2 (location and scale together) of `xs`, from the median and the MAD; null without a spread. */
-const locationScale = (xs: readonly number[]): { centre: number; scale: number } | null => {
-  const n = xs.length;
-  if (n < 2) return null;
-  let centre = medianOf(xs);
-  let scale = MAD_SD * medianOf(xs.map((x) => Math.abs(x - centre)));
-  if (!(scale > 0)) return null;
-  for (let it = 0; it < 500; it++) {
-    const c = HUBER_K * scale;
-    let sw = 0;
-    let swx = 0;
-    let ss = 0;
-    for (const x of xs) {
-      const r = x - centre;
-      const a = Math.abs(r);
-      const w = a <= c ? 1 : c / a;
-      sw += w;
-      swx += w * x;
-      ss += Math.min(r * r, c * c);
-    }
-    const nextCentre = swx / sw;
-    const nextScale = Math.sqrt(ss / ((n - 1) * HUBER.beta));
-    const moved = Math.abs(nextCentre - centre) + Math.abs(nextScale - scale);
-    centre = nextCentre;
-    scale = nextScale;
-    if (moved <= 1e-13 * (1 + Math.abs(centre))) break;
-  }
-  return { centre, scale };
-};
-
-/** One joint fit of AI laps with each driver's scale unknown: the design, the solution, each driver's scale and residual df. */
-type JointFit = { d: Design; sol: { beta: Float64Array; rest: number[] }; sigma: Map<ProfileId, number>; df: Map<ProfileId, number> };
-
-/**
- * Huber's M-estimate with each driver's scale unknown: per driver proposal 2's scale of its leverage-adjusted residuals,
- * iterated with the fit to the fixed point (started from least squares and each driver's MAD). Returns the drivers whose
- * laps keep less than one residual degree of freedom (Σ (1 − h)) once the fit leans on them: their scale has no interior
- * fixed point in this race (their scatter is masked by the lap effects' own uncertainty), so they are `unidentified`.
- */
-function jointFit(ai: readonly FitLap[], stated: (l: FitLap) => number): JointFit | { unidentified: ProfileId[] } | null {
-  const drivers = sortedUnique(ai.map((l) => l.driver));
-  const sigma = new Map<ProfileId, number>();
-  const d = designOf(ai, stated, () => 1, (l) => l.ms);
-  const n = d.rows.length;
-  const w = new Float64Array(n).fill(1);
-  let b = blocksOf(d, w);
-  let rhs = rhsOf(d, w, (r) => r.y);
-  let sol = solveWith(d, b, rhs.bl, rhs.br);
-  const resid = (r: Row): number => r.y - fitted(r, sol.beta, sol.rest);
-  const pooled = MAD_SD * medianOf(d.rows.map((r) => Math.abs(resid(r))));
-  if (!(pooled > 0)) return null;
-  for (const dr of drivers) {
-    const rs = d.rows.filter((r) => r.lap.driver === dr).map((r) => Math.abs(resid(r)));
-    const s = rs.length > 0 ? MAD_SD * medianOf(rs) : 0;
-    // a driver whose residuals show no spread starts from the race's (its own scale moves from there)
-    sigma.set(dr, s > 0 ? s : pooled);
-  }
-  const lev = new Float64Array(n);
-  const df = new Map<ProfileId, number>();
-  for (let it = 0; it < MAX_ITERATIONS; it++) {
-    d.rows.forEach((r, i) => {
-      const s = sigma.get(r.lap.driver) as number;
-      w[i] = huberWeight(resid(r) / s) / (s * s);
-    });
-    b = blocksOf(d, w);
-    rhs = rhsOf(d, w, (r) => r.y);
-    sol = solveWith(d, b, rhs.bl, rhs.br);
-    d.rows.forEach((r, i) => (lev[i] = Math.min(1, (w[i] as number) * quadOf(r, b))));
-    for (const dr of drivers) df.set(dr, 0);
-    d.rows.forEach((r, i) => df.set(r.lap.driver, (df.get(r.lap.driver) as number) + 1 - (lev[i] as number)));
-    const unidentified = drivers.filter((dr) => (df.get(dr) as number) < 1);
-    if (unidentified.length > 0) return { unidentified };
-    let change = 0;
-    for (const dr of drivers) {
-      const s = sigma.get(dr) as number;
-      const c = HUBER_K * s;
-      let ss = 0;
-      let m = 0;
-      d.rows.forEach((r, i) => {
-        if (r.lap.driver !== dr) return;
-        const adj = resid(r) / Math.sqrt(1 - (lev[i] as number));
-        ss += Math.min(adj * adj, c * c);
-        m += 1;
-      });
-      const next = Math.sqrt(ss / (m * HUBER.beta));
-      if (next > 0) {
-        change = Math.max(change, Math.abs(next / s - 1));
-        sigma.set(dr, next);
-      }
-    }
-    if (change <= 1e-12) break;
-  }
-  return { d, sol, sigma, df };
-}
-
-/**
- * The race's fit with each AI driver's scale unknown (`lap-noise`, ruling Q1 c; `jointFit`): each AI driver's scale with
- * its variance from proposal 2 over its residual df. A driver left with less than one residual degree of freedom
- * observes no lap noise in this race, and the fit is made again without its laps (they would pin the lap effects).
- * A person's laps are measured against the AI fit, its car's level its own robust centre (the cut: they never enter it).
- */
-export function fitNoise(race: RaceSession, curve: (tyre: ProfileId) => LossCurveMs | null): Map<string, NoiseObs> {
-  const out = new Map<string, NoiseObs>();
-  const stated = (l: FitLap): number => lossCurveAtMs(curve(l.tyre) as LossCurveMs, l.wearMid);
-  let ai = race.laps.filter((l) => l.role === 'ai' && curve(l.tyre) !== null);
-  let fit: JointFit | null = null;
-  while (ai.length > 0) {
-    const r = jointFit(ai, stated);
-    if (r === null) break;
-    if ('unidentified' in r) {
-      const out_ = new Set(r.unidentified);
-      ai = ai.filter((l) => !out_.has(l.driver));
-      continue;
-    }
-    fit = r;
-    break;
-  }
-  if (fit === null) return out;
-  const { d, sol } = fit;
-  for (const [dr, s] of fit.sigma) {
-    const df = fit.df.get(dr) as number;
-    if (s > 0) out.set(`ai|${dr}`, { value: s, variance: (HUBER.scaleVar * s * s) / df, df });
-  }
-  // the persons: their laps against the AI fit (its lap effects, compound offsets and scales), their car's level their own centre
-  const people = sortedUnique(race.laps.filter((l) => l.role === 'human').map((l) => l.driver));
-  for (const person of people) {
-    const xs: number[] = [];
-    for (const l of race.laps) {
-      if (l.role !== 'human' || l.driver !== person || curve(l.tyre) === null) continue;
-      const li = d.lapIndex.get(l.lap);
-      const sj = d.scaleIndex.get(l.tyre);
-      if (li === undefined || sj === undefined) continue;
-      const tj = d.tyreIndex.get(l.tyre);
-      xs.push(l.ms - (sol.beta[li] as number) - (tj === undefined ? 0 : (sol.rest[tj] as number)) - (sol.rest[sj] as number) * stated(l));
-    }
-    const ls = locationScale(xs);
-    if (ls === null) continue;
-    out.set(`human|${person}`, { value: ls.scale, variance: (HUBER.scaleVar * ls.scale * ls.scale) / (xs.length - 1), df: xs.length - 1 });
   }
   return out;
 }

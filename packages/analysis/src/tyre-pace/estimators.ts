@@ -8,8 +8,9 @@
 // - `loss-curve` → `tyre-pace.lossCurve.<knot>` and `.lossCurve.spread` (kind 3): the game's stated loss of the fitted set
 //   (minus the delta of a new set of its own compound) against the fitted set's wear %, a piecewise-linear table at the
 //   knots (L1's `lossCurveAtMs`), each session's whole curve a log factor `u ~ N(0, spread²)` off it (Q9 A);
-// - `lap-noise` → `tyre-pace.lapNoiseMs` (kind 1, a driver value, Q10 B): the robust residual scale of each driver role's
-//   clean dry laps in the within-race fit (round 2 Q1 c; `race-fit.ts`), reading the curve only;
+// - `lap-noise` → `tyre-pace.lapNoiseMs` (kind 1, a driver value, Q10 B): the residual scale of each driver role's clean
+//   dry laps in the within-race fit, fitted as feasible GLS with REML scales (round 2 Q1 c, round 3 Q1; `race-fit.ts`),
+//   reading the curve only;
 // - `loss-scale` → `tyre-pace.lossScale` (kind 1 by Q10 B, per race-length setting, races only, Q5 A): each compound's
 //   free scale on the learned curve in the same fit, at the learned lap noise (its cutoff and standard error), the
 //   learned fuel effect subtracted (R44).
@@ -59,7 +60,8 @@ import {
   type Own,
   type Role,
 } from './common.ts';
-import { curveBasis, fitNoise, fitScales, measureRace, raceFamily, sweepInverse, type RaceSession, type RaceStat } from './race-fit.ts';
+import { fitNoise } from './noise-fit.ts';
+import { curveBasis, fitScales, measureRace, raceFamily, sweepInverse, type RaceSession, type RaceStat } from './race-fit.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The statistics' algebra: sessions in the order combined
@@ -492,7 +494,7 @@ function lapNoiseEstimator(): Estimator<RaceStat> {
     unit: UNIT,
     entries: entries.map((e) => e.key),
     isolatedBy:
-      "a race's dry clean laps outside warm-up windows in one fit (car and lap fixed effects, each compound's offset and free scale on the learned curve's stated loss at the lap's middle wear): each AI driver's robust residual scale (Huber's proposal 2, leverage-adjusted); a person's laps against that AI fit",
+      "a race's dry clean laps outside warm-up windows in one fit (car and lap fixed effects, each compound's offset and free scale on the learned curve's stated loss at the lap's middle wear): each AI driver's residual scale by feasible GLS (each driver weighted by 1/σ², its σ² by REML, its variance from the REML information); a person's laps against that AI fit",
     reads: [IDS.lossCurve],
     kind: 'quick',
     version: VERSION,
@@ -511,7 +513,9 @@ function lapNoiseEstimator(): Estimator<RaceStat> {
             if (d.role !== role) continue;
             const o = obs.get(`${role}|${d.profile}`);
             if (o === undefined || !(o.value > 0)) continue;
-            data.set(d.profile, [...(data.get(d.profile) ?? []), { y: Math.log(o.value), v: o.variance / (o.value * o.value), a: race.weight, round: race.round, ref: race.ref, dy: {} }]);
+            const dy: Record<ValueRef, number> = {};
+            for (const [r, x] of Object.entries(o.sensitivities) as [ValueRef, number][]) dy[r] = x / o.value;
+            data.set(d.profile, [...(data.get(d.profile) ?? []), { y: Math.log(o.value), v: o.variance / (o.value * o.value), a: race.weight, round: race.round, ref: race.ref, dy }]);
           }
         }
         const named = sortedIds(s.flatMap((r) => r.drivers.filter((d) => d.role === role).map((d) => d.profile)));
@@ -525,7 +529,7 @@ function lapNoiseEstimator(): Estimator<RaceStat> {
       for (const race of s) {
         for (const [who, o] of noiseOf(race, read)) {
           const profile = who.slice(who.indexOf('|') + 1);
-          values[refOf(profile, LAP_NOISE)] = { kind: 'normal', value: o.value, variance: o.variance, df: o.df, sensitivities: {} };
+          values[refOf(profile, LAP_NOISE)] = { kind: 'normal', value: o.value, variance: o.variance, df: o.df, sensitivities: o.sensitivities };
         }
       }
       return { values, blocks: [] };
