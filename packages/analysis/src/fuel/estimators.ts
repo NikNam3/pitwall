@@ -32,6 +32,7 @@
 // 3. each profile's value pulled toward its population's through `tShrink` (Student-t, R65); a profile the session
 //    names without data of its own is exactly its parent ± its between spread (R63, C86).
 import {
+  carDriverSpans,
   currentLaps,
   known,
   type CarId,
@@ -52,6 +53,8 @@ import { fieldReferences, type LapResidual } from '../shared/field-reference/ind
 // the batch form (one pass per session); `dryLap` is one lap of it
 import { dryLaps } from '../shared/slices/dry.ts';
 import { FUEL_CONFIG } from './config.ts';
+
+const CAR_DRIVER = carDriverSpans.machine;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys and ids
@@ -163,6 +166,24 @@ const ofClass = (l: DeepReadonly<LapRecord>, cls: LapClassKind, opts: Pick<LapCl
 };
 
 /**
+ * The slice's membership source for `dryLaps` (C20, C26, C39): its projection's closed spans, and as its situation the
+ * open car-driver spans its role frames carry (a running session's: the slice's role frames come from the engine helper
+ * over the closed and the open spans); a stored slice, every span closed, has none. So the driver roles `dryLaps` reads
+ * are the slice's role frames, live as stored.
+ */
+function membershipSourceOf(slice: DeepReadonly<SessionSlice>): MembershipSource {
+  const open: { machine: string; carId: CarId; kind: 'ai' | 'human'; startFrame: number }[] = [];
+  for (const r of slice.roleFrames) {
+    for (const kind of ['ai', 'human'] as const) {
+      for (const x of r[kind]) if (x.to === undefined) open.push({ machine: CAR_DRIVER, carId: r.car, kind, startFrame: x.from });
+    }
+  }
+  const history = slice.projection as unknown as MembershipSource['history'];
+  if (open.length === 0) return { history };
+  return { history, situation: { byMachine: { [CAR_DRIVER]: open } } } as unknown as MembershipSource;
+}
+
+/**
  * One session's counted laps of class `cls` (see the header): only sessions of a kind the estimator's entry `teaches`
  * count laps; every session names its track and driver roles. `perLap`: keep each lap (the field reference's window,
  * an SC or VSC lap's shares; a green lap's are 0, read by nothing). One `dryLaps` pass over the session's candidate laps (a long race holds thousands of laps).
@@ -193,7 +214,7 @@ function measureFuel(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx, cls: 
     xs.push(Math.log(burn));
     ats.push(at);
   }
-  const dry = ls.length === 0 ? [] : dryLaps(ls, slice.projection.weather, { history: slice.projection } as unknown as MembershipSource);
+  const dry = ls.length === 0 ? [] : dryLaps(ls, slice.projection.weather, membershipSourceOf(slice));
   const sums: Record<Role, Map<ProfileId, DriverSums>> = { ai: new Map(), human: new Map() };
   const laps: FuelLap[] = [];
   ls.forEach((l, i) => {

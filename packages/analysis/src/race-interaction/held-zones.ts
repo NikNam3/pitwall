@@ -3,10 +3,10 @@
 // once (`heldZonesOf`); the held-zones calculator (`race-interaction-zones`) folds each frame's new entries, so its work
 // per frame does not grow with the race (C31.1), and folding a projection in any number of steps gives the same state
 // (C31.3: incremental = from scratch).
-//  - The fold keeps the current lap records (C25, `addLaps`'s rule), the current crossing times at the segments the
-//    braking zones read (a later crossing of a car, lap and segment supersedes, `currentCrossingTimes`'s rule), every
-//    crossing (free air reads them all), the lap filter's spans (the session phase's and the car status's, membership
-//    only through `membershipFilter` over them, C26), each lap's use, each lap number's field residuals
+//  - The fold keeps the current lap records (C25, through the domain's `addLaps`), the current crossings at the segments
+//    the braking zones read (C25, through the domain's `foldCurrentCrossing`) with their times as a table, every
+//    crossing (free air reads them all), the lap filter's closed spans (the session phase's and the car status's,
+//    membership only through `membershipFilter` over them, C26), each lap's use, each lap number's field residuals
 //    (`fieldResiduals` over that lap number's laps: the field's median is per lap number), each (car, lap)'s free-air
 //    marks, and each lap's zone candidates (`lapCandidates`).
 //  - New entries mark the laps whose candidates they can change: a crossing of lap l the times of laps l − 1 and l (a
@@ -20,9 +20,29 @@
 //    any older one they precede), never a wrong mark on an older one.
 //  - The pace (`carPace`) and the episodes (`assembleEpisodes`) are the race's (each car's median residual): they are
 //    rebuilt from the folded state whenever it changed, without reading the projection.
+//  - The open spans (C20, C26): the accumulator holds projection entries only (C31.2), so the open spans' membership is
+//    applied outside the fold (`heldZonesWithOpen`, the calculator's `output`): the laps an open excluding span holds
+//    (from the earliest such span's start frame on) lose their use on a copy of the folded state, whose residuals,
+//    candidates, pace and episodes are rebuilt the same way. A stored race, every span closed, needs none of it.
 // The track file (its braking and DRS zones) and the config are fixed for the run (C47, C62b), as is the geometry the
 // fold derives from them.
-import { carStatusSpans, MINI_SECTORS, sessionPhaseRaceSpans, type CarId, type LapRecord, type MachineId, type MiniSectorCrossing, type Ms, type Span, type TrackData } from '@pitwall/domain';
+import {
+  addLaps,
+  carStatusSpans,
+  foldCurrentCrossing,
+  MINI_SECTORS,
+  sessionPhaseRaceSpans,
+  type CarId,
+  type CrossingIndex,
+  type CurrentLaps,
+  type LapRecord,
+  type MachineId,
+  type MiniSectorCrossing,
+  type Ms,
+  type OpenSpan,
+  type Span,
+  type TrackData,
+} from '@pitwall/domain';
 import type { DeepReadonly, EngineView, HistoryDelta, MembershipSource, Projection } from '@pitwall/engine/readers';
 
 type LogLengths = HistoryDelta['before'];
@@ -31,6 +51,7 @@ import { DRIVER_NOISE_CONFIG } from '../driver-noise/config.ts';
 import { configOf as sectionConfigOf } from '../shared/config-of.ts';
 import { freeAirLaps } from '../shared/free-air.ts';
 import { configOf } from './bands.ts';
+import { RACE_INTERACTION_BEHAVIOUR } from './behaviour.ts';
 import type { RaceInteractionConfig } from './config.ts';
 import {
   assembleEpisodes,
@@ -71,12 +92,14 @@ const HELD = 2;
 export type HeldZonesState = {
   /** The zone geometry of the track file; null without braking zones (nothing held). */
   geometry: ZoneGeometry | null;
-  /** The current lap record by car, then lap number (C25). */
-  laps: (Lap | undefined)[][];
+  /** The current lap record by car, then lap number (C25, `addLaps`). */
+  laps: CurrentLaps;
   /** The cars with a lap, in id order; the largest car id + 1; the largest lap number. */
   cars: CarId[];
   carSlots: number;
   lastLap: number;
+  /** The current crossings of the segments read, by car, lap, then segment (C25, `foldCurrentCrossing`). */
+  current: CrossingIndex;
   /** By car, lap, then column of the segments read: the current crossing's time (NaN without one). */
   cells: (number[] | undefined)[][];
   /** Every crossing, in the projection's order, with the running largest time (free air's window). */
@@ -106,6 +129,7 @@ export function emptyHeldZones(track: DeepReadonly<TrackData> | undefined): Held
     cars: [],
     carSlots: 0,
     lastLap: 0,
+    current: new Map(),
     cells: [],
     crossings: [],
     maxAt: [],
@@ -127,9 +151,13 @@ const markRange = (into: Set<number>, from: number, to: number): void => {
   for (let lap = Math.max(0, from); lap <= to; lap++) into.add(lap);
 };
 
-/** The lap filter's membership source over the folded spans (C26: membership only through `membershipFilter`). */
-const filterOf = (s: HeldZonesState): ((lap: Lap) => boolean) => {
-  const source: MembershipSource = { history: { ...NO_FACTS, spans: { [PHASE]: s.phase, [STATUS]: s.status } } as unknown as Projection };
+/**
+ * The lap filter's membership half over the folded spans, and in a run the open ones of `situation` (C26: membership
+ * only through `membershipFilter`).
+ */
+const filterOf = (s: HeldZonesState, situation?: MembershipSource['situation']): ((lap: Lap) => boolean) => {
+  const history = { ...NO_FACTS, spans: { [PHASE]: s.phase, [STATUS]: s.status } } as unknown as Projection;
+  const source: MembershipSource = situation === undefined ? { history } : { history, situation };
   return membershipFilter(source) as (lap: Lap) => boolean;
 };
 
@@ -168,22 +196,20 @@ export function foldHeldZones(s: HeldZonesState, history: DeepReadonly<Projectio
     rejudge = true;
   }
 
-  // the lap records (C25: a confirmed record replaces anything, a provisional one never a confirmed one)
-  const laps = history.laps as readonly Lap[];
+  // the lap records: the current ones by the domain's rule (C25, `addLaps`); a record the batch leaves current marks its lap
   const lapsFrom = before[HELD_LISTS.laps] ?? 0;
   const oldLast = s.lastLap;
   const newLaps: Lap[] = [];
-  for (let i = lapsFrom; i < laps.length; i++) {
-    const record = laps[i] as Lap;
-    const byLap = (s.laps[record.carId] ??= []);
-    if (record.status === 'provisional' && byLap[record.lapNumber]?.status === 'confirmed') continue;
+  const batch = history.laps.slice(lapsFrom) as unknown as readonly LapRecord[];
+  addLaps(s.laps, batch);
+  for (const record of batch) {
+    if (s.laps[record.carId]?.[record.lapNumber] !== record) continue;
     if (s.cars.indexOf(record.carId) < 0) {
       s.cars.push(record.carId);
       s.cars.sort((a, b) => a - b);
       s.carSlots = Math.max(s.carSlots, record.carId + 1);
       rejudge = true;
     }
-    byLap[record.lapNumber] = record;
     s.lastLap = Math.max(s.lastLap, record.lapNumber);
     newLaps.push(record);
     markRange(dirty.candidates, record.lapNumber - 1, record.lapNumber);
@@ -207,25 +233,33 @@ export function foldHeldZones(s: HeldZonesState, history: DeepReadonly<Projectio
     if (c.at < earliest) earliest = c.at;
     const column = c.segment >= 0 && c.segment < MINI_SECTORS ? (columnOf[c.segment] as number) : -1;
     if (column < 0 || c.lap < 0 || c.carId < 0) continue;
+    // the current crossing of its car, lap and segment by the domain's rule (C25), its time into the table
+    foldCurrentCrossing(s.current, c as MiniSectorCrossing);
+    const now = s.current.get(c.carId)?.get(c.lap)?.[c.segment];
     const byLap = (s.cells[c.carId] ??= []);
     const row = (byLap[c.lap] ??= new Array<number>(g.segmentsRead.length).fill(Number.NaN));
-    row[column] = c.at;
+    row[column] = now === undefined ? Number.NaN : now.at;
     if (c.lap !== markedLap) markRange(dirty.candidates, c.lap - 2, c.lap + 1);
     markedLap = c.lap;
   }
   // free air: it moves the pace only through a lap with a residual
-  let paceMoved = earliest !== Number.POSITIVE_INFINITY && foldFreeAir(s, earliest, freeAirGapMs);
+  const paceMoved = earliest !== Number.POSITIVE_INFINITY && foldFreeAir(s, earliest, freeAirGapMs);
 
   // each lap's use: the new records', or every lap's after a new span or car
   if (rejudge || newLaps.length > 0) {
     const excludedByMember = filterOf(s);
     if (rejudge) {
-      for (const byLap of s.laps) for (const lap of byLap ?? []) if (lap !== undefined) judgeUse(s, lap, config, excludedByMember, dirty);
+      for (const byLap of s.laps) if (byLap !== undefined) for (const lap of Object.values(byLap)) judgeUse(s, lap, config, excludedByMember, dirty);
       markRange(dirty.candidates, 0, s.lastLap + 2);
     } else {
       for (const lap of newLaps) if (s.laps[lap.carId]?.[lap.lapNumber] === lap) judgeUse(s, lap, config, excludedByMember, dirty);
     }
   }
+  return rebuild(s, g, dirty, paceMoved, config);
+}
+
+/** Rebuilds the residuals and candidates of the laps `dirty` marks, then the race's pace and episodes. Mutates and returns `s`. */
+function rebuild(s: HeldZonesState, g: ZoneGeometry, dirty: Dirty, paceMoved: boolean, config: RaceInteractionConfig): HeldZonesState {
   paceMoved ||= dirty.residuals.size > 0;
   let candidatesMoved = false;
   for (const lap of dirty.candidates) if (lap >= 2 && lap <= s.lastLap) candidatesMoved = true;
@@ -373,4 +407,44 @@ function heldOf(s: HeldZonesState): HeldZone[] {
  */
 export function heldZonesOf(projection: DeepReadonly<Projection>, track: DeepReadonly<TrackData>, config: EngineView['config']): HeldZone[] {
   return foldHeldZones(emptyHeldZones(track), projection, {}, config).held;
+}
+
+/**
+ * The dry held zones of the folded state `s` in a run: the open spans of `view.situation` applied to it (C20, C26; see
+ * the file header). Leaves `s` as it is; `s.held` when no open span the behaviour table excludes holds a lap `s` uses.
+ */
+export function heldZonesWithOpen(s: HeldZonesState, view: Pick<EngineView, 'situation' | 'config'>): readonly HeldZone[] {
+  const g = s.geometry;
+  if (g === null) return s.held;
+  // the earliest start frame of an open excluding span: no lap described before it lies in one
+  let from = Number.POSITIVE_INFINITY;
+  for (const machine of [PHASE, STATUS]) {
+    for (const span of (view.situation.byMachine[machine] ?? []) as readonly DeepReadonly<OpenSpan>[]) {
+      if (RACE_INTERACTION_BEHAVIOUR[machine]?.[span.kind]?.excludesLap === true && span.startFrame < from) from = span.startFrame;
+    }
+  }
+  if (from === Number.POSITIVE_INFINITY) return s.held;
+
+  const excludedByMember = filterOf(s, view.situation as MembershipSource['situation']);
+  const usable = s.usable.slice();
+  const dirty: Dirty = { candidates: new Set(), residuals: new Set() };
+  for (const car of s.cars) {
+    const byLap = s.laps[car];
+    const kept = s.usable[car];
+    if (byLap === undefined || kept === undefined) continue;
+    // a car's laps describe later frames by lap number: from its last lap back to the first before `from`
+    for (let n = s.lastLap; n >= 0; n--) {
+      const lap = byLap[n];
+      if (lap === undefined) continue;
+      if (lap.frame < from) break;
+      if (kept[n] !== 1 || !excludedByMember(lap)) continue;
+      if (usable[car] === kept) usable[car] = kept.slice();
+      (usable[car] as number[])[n] = 0;
+      markRange(dirty.candidates, n - 1, n);
+      dirty.residuals.add(n);
+    }
+  }
+  if (dirty.residuals.size === 0) return s.held;
+  const overlay: HeldZonesState = { ...s, usable, residuals: s.residuals.slice(), candidates: s.candidates.slice() };
+  return rebuild(overlay, g, dirty, false, configOf(view.config)).held;
 }
