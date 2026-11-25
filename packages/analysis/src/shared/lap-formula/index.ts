@@ -56,25 +56,20 @@ export function fullResidualMs(lapMs: number, v: LapValues, s: LapState): number
  * none. The field = every car with a lap record in `laps` (current versions, C25); a lap completed at `at` counts.
  */
 export function progressLapsAt(laps: readonly DeepReadonly<LapRecord>[], at: Ms): number {
-  return indexOf(laps)(at);
+  const completed = new Map<number, number>();
+  for (const l of currentLaps(laps as readonly LapRecord[])) {
+    const done = completed.get(l.carId) ?? 0;
+    completed.set(l.carId, l.completedAt <= at ? done + 1 : done);
+  }
+  if (completed.size === 0) return 0;
+  let sum = 0;
+  for (const n of completed.values()) sum += n;
+  return sum / completed.size;
 }
 
 /**
- * `progressLapsIndex(laps)`, built once per list as it stands: a pure memo, keyed by the list and checked against its
- * length and last entry (a projected list only grows; a rebuild makes a new one, C28), so it answers exactly what a
- * fresh build does. It holds no state of its own beyond that result (C31).
- */
-const built = new WeakMap<readonly unknown[], { length: number; last: unknown; index: (at: Ms) => number }>();
-const indexOf = (laps: readonly DeepReadonly<LapRecord>[]): ((at: Ms) => number) => {
-  const memo = built.get(laps);
-  if (memo !== undefined && memo.length === laps.length && memo.last === laps.at(-1)) return memo.index;
-  const index = progressLapsIndex(laps);
-  built.set(laps, { length: laps.length, last: laps.at(-1), index });
-  return index;
-};
-
-/**
- * The batched form of `progressLapsAt` (the same definition): built once over `laps`, then each call answers
+ * The batched form of `progressLapsAt` (the same definition; a caller asking many times builds it once per pass, no
+ * memo: C31): built once over `laps`, then each call answers
  * `progressLapsAt(laps, at)`: the number of current laps completed at or before `at` (binary search over their sorted
  * completion times) ÷ the field size.
  */

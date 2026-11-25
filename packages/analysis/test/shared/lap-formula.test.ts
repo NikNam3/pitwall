@@ -147,7 +147,10 @@ describe('progressLapsIndex: the batched form of progressLapsAt (R48; M8b)', () 
     const index = progressLapsIndex(laps);
     const times = new Set<number>([0, ...view.history.crossings.map((c) => c.at), ...laps.map((l) => l.completedAt)]);
     expect(times.size).toBeGreaterThan(1000);
-    for (const t of times) {
+    // every 40th time (progressLapsAt is O(laps) per call, no memo: C31; supervisor port)
+    const sample = [...times].filter((_, i) => i % 40 === 0);
+    expect(sample.length).toBeGreaterThan(25);
+    for (const t of sample) {
       for (const at of [t - 1, t, t + 1]) expect(index(at), `at ${at}`).toBe(progressLapsAt(laps, at));
     }
   });

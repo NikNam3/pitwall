@@ -157,7 +157,7 @@ export {
   type StopCondition,
 } from './shared/slices/index.ts';
 export { FIELD_WINDOW_DEFAULT_MS, fieldReference, type LapResidual } from './shared/field-reference/index.ts';
-export { fullResidualMs, lapFormulaMs, progressLapsAt, statePartMs, warmupWindow, type LapState, type LapValues } from './shared/lap-formula/index.ts';
+export { fullResidualMs, lapFormulaMs, progressLapsAt, progressLapsIndex, statePartMs, warmupWindow, type LapState, type LapValues } from './shared/lap-formula/index.ts';
 // The statistic families, levels, age weights and the chain covariance every estimator builds on (race model Plan 2 M2b,
 // review B5).
 export * from './shared/estimation/index.ts';
