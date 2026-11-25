@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T04:18+01:00",
+ "updated": "2026-11-25T07:24+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -199,8 +199,8 @@
     {
      "id": "M7a",
      "name": "Chain runner",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-25T07:24+01:00"
     },
     {
      "id": "M5",
@@ -217,8 +217,8 @@
     {
      "id": "M13",
      "name": "Seat-link migration",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "implement",
+     "updated": "2026-11-25T07:24+01:00"
     },
     {
      "id": "M9",
@@ -296,7 +296,7 @@
      "id": "E12",
      "name": "wear-factors",
      "state": "implement",
-     "updated": "2026-11-25T02:31+01:00"
+     "updated": "2026-11-25T07:24+01:00"
     },
     {
      "id": "E13",
@@ -307,8 +307,8 @@
     {
      "id": "E14",
      "name": "fuel",
-     "state": "implement",
-     "updated": "2026-11-24T22:33+01:00"
+     "state": "review",
+     "updated": "2026-11-25T07:24+01:00"
     },
     {
      "id": "E15",
@@ -326,13 +326,13 @@
      "id": "E17",
      "name": "race-interaction",
      "state": "review",
-     "updated": "2026-11-25T04:18+01:00"
+     "updated": "2026-11-25T07:24+01:00"
     },
     {
      "id": "E18",
      "name": "imperfection",
      "state": "implement",
-     "updated": "2026-11-24T23:04+01:00"
+     "updated": "2026-11-25T07:24+01:00"
     },
     {
      "id": "C1",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "05:15 Nov 25: 23 of 44 + M8B merged (review clean). Ready: E17, E12 (live budgets wait for M8C). Running: E14 (impl r2), E3 (impl r3), B6FIX (test), E18 (test r3). Queued: M8C (shared per-pass refine work), E13. Batch 7 merge ~09:00; Plan 2 end ~evening Nov 25"
+ "eta": "07:40 Nov 25 (resumed after a usage-limit stop): 23 of 44 + shared M8B, M8C merged (reviews clean). Batch 7 (E17, E14 + B6FIX) waits for B6FIX. Running: E3 (impl r3), B6FIX, M7a (test), M13 (impl). Next: E12 r3, E13, E18 r3. Batch 7 merge ~10:00; Plan 2 end ~night Nov 25"
 }
