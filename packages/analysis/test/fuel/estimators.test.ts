@@ -43,6 +43,7 @@ import {
   simulateNeutralised,
   type FuelCar,
   type FuelSession,
+  type MixedLap,
 } from './support.ts';
 
 const SLOW = 300_000;
@@ -148,6 +149,13 @@ describe('the declarations (C62a; entry keys §3)', () => {
 
   it("base, sc-burn and vsc-burn subtract the driver's learned burn factor (R44: every learned value the burn holds)", () => {
     for (const id of ['fuel.base', 'fuel.sc-burn', 'fuel.vsc-burn']) expect(byId(id).subtracts ?? []).toContain('fuel.burnFactor');
+  });
+
+  it("a mixed lap is net of the other neutralisation's learned factor (user Q11 A, R44): sc-burn subtracts fuel.vsc, vsc-burn fuel.sc; neither reads the other (no cycle)", () => {
+    expect(byId('fuel.sc-burn').subtracts ?? []).toContain('fuel.vsc');
+    expect(byId('fuel.vsc-burn').subtracts ?? []).toContain('fuel.sc');
+    expect(byId('fuel.sc-burn').reads).not.toContain('fuel.vsc-burn');
+    expect(byId('fuel.vsc-burn').reads).not.toContain('fuel.sc-burn');
   });
 
   it('parents exactly as entry keys §3: a track toward the track population, an AI driver toward the AI population, a person toward driver defaults; populations are roots', () => {
@@ -331,13 +339,44 @@ for (const [id, key, kind] of [
     const R = ref('track:3', key);
     const values = neutralisedValues(key);
 
-    it(`only ${kind} laps teach it, net of the track's base burn and each driver's factor: green laps and the other neutralisation never do`, () => {
+    it(`only ${kind} laps teach it, net of the track's base burn and each driver's factor: green laps and laps wholly under the other neutralisation never do`, () => {
       const e = byId(id);
       // SC laps at 0.6 ×, VSC laps at 0.7 ×; every car at its learned factor and the track's learned base burn (1.8)
       const race = fuelSlice(session({ uid: 'both', laps: 10, sc: { laps: [3, 4], factor: 0.6 }, vsc: { laps: [7, 8], factor: 0.7 } }));
       expect(normalValue(observationOf(e, race, values, R))).toBeCloseTo(kind === 'SC' ? 0.6 : 0.7, 3);
       const green = fuelSlice(session({ uid: 'green' }));
       expect(observationOf(e, green, values, R)).toBeUndefined();
+    });
+
+    // user Q11 A (2026-11-25): a neutralised lap (≥ 2 s) only partly under the SC or VSC burns by the lap record's shares,
+    // base · f · (1 − s_sc − s_vsc + s_sc · k_sc + s_vsc · k_vsc); no lap counts as wholly neutralised unless its shares say so
+    const own = kind === 'SC' ? 0.57 : 0.62;
+    const other = kind === 'SC' ? 0.62 : 0.57;
+    const mixedLap = (lap: number, ownShare: number, otherShare: number, otherFactor = other): MixedLap => {
+      const o = { share: ownShare, factor: own };
+      const x = { share: otherShare, factor: otherFactor };
+      return kind === 'SC' ? { lap, sc: o, vsc: x } : { lap, sc: x, vsc: o };
+    };
+
+    it(`half a lap under the ${kind} at k ${own} recovers ${own}, not the half-green ${(0.5 + 0.5 * own).toFixed(2)} (the mixture, Q11 A)`, () => {
+      const e = byId(id);
+      const half = fuelSlice(session({ uid: 'half', mixed: [mixedLap(3, 0.5, 0), mixedLap(4, 0.5, 0)] }));
+      const o = normalValue(observationOf(e, half, values, R));
+      expect(o).toBeCloseTo(own, 3);
+      expect(Math.abs(o - (0.5 + 0.5 * own))).toBeGreaterThan(0.1);
+    });
+
+    it(`a lap with SC and VSC shares teaches both through the mixture, net of the other's learned factor (Q11 A, R44)`, () => {
+      const e = byId(id);
+      // 0.4 of each lap under the SC at 0.57, 0.4 under the VSC at 0.62, the rest green
+      const both = fuelSlice(session({ uid: 'both-shares', mixed: [mixedLap(3, 0.4, 0.4), mixedLap(4, 0.4, 0.4)] }));
+      const v = mergeValues(neutralisedValues('fuel.sc'), neutralisedValues('fuel.vsc'));
+      expect(normalValue(observationOf(e, both, v, R))).toBeCloseTo(own, 3);
+      // the other neutralisation's learned factor read at 0.8: the lap's burn (0.2 + 0.4 · own + 0.4 · other) leaves
+      // (0.2 + 0.4 · own + 0.4 · other − 0.2 − 0.4 · 0.8) / 0.4 for this one
+      const otherKey = kind === 'SC' ? 'fuel.vsc' : 'fuel.sc';
+      const moved = mergeValues(v, { 'track:3': { [otherKey]: learnedPv(0.8, 0.01) } });
+      expect(normalValue(observationOf(e, both, moved, R))).toBeCloseTo(own + other - 0.8, 3);
     });
 
     it('a lap with under 2 s of SC is green and never teaches it (lap-classes, C43)', () => {

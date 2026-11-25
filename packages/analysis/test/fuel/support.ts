@@ -55,6 +55,12 @@ export type FuelCar = {
   noise?: (n: number) => number;
 };
 
+/** A lap only partly under the SC and the VSC: its number, each neutralisation's share of the lap and burn factor. */
+export type MixedLap = { lap: number; sc: { share: number; factor: number }; vsc: { share: number; factor: number } };
+
+/** The mixture of a mixed lap: its burn over a green lap's (user Q11 A). */
+export const mixtureOf = (m: MixedLap): number => 1 - m.sc.share - m.vsc.share + m.sc.share * m.sc.factor + m.vsc.share * m.vsc.factor;
+
 /** A session of known burns. */
 export type FuelSession = {
   uid: string;
@@ -72,6 +78,11 @@ export type FuelSession = {
   vsc?: { laps: readonly number[]; factor: number };
   /** A neutralised share of these laps (SC), as a fraction of the lap; the lap burns as green. */
   scShare?: { laps: readonly number[]; share: number };
+  /**
+   * Laps only partly under the SC and the VSC (user Q11 A, 2026-11-25): each lap's record holds its shares, and the lap
+   * burns by the mixture `base · f · (1 − s_sc − s_vsc + s_sc · k_sc + s_vsc · k_vsc)`.
+   */
+  mixed?: readonly MixedLap[];
   /** The first lap from whose start light rain falls (R19): it and every later lap are not dry. */
   rainFromLap?: number;
   /** No weather record at all (C3: no dry lap). */
@@ -86,7 +97,8 @@ export const lapFrame = (n: number, slot: number): number => n * FRAMES_PER_LAP 
 
 /** The burn of lap `n` of `car` in session `s`, kg. */
 export const burnOf = (s: FuelSession, car: FuelCar, n: number): number => {
-  const neutral = s.sc?.laps.includes(n) ? s.sc.factor : s.vsc?.laps.includes(n) ? s.vsc.factor : 1;
+  const m = s.mixed?.find((x) => x.lap === n);
+  const neutral = s.sc?.laps.includes(n) ? s.sc.factor : s.vsc?.laps.includes(n) ? s.vsc.factor : m !== undefined ? mixtureOf(m) : 1;
   return s.base * car.factor * neutral * (car.noise?.(n) ?? 1);
 };
 
@@ -109,7 +121,16 @@ export const lapsOf = (s: FuelSession): LapRecord[] =>
       const at = frame * MS_PER_FRAME;
       const start = fuel;
       fuel -= burn;
-      const share = s.sc?.laps.includes(n) ? { scShare: 1, vscShare: 0 } : s.vsc?.laps.includes(n) ? { scShare: 0, vscShare: 1 } : s.scShare?.laps.includes(n) ? { scShare: s.scShare.share, vscShare: 0 } : { scShare: 0, vscShare: 0 };
+      const m = s.mixed?.find((x) => x.lap === n);
+      const share = s.sc?.laps.includes(n)
+        ? { scShare: 1, vscShare: 0 }
+        : s.vsc?.laps.includes(n)
+          ? { scShare: 0, vscShare: 1 }
+          : m !== undefined
+            ? { scShare: m.sc.share, vscShare: m.vsc.share }
+            : s.scShare?.laps.includes(n)
+              ? { scShare: s.scShare.share, vscShare: 0 }
+              : { scShare: 0, vscShare: 0 };
       return lap({
         carId: carId(slot),
         lapNumber: n,
@@ -307,13 +328,24 @@ export const TRACK_BASE: Readonly<Record<ProfileId, number>> = { 'track:3': 1.8,
 /** The tracks' learned base burns, as the run snapshot holds them. */
 export const trackBaseValues = (): ProfileValues => Object.fromEntries(TRACKS.map((t) => [t, { 'fuel.base': learnedPv(TRACK_BASE[t] as number, 0.02) }]));
 
-/** The values of the SC or VSC draws: the track population's of `key` (declared), the tracks' base burns, the AI drivers' factors, each track's learned scatters (read, Q1 A). */
-export const neutralisedValues = (key: 'fuel.sc' | 'fuel.vsc'): ProfileValues => mergeValues(populationValues(key, ['track:population']), trackBaseValues(), aiFactorValues(), trackNoiseValues());
+/** Each track's learned SC and VSC factor where a draw reads the other neutralisation's (a mixed lap, user Q11 A). */
+export const OTHER_FACTOR: Readonly<Record<'fuel.sc' | 'fuel.vsc', number>> = { 'fuel.sc': 0.57, 'fuel.vsc': 0.62 };
+
+/** The other neutralisation's key. */
+export const otherOf = (key: 'fuel.sc' | 'fuel.vsc'): 'fuel.sc' | 'fuel.vsc' => (key === 'fuel.sc' ? 'fuel.vsc' : 'fuel.sc');
+
+/** Each track's learned factor of the other neutralisation than `key` (a mixed lap is net of it, R44; user Q11 A). */
+export const otherFactorValues = (key: 'fuel.sc' | 'fuel.vsc'): ProfileValues => Object.fromEntries(TRACKS.map((t) => [t, { [otherOf(key)]: learnedPv(OTHER_FACTOR[otherOf(key)], 0.01) }]));
+
+/** The values of the SC or VSC draws: the track population's of `key` (declared), the tracks' base burns and other neutralisation's factor, the AI drivers' factors, each track's learned scatters (read, Q1 A). */
+export const neutralisedValues = (key: 'fuel.sc' | 'fuel.vsc'): ProfileValues => mergeValues(populationValues(key, ['track:population']), trackBaseValues(), otherFactorValues(key), aiFactorValues(), trackNoiseValues());
 
 /**
  * `fuel.sc` or `fuel.vsc`: each track's factor drawn around 0.57 (SC) or 0.62 (VSC) (log sd 0.05), a round level (log sd
- * 0.03) and a session level (log sd 0.04); one race per round, six AI cars of ten laps, laps 4–6 under the SC or VSC;
- * green laps at the track's learned base burn × each driver's learned factor (no base level, so θ_s is the factor alone).
+ * 0.03) and a session level (log sd 0.04); one race per round, six AI cars of ten laps, laps 4–6 wholly under the SC
+ * or VSC, lap 7 half under it (the rest green), lap 8 0.4 under it and 0.4 under the other neutralisation at the track's
+ * learned other factor (mixtures by the lap record's shares, user Q11 A); green laps at the track's learned base burn ×
+ * each driver's learned factor (no base level, so θ_s is the factor alone).
  */
 export const simulateNeutralised =
   (key: 'fuel.sc' | 'fuel.vsc') =>
@@ -328,7 +360,24 @@ export const simulateNeutralised =
       for (let r = 0; r < ROUNDS; r++) {
         const theta = factor * Math.exp(gauss(rng, 0.03) + gauss(rng, 0.04));
         const neutral = { laps: [4, 5, 6], factor: theta };
-        sessions.push(fuelSlice({ uid: `${track}-${r}-race`, round: `${track}-${r}`, kind: 'race', track, cars: aiCars(rng), laps: 10, base: TRACK_BASE[track] as number, ...(key === 'fuel.sc' ? { sc: neutral } : { vsc: neutral }) }));
+        const mix = (lap: number, ownShare: number, otherShare: number): MixedLap => {
+          const own = { share: ownShare, factor: theta };
+          const other = { share: otherShare, factor: OTHER_FACTOR[otherOf(key)] };
+          return key === 'fuel.sc' ? { lap, sc: own, vsc: other } : { lap, sc: other, vsc: own };
+        };
+        sessions.push(
+          fuelSlice({
+            uid: `${track}-${r}-race`,
+            round: `${track}-${r}`,
+            kind: 'race',
+            track,
+            cars: aiCars(rng),
+            laps: 10,
+            base: TRACK_BASE[track] as number,
+            ...(key === 'fuel.sc' ? { sc: neutral } : { vsc: neutral }),
+            mixed: [mix(7, 0.5, 0), mix(8, 0.4, 0.4)],
+          }),
+        );
         sessionTruth.push({ [ref(track, key)]: theta });
       }
     }
