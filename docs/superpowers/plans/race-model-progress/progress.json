@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T16:43+01:00",
+ "updated": "2026-11-26T00:29+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -253,20 +253,20 @@
     {
      "id": "E4",
      "name": "track-evolution",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-26T00:29+01:00"
     },
     {
      "id": "E5",
      "name": "session-levels τ_S",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-26T00:29+01:00"
     },
     {
      "id": "E7",
      "name": "car-pace",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-26T00:29+01:00"
     },
     {
      "id": "E11",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "Stopped 17:05 Nov 25 (user). 30 of 44 merged; ready for batch 10: PROV1, M7, C7, E18, M10, HUBER1 (M10b cleanup first). Left: batch 10, X1, M9p, H3, H4"
+ "eta": "Resumed 26 Nov. 30 of 44 merged; ready for batch 10: PROV1, M7, C7, E18, M10, HUBER1 (M10b cleanup in implement). Pace chain started: E4, E5, E7 tests; then E11, E8, E9, E10. Left after that: X1, H3, H4"
 }
