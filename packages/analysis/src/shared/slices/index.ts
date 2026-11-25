@@ -3,5 +3,5 @@ export { cleanLap, stopCondition, type StopCondition } from './conditions.ts';
 export { isDriven, type DriverRole } from './driven.ts';
 export { dryLap } from './dry.ts';
 export { stopClasses, type DoubleStack, type StopClasses } from './stops.ts';
-export { finalBasis, rounds, type EarlierSession, type Round, type RoundSession } from './rounds.ts';
+export { finalBasis, roundIdOf, rounds, type EarlierSession, type Round, type RoundSession } from './rounds.ts';
 export { feedOf, sliceOf, type SliceInput } from './slice.ts';

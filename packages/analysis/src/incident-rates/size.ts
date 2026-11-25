@@ -37,7 +37,7 @@ const own = <T>(o: Readonly<Record<string, T>>, key: string): T | undefined => (
 /** A value ± its standard error. */
 type Centre = { value: number; se: number };
 
-/** One profile's session: its own centre on the entry's level scale, its age weight, its round (a session no round names: its own), its ref. */
+/** One profile's session: its own centre on the entry's level scale, its age weight, its round (`SessionSlice.round`, C62), its ref. */
 type Session = { centre: Centre; weight: number; round: string; ref: SessionRef };
 
 /** How an entry's sessions are pooled: its level scale (the τs' scale) and the way back to the entry's unit. */
@@ -166,7 +166,7 @@ function sizeFamily(spec: SizeSpec, reads: readonly EstimatorId[], scale: LevelS
             id,
             sessions: sizesOf(s, id).flatMap(({ xs, e }): Session[] => {
               const centre = centreOf(xs, id, read);
-              return centre === undefined ? [] : [{ centre, weight: e.weight, round: `${e.ref.sessionUid}@${e.ref.weekendId}`, ref: e.ref }];
+              return centre === undefined ? [] : [{ centre, weight: e.weight, round: e.round, ref: e.ref }];
             }),
           }))
           .filter((m) => m.sessions.length > 0);

@@ -75,6 +75,7 @@ function session(i: number, cars: readonly ToyCar[], o: { round?: string; open?:
       feedCar: carId(o.feedCar ?? 0),
       settings: { ...slice.settings, raceLength: o.raceLength ?? 'unknown' },
       association: { ...slice.association, track: `track:${o.track ?? 3}` },
+      round: o.round ?? 'w1',
     } as DeepReadonly<SessionSlice>,
     round: o.round ?? 'w1',
     open: o.open ?? false,

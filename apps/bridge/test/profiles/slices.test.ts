@@ -384,6 +384,22 @@ describe('readStoredSlices: rounds from every stored row and its sidecars (C62, 
     expect(of(alone)?.round).not.toBe(of(ownPractice)?.round);
   });
 
+  it("each slice carries its round (B6FIX, C62 'Rounds'): rounds()'s, whatever the weekend ids, never a weekend id", async () => {
+    // a complete race of w2 whose basis names a practice of w1: one round across two weekend ids; a practice of w2 no
+    // race names: a round of its own, though it shares the race's weekend id
+    const practice = row('11', 'w1', 'practice');
+    const race = row('21', 'w2', 'race', { startBasis: { practice: [refOf(practice)], qualifying: null } });
+    const alone = row('31', 'w2', 'practice');
+    const rows = [practice, race, alone];
+
+    const { set, of } = await read(fakeRepo(rows), rows);
+    expect(set.sessions).toHaveLength(3);
+    for (const s of set.sessions) expect(s.slice.round, `${s.ref.sessionUid} slice round`).toBe(s.round);
+    expect(of(race)?.slice.round).toBe(of(practice)?.slice.round);
+    expect(of(alone)?.slice.round).not.toBe(of(race)?.slice.round);
+    for (const s of set.sessions) expect(s.slice.round).not.toBe(s.ref.weekendId);
+  });
+
   it('a stale row skipped still joins its round, out of the slices', async () => {
     // the running race names a qualifying that is stale with its recording missing; that qualifying's row names its practice
     const practice = row('11', 'w2', 'practice');

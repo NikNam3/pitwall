@@ -26,6 +26,7 @@ import {
   type ProfileValue,
   type RaceLength,
   type SessionKind,
+  type SessionRef,
   type ValueRef,
 } from '@pitwall/domain';
 import {
@@ -51,6 +52,7 @@ import { ALL_ENTRIES, entryOf } from '../entries/index.ts';
 import type { RefinedValues } from '../entries/refined.ts';
 import { chainCovariance, rateLevel, tUpdate } from '../estimation/index.ts';
 import { progressLapsAt, type LapState } from '../lap-formula/index.ts';
+import { roundIdOf } from '../slices/rounds.ts';
 import { sliceOf } from '../slices/slice.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -448,13 +450,24 @@ const associationOf = (view: EngineView): Association => {
   return view.profiles.value.association as Association;
 };
 
-/** This session as a slice (review H8, I14): weekend id `String(session.link.weekend)`, no game version, no start time (C2); its role frames from the closed and open car-driver spans. */
+/** This session's ref: weekend id `String(session.link.weekend)`. */
+const liveRef = (view: EngineView): SessionRef => ({ sessionUid: view.live.sessionUid, weekendId: String(view.live.session.link.weekend) });
+
+/**
+ * The round of this session and its basis sessions (C62 "Rounds"): the round its basis defines, its id by the stored
+ * rounds' rule (`roundIdOf`) over this session and every basis session; never a weekend id.
+ */
+const liveRoundOf = (view: EngineView): string =>
+  roundIdOf([liveRef(view), ...(view.basis?.sessions ?? []).map((b) => ({ sessionUid: b.sessionUid, weekendId: b.weekendId }))]);
+
+/** This session as a slice (review H8, I14): weekend id `String(session.link.weekend)`, no game version, no start time (C2); its role frames from the closed and open car-driver spans; its round its basis's. */
 export function liveSlice(view: EngineView): DeepReadonly<SessionSlice> {
   const s = view.live.session;
   const association = associationOf(view);
   const roleFrames = association.car.map((_, slot) => ({ car: slot as never, ...roleFramesOf(view, slot as never) }));
   return {
-    ref: { sessionUid: view.live.sessionUid, weekendId: String(s.link.weekend) },
+    ref: liveRef(view),
+    round: liveRoundOf(view),
     feedCar: view.live.playerCar,
     kind: sessionKindOf(view.situation.weekendPhase.kind),
     startedAt: '',
@@ -472,12 +485,15 @@ export function liveSlice(view: EngineView): DeepReadonly<SessionSlice> {
   } as DeepReadonly<SessionSlice>;
 }
 
-/** The basis's sessions as slices, oldest first: each with its recorded association, settings and start time, and this run's race-length setting (R72). */
+/** The basis's sessions as slices, oldest first: each with its recorded association, settings and start time, this run's race-length setting (R72) and this session's round. */
 export function basisSlices(view: EngineView): DeepReadonly<SessionSlice>[] {
   const rl = raceLengthOf(view);
-  return (view.basis?.sessions ?? []).map((b) =>
+  const sessions = view.basis?.sessions ?? [];
+  const round = sessions.length === 0 ? '' : liveRoundOf(view);
+  return sessions.map((b) =>
     sliceOf({
       ref: { sessionUid: b.sessionUid, weekendId: b.weekendId },
+      round,
       feedCar: b.playerCar,
       kind: sessionKindOf(b.projection.spans[weekendPhaseSpans.machine]?.[0]?.kind),
       startedAt: b.startedAt,
