@@ -3,7 +3,7 @@
 // start association from its run snapshot sidecar, and the final association (correction, else the newest decision per
 // role, else the start). The files they come from are read by `namings.ts` and `corrections.ts`.
 import type { DeepReadonly } from '@pitwall/engine/readers';
-import type { Association, CarKey, DecisionRecord, ProfileId, ProfileRole, RunSnapshots } from '@pitwall/domain';
+import type { Association, CarKey, GivenDecision, ProfileId, ProfileRole, RunSnapshots } from '@pitwall/domain';
 import type { StoredSlots } from '../check/stored-slices.ts';
 import { associationOf } from '../basis/slots-association.ts';
 import type { AssociationCorrection } from './corrections.ts';
@@ -80,8 +80,11 @@ const copyOf = (a: DeepReadonly<Association>): Association => ({
   humanDriver: [...a.humanDriver],
 });
 
+/** A decision as `finalAssociation` reads it: an association decision's role and profile, no frame (C3). */
+export type AssociationNaming = Pick<Extract<GivenDecision, { kind: 'association' }>, 'kind' | 'role' | 'profile'> | { kind: Exclude<GivenDecision['kind'], 'association'> };
+
 /** The final association (C62c): the correction's roles, else the newest association decision per role, else the start. */
-export function finalAssociation(start: Association, decisions: readonly DeepReadonly<DecisionRecord>[], correction: AssociationCorrection | null): Association {
+export function finalAssociation(start: Association, decisions: readonly DeepReadonly<AssociationNaming>[], correction: AssociationCorrection | null): Association {
   const association = copyOf(start);
   // in projection order: a later decision of a role replaces an earlier one
   for (const decision of decisions) if (decision.kind === 'association') name(association, decision.role, decision.profile);

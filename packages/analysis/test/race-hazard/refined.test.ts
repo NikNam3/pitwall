@@ -7,7 +7,28 @@ import { refinedCalculator, refinedId, roundCalculator, roundId } from '../../sr
 import type { DeepReadonly, EngineView, ProfileValues } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { RACE_HAZARD_ESTIMATORS } from '../../src/race-hazard/estimators.ts';
-import { RACE_HAZARD_REFINED, raceHazardRefinedCalculator, type RaceHazardRefined } from '../../src/race-hazard/refined.ts';
+import {
+  RACE_HAZARD_REFINED,
+  raceHazardRefinedCalculator,
+  raceHazardScDurationNoiseRefined,
+  raceHazardScDurationRefined,
+  raceHazardScRefined,
+  raceHazardVscDurationNoiseRefined,
+  raceHazardVscDurationRefined,
+  raceHazardVscRefined,
+  type RaceHazardRefined,
+} from '../../src/race-hazard/refined.ts';
+import { guardedView } from '../../../engine/test/support/scheduler.ts';
+
+/** The unit's exported refined calculators, by export name. */
+const REFINED_CALCULATORS = {
+  raceHazardScRefined,
+  raceHazardVscRefined,
+  raceHazardScDurationRefined,
+  raceHazardVscDurationRefined,
+  raceHazardScDurationNoiseRefined,
+  raceHazardVscDurationNoiseRefined,
+};
 import { learned, merged, refineView } from '../shared/refine/support.ts';
 import { IDS, SC, SC_LAPS, SC_NOISE, VSC, VSC_LAPS, VSC_NOISE, declaredValues, framesOf, lapsWith, periodSpan } from './estimator-support.ts';
 
@@ -118,6 +139,20 @@ describe('race-hazard-refined (M8 unitRefinedCalculator over the four estimators
     const fresh = raceView({ laps: 8, spans: kept });
     expect(refined(rewound)).toEqual(refined(fresh));
   });
+
+  // B5FIX (C89 review of batch 5, finding 1; C41): with profiles and session-phase spans in the projection, each of the
+  // unit's exported refined calculators reads only what it declares (its measure reads `spans:session-phase-race`)
+  for (const [name, calc] of Object.entries(REFINED_CALCULATORS)) {
+    it(`${name}: reads only what it declares, with profiles (C41: the guarded view does not throw)`, () => {
+      const f = framesOf({ fromLap: 3, laps: 2 });
+      const view = raceView({ laps: 10, spans: [periodSpan('SC', f.startFrame, f.endFrame, 0)] });
+      const e = RACE_HAZARD_ESTIMATORS.find((x) => refinedId(x.id) === calc.id);
+      if (e === undefined) throw new Error(`no estimator of ${calc.id}`);
+      const roundOut = roundCalculator(e).compute(view);
+      const guarded = guardedView({ ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) }, calc.reads, { unit: calc.id });
+      expect(calc.compute(guarded).known).toBe(true);
+    });
+  }
 
   it('no profiles: race-hazard-refined is unknown (C3)', () => {
     const view = { ...raceView({ laps: 0 }), profiles: { known: false, reason: 'notApplicable' } as EngineView['profiles'] };

@@ -31,3 +31,6 @@ export function rowOf(machine: MachineId, kind: string): RaceHazardEffect {
   if (byKind === undefined || !Object.hasOwn(byKind, kind)) throw new Error(`behaviour table: no row for ${machine} ${kind}`);
   return byKind[kind] as RaceHazardEffect;
 }
+
+/** Whether a row says the race is over or stopped (`notApplicable`): a period running into such a session phase is cut short by it. */
+export const endsRace = (effect: RaceHazardEffect): boolean => effect === 'notApplicable';

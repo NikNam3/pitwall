@@ -3,9 +3,9 @@
 // correction file (`readCorrection(dataDir, ref)`): the snapshot sidecar's start, else the slots with every human role
 // none; never recomputed by naming (a replay sees what the run saw). `readStoredSlices`' default, the association a basis
 // session enters a run's basis with (contract change 8) and a planning round's practice and qualifying (contract change 9).
-import type { Association, DecisionRecord, SessionRef } from '@pitwall/domain';
+import type { Association, SessionRef } from '@pitwall/domain';
 import { recordingDecisions } from '../../pipeline/decision-sidecars.ts';
-import { finalAssociation, storedStartAssociation } from '../association/association.ts';
+import { finalAssociation, storedStartAssociation, type AssociationNaming } from '../association/association.ts';
 import { readCorrection, type AssociationCorrection } from '../association/corrections.ts';
 import type { StoredSlots } from '../check/stored-slices.ts';
 import { readSnapshotSidecar } from '../snapshot/index.ts';
@@ -15,10 +15,10 @@ export type StoredAssociationOf = (ref: SessionRef, slots: StoredSlots, recordin
 
 /**
  * The association decisions of a recording's decisions sidecar, in their order (a decision names, never carries data:
- * the sidecar is the run's record of them, C76). Only their role and profile are read, so no frame is given.
+ * the sidecar is the run's record of them, C76), as the sidecar holds them: only their role and profile are read (C3).
  */
-function recordedAssociations(recording: string): DecisionRecord[] {
-  return recordingDecisions(recording).decisions.flatMap(({ decision }) => (decision.kind === 'association' ? [{ ...decision, frame: 0 } as DecisionRecord] : []));
+function recordedAssociations(recording: string): AssociationNaming[] {
+  return recordingDecisions(recording).decisions.flatMap(({ decision }) => (decision.kind === 'association' ? [decision] : []));
 }
 
 /** `storedAssociation` with the correction of a session read by `correction` (`() => null`: none is read). */

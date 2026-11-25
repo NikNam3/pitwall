@@ -1,0 +1,237 @@
+// `race-interaction`'s estimators (race model Plan 2 E17; math §2.8, §3.2, §4.3, §8.1; design §6, §8; R31, R44, R57,
+// R60, R61, R65; C26, C31, C39, C43, C62a, C86; rulings Q1–Q5 (a)):
+//  - `race-interaction.pass-difficulty` (kind 1, a track's): the field's passes per held braking zone against the pace
+//    advantage, per session the shared logistic family's one-parameter capped fit (the cap, the slope and the DRS factor
+//    fixed from the effective config, C5's curve), each AI-driven follower's learned racecraft subtracted (R44:
+//    `subtracts`); human-driven followers never enter (the cut, R60); pooled with its levels (`perSessionPooled`), each
+//    track toward the track population (R61, R65). Reads nothing (–).
+//  - `race-interaction.racecraft` (kind 1, a driver role's): the driver against the field, its own zones' level at the
+//    session's pass difficulty (`levelReads`, R40); pooled the same way, an AI driver toward the zero point
+//    ai-racecraft-0 (the AI field's racecraft is 0, math §2.8), a person toward driver defaults; AI drivers and persons
+//    alike, solved apart (R60).
+// Both read the unit's one episode rule (`zones.ts` over `held-zones.ts`'s fold of `episodes.ts`'s pieces, C43; in a
+// run this session through the held-zones calculator, M8's `liveFrom`). Only races teach them; wet zones never
+// (R31, R57). Raw zones per session: quick (C31.1).
+import { profileKindOf, type EntryKey, type ParentRef, type ProfileId, type ProfileKind, type ValueRef } from '@pitwall/domain';
+import type { CalculatorId, ChangeTrigger, DeepReadonly, Estimator, EstimatorCtx, EstimatorId, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import { difficultyFit, fixedCurveOf, racecraftFit } from './curve.ts';
+import { keysOf, poolGroup, refOf, type Member, type PooledSession } from './pooling.ts';
+import { RACE_INTERACTION_ZONES, zonesStatistic } from './zones-calculator.ts';
+import { combineZones, discountZones, dropZones, DRIVER_DEFAULTS, measureZones, type SessionZones, type ZoneStat } from './zones.ts';
+
+/** How an estimator's refined calculator reads this session (M8's `refinedCalculator` spec): its live triggers and `liveFrom` (round 2: the held-zones calculator's output). */
+export type RaceInteractionLive = { live: readonly ChangeTrigger[]; liveFrom?: { unit: CalculatorId; statistic: (output: unknown, slice: DeepReadonly<SessionSlice>) => unknown } };
+
+export const PASS_DIFFICULTY = 'race-interaction.pass-difficulty';
+export const RACECRAFT = 'race-interaction.racecraft';
+
+const DIFFICULTY_KEY: EntryKey = 'race-interaction.passDifficulty';
+const RACECRAFT_KEY: EntryKey = 'race-interaction.racecraft';
+
+const TRACK_POPULATION: ProfileId = 'track:population';
+const AI_POPULATION: ProfileId = 'driver:ai-population';
+/** The zero point of an AI driver's racecraft (ai-racecraft-0): the AI field's racecraft (math §2.8). */
+const AI_RACECRAFT_ZERO = 'ai-racecraft-0';
+const AI_RACECRAFT_ZERO_VALUE = 0;
+
+/** The generated spreads of a kind-1 entry: every one of its keys. */
+const entriesOf = (key: EntryKey): EntryKey[] => {
+  const k = keysOf(key);
+  return [key, k.tauRound, k.tauSession, k.tauRoundBetween, k.tauSessionBetween, k.tauBetween];
+};
+
+/** Entry-keys §3, `race-interaction.passDifficulty`: a track's value and τs toward the track population's same key; the population's own keys and every between spread roots. */
+const difficultyParents = (): Record<EntryKey, Partial<Record<ProfileKind, ParentRef>>> => {
+  const k = keysOf(DIFFICULTY_KEY);
+  const shrinking = (x: EntryKey): Partial<Record<ProfileKind, ParentRef>> => ({ track: { profile: TRACK_POPULATION, key: x }, trackPopulation: null });
+  const root = { trackPopulation: null };
+  return {
+    [DIFFICULTY_KEY]: shrinking(DIFFICULTY_KEY),
+    [k.tauRound]: shrinking(k.tauRound),
+    [k.tauSession]: shrinking(k.tauSession),
+    [k.tauRoundBetween]: root,
+    [k.tauSessionBetween]: root,
+    [k.tauBetween]: root,
+  };
+};
+
+/** Entry-keys §3, `race-interaction.racecraft`: an AI driver's value the zero point ai-racecraft-0, a person's driver defaults'; each profile's τs toward its population's; the populations' keys and every between spread roots. */
+const racecraftParents = (): Record<EntryKey, Partial<Record<ProfileKind, ParentRef>>> => {
+  const k = keysOf(RACECRAFT_KEY);
+  const shrinking = (x: EntryKey): Partial<Record<ProfileKind, ParentRef>> => ({ aiDriver: { profile: AI_POPULATION, key: x }, person: { profile: DRIVER_DEFAULTS, key: x }, aiPopulation: null, driverDefaults: null });
+  const root = { aiPopulation: null, driverDefaults: null };
+  return {
+    [RACECRAFT_KEY]: { aiDriver: { zeroPoint: AI_RACECRAFT_ZERO }, person: { profile: DRIVER_DEFAULTS, key: RACECRAFT_KEY }, aiPopulation: null, driverDefaults: null },
+    [k.tauRound]: shrinking(k.tauRound),
+    [k.tauSession]: shrinking(k.tauSession),
+    [k.tauRoundBetween]: root,
+    [k.tauSessionBetween]: root,
+    [k.tauBetween]: root,
+  };
+};
+
+/** A read value's number; a missing one is a bug (C3): the run snapshot, or the stage before, holds every value an observation subtracts. */
+const numberOf = (read: ReadValue, profile: ProfileId, key: EntryKey): number => {
+  const v = read(profile, key);
+  if (v === undefined || !v.value.known) throw new Error(`race-interaction: no ${key} for ${profile}`);
+  return v.value.value;
+};
+
+/** Whether a driver profile pulls toward the AI driver population's side (an AI driver, or that population itself). */
+const isAiDriver = (p: ProfileId): boolean => {
+  const kind = profileKindOf(p);
+  return kind === 'aiDriver' || kind === 'aiPopulation';
+};
+
+/** The ref of a session (its uid and weekend id). */
+const sessionOf = (e: SessionZones): PooledSession['ref'] => e.ref;
+
+/** The statistic's algebra and its quick kind: one entry per session (raw zones). */
+const algebra = {
+  kind: 'quick' as const,
+  version: 1,
+  measure: (slice: Parameters<typeof measureZones>[0], ctx: EstimatorCtx): ZoneStat => [measureZones(slice, ctx)],
+  empty: [] as ZoneStat,
+  combine: combineZones,
+  subtract: dropZones,
+  discount: discountZones,
+  fromValue: (): ZoneStat => [],
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The pass difficulty
+
+/** A session's pass difficulty of its track (racecraft read through `read`), or undefined where it gives none. */
+const sessionDifficulty = (e: SessionZones, read: ReadValue, ctx: EstimatorCtx) =>
+  e.track === null ? undefined : difficultyFit(e.rows, fixedCurveOf(ctx.config), (p) => numberOf(read, p, RACECRAFT_KEY));
+
+const passDifficulty: Estimator<ZoneStat> = {
+  ...algebra,
+  id: PASS_DIFFICULTY,
+  unit: 'race-interaction',
+  entries: entriesOf(DIFFICULTY_KEY),
+  isolatedBy:
+    "the field's passes per held braking zone (the unit's episode rule) against the pace advantage in a dry race: the level of C5's capped curve, cap, slope and DRS factor the effective config's, each AI-driven follower's learned racecraft subtracted; human-driven followers never enter",
+  reads: [],
+  subtracts: [RACECRAFT_KEY],
+  parents: difficultyParents(),
+  estimate: (s, prior, read, ctx) => {
+    const out: ProfileValues = {};
+    const byTrack = new Map<ProfileId, PooledSession[]>();
+    for (const e of s) {
+      if (e.track === null) continue;
+      const sessions = byTrack.get(e.track) ?? [];
+      byTrack.set(e.track, sessions);
+      const fit = sessionDifficulty(e, read, ctx);
+      if (fit !== undefined) sessions.push({ centre: { value: fit.value, se: Math.sqrt(fit.variance) }, weight: e.weight, round: e.round, ref: sessionOf(e) });
+    }
+    if (byTrack.size === 0) return out;
+    const members: Member[] = [...byTrack].map(([id, sessions]) => ({ id, sessions }));
+    poolGroup(out, { key: DIFFICULTY_KEY, population: TRACK_POPULATION, named: [...byTrack.keys()], members, prior, hyper: ctx.hyper, parent: { kind: 'population' } });
+    return out;
+  },
+  observe: (s, read, ctx) => {
+    const values: Record<ValueRef, Observation> = {};
+    const byTrack = new Map<ProfileId, SessionZones['rows'][number][]>();
+    for (const e of s) if (e.track !== null) byTrack.set(e.track, [...(byTrack.get(e.track) ?? []), ...e.rows]);
+    for (const [track, rows] of byTrack) {
+      const fit = difficultyFit(rows, fixedCurveOf(ctx.config), (p) => numberOf(read, p, RACECRAFT_KEY));
+      if (fit === undefined) continue;
+      const sensitivities: Record<ValueRef, number> = {};
+      for (const [p, share] of fit.shares) sensitivities[refOf(p, RACECRAFT_KEY)] = share;
+      values[refOf(track, DIFFICULTY_KEY)] = { kind: 'normal', value: fit.value, variance: fit.variance, df: Math.max(0, fit.zones - 1), sensitivities };
+    }
+    return { values, blocks: [] };
+  },
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Racecraft
+
+/** A session's racecraft of `profile` from its own zones, at its track's pass difficulty (read), or undefined where it gives none. */
+const sessionRacecraft = (e: SessionZones, profile: ProfileId, read: ReadValue, ctx: EstimatorCtx) => {
+  if (e.track === null) return undefined;
+  const rows = e.rows.filter((r) => r.profile === profile);
+  if (rows.length === 0) return undefined;
+  return racecraftFit(rows, fixedCurveOf(ctx.config), numberOf(read, e.track, DIFFICULTY_KEY));
+};
+
+/** Every driver profile the statistic names: its roles' and every profile a zone belongs to (an unassigned human role: driver defaults). */
+const namedDrivers = (s: ZoneStat): ProfileId[] => {
+  const named = new Set<ProfileId>();
+  for (const e of s) {
+    for (const p of e.drivers) named.add(p);
+    for (const r of e.rows) named.add(r.profile);
+  }
+  return [...named];
+};
+
+const racecraft: Estimator<ZoneStat> = {
+  ...algebra,
+  id: RACECRAFT,
+  unit: 'race-interaction',
+  entries: entriesOf(RACECRAFT_KEY),
+  isolatedBy:
+    "a driver role's passes per held braking zone as follower (the unit's episode rule) in a dry race against the field: the level of C5's capped curve over its own zones, at the session's pass difficulty",
+  reads: [PASS_DIFFICULTY],
+  levelReads: [PASS_DIFFICULTY],
+  parents: racecraftParents(),
+  estimate: (s, prior, read, ctx) => {
+    const out: ProfileValues = {};
+    const named = namedDrivers(s);
+    // AI drivers and persons alike (R60): solved apart, so a person's zones never move an AI value (the cut)
+    for (const [population, parent] of [
+      [AI_POPULATION, { kind: 'zeroPoint', value: AI_RACECRAFT_ZERO_VALUE }],
+      [DRIVER_DEFAULTS, { kind: 'population' }],
+    ] as const) {
+      const group = named.filter((p) => isAiDriver(p) === (population === AI_POPULATION));
+      if (group.length === 0) continue;
+      const members: Member[] = group.map((id) => ({
+        id,
+        sessions: s.flatMap((e): PooledSession[] => {
+          const fit = sessionRacecraft(e, id, read, ctx);
+          return fit === undefined ? [] : [{ centre: { value: fit.value, se: Math.sqrt(fit.variance) }, weight: e.weight, round: e.round, ref: sessionOf(e) }];
+        }),
+      }));
+      poolGroup(out, { key: RACECRAFT_KEY, population, named: group, members, prior, hyper: ctx.hyper, parent });
+    }
+    return out;
+  },
+  observe: (s, read, ctx) => {
+    const values: Record<ValueRef, Observation> = {};
+    const curve = fixedCurveOf(ctx.config);
+    const byTrackProfile = new Map<string, { track: ProfileId; profile: ProfileId; rows: SessionZones['rows'][number][] }>();
+    for (const e of s) {
+      if (e.track === null) continue;
+      for (const r of e.rows) {
+        const id = `${e.track}\u0000${r.profile}`;
+        const entry = byTrackProfile.get(id) ?? { track: e.track, profile: r.profile, rows: [] };
+        entry.rows.push(r);
+        byTrackProfile.set(id, entry);
+      }
+    }
+    for (const { track, profile, rows } of byTrackProfile.values()) {
+      const fit = racecraftFit(rows, curve, numberOf(read, track, DIFFICULTY_KEY));
+      if (fit === undefined) continue;
+      values[refOf(profile, RACECRAFT_KEY)] = { kind: 'normal', value: fit.value, variance: fit.variance, df: Math.max(0, fit.zones - 1), sensitivities: { [refOf(track, DIFFICULTY_KEY)]: 1 } };
+    }
+    return { values, blocks: [] };
+  },
+};
+
+/** The unit's estimators: `race-interaction.pass-difficulty`, `race-interaction.racecraft` (which reads the difficulty's session value). */
+export const RACE_INTERACTION_ESTIMATORS: readonly Estimator<unknown>[] = [passDifficulty, racecraft] as readonly Estimator<unknown>[];
+
+/**
+ * Per estimator, its refined calculator's spec (C41, C43): this session's held zones come from the unit's incremental
+ * held-zones calculator (`race-interaction-zones`, M8's `liveFrom`; E17 round 2, ruling Q1 (a)), each with its
+ * follower's driver role from the live slice; it reruns when what the episode rule reads changes: the laps, the
+ * mini-sector crossings and the session-phase and car-status spans (the lap filter).
+ */
+const LIVE: readonly ChangeTrigger[] = ['laps', 'miniSectors', 'spans:session-phase-race', 'spans:car-status'];
+const LIVE_FROM = { unit: RACE_INTERACTION_ZONES, statistic: zonesStatistic };
+
+export const RACE_INTERACTION_LIVE: Readonly<Record<EstimatorId, RaceInteractionLive>> = {
+  [PASS_DIFFICULTY]: { live: LIVE, liveFrom: LIVE_FROM },
+  [RACECRAFT]: { live: LIVE, liveFrom: LIVE_FROM },
+};
