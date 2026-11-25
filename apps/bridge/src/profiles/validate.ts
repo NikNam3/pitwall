@@ -2,7 +2,7 @@
 // uses it; a profile uiAction is checked before the store applies it, an invalid one answered with a reason and
 // changing nothing. Sessions are checked by the shape of their `SessionRef` (a lookup in storage comes with Plan 2).
 import type { ProfileAction } from '@pitwall/contracts';
-import { PROFILE_TYPES, profileKindOf, type EntryDeclaration, type Profile, type ProfileId, type ProfileKind, type ProfileRole } from '@pitwall/domain';
+import { isPerRaceLength, PROFILE_TYPES, profileKindOf, RACE_LENGTHS, type EntryDeclaration, type EntryKey, type Profile, type ProfileId, type ProfileKind, type ProfileRole } from '@pitwall/domain';
 import { holds } from './defaults.ts';
 import { typeOfId } from './files.ts';
 
@@ -24,6 +24,17 @@ const heldEntry = (entries: readonly EntryDeclaration[], id: ProfileId, key: str
 const keyProblem = (entries: readonly EntryDeclaration[], id: ProfileId, key: string): string | undefined => {
   if (!entries.some((e) => e.key === key)) return `no entry ${key}`;
   return heldEntry(entries, id, key) === undefined ? `${id} does not hold ${key}` : undefined;
+};
+
+/**
+ * The keys an override on `key` of profile `id` sets or clears (Q6 A, Q7; R68): for the shared key of a per-setting
+ * entry (`isPerRaceLength`) the key and every copy `<key>#<rl>` the profile holds; for any other key (a copy included)
+ * the key alone.
+ */
+export const overrideKeys = (entries: readonly EntryDeclaration[], id: ProfileId, key: EntryKey): EntryKey[] => {
+  const entry = heldEntry(entries, id, key);
+  if (entry === undefined || !isPerRaceLength(entry)) return [key];
+  return [key, ...RACE_LENGTHS.map((rl): EntryKey => `${key}#${rl}`).filter((k) => heldEntry(entries, id, k) !== undefined)];
 };
 
 const inRange = (entry: EntryDeclaration, v: number): boolean => v >= entry.range[0] && v <= entry.range[1];

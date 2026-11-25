@@ -17,14 +17,14 @@
   import { openSpanOf } from '../../kit/situation.ts';
   import { teamName } from '../../kit/text.ts';
   import type { WidgetProps } from '../../kit/types.ts';
-  import { formatDay, formatSessionClock, formatTrack } from '../../kit/values/format.ts';
+  import { formatDay, formatRaceLength, formatSessionClock, formatTrack } from '../../kit/values/format.ts';
   import TextCell from '../../kit/values/TextCell.svelte';
   import { role } from '../../theme/index.ts';
   import { dimRole, faintRole, ownRole, plainRole, rejectedRole, unassignedRole } from './emphasis.ts';
   import { CAR, DRILL, ENTRY, GAP, HEAD_LINES, HYPER_FIELD, LEAD, packed, PANE_GAP, RUN, scrolled, SESSION_ROW, STORED, TREE, windowOf, type Mode } from './layout.ts';
   import { presentation, sourceOf, sourceShown, unassignedShown } from './presentation.ts';
   import {
-    dSigmaText, factorText, FILTERS, personsOf, refKey, sessionLabel, shownSpread, shownValue, summaryGroups, totalsText, treeOf, typedValue, unitMark,
+    dSigmaText, entryRowsOf, factorText, FILTERS, personsOf, refKey, sessionLabel, shownSpread, shownValue, summaryGroups, totalsText, treeOf, typedValue, unitMark,
     type Filter, type SummaryRow,
   } from './rows.ts';
   import * as text from './text.ts';
@@ -92,7 +92,8 @@
   let selectedOf = $state<Partial<Record<ProfileType, ProfileId>>>({});
   const profile = $derived(treeType === null ? undefined : (tree.find((r) => r.id === selectedOf[treeType]) ?? tree[0]));
   const resolved = $derived(profile === undefined ? {} : (data.values.byProfile[profile.id] ?? {}));
-  const keys = $derived(Object.keys(resolved).sort());
+  /** The entry list: every key, a per-setting entry's copies only with data of their own (rows.ts, Q6 A). */
+  const entryRows = $derived(entryRowsOf(resolved, declarations));
   const entryCols = $derived(ENTRY[mode]);
   /** The entry whose provenance is open (window-local); only the full panel opens one. */
   let openKey = $state<EntryKey | null>(null);
@@ -147,7 +148,7 @@
     return { key: openKey, value: v, lines: provenanceLines(v, declarations.get(openKey)) };
   });
   const entriesRoom = $derived(Math.max(1, body - (full ? 3 : 2) - (openBlock === undefined ? 0 : openBlock.lines.length + 1)));
-  const entriesWindow = $derived(windowOf(keys, entriesRoom, offsetOf(`entries-${profile?.id ?? ''}`)));
+  const entriesWindow = $derived(windowOf(entryRows, entriesRoom, offsetOf(`entries-${profile?.id ?? ''}`)));
 
   function typeDraft(key: EntryKey, field: keyof OverrideDraft, v: string): void {
     drafts = { ...drafts, [key]: { ...draftOf(key), [field]: v } };
@@ -383,7 +384,7 @@
       {/if}
     </div>
     <div class="spacer" style:width="{PANE_GAP}ch"></div>
-    <div class="pane" onwheel={onWheel(`entries-${profile?.id ?? ''}`, keys.length, entriesRoom)}>
+    <div class="pane" onwheel={onWheel(`entries-${profile?.id ?? ''}`, entryRows.length, entriesRoom)}>
       {#if profile !== undefined}
         <div class="line" data-testid="profile-head">{LEAD}<span style:color={role(plainRole)}>{profile.name}</span>{GAP}{GAP}<span style:color={role(dimRole)}
             >{profile.id}</span
@@ -397,7 +398,8 @@
               text={text.profiles.head.source}
               width={entryCols.source}
             />{/if}</div>
-        {#each entriesWindow.shown as key (key)}
+        {#each entriesWindow.shown as er (er.key)}
+          {@const key = er.key}
           {@const e = entryShown(key)}
           {#if e !== undefined}
             <div
@@ -408,7 +410,10 @@
               tabindex="0"
               onclick={() => toggleEntry(key)}
               onkeydown={onEnter(() => toggleEntry(key))}
-            ><span style:color={role(dimRole)}>{openKey === key ? text.opened : ' '}</span>{GAP}<TextCell text={key} width={entryCols.key} />{GAP}<span
+            ><span style:color={role(dimRole)}>{openKey === key ? text.opened : ' '}</span>{GAP}<TextCell
+                text={er.copy === undefined ? key : text.profiles.copy(formatRaceLength(er.copy.rl), er.copy.tau)}
+                width={entryCols.key}
+              />{GAP}<span
                 data-testid="value-{key}"
                 style:color={e.v.value.known ? role(e.row.role) : undefined}
                 ><TextCell

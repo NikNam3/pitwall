@@ -93,7 +93,8 @@ describe('fieldReference (R42)', () => {
       difficulty: -0.0008,
       raceMode: 0,
       freshOffset: 0,
-      lossPerPctMs: 45,
+      lossCurveMs: [135, 270, 405, 540, 675, 900, 1350], // a straight 45 ms per % (R80: scale × curve)
+      lossScale: 1,
       warmupMs: [0, 0],
       fuelEffectMsPerKg: 20,
     };
