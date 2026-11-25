@@ -4,9 +4,10 @@
 // `unknown` without profiles (C3). Only kind-1 levels move: the lap noise, the field's level per slick compound and the
 // driver's factor.
 import type { EntryKey, Known, ProfileId, ProfileValue } from '@pitwall/domain';
-import type { ChangeTrigger, DeepReadonly, Estimator, QuickCalculator } from '@pitwall/engine/readers';
+import type { CalculatorId, ChangeTrigger, DeepReadonly, Estimator, QuickCalculator, SessionSlice } from '@pitwall/engine/readers';
 import { refinedCalculator, roundCalculator, unitRefinedCalculator, type LiveOutput, type RoundOutput } from '../shared/refine/index.ts';
 import { WEAR_FACTORS_ESTIMATORS } from './estimators.ts';
+import { WEAR_FACTORS_LIVE_ID, wearLiveStatistic } from './live.ts';
 
 /** Per profile, `wear-factors`'s refined value of each of its entries. */
 export type WearFactorsRefined = { byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> };
@@ -20,6 +21,15 @@ export const WEAR_FACTORS_REFINED = 'wear-factors-refined';
  * calculator reads itself.
  */
 export const WEAR_FACTORS_LIVE: readonly ChangeTrigger[] = ['laps', 'weather'];
+
+/**
+ * M8's `refinedCalculator` spec of every estimator of the unit (E12 round 4): its live tags and `liveFrom`, this session's
+ * statistic from `wear-factors-live`'s output (C31, C43).
+ */
+export const WEAR_FACTORS_REFINED_SPEC: { live: readonly ChangeTrigger[]; liveFrom: { unit: CalculatorId; statistic: (output: unknown, slice: DeepReadonly<SessionSlice>) => unknown } } = {
+  live: WEAR_FACTORS_LIVE,
+  liveFrom: { unit: WEAR_FACTORS_LIVE_ID, statistic: wearLiveStatistic },
+};
 
 const estimator = (id: string): Estimator<unknown> => {
   const e = WEAR_FACTORS_ESTIMATORS.find((x) => x.id === id);

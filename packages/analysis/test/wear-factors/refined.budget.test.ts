@@ -2,14 +2,17 @@
 // per pass (the mean over lap 70 of the long-race builder, 70 laps × 20 cars, with three full basis sessions loaded)
 // and each round calculator ≤ 150 ms per run (three full basis sessions; it runs only on its triggers). The long race's
 // laps gain the fitted set's usable life and a clear weather record, so every lap is a dry wear lap the estimators
-// read. Each figure is the best of several warm passes, so machine load cannot flake it (docs/testing.md 6). The timer
-// is in this test only.
+// read. This session reaches each refined calculator through `wear-factors-live`'s output (`liveFrom`, E12 round 4),
+// folded frame by frame before the timer as the scheduler runs it (its own cost is a fold of the frame's new entries,
+// C31.1, counted in live.work.test.ts). Each figure is the best of several warm passes, so machine load cannot flake it
+// (docs/testing.md 6). The timer is in this test only.
 import { describe, expect, it } from 'vitest';
 import { known, type EntryKey, type FrameNumber, type LapRecord, type ProfileValue } from '@pitwall/domain';
 import type { EngineView, Projection, StoredSession } from '@pitwall/engine/readers';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
-import { WEAR_FACTORS_ESTIMATORS, WEAR_FACTORS_LIVE } from '../../src/wear-factors/index.ts';
+import { WEAR_FACTORS_ESTIMATORS, WEAR_FACTORS_REFINED_SPEC } from '../../src/wear-factors/index.ts';
+import { WEAR_FACTORS_LIVE_ID, wearFactorsLiveCalculator } from '../../src/wear-factors/live.ts';
 import { basisOf, driverSpan, learned, stored } from '../shared/refine/support.ts';
 import { DRIVER_TAU, FIELD_TAU, K, merged, NOISE_TAU, populationValues, SLICKS, tausOf, USABLE_LIFE, weatherOf } from './support.ts';
 
@@ -77,6 +80,29 @@ const viewAt = (frame: FrameNumber, outputs?: ReadonlyMap<string, unknown>): Eng
   return { ...v, history: projected(v.history), basis: BASIS, profiles: known({ snapshot: 'S', association: assoc, values: VALUES }, 0) };
 };
 
+/**
+ * `wear-factors-live`'s output at each frame of lap 70: initialised on the frame before the lap, folding each frame's
+ * delta, as the scheduler runs it; computed before the timer.
+ */
+const liveOfLap70 = (): Map<number, unknown> => {
+  const frames = race.framesOfLap(70);
+  const z = wearFactorsLiveCalculator;
+  let acc = z.init(viewAt(((frames[0] as number) - 1) as FrameNumber));
+  const out = new Map<number, unknown>();
+  for (const f of frames) {
+    const v = viewAt(f);
+    acc = z.update(acc, v.delta, v);
+    out.set(f, z.output(acc, v));
+  }
+  return out;
+};
+let liveMemo: Map<number, unknown> | undefined;
+const liveAt = (frame: number): unknown => {
+  liveMemo ??= liveOfLap70();
+  if (!liveMemo.has(frame)) throw new Error(`no wear-factors-live output at frame ${frame}`);
+  return liveMemo.get(frame);
+};
+
 const best = (run: () => void): number => {
   run(); // warm
   let min = Infinity;
@@ -105,9 +131,17 @@ describe('wear-factors refinement budgets', () => {
     it(`budget: refined:${e.id} over lap 70 of the long race, at most ${REFINED_MS} ms per pass`, () => {
       const frames = race.framesOfLap(70);
       const roundOut = roundCalculator(e).compute(viewAt(frames[0] as FrameNumber));
-      const views = frames.map((f) => viewAt(f, new Map([[roundId(e.id), roundOut]])));
+      const views = frames.map((f) =>
+        viewAt(
+          f,
+          new Map([
+            [roundId(e.id), roundOut],
+            [WEAR_FACTORS_LIVE_ID, liveAt(f)],
+          ]),
+        ),
+      );
       expect(views.length).toBeGreaterThan(0);
-      const calc = refinedCalculator(e, { live: WEAR_FACTORS_LIVE });
+      const calc = refinedCalculator(e, WEAR_FACTORS_REFINED_SPEC);
       const ms =
         best(() => {
           for (const v of views) calc.compute(v);

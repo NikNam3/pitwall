@@ -2,11 +2,14 @@
 // C31, C39, C43, C62a): per estimator the round and refined calculators (live tag `laps`), and the unit's
 // `wear-factors-refined`, the union of their live values, the one owner consumers read (C43). Only kind-1 levels move:
 // the track's correction per slick compound (the field's wear level) and the driver's factor (a driver role's level).
+// This session reaches every refined calculator through the unit's incremental live-statistic calculator
+// (`wear-factors-live`, M8's `liveFrom`; E12 round 4): every run here supplies its output, as the scheduler hands it on.
 import { describe, expect, it } from 'vitest';
 import type { EntryKey, Known, ProfileId, ProfileValue } from '@pitwall/domain';
 import { chainOrder, type DeepReadonly, type EngineView, type ProfileValues } from '@pitwall/engine/readers';
 import { refinedCalculator, refinedId, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
-import { WEAR_FACTORS_ESTIMATORS, WEAR_FACTORS_LIVE, WEAR_FACTORS_REFINED, wearFactorsRefinedCalculator, type WearFactorsRefined } from '../../src/wear-factors/index.ts';
+import { WEAR_FACTORS_ESTIMATORS, WEAR_FACTORS_REFINED, WEAR_FACTORS_REFINED_SPEC, wearFactorsRefinedCalculator, type WearFactorsRefined } from '../../src/wear-factors/index.ts';
+import { WEAR_FACTORS_LIVE_ID, wearFactorsLiveCalculator } from '../../src/wear-factors/live.ts';
 import { history } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
 import { learned, refineView } from '../shared/refine/support.ts';
@@ -41,15 +44,24 @@ const viewOf = (cars: readonly SessionCar[], o: { delta?: EngineView['delta'] } 
   return { ...v, history: history(projectionOf(cars)) };
 };
 
-/** Every estimator's round and refined calculator in chain order, then the unit's: the scheduler's hand-on (C39). */
-const runUnit = (view: EngineView): DeepReadonly<WearFactorsRefined> => {
-  if (WEAR_FACTORS_ESTIMATORS.length === 0) throw new Error('wear-factors defines no estimators (E12)');
-  let outputs = new Map(view.outputs);
+/** `wear-factors-live`'s output on `view` from scratch (`init`, then `output`), as on a fresh run. */
+const liveOf = (view: EngineView): unknown => wearFactorsLiveCalculator.output(wearFactorsLiveCalculator.init(view), view);
+
+/** Every round and refined calculator of the unit on `view` in chain order, `wear-factors-live`'s output from `liveView` (default `view`). */
+const runLevels = (view: EngineView, liveView: EngineView = view): Map<string, unknown> => {
+  let outputs = new Map<string, unknown>([...view.outputs, [WEAR_FACTORS_LIVE_ID, liveOf(liveView)]]);
   for (const e of chainOrder(WEAR_FACTORS_ESTIMATORS)) {
     outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
     outputs = new Map(outputs);
-    outputs.set(refinedId(e.id), refinedCalculator(e, { live: WEAR_FACTORS_LIVE }).compute({ ...view, outputs }));
+    outputs.set(refinedId(e.id), refinedCalculator(e, WEAR_FACTORS_REFINED_SPEC).compute({ ...view, outputs }));
   }
+  return outputs;
+};
+
+/** `wear-factors-live`, every estimator's round and refined calculator in chain order, then the unit's: the scheduler's hand-on (C39). */
+const runUnit = (view: EngineView, liveView: EngineView = view): DeepReadonly<WearFactorsRefined> => {
+  if (WEAR_FACTORS_ESTIMATORS.length === 0) throw new Error('wear-factors defines no estimators (E12)');
+  const outputs = runLevels(view, liveView);
   const out =wearFactorsRefinedCalculator.compute({ ...view, outputs }) as Known<DeepReadonly<WearFactorsRefined>>;
   if (!out.known) throw new Error(`wear-factors-refined is unknown: ${out.reason}`);
   return out.value;
@@ -128,13 +140,14 @@ describe('wear-factors-refined (C43; M8 unitRefinedCalculator)', () => {
   it('no profiles: the unit passes the unknown through (C3)', () => {
     const view = { ...viewOf([]), profiles: { known: false, reason: 'notApplicable' } as EngineView['profiles'] };
     expect(WEAR_FACTORS_ESTIMATORS.length).toBe(11);
-    let outputs = new Map(view.outputs);
-    for (const e of chainOrder(WEAR_FACTORS_ESTIMATORS)) {
-      outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
-      outputs = new Map(outputs);
-      outputs.set(refinedId(e.id), refinedCalculator(e, { live: WEAR_FACTORS_LIVE }).compute({ ...view, outputs }));
-    }
+    const outputs = runLevels(view);
     expect(wearFactorsRefinedCalculator.compute({ ...view, outputs }).known).toBe(false);
+  });
+
+  it("the refined values read this session through wear-factors-live's output (liveFrom), not the projection: an empty session's output gives the no-data values", () => {
+    const busy = viewOf(carsAt(6, (s, i) => (F[16] ?? 1) * 1.05 * 1.1 * (1 + 0.004 * (((s + i) % 3) - 1))));
+    expect(runUnit(busy, viewOf([]))).toEqual(runUnit(viewOf([])));
+    expect(runUnit(busy)).not.toEqual(runUnit(viewOf([])));
   });
 });
 
@@ -142,14 +155,15 @@ describe('each refined calculator reads only what it declares (C41; batch 5 less
   const IDS = ['wear-factors.lap-noise', 'wear-factors.tyre', 'wear-factors.track-correction', ...SLICKS.map((c) => `wear-factors.track-correction-${c}`), 'wear-factors.driver'];
 
   for (const id of IDS) {
-    it(`${id}: round and refined over wear laps, through the guarded view, do not throw and are known`, () => {
+    it(`${id}: round and refined over wear laps, wear-factors-live's output among the reads, through the guarded view, do not throw and are known`, () => {
       const e = WEAR_FACTORS_ESTIMATORS.find((x) => x.id === id);
       if (e === undefined) throw new Error(`wear-factors defines no estimator ${id} (E12)`);
       const view = viewOf(carsAt(4, (s, i) => (F[16] ?? 1) * 1.05 * (1 + 0.01 * (((s + i) % 3) - 1))));
       expect(view.profiles.known).toBe(true);
-      const roundOut = roundCalculator(e).compute(view);
-      const calc = refinedCalculator(e, { live: WEAR_FACTORS_LIVE });
-      const guarded = guardedView({ ...view, outputs: new Map([...view.outputs, [roundId(id), roundOut]]) }, calc.reads, { unit: calc.id });
+      const outputs = runLevels(view);
+      const calc = refinedCalculator(e, WEAR_FACTORS_REFINED_SPEC);
+      expect(calc.reads).toContainEqual({ calculator: WEAR_FACTORS_LIVE_ID });
+      const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
       expect(calc.compute(guarded).known).toBe(true);
     });
   }
