@@ -57,29 +57,43 @@ export type CheckAllOptions = {
   expectedOf: (key: EntryKey) => Expected | undefined;
 };
 
-/** `check --all` over the stored sessions (M7a). Test phase: the signature only. */
+/** `check --all` over the stored sessions (M7a). */
 export async function checkAll(o: CheckAllOptions): Promise<CheckAllReport> {
-  void o;
-  throw new Error('M7a: check --all is the implement phase\'s');
+  const [{ heldOutChain }, { checkReport }, { memoryStatsCache }] = await Promise.all([
+    import('../../profiles/check/held-out.ts'),
+    import('../../profiles/check/report.ts'),
+    import('../../profiles/learn/chain.ts'),
+  ]);
+  // the final association (readStoredSlices' default with the data dir's corrections; review H2, I3)
+  const { sessions, dataErrors } = await cliStoredSlices(o.slices);
+  if (sessions.length === 0) return { leave: o.leave, fromNeutral: o.fromNeutral, folds: 0, sessions: 0, estimators: [], dataErrors };
+  // a diagnostic stores nothing: its statistics in memory (C47; review I11)
+  const result = heldOutChain({ ...o.chain, sessions, stats: memoryStatsCache() }, o.leave);
+  const estimators = Object.entries(result.byEstimator).map(([estimator, r]) =>
+    checkReport(r, { estimator, leave: o.leave, fromNeutral: o.fromNeutral, expectedOf: o.expectedOf, dataErrors }),
+  );
+  return { leave: o.leave, fromNeutral: o.fromNeutral, folds: result.folds, sessions: sessions.length, estimators, dataErrors };
 }
 
-/** `check <estimatorId>` with its flags (`--leave` defaults to `session`); a usage error otherwise. */
+/** `check <estimatorId>` or `check --all` with its flags (`--leave` defaults to `session`); a usage error otherwise. */
 export function parseCheckArgs(positionals: readonly string[], values: ProfilesValues): CheckOptions {
   const [verb, estimator, ...extra] = positionals;
   if (verb !== 'check') throw new UsageError(verb === undefined ? 'profiles needs a command: check' : `unknown profiles command "${verb}"`);
-  if (estimator === undefined || estimator === '') throw new UsageError('profiles check needs an estimator id');
+  const all = values.all === true;
+  if (all && estimator !== undefined) throw new UsageError(`profiles check --all takes no estimator id, got "${estimator}"`);
+  if (!all && (estimator === undefined || estimator === '')) throw new UsageError('profiles check needs an estimator id (or --all)');
   if (extra.length > 0) throw new UsageError(`profiles check takes one estimator id, got also "${extra.join(' ')}"`);
   const leave = values.leave ?? 'session';
   if (leave !== 'session' && leave !== 'round') throw new UsageError(`--leave is session or round, got "${leave}"`);
   if (values.track !== undefined && !/^\d+$/.test(values.track)) throw new UsageError(`--track is a track id (a whole number), got "${values.track}"`);
-  return {
-    estimator,
+  const rest = {
     leave,
     ...(values.track !== undefined && { track: Number(values.track) }),
     fromNeutral: values['from-neutral'] === true,
     ...(values.json !== undefined && { json: values.json }),
     ...(values.against !== undefined && { against: values.against }),
-  };
+  } as const;
+  return all ? { all: true, ...rest } : { estimator: estimator as string, ...rest };
 }
 
 /** The registered estimator `id`; a usage error naming the registered ids otherwise. */
@@ -129,7 +143,8 @@ export async function cliStoredSlices(
   };
   let set: StoredSliceSet;
   try {
-    set = await readStoredSlices({ ...read, stale: holder === null ? { wait: heldRebuild } : 'skip' });
+    // the data dir's correction files give each session its final association (readStoredSlices' default; review H2, I3)
+    set = await readStoredSlices({ ...read, dataDir, stale: holder === null ? { wait: heldRebuild } : 'skip' });
   } finally {
     release?.();
   }
@@ -153,6 +168,114 @@ async function learn(io: CliIo): Promise<number> {
   throw new UsageError('profiles learn is not available yet: only check');
 }
 
+/**
+ * `check --all` from the CLI (M7a): every registered estimator in chain order over the complete stored sessions, its
+ * priors every value's declared default (C86; `--from-neutral`: each entry's neutral start, a game-stated one kept), its
+ * exclusions the profile files'; the report per estimator printed, `--json` written. A diagnostic (C47): nothing stored.
+ */
+async function runAll(o: Extract<CheckOptions, { all: true }>, io: CliIo): Promise<number> {
+  const [
+    { ALL_ENTRIES, entryOf, neutralOf },
+    { FEATURES },
+    { loadFeatureConfig },
+    { openDatabase },
+    { rulesVersion, SOURCE_ROOT },
+    { WeekendRepository },
+    tracks,
+    { StaleSessions },
+    { committedTrackFiles, declaredValue, holds },
+    { ratingsFor },
+    { dataRoot },
+    { readProfiles },
+    { reportText },
+    { known: knownOf },
+  ] = await Promise.all([
+    import('@pitwall/analysis'),
+    import('../../features/index.generated.ts'),
+    import('../../feature-config.ts'),
+    import('../../storage/db.ts'),
+    import('../../storage/rules-version.ts'),
+    import('../../storage/weekend-repository.ts'),
+    import('../../track-files/load.ts'),
+    import('../rebuild-database.ts'),
+    import('../../profiles/defaults.ts'),
+    import('../../ratings-files/load.ts'),
+    import('./score.ts'),
+    import('../../profiles/check/resolved.ts'),
+    import('../../profiles/check/report.ts'),
+    import('@pitwall/domain'),
+  ]);
+  const root = dataRoot(io.env);
+  const dbPath = join(root, 'pitwall.db');
+  if (!existsSync(dbPath)) {
+    io.err(`pitwall: no database at ${dbPath}: no stored sessions to check`);
+    return 1;
+  }
+  const warn = (text: string): void => io.err(`pitwall: ${text}`);
+  const db = openDatabase(dbPath);
+  let stale: InstanceType<typeof StaleSessions> | undefined;
+  try {
+    const version = await rulesVersion(SOURCE_ROOT);
+    const config = loadFeatureConfig(root, FEATURES);
+    const repo = new WeekendRepository(db, { rulesVersion: version, log: cliLogger(io, 'warn') });
+    const rebuild = async (refs: SessionRef[]): Promise<void> => {
+      stale ??= new StaleSessions(db, config, io, version);
+      for (const ref of refs) {
+        for (const row of repo.sessionsOf(ref.weekendId)) {
+          if (row.sessionUid === ref.sessionUid && row.complete && row.rulesVersion !== version) await stale.rebuild(row);
+        }
+      }
+    };
+    const sources = { tracks: committedTrackFiles(tracks.TRACKS_DIR, (trackId, dir) => tracks.loadTrackFile(trackId, dir)), ratings: ratingsFor(null).file };
+    const byKey = new Map(ALL_ENTRIES.map((e) => [e.key, e]));
+    // every value's declared default; with --from-neutral its neutral start (a game-stated one kept)
+    const declared = (profile: ProfileId, key: EntryKey) => {
+      const e = byKey.get(key);
+      if (e === undefined || !holds(e, profile)) return undefined;
+      const value = declaredValue(e, profile, sources);
+      const neutral = o.fromNeutral ? neutralOf(key) : undefined;
+      if (neutral === undefined || 'gameStated' in neutral) return value;
+      return { ...value, value: knownOf(neutral.value, 0), total: neutral.spread, own: neutral.spread, source: { kind: 'declared' as const, from: `neutral: ${neutral.note}` } };
+    };
+    // each profile's excluded sessions, as its profile file lists them (C62a)
+    const profiles = readProfiles(root, ALL_ENTRIES, warn);
+    const excluded = (profile: ProfileId, ref: SessionRef): boolean =>
+      (profiles.get(profile)?.excluded ?? []).some((x) => x.sessionUid === ref.sessionUid && x.weekendId === ref.weekendId);
+    const report = await checkAll({
+      slices: {
+        repo,
+        weekendIds: repo.weekendIds(),
+        track: (row) => (row.pwrecPath === null ? tracks.loadTrackFile(row.trackId, tracks.TRACKS_DIR) : tracks.recordingTrack(row.pwrecPath, row.trackId, tracks.TRACKS_DIR)),
+        ...(o.track !== undefined && { trackId: o.track }),
+        warn,
+        rulesVersion: version,
+        dataDir: root,
+        rebuild,
+        err: (line) => io.err(line),
+      },
+      chain: {
+        estimators: FEATURES.flatMap((f) => f.estimators ?? []),
+        hyper: LEARN_HYPER_DEFAULTS,
+        excluded,
+        declared,
+        ctx: { config, hyper: LEARN_HYPER_DEFAULTS },
+        entries: ALL_ENTRIES,
+        rulesVersion: version,
+      },
+      leave: o.leave,
+      fromNeutral: o.fromNeutral,
+      expectedOf: (key) => entryOf(key)?.expected,
+    });
+    io.out(`${report.sessions} stored sessions read${o.track === undefined ? '' : ` on track ${o.track}`}, ${report.folds} folds (leave one ${o.leave} out)`);
+    for (const r of report.estimators) io.out(`${reportText(r)}\n`);
+    if (o.json !== undefined) writeFileSync(o.json, `${JSON.stringify(report, null, 2)}\n`);
+    return 0;
+  } finally {
+    await stale?.close();
+    db.close();
+  }
+}
+
 /** Every profile an association names for a role. */
 const profilesOf = (a: Association): ProfileId[] =>
   [a.track, ...a.car, ...Object.values(a.tyre), ...a.aiDriver, ...a.humanDriver].filter((p): p is ProfileId => p !== null);
@@ -160,7 +283,7 @@ const profilesOf = (a: Association): ProfileId[] =>
 export async function run(positionals: string[], values: ProfilesValues, io: CliIo): Promise<number> {
   if (positionals[0] === 'learn') return learn(io);
   const o = parseCheckArgs(positionals, values);
-  if (o.all === true) throw new Error('M7a: check --all is the implement phase\'s');
+  if (o.all === true) return runAll(o, io);
   const against = o.against === undefined ? undefined : readAgainst(o.against);
   const [
     { ALL_ENTRIES, entryOf, neutralOf, ZERO_POINTS },

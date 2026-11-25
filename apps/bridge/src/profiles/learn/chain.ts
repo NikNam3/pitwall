@@ -1,9 +1,52 @@
 // The chain runner (race model Plan 2 Task M7a; design §9, math §8.1, §9; R16, R26, R29, R33, R37, R44, R46, R49, R51,
 // R53, R54, R61, R63, R64, R68, R69, R74, R75, R77; C32, C62a, C86): one run over the chosen stored sessions fits every
 // profile, the AI stage in chain order on AI-driven frames, then the whole human stage with every AI-stage value fixed.
-// Test phase: types and signatures only; the bodies are the implement phase's.
-import type { EntryDeclaration, LearnHyper, ProfileId, SessionRef, ValueRef } from '@pitwall/domain';
-import type { DeepReadonly, Estimator, EstimatorCtx, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+//
+// Per estimator and stage: each session's statistic (`measure` on a slice holding only that stage's role frames, cached
+// by estimator, version, session, feed car, rules version, stage and the final association's fingerprint, C32), weighted
+// by age through `discount` (R16, R26); grouped by the sessions each entry may learn from (its `teaches`, closed rounds
+// only, equal-car sessions only for driver values; design §9, R6); `estimate` with every prior the declared parent
+// (C86) and every read the value this run learned before it (R44), or, for a per-setting entry, each setting's τs, its
+// data-only groups and the parent once (R68, R74, R77); sensitivities by central secants, step the read's own spread
+// (math §8.1); then each session's own value (`sessionValue`, as in a run) for the estimators downstream. Once the chain
+// has run, every total spread is `chainCovariance`'s diagonal over the learned layer.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  ageWeight,
+  levelScale,
+  profileTaus,
+  raceLengthBetween,
+  rateSessionValue,
+  sessionValue,
+  settingPool,
+  settingPoolBlock,
+  termMembers,
+  termVariance,
+  type LapState,
+  type RoundObservation,
+  type TermSlot,
+} from '@pitwall/analysis';
+import {
+  isDeferred,
+  isPerRaceLength,
+  known,
+  profileAbove,
+  profileKindOf,
+  RACE_LENGTHS,
+  tausAt,
+  type EntryDeclaration,
+  type EntryKey,
+  type LearnHyper,
+  type ProfileId,
+  type ProfileValue,
+  type RaceLength,
+  type SessionRef,
+  type ValueRef,
+} from '@pitwall/domain';
+import { chainOrder, type DeepReadonly, type Estimator, type EstimatorCtx, type EstimatorId, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import { isNoData, parentOf } from './identify.ts';
+import { chainTotals, fingerprint, logPrior, nestedLogLik, tauNumbers, valueFingerprint, type LevelGroup } from './spreads.ts';
 
 /**
  * One stored session as the chain reads it: M12's `StoredSlice` (`readStoredSlices`, one feed per session, R29), declared
@@ -50,21 +93,759 @@ export type ChainResult = {
   gameVersion: string | null;
 };
 
-const NOT_YET = 'M7a: the chain runner is the implement phase\'s';
+/** The two stages (math §9.4, R44): AI-driven frames first, then human-driven ones with every AI-stage value fixed. */
+export type Stage = 'ai' | 'human';
+export const STAGES: readonly Stage[] = ['ai', 'human'];
 
-/** One chain run over `i.sessions`, every profile (R33). */
-export function runChain(i: ChainInput): ChainResult {
-  void i;
-  throw new Error(NOT_YET);
+/** A session's name (`HeldOutRow.held`, `bySession`'s keys): `<sessionUid>/<weekendId>`. */
+export const sessionName = (ref: SessionRef): string => `${ref.sessionUid}/${ref.weekendId}`;
+
+/** Whether a profile's values belong to the human stage (the cut, R44; supervisor ruling Q2 a): persons and driver defaults. */
+export const isHumanProfile = (profile: ProfileId): boolean => {
+  try {
+    const kind = profileKindOf(profile);
+    return kind === 'person' || kind === 'driverDefaults';
+  } catch {
+    return false;
+  }
+};
+
+const DAY_MS = 86_400_000;
+
+const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key}`;
+const splitRef = (ref: ValueRef): [ProfileId, EntryKey] => {
+  const at = ref.indexOf('|');
+  return [ref.slice(0, at), ref.slice(at + 1)];
+};
+
+/** The generated spreads' suffixes (a τ, a between spread, a race-length spread). */
+const GENERATED = /\.(tauRound|tauSession|tauBetween|raceLengthBetween)$/;
+
+/** The entry a held key belongs to: its key without `#<rl>` and without a generated spread's suffix. */
+const rootOf = (key: EntryKey): EntryKey => {
+  let k = key;
+  while (GENERATED.test(k)) k = k.replace(GENERATED, '');
+  const hash = k.indexOf('#');
+  return hash < 0 ? k : k.slice(0, hash);
+};
+
+/** The population that holds a per-setting entry's `raceLengthBetween` and τ spreads in this stage (review N3). */
+const populationOf = (e: EntryDeclaration, stage: Stage): ProfileId => {
+  if (e.type === 'driver') return stage === 'human' ? 'driver:defaults' : 'driver:ai-population';
+  return `${e.type}:population`;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Statistics
+
+/** The session's slice holding only `stage`'s role frames (supervisor ruling Q2 a); null without any. */
+function stageSlice(slice: DeepReadonly<SessionSlice>, stage: Stage): DeepReadonly<SessionSlice> | null {
+  const roleFrames = slice.roleFrames.map((r) => ({ car: r.car, ai: stage === 'ai' ? r.ai : [], human: stage === 'human' ? r.human : [] }));
+  if (!roleFrames.some((r) => (stage === 'ai' ? r.ai : r.human).length > 0)) return null;
+  return { ...slice, roleFrames } as DeepReadonly<SessionSlice>;
+}
+
+/** The statistics cache key (C32; review C7). */
+const statKey = (e: Estimator<unknown>, s: ChainSession, stage: Stage, rulesVersion: string): string =>
+  JSON.stringify([e.id, e.version, sessionName(s.ref), s.slice.feedCar, rulesVersion, stage, fingerprint(JSON.stringify(s.slice.association))]);
+
+/** One session's statistic of `e` in `stage`, from the cache or measured once (C32); undefined where the stage has no frames in it. */
+export function statOf(e: Estimator<unknown>, s: ChainSession, stage: Stage, i: Pick<ChainInput, 'stats' | 'rulesVersion' | 'ctx'>): unknown {
+  const slice = stageSlice(s.slice, stage);
+  if (slice === null) return undefined;
+  const key = statKey(e, s, stage, i.rulesVersion);
+  const cached = i.stats.get(key);
+  if (cached !== undefined) return cached;
+  const stat = e.measure(slice, i.ctx);
+  i.stats.set(key, stat);
+  return stat;
 }
 
 /** A cache in memory: every CLI command (check, closure, learn, score) uses it, so a diagnostic stores nothing (C47; review I11). */
 export function memoryStatsCache(): StatsCache {
-  throw new Error(NOT_YET);
+  const map = new Map<string, unknown>();
+  return { get: (key) => map.get(key), set: (key, stat) => void map.set(key, stat) };
 }
 
-/** The bridge's learning only (M7): the per-session statistics cache in the data dir (C32). */
+/** The bridge's learning only (M7): the per-session statistics cache in the data dir (C32), one file per statistic. */
 export function diskStatsCache(dataDir: string): StatsCache {
-  void dataDir;
-  throw new Error(NOT_YET);
+  const dir = join(dataDir, 'profile-stats');
+  const path = (key: string): string => join(dir, `${fingerprint(key)}.json`);
+  return {
+    get: (key) => {
+      const p = path(key);
+      if (!existsSync(p)) return undefined;
+      const stored = JSON.parse(readFileSync(p, 'utf8')) as { key: string; stat: unknown };
+      return stored.key === key ? stored.stat : undefined;
+    },
+    set: (key, stat) => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path(key), JSON.stringify({ key, stat }));
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The run
+
+type Learned = Map<ProfileId, Map<EntryKey, ProfileValue>>;
+
+/** A session of a group with its statistic weighted by age. */
+type Weighted = { s: ChainSession; name: string; raw: unknown; stat: unknown };
+
+/** One fit's output with what it read (provenance) and the sessions each profile learned from. */
+type Fit = { values: ProfileValues; used: Set<ValueRef>; sessionsOf: (profile: ProfileId) => readonly ChainSession[] };
+
+/** What a run knows while it runs. */
+type Run = {
+  i: ChainInput;
+  byKey: ReadonlyMap<EntryKey, EntryDeclaration>;
+  learnable: readonly ChainSession[];
+  newest: ChainSession;
+  learnedAt: string;
+  /** Values learned in each stage so far. */
+  learned: Record<Stage, Learned>;
+  /** Each value's provenance before fingerprints: its sessions and the refs it used. */
+  provenance: Map<ValueRef, { sessions: readonly ChainSession[]; used: Set<ValueRef>; estimator: Estimator<unknown>; stage: Stage }>;
+  /** Each estimator's session values per stage, by session name. */
+  bySession: Record<Stage, Map<EstimatorId, Map<string, ProfileValues>>>;
+  /** The statistics read, per estimator and session name. */
+  statsRead: Map<string, { ai?: unknown; human?: unknown }>;
+};
+
+const get = (l: Learned, profile: ProfileId, key: EntryKey): ProfileValue | undefined => l.get(profile)?.get(key);
+const put = (l: Learned, profile: ProfileId, key: EntryKey, v: ProfileValue): void => {
+  let m = l.get(profile);
+  if (m === undefined) l.set(profile, (m = new Map()));
+  m.set(key, v);
+};
+
+/**
+ * What an estimator in `stage` reads (R44): this run's values learned before it in the stage, in the human stage also
+ * every AI-stage value; else the declared default. Never a previous run's value.
+ */
+const stageRead = (run: Run, stage: Stage): ReadValue => (profile, key) =>
+  (stage === 'human' ? (get(run.learned.human, profile, key) ?? get(run.learned.ai, profile, key)) : get(run.learned.ai, profile, key)) ?? run.i.declared(profile, key);
+
+/** The declaration of a held key: its own, else its root's. */
+const declOf = (run: Run, key: EntryKey): EntryDeclaration | undefined => run.byKey.get(key) ?? run.byKey.get(rootOf(key));
+
+/** Whether session `s` may teach entry `d` (design §9; R6, R58; C62a): of a kind it teaches, a closed round, equal cars only for driver values. */
+const teaches = (d: EntryDeclaration, s: ChainSession): boolean => {
+  const kind = s.slice.kind;
+  if (s.open || kind === 'none' || !d.teaches.includes(kind)) return false;
+  const equal = s.slice.settings.equalCars;
+  return d.type === 'driver' || !(equal.known && equal.value);
+};
+
+/** One chain run over `i.sessions`, every profile (R33). */
+export function runChain(i: ChainInput): ChainResult {
+  if (i.sessions.length === 0) throw new Error('runChain: no session');
+  const seen = new Set<string>();
+  const once = i.sessions.filter((s) => {
+    const name = sessionName(s.ref);
+    if (seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+  const learnable = once.filter((s) => !s.open);
+  const pool = learnable.length > 0 ? learnable : once;
+  const newest = pool.reduce((a, b) => (Date.parse(b.slice.startedAt) > Date.parse(a.slice.startedAt) ? b : a));
+  const run: Run = {
+    i,
+    byKey: new Map(i.entries.map((e) => [e.key, e])),
+    learnable,
+    newest,
+    learnedAt: new Date().toISOString(),
+    learned: { ai: new Map(), human: new Map() },
+    provenance: new Map(),
+    bySession: { ai: new Map(), human: new Map() },
+    statsRead: new Map(),
+  };
+  const order = chainOrder(i.estimators);
+  for (const stage of STAGES) for (const e of order) runEstimator(run, e, stage);
+  return finish(run);
+}
+
+/** The age weight of session `s` in `stage` (R16, R26; math §9.6): by the days to the run's newest session. */
+const ageOf = (run: Run, s: ChainSession, stage: Stage): number => {
+  const days = Math.max(0, (Date.parse(run.newest.slice.startedAt) - Date.parse(s.slice.startedAt)) / DAY_MS);
+  return ageWeight(days, stage === 'ai' ? run.i.hyper.halfLifeAiDays : run.i.hyper.halfLifeHumanDays);
+};
+
+/** One estimator in one stage: its groups fitted, its values kept, its session values for the estimators downstream. */
+function runEstimator(run: Run, e: Estimator<unknown>, stage: Stage): void {
+  const roots = e.entries.map((k) => declOf(run, k)).filter((d): d is EntryDeclaration => d !== undefined);
+  // the sessions each entry learns from; entries with the same sessions and path fit together
+  const groups = new Map<string, { perSetting: boolean; roots: EntryDeclaration[]; sessions: ChainSession[] }>();
+  for (const d of roots) {
+    const perSetting = isPerRaceLength(d);
+    const sessions = run.learnable.filter((s) => teaches(d, s) && (!perSetting || s.slice.settings.raceLength !== 'unknown'));
+    const key = `${perSetting}|${sessions.map((s) => sessionName(s.ref)).join(',')}`;
+    const g = groups.get(key) ?? { perSetting, roots: [], sessions };
+    g.roots.push(d);
+    groups.set(key, g);
+  }
+  const read = stageRead(run, stage);
+  for (const g of groups.values()) {
+    const weighted: Weighted[] = g.sessions.flatMap((s) => {
+      const raw = statOf(e, s, stage, run.i);
+      if (raw === undefined) return [];
+      const name = sessionName(s.ref);
+      const seenStats = run.statsRead.get(`${e.id}/${name}`) ?? {};
+      seenStats[stage] = raw;
+      run.statsRead.set(`${e.id}/${name}`, seenStats);
+      return [{ s, name, raw, stat: e.discount(raw, ageOf(run, s, stage)) }];
+    });
+    if (weighted.length === 0) continue;
+    const owned = new Set(g.roots.map((d) => d.key));
+    const fitter = g.perSetting ? perSettingFitter(run, e, stage, g.roots, weighted, read) : (r: ReadValue, list: readonly Weighted[]) => estimateFit(run, e, list, r);
+    const fit = withExclusions(run, weighted, (list, r) => fitter(r, list), read);
+    const sensitivities = secants(run, fit, (r) => withExclusions(run, weighted, (list, rr) => fitter(rr, list), r).values, read, stage);
+    keep(run, e, stage, fit, sensitivities, owned, !g.perSetting);
+  }
+  sessionValues(run, e, stage, roots, read);
+}
+
+/** `fit` over every session, and for each profile with excluded sessions over the rest (C62a: per profile). */
+function withExclusions(run: Run, weighted: readonly Weighted[], fit: (list: readonly Weighted[], read: ReadValue) => Fit, read: ReadValue): Fit {
+  const full = fit(weighted, read);
+  const patterns = new Map<string, { drop: Set<string>; profiles: ProfileId[] }>();
+  for (const profile of Object.keys(full.values)) {
+    const drop = weighted.filter((w) => run.i.excluded(profile, w.s.ref)).map((w) => w.name);
+    if (drop.length === 0) continue;
+    const key = drop.join(',');
+    const p = patterns.get(key) ?? { drop: new Set(drop), profiles: [] };
+    p.profiles.push(profile);
+    patterns.set(key, p);
+  }
+  if (patterns.size === 0) return full;
+  const replaced = new Map<ProfileId, ProfileValues[string] | undefined>();
+  const used = new Set(full.used);
+  const own = new Map<ProfileId, readonly ChainSession[]>();
+  for (const { drop, profiles } of patterns.values()) {
+    const rest = weighted.filter((w) => !drop.has(w.name));
+    const sub = rest.length === 0 ? { values: {} as ProfileValues, used: new Set<ValueRef>(), sessionsOf: () => [] } : fit(rest, read);
+    for (const ref of sub.used) used.add(ref);
+    for (const p of profiles) {
+      own.set(p, rest.map((w) => w.s));
+      replaced.set(p, sub.values[p]);
+    }
+  }
+  // a profile whose every session is excluded has no value
+  const values: ProfileValues = {};
+  for (const [p, v] of Object.entries(full.values)) {
+    const r = replaced.has(p) ? replaced.get(p) : v;
+    if (r !== undefined) values[p] = r;
+  }
+  return { values, used, sessionsOf: (p) => own.get(p) ?? full.sessionsOf(p) };
+}
+
+/** The estimate path (C86): `combine` of the weighted statistics, `estimate` with the declared parents as prior and this run's values as reads. */
+function estimateFit(run: Run, e: Estimator<unknown>, list: readonly Weighted[], read: ReadValue): Fit {
+  const used = new Set<ValueRef>();
+  const logged =
+    (r: ReadValue): ReadValue =>
+    (profile, key) => {
+      const v = r(profile, key);
+      if (v !== undefined) used.add(refOf(profile, key));
+      return v;
+    };
+  const total = list.reduce<unknown>((acc, w) => e.combine(acc, w.stat), e.empty);
+  const values = e.estimate(total, logged(run.i.declared), logged(read), run.i.ctx);
+  const sessions = list.map((w) => w.s);
+  return { values, used, sessionsOf: () => sessions };
+}
+
+/**
+ * The per-setting path (R68, R69, R74, R77; review M1): 1. each setting's τs of a kind-1 entry (`profileTaus` over that
+ * setting's sessions), 1b. the pooled key's τs over every linked session; then, for given reads, 2. each setting
+ * group's data-only estimate (`estimateGroup` with those τs), 3. `raceLengthBetween` once per key over every profile
+ * and `settingPool` (the parent once). The τs rest on the observations at the reads the run hands; a secant moves only
+ * steps 2 and 3.
+ */
+function perSettingFitter(
+  run: Run,
+  e: Estimator<unknown>,
+  stage: Stage,
+  roots: readonly EntryDeclaration[],
+  weighted: readonly Weighted[],
+  read: ReadValue,
+): (read: ReadValue, list: readonly Weighted[]) => Fit {
+  if (e.estimateGroup === undefined) throw new Error(`estimator ${e.id} has a per-setting entry and no estimateGroup (R68)`);
+  const estimateGroup = e.estimateGroup.bind(e);
+  const rlOf = (w: Weighted): RaceLength => w.s.slice.settings.raceLength as RaceLength;
+  const ctx = run.i.ctx;
+
+  // 1, 1b: the τs, from every session's observation of its discounted statistic (kind 1 only, review N2)
+  const tauValues: ProfileValues = {};
+  const tausBy = new Map<RaceLength, Record<ValueRef, { round: number; session: number }>>();
+  const kind1 = roots.filter((d) => d.kind === 1);
+  if (kind1.length > 0) {
+    const observed = weighted.map((w) => ({ w, obs: normalObservations(e.observe(w.stat, read, ctx)) }));
+    const learnTaus = (d: EntryDeclaration, at: EntryKey, members: typeof observed): Record<ProfileId, { round: number; session: number }> => {
+      const pop = populationOf(d, stage);
+      const groups = new Map<ProfileId, LevelGroup[]>();
+      for (const { w, obs } of members) {
+        for (const [ref, o] of obs) {
+          const [profile, key] = splitRef(ref);
+          if (key !== d.key || (stage === 'human') !== isHumanProfile(profile)) continue;
+          groups.set(profile, [...(groups.get(profile) ?? []), { y: o.value, v: o.variance, round: w.s.round }]);
+        }
+      }
+      if (groups.size === 0) return {};
+      const declared = (k: EntryKey) => run.i.declared(pop, k);
+      const ids = [...groups.keys()].sort();
+      const taus = profileTaus(
+        ids.map((id) => ({ id, logLik: nestedLogLik(groups.get(id) as LevelGroup[]) })),
+        { round: logPrior(declared(`${at}.tauRound`)), session: logPrior(declared(`${at}.tauSession`)) },
+        logPrior(declared(`${at}.tauSession.tauBetween`)),
+      );
+      const asValue = (p: { median: number; lo: number; hi: number }): ProfileValue => {
+        const n = tauNumbers(p);
+        return plain(n.value, n.sd);
+      };
+      const out: Record<ProfileId, { round: number; session: number }> = {};
+      for (const id of ids) {
+        const t = taus.byProfile[id] ?? taus.population;
+        (tauValues[id] ??= {})[`${at}.tauRound`] = asValue(t.round);
+        tauValues[id][`${at}.tauSession`] = asValue(t.session);
+        out[id] = { round: t.round.median, session: t.session.median };
+      }
+      const popValues = (tauValues[pop] ??= {});
+      popValues[`${at}.tauRound`] = asValue(taus.population.round);
+      popValues[`${at}.tauSession`] = asValue(taus.population.session);
+      popValues[`${at}.tauRound.tauBetween`] = asValue(taus.spread);
+      popValues[`${at}.tauSession.tauBetween`] = asValue(taus.spread);
+      return out;
+    };
+    for (const d of kind1) {
+      // 1. each setting's own τs (R74)
+      for (const rl of RACE_LENGTHS) {
+        const members = observed.filter((x) => rlOf(x.w) === rl);
+        if (members.length === 0) continue;
+        const byProfile = learnTaus(d, `${d.key}#${rl}`, members);
+        const taus = tausBy.get(rl) ?? {};
+        for (const [id, t] of Object.entries(byProfile)) taus[refOf(id, d.key)] = t;
+        tausBy.set(rl, taus);
+      }
+      // 1b. the pooled key's τs over every linked session, whatever its setting (R77)
+      learnTaus(d, d.key, observed);
+    }
+  }
+
+  const owned = new Set(roots.map((d) => d.key));
+  return (r, list) => {
+    const used = new Set<ValueRef>();
+    const logged: ReadValue = (profile, key) => {
+      const v = r(profile, key);
+      if (v !== undefined) used.add(refOf(profile, key));
+      return v;
+    };
+    // 2. each setting group's data-only estimate
+    const bySetting = new Map<RaceLength, ReturnType<NonNullable<Estimator<unknown>['estimateGroup']>>>();
+    for (const rl of RACE_LENGTHS) {
+      const members = list.filter((w) => rlOf(w) === rl);
+      if (members.length === 0) continue;
+      const total = members.reduce<unknown>((acc, w) => e.combine(acc, w.stat), e.empty);
+      bySetting.set(rl, estimateGroup(total, logged, tausBy.get(rl) ?? {}, ctx));
+    }
+    // each profile's data-only estimate per setting, by pooled ref
+    const scalar = new Map<ValueRef, { rl: RaceLength; value: number; se: number }[]>();
+    const blocks = new Map<string, { refs: ValueRef[]; bySetting: { rl: RaceLength; value: number[]; cov: number[][] }[] }>();
+    for (const [rl, out] of bySetting) {
+      for (const [ref, x] of Object.entries(out.values) as [ValueRef, { value: number; se: number }][]) {
+        if (!owned.has(splitRef(ref)[1])) continue;
+        scalar.set(ref, [...(scalar.get(ref) ?? []), { rl, value: x.value, se: x.se }]);
+      }
+      for (const b of out.blocks) {
+        const key = b.refs.join(',');
+        const entry = blocks.get(key) ?? { refs: b.refs, bySetting: [] };
+        entry.bySetting.push({ rl, value: b.value, cov: b.cov });
+        blocks.set(key, entry);
+      }
+      // a rate entry's per-setting pooling waits for its raceLengthBetween rule (report: open question)
+    }
+    // 3. raceLengthBetween once per key over every profile, then the parent once
+    const groupsByKey = new Map<EntryKey, { rl: RaceLength; value: number; se: number }[][]>();
+    for (const [ref, gs] of scalar) {
+      const key = splitRef(ref)[1];
+      groupsByKey.set(key, [...(groupsByKey.get(key) ?? []), gs]);
+    }
+    for (const b of blocks.values()) {
+      b.refs.forEach((ref, k) => {
+        const key = splitRef(ref)[1];
+        const gs = b.bySetting.map((g) => ({ rl: g.rl, value: g.value[k] as number, se: Math.sqrt((g.cov[k] as number[])[k] as number) }));
+        groupsByKey.set(key, [...(groupsByKey.get(key) ?? []), gs]);
+      });
+    }
+    const values: ProfileValues = {};
+    const between = new Map<EntryKey, number>();
+    for (const [key, byProfile] of groupsByKey) {
+      const d = run.byKey.get(key) as EntryDeclaration;
+      const holder = populationOf(d, stage);
+      const bKey = `${key}.raceLengthBetween`;
+      // its prior the declared one (C86: never a learned value)
+      used.add(refOf(holder, bKey));
+      const post = raceLengthBetween(byProfile, logPrior(run.i.declared(holder, bKey)), run.i.hyper.nu);
+      const n = tauNumbers(post);
+      between.set(key, n.value);
+      (values[holder] ??= {})[bKey] = plain(n.value, n.sd);
+    }
+    const priorOf = (profile: ProfileId, key: EntryKey): { mean: number; sd: number } => {
+      const d = run.byKey.get(key) as EntryDeclaration;
+      const parent = parentOf(e, key, profile, key, (p, k) => {
+        const v = run.i.declared(p, k);
+        if (v !== undefined) used.add(refOf(p, k));
+        return v;
+      });
+      if (parent === undefined || !parent.value.known) throw new Error(`settingPool: ${refOf(profile, key)} has no declared parent`);
+      let sd = parent.total;
+      if (d.between) {
+        const tb = run.i.declared(populationOf(d, stage), `${key}.tauBetween`);
+        if (tb?.value.known === true) {
+          used.add(refOf(populationOf(d, stage), `${key}.tauBetween`));
+          sd = Math.hypot(sd, tb.value.value);
+        }
+      }
+      return { mean: parent.value.value, sd };
+    };
+    const write = (profile: ProfileId, key: EntryKey, pooled: { value: number; sd: number }, settings: Partial<Record<RaceLength, { value: number; sd: number }>>): void => {
+      const own = (values[profile] ??= {});
+      own[key] = plain(pooled.value, pooled.sd);
+      for (const rl of RACE_LENGTHS) {
+        const s = settings[rl];
+        if (s !== undefined) own[`${key}#${rl}`] = plain(s.value, s.sd);
+      }
+    };
+    for (const [ref, gs] of scalar) {
+      const [profile, key] = splitRef(ref);
+      if ((stage === 'human') !== isHumanProfile(profile)) continue;
+      const r2 = settingPool(gs, priorOf(profile, key), between.get(key) as number, run.i.hyper.nu);
+      write(profile, key, r2.pooled, r2.bySetting);
+    }
+    for (const b of blocks.values()) {
+      const profiles = b.refs.map((ref) => splitRef(ref)[0]);
+      if (profiles.some((p) => (stage === 'human') !== isHumanProfile(p))) continue;
+      const r2 = settingPoolBlock(
+        b.bySetting,
+        b.refs.map((ref) => priorOf(...splitRef(ref))),
+        b.refs.map((ref) => between.get(splitRef(ref)[1]) as number),
+        run.i.hyper.nu,
+      );
+      b.refs.forEach((ref, k) => {
+        const [profile, key] = splitRef(ref);
+        const settings: Partial<Record<RaceLength, { value: number; sd: number }>> = {};
+        for (const [rl, s] of Object.entries(r2.bySetting) as [RaceLength, { value: number[]; cov: number[][] }][]) {
+          settings[rl] = { value: s.value[k] as number, sd: Math.sqrt((s.cov[k] as number[])[k] as number) };
+        }
+        write(profile, key, { value: r2.pooled.value[k] as number, sd: Math.sqrt((r2.pooled.cov[k] as number[])[k] as number) }, settings);
+      });
+    }
+    // a setting without sessions: the pooled value ± √(total² + raceLengthBetween²), flagged noData (R63, R76; P1FIX)
+    for (const [profile, byKey] of Object.entries(values)) {
+      for (const key of owned) {
+        const pooled = byKey[key];
+        const b = between.get(key);
+        if (pooled === undefined || b === undefined) continue;
+        const d = run.byKey.get(key) as EntryDeclaration;
+        const bRef = refOf(populationOf(d, stage), `${key}.raceLengthBetween`);
+        for (const rl of RACE_LENGTHS) {
+          if (byKey[`${key}#${rl}`] !== undefined) continue;
+          byKey[`${key}#${rl}`] = {
+            ...plain(pooled.value.known ? pooled.value.value : Number.NaN, b),
+            sensitivities: { [refOf(profile, key)]: 1 },
+            source: { ...learnedSource(), noData: true, used: { [refOf(profile, key)]: '', [bRef]: '' } },
+          };
+        }
+      }
+    }
+    for (const [profile, byKey] of Object.entries(tauValues)) values[profile] = { ...byKey, ...values[profile] };
+    const sessions = list.map((w) => w.s);
+    return { values, used, sessionsOf: () => sessions };
+  };
+}
+
+/** A block's or a value's normal observations by ref (a block's as its marginals, math §8.1). */
+function normalObservations(o: ReturnType<Estimator<unknown>['observe']>): [ValueRef, Extract<Observation, { kind: 'normal' }>][] {
+  const out: [ValueRef, Extract<Observation, { kind: 'normal' }>][] = [];
+  for (const [ref, x] of Object.entries(o.values) as [ValueRef, Observation][]) if (x.kind === 'normal') out.push([ref, x]);
+  for (const b of o.blocks) {
+    b.refs.forEach((ref, k) => {
+      out.push([ref, { kind: 'normal', value: b.values[k] as number, variance: (b.covariance[k] as number[])[k] as number, df: b.df, sensitivities: b.sensitivities[ref] ?? {} }]);
+    });
+  }
+  return out;
+}
+
+/** An empty learned source (filled by `finish`). */
+const learnedSource = (): Extract<ProfileValue['source'], { kind: 'learned' }> => ({
+  kind: 'learned',
+  sessions: [],
+  used: {},
+  hyper: { halfLifeAiDays: 0, halfLifeHumanDays: 0, nu: 0 },
+  against: '',
+  gameVersion: null,
+  estimatorVersion: 0,
+  learnedAt: '',
+});
+
+/** A learned value `value ± sd` (its own spread with reads fixed). */
+const plain = (value: number, sd: number): ProfileValue => ({
+  value: known(value, 0),
+  total: sd,
+  own: sd,
+  df: 0,
+  spreadKind: 'parameter',
+  sensitivities: {},
+  source: learnedSource(),
+  stale: false,
+});
+
+/**
+ * Central secants (math §8.1): each value's sensitivity to each value it read that this run learned, the step the
+ * read's own spread.
+ */
+function secants(run: Run, fit: Fit, refit: (read: ReadValue) => ProfileValues, read: ReadValue, stage: Stage): Map<ValueRef, Record<ValueRef, number>> {
+  const out = new Map<ValueRef, Record<ValueRef, number>>();
+  for (const ref of [...fit.used].sort()) {
+    const [profile, key] = splitRef(ref);
+    const v = stage === 'human' ? (get(run.learned.human, profile, key) ?? get(run.learned.ai, profile, key)) : get(run.learned.ai, profile, key);
+    if (v === undefined || !v.value.known || !(v.own > 0)) continue;
+    const x = v.value.value;
+    const at = (by: number): ProfileValues => refit((p, k) => (p === profile && k === key ? { ...v, value: known(x + by, 0) } : read(p, k)));
+    const plus = at(v.own);
+    const minus = at(-v.own);
+    for (const [p, byKey] of Object.entries(fit.values)) {
+      for (const k of Object.keys(byKey)) {
+        const a = plus[p]?.[k];
+        const b = minus[p]?.[k];
+        if (a === undefined || b === undefined || !a.value.known || !b.value.known) continue;
+        const s = (a.value.value - b.value.value) / (2 * v.own);
+        if (s === 0) continue;
+        const target = refOf(p, k);
+        out.set(target, { ...out.get(target), [ref]: s });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Keeps a fit's values: its own entries' only (`owned`, with their generated keys), never a deferred one (R31, R57;
+ * review F3), each in its stage (persons and driver defaults in the human stage only: the cut); an estimate equal to its
+ * parent (value and spread) saved as the parent, flagged noData (R63; ruling Q1 a).
+ */
+function keep(run: Run, e: Estimator<unknown>, stage: Stage, fit: Fit, sensitivities: Map<ValueRef, Record<ValueRef, number>>, owned: ReadonlySet<EntryKey>, identify: boolean): void {
+  for (const [profile, byKey] of Object.entries(fit.values)) {
+    if ((stage === 'human') !== isHumanProfile(profile)) continue;
+    for (const [key, raw] of Object.entries(byKey)) {
+      const root = rootOf(key);
+      if (!owned.has(root) && !owned.has(key)) continue;
+      const d = declOf(run, key);
+      if (d === undefined || isDeferred(d, profile, key)) continue;
+      const before = raw.source.kind === 'learned' ? raw.source : undefined;
+      let noData = before?.noData === true;
+      // a value saved as its parent moves with its parent only (its sensitivity to it), never by a secant of its own
+      let v: ProfileValue = noData ? raw : { ...raw, sensitivities: { ...raw.sensitivities, ...sensitivities.get(refOf(profile, key)) } };
+      if (identify && !noData) {
+        const parent = parentOf(e, root, profile, key, run.i.declared);
+        if (parent !== undefined && isNoData(raw, parent) && parent.value.known) {
+          noData = true;
+          v = { ...v, value: parent.value, total: parent.total, own: parent.total, sensitivities: {} };
+        }
+      }
+      const used = new Set(fit.used);
+      for (const r of Object.keys(before?.used ?? {}) as ValueRef[]) used.add(r);
+      const sessions = noData ? [] : fit.sessionsOf(profile);
+      v = { ...v, source: { ...learnedSource(), ...(noData && { noData: true as const }) } };
+      put(run.learned[stage], profile, key, v);
+      run.provenance.set(refOf(profile, key), { sessions, used, estimator: e, stage });
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Session values (math §3.2; R40, R44; review I5)
+
+/** The slot a learned value's term is linearised for (R45). */
+const slotFor = (d: EntryDeclaration, profile: ProfileId, track: ProfileId): TermSlot => {
+  switch (d.type) {
+    case 'driver':
+      return { car: null, driver: profile, role: isHumanProfile(profile) ? 'human' : 'ai', track };
+    case 'car':
+      return { car: profile, driver: null, role: 'ai', track };
+    case 'tyre':
+      return { car: null, driver: null, role: 'ai', track, tyre: profile };
+    case 'track':
+      return { car: null, driver: null, role: 'ai', track: profile };
+  }
+};
+
+const POPULATION_KINDS: ReadonlySet<string> = new Set(['trackPopulation', 'carPopulation', 'tyrePopulation', 'aiPopulation', 'driverDefaults']);
+const isPopulation = (profile: ProfileId): boolean => {
+  try {
+    return POPULATION_KINDS.has(profileKindOf(profile));
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Each session's own value of the estimator's kind-1 values (`sessionValue`, the same function as in a run; R35, R40):
+ * observations from the sessions each entry learned from, each `observe` reading its `levelReads`' values of that
+ * session (race mode: the round level given the round's push sessions, review I5) and every other read's learned value.
+ */
+function sessionValues(run: Run, e: Estimator<unknown>, stage: Stage, roots: readonly EntryDeclaration[], read: ReadValue): void {
+  const kind1 = roots.filter((d) => d.kind === 1);
+  if (kind1.length === 0) return;
+  const levelReads = e.levelReads ?? [];
+  const ups = levelReads.map((id) => run.bySession[stage].get(id));
+  const readIn = (name: string): ReadValue => (profile, key) => {
+    for (const up of ups) {
+      const v = up?.get(name)?.[profile]?.[key];
+      if (v !== undefined) return v;
+    }
+    return read(profile, key);
+  };
+  // the observations, each mapped to the setting's key (R68), by ref
+  const byRef = new Map<ValueRef, (RoundObservation & { round: string })[]>();
+  const observedSessions = new Set<string>();
+  for (const s of run.learnable) {
+    if (!kind1.some((d) => teaches(d, s))) continue;
+    const raw = statOf(e, s, stage, run.i);
+    if (raw === undefined) continue;
+    const name = sessionName(s.ref);
+    observedSessions.add(name);
+    const rl = s.slice.settings.raceLength;
+    const o = e.observe(raw, readIn(name), run.i.ctx);
+    const all: [ValueRef, Observation][] = [...(Object.entries(o.values) as [ValueRef, Observation][]), ...normalObservations({ values: {}, blocks: o.blocks })];
+    for (const [ref, obs] of all) {
+      const [profile, key] = splitRef(ref);
+      const d = kind1.find((x) => x.key === key);
+      if (d === undefined || !teaches(d, s)) continue;
+      const at = isPerRaceLength(d) && rl !== 'unknown' ? `${key}#${rl}` : key;
+      const target = refOf(profile, at);
+      byRef.set(target, [...(byRef.get(target) ?? []), { session: name, obs, round: s.round }]);
+    }
+  }
+  const current = (p: ProfileId, k: EntryKey): ProfileValue | undefined => read(p, k);
+  const out = new Map<string, ProfileValues>();
+  const learned = run.learned[stage];
+  const terms = new Map<string, number>();
+  for (const t of run.learnable) {
+    const name = sessionName(t.ref);
+    const values: ProfileValues = {};
+    const rlT = t.slice.settings.raceLength;
+    const kind = t.slice.kind === 'none' ? 'practice' : t.slice.kind;
+    for (const d of kind1) {
+      for (const [profile, byKey] of learned) {
+        if (isPopulation(profile) || !byKey.has(d.key)) continue;
+        const rl = isPerRaceLength(d) ? rlT : 'unknown';
+        const key = rl === 'unknown' ? d.key : `${d.key}#${rl}`;
+        const v = byKey.get(key);
+        if (v === undefined || !v.value.known || isDeferred(d, profile, key)) continue;
+        const record = (p: ProfileId): Record<EntryKey, ProfileValue> => {
+          const r: Record<EntryKey, ProfileValue> = {};
+          for (const suffix of ['tauRound', 'tauSession']) {
+            const k = `${key}.${suffix}`;
+            const x = current(p, k);
+            if (x !== undefined) r[k] = x;
+          }
+          return r;
+        };
+        const above = profileAbove(profile);
+        const taus = tausAt(record(profile), d.key, rl, above === null ? {} : record(above));
+        const track = t.slice.association.track;
+        const base = current(track, 'session-levels.base');
+        const baseMs = d.key === 'session-levels.base' ? v.value.value : base !== undefined && base.value.known ? base.value.value : null;
+        const scale = levelScale(d, baseMs);
+        const slot = slotFor(d, profile, track);
+        const difficulty = slot.role === 'ai' && t.slice.settings.aiDifficulty.known ? t.slice.settings.aiDifficulty.value : null;
+        const termKey = `${profile}|${key}|${kind}|${difficulty}|${track}`;
+        let termVar = terms.get(termKey);
+        if (termVar === undefined) {
+          const state: LapState = { progressLaps: 0, fuelKg: 0, setAgeLaps: 0, wearPct: 0, difficulty, race: kind === 'race' };
+          const members = termMembers(run.i.entries, [e], d.key, slot, { kind, difficulty, raceLength: rl }, state, baseMs ?? 1);
+          const coef = members.find((m) => m.ref === refOf(profile, key))?.coef ?? 0;
+          termVar = coef === 0 ? v.total * v.total : termVariance(members, current) / (coef * coef);
+          terms.set(termKey, termVar);
+        }
+        const levels = { tauRound: taus.round, tauSession: taus.session, nu: run.i.hyper.nu, scale };
+        const round = (byRef.get(refOf(profile, key)) ?? []).filter((o) => o.round === t.round).map(({ session, obs }) => ({ session, obs }));
+        const value = d.unit === 'perLap' || round.some((o) => o.obs.kind === 'counts') ? rateSessionValue(v, termVar, levels, round, name) : sessionValue(v, termVar, levels, round, name);
+        (values[profile] ??= {})[key] = value;
+      }
+    }
+    out.set(name, values);
+  }
+  run.bySession[stage].set(e.id, out);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Totals and provenance
+
+/** Once the chain has run: totals by `chainCovariance` (math §8.1), provenance with fingerprints (math §9.2, §9.3). */
+function finish(run: Run): ChainResult {
+  const merged = new Map<ValueRef, ProfileValue>();
+  for (const stage of STAGES) for (const [profile, byKey] of run.learned[stage]) for (const [key, v] of byKey) merged.set(refOf(profile, key), v);
+  const totals = chainTotals(merged);
+  const statsFingerprints: Record<string, string> = {};
+  // by `<estimator>/<session>`: the AI stage's statistic (else the human one's); with both, the human one's also under `…/human`
+  for (const [k, s] of run.statsRead) {
+    statsFingerprints[k] = fingerprint(JSON.stringify(s.ai ?? s.human ?? null));
+    if (s.ai !== undefined && s.human !== undefined) statsFingerprints[`${k}/human`] = fingerprint(JSON.stringify(s.human));
+  }
+  const statsOf = (id: EstimatorId, ref: SessionRef, stage: Stage): string => {
+    const k = `${id}/${sessionName(ref)}`;
+    return (stage === 'human' ? statsFingerprints[`${k}/human`] : undefined) ?? statsFingerprints[k] ?? '';
+  };
+  const finalOf = (ref: ValueRef): ProfileValue | undefined => {
+    const v = merged.get(ref);
+    if (v === undefined) return run.i.declared(...splitRef(ref));
+    return { ...v, total: totals.get(ref) ?? v.total };
+  };
+  const values: ProfileValues = {};
+  const noData: ValueRef[] = [];
+  for (const [ref, v] of merged) {
+    const [profile, key] = splitRef(ref);
+    const p = run.provenance.get(ref);
+    const source = v.source.kind === 'learned' ? v.source : learnedSource();
+    const used: Record<ValueRef, string> = {};
+    for (const r of [...(p?.used ?? []), ...(Object.keys(source.used) as ValueRef[])]) if (r !== ref) used[r] = valueFingerprint(finalOf(r));
+    const e = p?.estimator;
+    const against = e === undefined
+      ? ''
+      : [...new Set(Object.values(e.parents[rootOf(key)] ?? {}).flatMap((x) => (x !== null && 'zeroPoint' in x ? [x.zeroPoint] : [])))].sort().join(',');
+    const out: ProfileValue = {
+      ...v,
+      total: totals.get(ref) ?? v.total,
+      source: {
+        kind: 'learned',
+        sessions: (p?.sessions ?? []).map((s) => ({ ref: s.ref, stats: e === undefined ? '' : statsOf(e.id, s.ref, p?.stage ?? 'ai') })),
+        used,
+        hyper: run.i.hyper,
+        against,
+        gameVersion: run.newest.gameVersion,
+        estimatorVersion: e?.version ?? 0,
+        learnedAt: run.learnedAt,
+        ...(source.noData === true && { noData: true as const }),
+      },
+    };
+    if (source.noData === true) noData.push(ref);
+    (values[profile] ??= {})[key] = out;
+  }
+  const bySession: Record<string, ProfileValues> = {};
+  for (const stage of STAGES) {
+    for (const perEstimator of run.bySession[stage].values()) {
+      for (const [name, byProfile] of perEstimator) {
+        const into = (bySession[name] ??= {});
+        for (const [profile, byKey] of Object.entries(byProfile)) {
+          if ((stage === 'human') !== isHumanProfile(profile)) continue;
+          into[profile] = { ...into[profile], ...byKey };
+        }
+      }
+    }
+  }
+  return { values, bySession, statsFingerprints, noData, newestSession: run.newest.ref, gameVersion: run.newest.gameVersion };
 }

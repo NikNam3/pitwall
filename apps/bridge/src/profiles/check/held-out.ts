@@ -5,10 +5,10 @@
 // held-out values inside the 80 % predictive interval (τ checked by leaving one out). A session of an open round is
 // never learned from (C62a) but may be predicted; one session listed by two feeds counts once (by session uid +
 // weekend id). The rows are summed up as a whole, by role and by race-length setting (R50, R56). Pure: no I/O (C2).
-import { known, RACE_LENGTHS, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
+import { isPerRaceLength, known, RACE_LENGTHS, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { Neutral } from '@pitwall/analysis';
-import type { DeepReadonly, Estimator, EstimatorCtx, EstimatorId, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
-import type { ChainInput } from '../learn/chain.ts';
+import { chainOrder, type DeepReadonly, type Estimator, type EstimatorCtx, type EstimatorId, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import { isHumanProfile, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainSession } from '../learn/chain.ts';
 import type { ResolvedValue } from '../resolve.ts';
 
 /** The two-sided 80 % normal quantile: a held-out value is inside its 80 % interval when |z| ≤ this. */
@@ -51,7 +51,7 @@ export type HeldOutResult = {
 };
 
 /** A held-out session's name in `HeldOutRow.held`: `<sessionUid>/<weekendId>`. */
-export const heldName = (ref: SessionRef): string => `${ref.sessionUid}/${ref.weekendId}`;
+export const heldName = (ref: SessionRef): string => sessionName(ref);
 
 /** The observed value less the predicted one over √(predicted.total² + the observation's variance); unknown with an unknown prediction or no spread. */
 function zOf(observed: number, variance: number, predicted: ProfileValue): Known<number> {
@@ -130,14 +130,85 @@ export function heldOut(
 export type HeldOutChainResult = { byEstimator: Record<EstimatorId, HeldOutResult>; folds: number };
 
 /**
- * The held-out check onto the chain (M7a): per fold `runChain` on the training sessions (upstream first, then each
- * checked estimator; statistics measured once, a fold a `subtract`); each held-out session's `measured` its
- * `observe(measure(session))` with the fold's learned values as reads. Test phase: the signature only.
+ * The held-out check onto the chain (M7a): per fold `runChain` on the training sessions (every estimator in chain
+ * order; statistics measured once, through `input.stats`, whatever the folds); each held-out session's `measured` its
+ * `observe` of its statistic, per stage, with the fold's learned values as reads (else the declared defaults); a row
+ * per value of the estimator's own entries the fold predicts (at the session's setting for a per-setting entry, R68).
  */
 export function heldOutChain(input: ChainInput, leave: 'session' | 'round'): HeldOutChainResult {
-  void input;
-  void leave;
-  throw new Error('M7a: heldOutChain is the implement phase\'s');
+  const seen = new Set<string>();
+  const once = input.sessions.filter((s) => {
+    const name = heldName(s.ref);
+    if (seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+  const order = chainOrder(input.estimators);
+  const full = runChain({ ...input, sessions: once });
+  const perEstimator = new Map(order.map((e) => [e.id, { rows: [] as HeldOutRow[], settings: [] as (RaceLength | 'unknown')[], skipped: 0 }]));
+  const units = new Map<string, ChainSession[]>();
+  for (const s of once) {
+    const name = leave === 'session' ? heldName(s.ref) : s.round;
+    units.set(name, [...(units.get(name) ?? []), s]);
+  }
+  const entryOf = new Map(input.entries.map((d) => [d.key, d]));
+  for (const [held, members] of units) {
+    const training = once.filter((s) => !members.includes(s));
+    const fold = training.some((s) => !s.open) ? runChain({ ...input, sessions: training }) : undefined;
+    const read: ReadValue = (profile, key) => fold?.values[profile]?.[key] ?? input.declared(profile, key);
+    for (const m of members) {
+      const rl = m.slice.settings.raceLength;
+      for (const e of order) {
+        const acc = perEstimator.get(e.id) as { rows: HeldOutRow[]; settings: (RaceLength | 'unknown')[]; skipped: number };
+        const own = new Set<EntryKey>(e.entries);
+        for (const stage of STAGES) {
+          const stat = statOf(e, m, stage, input);
+          if (stat === undefined) continue;
+          for (const { profile, key, observation } of observedValues(e.observe(stat, read, input.ctx))) {
+            if (!own.has(key) || (stage === 'human') !== isHumanProfile(profile)) continue;
+            const d = entryOf.get(key);
+            const at = d !== undefined && isPerRaceLength(d) && rl !== 'unknown' ? `${key}#${rl}` : key;
+            const predicted = fold?.values[profile]?.[at];
+            // a profile with no data outside the held-out unit has no prediction; a count observation has its rate check
+            if (predicted === undefined || observation.kind !== 'normal') {
+              acc.skipped += 1;
+              continue;
+            }
+            acc.rows.push({ held, profile, key, role: roleOf(profile), predicted, measured: known(observation.value, 0), z: zOf(observation.value, observation.variance, predicted) });
+            acc.settings.push(rl);
+          }
+        }
+      }
+    }
+  }
+  const byEstimator: Record<EstimatorId, HeldOutResult> = {};
+  for (const e of order) {
+    const { rows, settings, skipped } = perEstimator.get(e.id) as { rows: HeldOutRow[]; settings: (RaceLength | 'unknown')[]; skipped: number };
+    const own = new Set<EntryKey>(e.entries);
+    const fitted: ProfileValues = {};
+    for (const [profile, byKey] of Object.entries(full.values)) {
+      for (const [key, v] of Object.entries(byKey)) if (own.has(rootKey(key))) (fitted[profile] ??= {})[key] = v;
+    }
+    byEstimator[e.id] = { perHeldOut: rows, ...summaryOf(rows), fitted, skipped, ...splits(rows, settings) };
+  }
+  return { byEstimator, folds: units.size };
+}
+
+/** A held key's entry: without a generated spread's suffix and without `#<rl>`. */
+const rootKey = (key: EntryKey): EntryKey => {
+  let k = key;
+  while (/\.(tauRound|tauSession|tauBetween|raceLengthBetween)$/.test(k)) k = k.replace(/\.(tauRound|tauSession|tauBetween|raceLengthBetween)$/, '');
+  const hash = k.indexOf('#');
+  return hash < 0 ? k : k.slice(0, hash);
+};
+
+/** The rows split by role and by their session's race-length setting (R50, R56). */
+function splits(rows: readonly HeldOutRow[], settingOfRow: readonly (RaceLength | 'unknown')[]): Pick<HeldOutResult, 'byRole' | 'byRaceLength'> {
+  const byRole = Object.fromEntries(ROLES.map((role) => [role, summaryOf(rows.filter((r) => r.role === role))])) as Record<HeldOutRole, HeldOutSummary>;
+  const byRaceLength = Object.fromEntries(
+    [...RACE_LENGTHS, 'unknown' as const].map((setting) => [setting, summaryOf(rows.filter((_, i) => settingOfRow[i] === setting))]),
+  ) as Record<RaceLength | 'unknown', HeldOutSummary>;
+  return { byRole, byRaceLength };
 }
 
 const ROLES: readonly HeldOutRole[] = ['ai', 'human', 'none'];
