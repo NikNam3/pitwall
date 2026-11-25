@@ -8,7 +8,7 @@ import type { EngineView, Estimator } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../../src/shared/refine/index.ts';
-import { basisOf, driverValues, driverWearValues, fieldValues, merged, stored, toyDriverPace, toyDriverWear, toyField } from './support.ts';
+import { basisOf, driverSpan, driverValues, driverWearFieldValues, driverWearValues, fieldValues, merged, stored, toyDriverPace, toyDriverWear, toyDriverWearField, toyField } from './support.ts';
 
 const PASSES = 5;
 /** At most 2 ms per pass of a refined calculator (Global constraints). */
@@ -111,6 +111,40 @@ describe('refinement budgets', () => {
       for (const v of views) calc.compute(v);
     }) / views.length;
     console.info(`[refine budget] refined:${est.id}, 20 driver values, empty statistic: ${ms.toFixed(3)} ms per pass (target ${SHARED_REFINED_MS} ms)`);
+    expect(ms).toBeLessThanOrEqual(SHARED_REFINED_MS);
+  }, 120_000);
+
+  // M8d: a driver-role estimator shaped like E12's against the field: each of the 20 driver values learned and observed
+  // against the other 19 (the leave-one-out field), observed in the three basis sessions, the live statistic empty. Every
+  // value's spread reads the whole field: one joint chain covariance per pass, each value's spread read from it.
+  it(`budget: a driver-role refined calculator with 20 driver values observed against the other 19 and an empty statistic over lap 70 of the long race, three basis sessions, at most ${SHARED_REFINED_MS} ms per pass`, () => {
+    const est = toyDriverWearField(assoc.aiDriver, { basisOnly: ['fp1', 'fp2', 'q1'] }) as unknown as Estimator<unknown>;
+    const values = merged(fieldValues(), driverWearFieldValues(assoc.aiDriver));
+    // the basis sessions with every car AI-driven throughout, so each driver role has frames in each (R47)
+    const lastFrame = Math.max(...finalLaps.map((l) => l.frame)) + 1;
+    const spans = cars.map((c) => driverSpan(c, 'ai', 0, lastFrame, c));
+    const basis = basisOf(['fp1', 'fp2', 'q1'].map((uid, i) => stored({ uid, kind: i < 2 ? 'practice' : 'qualifying', laps: [...finalLaps], spans, association: assoc, seats })));
+    const at = (frame: number, outputs?: ReadonlyMap<string, unknown>): EngineView => ({ ...viewAt(frame, outputs), basis, profiles: known({ snapshot: 'S', association: assoc, values }, 0) });
+    const frames = race.framesOfLap(70);
+    const roundOut = roundCalculator(est).compute(at(frames[0]!));
+    const views = frames.map((f) => at(f, new Map([[roundId(est.id), roundOut]])));
+    expect(views.length).toBeGreaterThan(0);
+    expect(views.every((v) => v.basis?.sessions.length === 3)).toBe(true);
+    // every driver is observed in the basis against the other 19 drivers' values
+    if (!roundOut.known) throw new Error('round output unknown');
+    const observations = roundOut.value.observations;
+    for (const d of assoc.aiDriver) {
+      const obs = observations[`${d}|wear-factors.driver`] ?? [];
+      expect(obs.length).toBe(3);
+      for (const o of obs) expect(assoc.aiDriver.filter((x) => x !== d).every((x) => o.obs.sensitivities[`${x}|wear-factors.driver`] !== undefined)).toBe(true);
+    }
+    const calc = refinedCalculator(est, { live: ['laps'] });
+    const first = calc.compute(views[0]!);
+    expect(first.known && Object.keys(first.value.levels).length).toBe(20);
+    const ms = best(() => {
+      for (const v of views) calc.compute(v);
+    }) / views.length;
+    console.info(`[refine budget] refined:${est.id}, 20 driver values against the field, empty statistic: ${ms.toFixed(3)} ms per pass (target ${SHARED_REFINED_MS} ms)`);
     expect(ms).toBeLessThanOrEqual(SHARED_REFINED_MS);
   }, 120_000);
 });

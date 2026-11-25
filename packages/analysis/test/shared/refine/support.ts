@@ -84,6 +84,9 @@ const profileOfLap = (slice: DeepReadonly<SessionSlice>, lapRecord: DeepReadonly
 /** What a toy subtracts from each profile's mean: the value `key` of the profile `of` gives (its sensitivity −1). */
 export type ToyMinus = { key: EntryKey; of: (profile: ProfileId, slice: { track: ProfileId }) => ProfileId };
 
+/** A field a toy subtracts from each profile's mean: the mean of `key` over the profiles `of` gives (each sensitivity −1/n). */
+export type ToyField = { key: EntryKey; of: (profile: ProfileId) => readonly ProfileId[] };
+
 /** Every read a toy's `observe` made: the profile, the key and the value it got (`undefined`: none). */
 export type ToyRead = { profile: ProfileId; key: EntryKey; value: number | undefined };
 
@@ -99,6 +102,7 @@ export const toyLevel = (o: {
   sigma?: number;
   extra?: readonly EntryKey[];
   minus?: readonly ToyMinus[];
+  field?: ToyField;
   levelReads?: readonly EstimatorId[];
   reads?: readonly EstimatorId[];
   subtracts?: readonly EntryKey[];
@@ -152,6 +156,16 @@ export const toyLevel = (o: {
           value -= v.value.value;
           sensitivities[ref(at, m.key)] = -1;
         }
+        if (o.field !== undefined) {
+          const field = o.field.of(p).flatMap((q) => {
+            const v = read(q, o.field?.key as EntryKey);
+            return v !== undefined && v.value.known ? [{ q, x: v.value.value }] : [];
+          });
+          for (const { q, x } of field) {
+            value -= x / field.length;
+            sensitivities[ref(q, o.field.key)] = -1 / field.length;
+          }
+        }
         values[ref(p, o.key)] = { kind: 'normal', value, variance: (sigma * sigma) / n, df: Math.max(1, n - 1), sensitivities };
       }
       return { values, blocks: [] };
@@ -201,6 +215,44 @@ export const driverWearValues = (drivers: readonly ProfileId[]): ProfileValues =
     'driver:defaults': { 'wear-factors.driver': learned(100, 8), ...tau },
     'tyre:16': { 'wear-factors.tyre': learned(64, 4, { own: 3, sensitivities: { [WEAR_TRACK_REF]: 0.5 } }) },
     'track:3': { 'wear-factors.trackCorrection.16': learned(1, 0.05) },
+  };
+};
+
+/**
+ * A driver role's wear level shaped like E12's against the field (M8d): `toyDriverWear`'s, each driver's sample also
+ * less the mean wear factor of every other driver `drivers` names (the leave-one-out field, sensitivity −1/19 each with
+ * 20 drivers), so each observation reads the other drivers' values; `basisOnly` observes the stored sessions only (the
+ * live session's statistic empty).
+ */
+export const toyDriverWearField = (drivers: readonly ProfileId[], o: { basisOnly?: readonly string[] } = {}): Estimator<ToyStat> => {
+  const toy = toyLevel({
+    id: 'wear-factors.driver',
+    key: 'wear-factors.driver',
+    type: 'driver',
+    sigma: 5,
+    minus: [{ key: 'wear-factors.tyre', of: () => 'tyre:16' }],
+    field: { key: 'wear-factors.driver', of: (p) => drivers.filter((d) => d !== p) },
+  });
+  const basis = o.basisOnly;
+  if (basis === undefined) return toy;
+  return { ...toy, measure: (slice, ctx) => (basis.includes(slice.ref.sessionUid) ? toy.measure(slice, ctx) : {}) };
+};
+
+/**
+ * `driverWearValues` with each driver's wear factor also learned against every other driver's (sensitivity −0.03 each):
+ * the leave-one-out field E12 learns against.
+ */
+export const driverWearFieldValues = (drivers: readonly ProfileId[]): ProfileValues => {
+  const base = driverWearValues(drivers) as Record<ProfileId, Record<EntryKey, ProfileValue>>;
+  return {
+    ...base,
+    ...Object.fromEntries(
+      drivers.map((d, i) => {
+        const sensitivities: Record<ValueRef, number> = { [WEAR_TYRE_REF]: 0.8, [WEAR_TRACK_REF]: 0.6 };
+        for (const other of drivers) if (other !== d) sensitivities[ref(other, 'wear-factors.driver')] = -0.03;
+        return [d, { ...base[d], 'wear-factors.driver': learned(100 + i, 3, { own: 2, sensitivities }) }];
+      }),
+    ),
   };
 };
 

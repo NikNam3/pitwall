@@ -104,6 +104,25 @@ export const chainCovariance = (values: readonly ChainedValue[], levels: readonl
   return cov;
 };
 
+/**
+ * One value's spread in a joint pass (M8d): `draw` its own level draw (its `ref` the value's), `sel` the term it spreads,
+ * `Σ c · (value + level)`, its first member the value itself at `c` 1, every other member a value the term reads (`keep`).
+ */
+export type ChainPart = { draw: LevelDraw; sel: readonly { ref: ValueRef; c: number }[] };
+
+/**
+ * Every part's spread from one joint chain covariance per pass (M8d): one closure over the union of the parts' members,
+ * their draws' sensitivities and the upstream levels those select; each part's figures equal the per-value path's (the
+ * refined pass's `chainSpread`): `total` over the part's closure with its own draw and every upstream draw its refs
+ * select (not its own value's), `own` with every value outside its members at own spread 0 and its own draw only; a part
+ * whose value has no known value 0 and 0. In `parts`' order. M8D test phase: declared only, implemented in its implement phase.
+ */
+export declare const chainSpreads: (
+  lookup: (ref: ValueRef) => ChainedValue | undefined,
+  upstream: readonly LevelDraw[],
+  parts: readonly ChainPart[],
+) => { total: number; own: number }[];
+
 /** The Student-t's predictive variance factor ν / (ν − 2) (math §3.2); 1 for ν ≤ 2 or ν = ∞. */
 const tFactor = (nu: number): number => (Number.isFinite(nu) && nu > 2 ? nu / (nu - 2) : 1);
 
