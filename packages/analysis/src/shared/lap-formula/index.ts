@@ -120,6 +120,12 @@ export function progressLapsIndex(laps: readonly DeepReadonly<LapRecord>[]): (at
 }
 
 /**
+ * `progressLapsIndex` for a caller already holding the current laps (`currentLaps(laps)`, C25): the same definition
+ * without the `currentLaps` pass (F6SUM). Type-only stub of the test phase.
+ */
+export declare function progressLapsIndexOfCurrent(current: readonly DeepReadonly<LapRecord>[]): (at: Ms) => number;
+
+/**
  * The one warm-up window (design §8, math §3.2; review F8): a set's laps 1 and 2 and every out-lap. The set is the car's
  * stint holding the lap; a lap after the car's last recorded stint belongs to the running set, which began on the lap
  * after that stint's last (on lap 1 with no stint recorded).
