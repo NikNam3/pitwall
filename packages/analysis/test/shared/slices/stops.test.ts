@@ -141,6 +141,30 @@ describe('stopClasses (R41, R41a, R52; math §2.4)', () => {
     expect(all).toEqual(CASES.map((c) => `${c.car}/${c.lap}`).sort());
   });
 
+  it("reports each stop's box (its last boxStop span after the car's previous stop up to its own frame; E2 round 2, C43), whatever its class", () => {
+    const all = [...classes.routine, ...classes.penalty, ...classes.repair, ...classes.unclassified, ...classes.doubleStacks.flatMap((d) => [d.second])];
+    expect(all).toHaveLength(CASES.length);
+    for (const stop of all) {
+      const c = CASES.find((x) => x.car === stop.carId && x.lap === stop.lap);
+      expect(classes.boxes.get(stop), key(stop)).toEqual({ startFrame: c!.box[0], endFrame: c!.box[1], start: c!.box[0] * 100, end: c!.box[1] * 100 });
+    }
+    // a double stack's first car is the routine stop of the same record
+    const [stack] = classes.doubleStacks;
+    expect(classes.boxes.get(stack!.first as PitStopRecord)?.end).toBe(stack!.firstBoxExit);
+  });
+
+  it('a stop with no boxStop span of its own has no box: an earlier stop\'s span is never taken', () => {
+    // car 4's lap-30 stop without its span: its previous stop's (lap 10) span lies before that stop's frame
+    const source = sourceOf(CASES);
+    const spans = (source.history.spans[ACTIVITY] ?? []).filter((s) => !(s.carId === 4 && s.startFrame === base(30) + 300));
+    const result = stopClasses({ history: { ...source.history, spans: { [ACTIVITY]: spans } } }, teamOf);
+    const late = result.unclassified.find((s) => s.carId === 4 && s.lap === 30);
+    const early = result.routine.find((s) => s.carId === 4 && s.lap === 10);
+    expect(late).toBeDefined();
+    expect(result.boxes.has(late!)).toBe(false);
+    expect(result.boxes.get(early!)?.endFrame).toBe(base(10) + 330);
+  });
+
   it('the same teammates without overlapping box spans are no double stack', () => {
     const apart = CASES.map((c) => (c.car === 1 && c.lap === 20 ? { ...c, box: [base(20) + 340, base(20) + 370] as const } : c));
     const result = stopClasses(sourceOf(apart), teamOf);
