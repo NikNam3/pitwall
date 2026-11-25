@@ -132,6 +132,9 @@ describe('wear-terms estimators: checkEstimator (C86; M8 observe properties)', (
   }
 });
 
+/** The read factors the laps were built at (tyre factor 1; supervisor port, E13 request 1: the declared wear-factors.tyre is 0.64). */
+const FACTOR_1 = withFactors(declaredValues(), { tyre: { 17: 1, 18: 1 }, corr: {}, driver: {} });
+
 describe('wear-terms estimators: which laps teach (lap-classes, shared/neutralised.ts, dryLap; R31, C8)', () => {
   for (const row of ROWS) {
     const E = () => pick(WEAR_TERMS_ESTIMATORS, row.id);
@@ -139,7 +142,7 @@ describe('wear-terms estimators: which laps teach (lap-classes, shared/neutralis
 
     it(`${row.kind}: a race whose ${row.kind} laps wear 0.4 × the green prediction observes 0.4 on each compound, in the entry's unit (a factor; review F2)`, () => {
       const slice = raceSlice({ uid: 'r1', laps: 15, cars: fieldAt(0.4), periods: [whole] });
-      for (const tyre of ['tyre:17', 'tyre:18']) expect(normalOf(observed(E(), [slice], tyre, row.key)).value).toBeCloseTo(0.4, 6);
+      for (const tyre of ['tyre:17', 'tyre:18']) expect(normalOf(observed(E(), [slice], tyre, row.key, FACTOR_1)).value).toBeCloseTo(0.4, 6);
     });
 
     it(`${row.kind}: < 2 s neutralised is green: a lap with a 1.5 s ${row.kind} sliver teaches no ${row.kind} value`, () => {
@@ -179,7 +182,7 @@ describe('wear-terms estimators: which laps teach (lap-classes, shared/neutralis
       // the neutralised laps' corners wear 2, 0.4, 0.7 and 0.9 × their mean (support's NEUTRALISED_CORNERS): any one
       // corner (the worst: 0.8) against the green prediction misses 0.4; only their mean recovers it
       const slice = raceSlice({ uid: 'm1', laps: 15, cars: fieldAt(0.4), periods: [whole] });
-      expect(normalOf(observed(E(), [slice], 'tyre:17', row.key)).value).toBeCloseTo(0.4, 6);
+      expect(normalOf(observed(E(), [slice], 'tyre:17', row.key, FACTOR_1)).value).toBeCloseTo(0.4, 6);
     });
 
     it(`${row.kind}: a car whose wear realism hides is skipped, never read around (C8)`, () => {
