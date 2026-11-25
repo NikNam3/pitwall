@@ -35,9 +35,9 @@ const Z95 = 1.959963984540054;
 // The statistics
 
 /** One session's counts of one kind of period over its race laps (exposure 0: the session concerns the track, teaches nothing). */
-export type RateRecord = { profile: ProfileId; ref: SessionRef; events: number; exposure: number };
+export type RateRecord = { profile: ProfileId; ref: SessionRef; round: string; events: number; exposure: number };
 /** One session's durations of one kind of period, in whole laps (none: the session concerns the track, teaches nothing). */
-export type DurationRecord = { profile: ProfileId; ref: SessionRef; durations: readonly number[] };
+export type DurationRecord = { profile: ProfileId; ref: SessionRef; round: string; durations: readonly number[] };
 
 /** Records concatenated in order (C31: raw per-session values, so `combine`, `subtract` and the folds are exact). */
 const listFamily = <R>() => ({
@@ -48,7 +48,6 @@ const listFamily = <R>() => ({
   discount: (s: readonly R[]): readonly R[] => s,
 });
 
-const roundOf = (ref: SessionRef): string => ref.weekendId;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Values
@@ -157,11 +156,11 @@ type TrackData<T> = { profile: ProfileId; rounds: LevelRounds; sessions: Session
 
 const profilesIn = <R extends { profile: ProfileId }>(s: readonly R[]): ProfileId[] => [...new Set(s.map((r) => r.profile))].filter((p) => p !== POPULATION);
 
-/** Sessions grouped by round (a round: the sessions sharing one weekend id, ruling Q3), in order of first mention. */
-const byRound = <R extends { ref: SessionRef }>(records: readonly R[], obs: (r: R) => LevelObs): LevelRounds => {
+/** Sessions grouped by their round (`SessionSlice.round`, C62 "Rounds": never a weekend id), in order of first mention. */
+const byRound = <R extends { round: string }>(records: readonly R[], obs: (r: R) => LevelObs): LevelRounds => {
   const rounds = new Map<string, LevelObs[]>();
   for (const r of records) {
-    const key = roundOf(r.ref);
+    const key = r.round;
     const list = rounds.get(key) ?? [];
     list.push(obs(r));
     rounds.set(key, list);
@@ -316,8 +315,9 @@ function rateEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estimator
     measure: (slice: DeepReadonly<SessionSlice>): readonly RateRecord[] => {
       const r = racePeriods(slice);
       const ref = { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId };
-      if (!r.teaches) return [{ profile: r.track, ref, events: 0, exposure: 0 }];
-      return [{ profile: r.track, ref, events: r.periods.filter((p) => p.kind === kind).length, exposure: r.laps }];
+      const round = slice.round;
+      if (!r.teaches) return [{ profile: r.track, ref, round, events: 0, exposure: 0 }];
+      return [{ profile: r.track, ref, round, events: r.periods.filter((p) => p.kind === kind).length, exposure: r.laps }];
     },
     ...family,
     estimate,
@@ -445,7 +445,7 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC', noise:
       const r = racePeriods(slice);
       const ref = { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId };
       const durations = r.periods.flatMap((p) => (p.kind === kind && p.laps !== null ? [p.laps] : []));
-      return [{ profile: r.track, ref, durations }];
+      return [{ profile: r.track, ref, round: slice.round, durations }];
     },
     ...family,
     estimate,
@@ -468,7 +468,7 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC', noise:
 // The durations' scatters (Q4 A; the pattern of σ_stop, math §8.3, R62)
 
 /** One session's scatter of one kind of period: the sum of squared deviations around their robust centre, with n − 1 degrees of freedom (0: teaches nothing). */
-export type ScatterRecord = { profile: ProfileId; ref: SessionRef; ss: number; df: number };
+export type ScatterRecord = { profile: ProfileId; ref: SessionRef; round: string; ss: number; df: number };
 
 /**
  * A duration is known only to the lap: each period carries a rounding variance of 1/12 lap², so a session's SS has
@@ -535,7 +535,7 @@ function scatterEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estima
     measure: (slice: DeepReadonly<SessionSlice>): readonly ScatterRecord[] => {
       const r = racePeriods(slice);
       const ref = { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId };
-      return [{ profile: r.track, ref, ...scatterOf(r.periods.flatMap((p) => (p.kind === kind && p.laps !== null ? [p.laps] : []))) }];
+      return [{ profile: r.track, ref, round: slice.round, ...scatterOf(r.periods.flatMap((p) => (p.kind === kind && p.laps !== null ? [p.laps] : []))) }];
     },
     ...family,
     estimate,

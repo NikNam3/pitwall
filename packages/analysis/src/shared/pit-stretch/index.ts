@@ -6,14 +6,13 @@
 //
 // Each stop reads only the crossings around it (race model E2, ruling Q1: a refined calculator measures the live
 // session on every pass): the crossings are in log order, sorted by `at`, so a stop's window is found by binary search;
-// one pass over the union of the stops' windows keeps the stopping cars' crossings and the field's crossings of the
-// segments a stretch starts, ends or crosses the line at, and the positions a crossing supersedes (C25). The mini-sector
-// recorder supersedes only within a car's current lap (a restarted lap), so that pass runs on past the windows only until
-// every car seen in them has begun another lap. That pass copies the kept crossings' times, cars and segments into flat
-// arrays the stops' loops read, and the pace ratios' laps are resolved (`currentLaps`) in one call (round 2, Q4: speed
-// only). The results are those of a pass over each whole window. `stopStretches` also says where the stop's box lies
-// against the timing line (ruling Q2).
-import { currentLaps, type CarId, type LapRecord, type MiniSectorCrossing, type Ms, type PitStopRecord } from '@pitwall/domain';
+// the current crossings of the union of the stops' windows, of the segments a stretch starts, ends or crosses the line
+// at, come from the domain's windowed helper (`currentCrossingPositions`, C25: it alone knows how a crossing is
+// superseded). Their times, cars and segments are copied into flat arrays the stops' loops read, and the pace ratios'
+// laps are resolved (`currentLaps`) in one call (round 2, Q4: speed only). The results are those of a pass over each
+// whole window. `stopStretches` also reports where the stop's box lies against the timing line (ruling Q2), as its
+// caller answers it at the stopping car's line crossing (C26).
+import { currentCrossingPositions, currentLaps, type CarId, type LapRecord, type MiniSectorCrossing, type Ms, type PitStopRecord } from '@pitwall/domain';
 import type { DeepReadonly } from '@pitwall/engine/readers';
 import { isNeutralisedLap } from '../../lap-classes/index.ts';
 import { median } from '../stats.ts';
@@ -26,9 +25,9 @@ type Stop = DeepReadonly<PitStopRecord>;
 export type StretchLoss = { laneMs: Ms; inLapMs: Ms | undefined };
 
 /**
- * A stop's stretch loss and where its box lies against the timing line: `boxBeforeLine` true when the car crossed the
- * line on or after the frame its box span closed on (C26: frames decide), false when before it; undefined without a
- * box span or without a line crossing in the stretch.
+ * A stop's stretch loss and where its box lies against the timing line: `boxBeforeLine` the caller's answer
+ * (`BoxBeforeLine`) at the stopping car's line crossing in the stretch; undefined without an answer or without a line
+ * crossing in the stretch.
  */
 export type StopStretch = StretchLoss & { boxBeforeLine: boolean | undefined };
 
@@ -153,39 +152,41 @@ function paceRatio(stop: Stop, lapsAt: LapsAt, opts: StretchOptions): number {
 }
 
 /**
- * The crossings the stops read: `picked` the positions (ascending) of the crossings of the segments a stretch starts,
- * ends or crosses the line at, with each one's time, car id and segment by its index in `picked` (copied once, so the
- * stops' loops read flat arrays); `cars` one more than the highest car id among them; the superseded positions.
+ * The crossings the stops read: `picked` the positions (ascending) of the current crossings (C25) of `[lo, hi)` of the
+ * chosen segments (`chosen`; null: every segment), with each one's time, car id and segment by its index in `picked`
+ * (copied once, so the stops' loops read flat arrays); `cars` one more than the highest car id among them; `isCurrent`
+ * by position − `lo`, 1 where the position is picked.
  */
 type Reading = {
   crossings: readonly Crossing[];
+  lo: number;
   picked: readonly number[];
   at: readonly number[];
   car: readonly number[];
   segment: readonly number[];
   cars: number;
-  superseded: ReadonlySet<number>;
+  isCurrent: Uint8Array;
+  chosen: ReadonlySet<number> | null;
 };
 
-/** A reading of `picked` (positions in `crossings`, ascending). */
-function readingOf(crossings: readonly Crossing[], picked: number[], superseded: ReadonlySet<number>): Reading {
+/** The reading of the current crossings of `[lo, hi)`, of the segments `chosen` (null: every segment). */
+function readingOf(crossings: readonly Crossing[], lo: number, hi: number, chosen: ReadonlySet<number> | null): Reading {
+  const picked = currentCrossingPositions(crossings as readonly MiniSectorCrossing[], lo, hi, chosen ?? undefined);
   const at: number[] = [];
   const car: number[] = [];
   const segment: number[] = [];
+  const isCurrent = new Uint8Array(Math.max(0, hi - lo));
   let cars = 0;
   for (const i of picked) {
     const c = crossings[i] as Crossing;
     at.push(c.at);
     car.push(c.carId);
     segment.push(c.segment);
+    isCurrent[i - lo] = 1;
     if (c.carId >= cars) cars = c.carId + 1;
   }
-  return { crossings, picked, at, car, segment, cars, superseded };
+  return { crossings, lo, picked, at, car, segment, cars, isCurrent, chosen };
 }
-
-/** The car slots arrays by car id start with (a session's grid at most); a higher id grows them. Speed only: a filled slot reads `undefined` without a hole's lookup. */
-const CAR_SLOTS = 22;
-const slots = <T>(): (T | undefined)[] => new Array<T | undefined>(CAR_SLOTS).fill(undefined);
 
 /**
  * One stop's stretch from the crossings in its window `[lo, hi)`: its own boundaries from the window, the field's from
@@ -200,16 +201,17 @@ function stretchOf(
   segments: ReadonlySet<number> | null,
   pitLaps: ReadonlySet<number>,
   lapsAt: LapsAt,
-  boxEnds: ReadonlyMap<string, number>,
+  boxBeforeLine: BoxBeforeLine | undefined,
   opts: StretchOptions,
 ): StopStretch | undefined | 'notPicked' {
-  const { crossings } = reading;
-  // whether position `i` is superseded (no lookup while none is: most sessions)
-  const none = reading.superseded.size === 0;
-  const isSuperseded = (i: number): boolean => !none && reading.superseded.has(i);
+  const { crossings, chosen, isCurrent } = reading;
   // the stopping car's own boundaries (its current crossings in the window): the last at or before entry, the first at
-  // or after exit, the last at the line between them
-  const isOwn = (i: number): boolean => (crossings[i] as Crossing).carId === stop.carId && !isSuperseded(i);
+  // or after exit, the last at the line between them. A crossing of a segment not chosen is taken as it is: a stretch
+  // starting or ending at one is 'notPicked', read again over every segment.
+  const isOwn = (i: number): boolean => {
+    const c = crossings[i] as Crossing;
+    return c.carId === stop.carId && ((chosen !== null && !chosen.has(c.segment)) || isCurrent[i - reading.lo] === 1);
+  };
   let fromAt = -1;
   for (let i = Math.min(hi, upperBound(crossings, stop.pitLaneEntry)) - 1; i >= lo; i--) {
     if (isOwn(i)) {
@@ -234,7 +236,7 @@ function stretchOf(
   for (let k = lowerIndex(picked, Math.min(fromAt, toAt)); k < picked.length; k++) {
     const i = picked[k] as number;
     if (i >= hi || (at[k] as number) > to.at) break;
-    if (segmentOf[k] === 0 && (at[k] as number) > from.at && carOf[k] === stop.carId && !isSuperseded(i)) line = crossings[i];
+    if (segmentOf[k] === 0 && (at[k] as number) > from.at && carOf[k] === stop.carId) line = crossings[i];
   }
   if (segments !== null && (!segments.has(from.segment) || !segments.has(to.segment))) return 'notPicked';
   const carElapsed = to.at - from.at;
@@ -249,7 +251,7 @@ function stretchOf(
     const i = picked[k] as number;
     if (i >= hi) break;
     const car = carOf[k] as number;
-    if (segmentOf[k] !== from.segment || car === stop.carId || isSuperseded(i)) continue;
+    if (segmentOf[k] !== from.segment || car === stop.carId) continue;
     if (counted[car] === 0) counted[car] = !pitLaps.has(car * LAP_KEY + stop.lap) && !pitLaps.has(car * LAP_KEY + stop.lap + 1) ? 1 : 2;
     if (counted[car] !== 1) continue;
     const start = starts[car] as number;
@@ -267,7 +269,7 @@ function stretchOf(
     const car = carOf[k] as number;
     const start = starts[car] as number;
     const t = at[k] as number;
-    if (Number.isNaN(start) || t <= start || !Number.isNaN(ends[car] as number) || isSuperseded(i)) continue;
+    if (Number.isNaN(start) || t <= start || !Number.isNaN(ends[car] as number)) continue;
     if (segment === 0 && Number.isNaN(atLines[car] as number)) atLines[car] = t;
     if (segment === to.segment) ends[car] = t;
   }
@@ -289,35 +291,7 @@ function stretchOf(
   const laneMs = Math.round(carElapsed - ratio * fieldMedian - stop.stationaryTimeMs);
   const lineMedian = median(fieldToLine);
   const inLapMs = line !== undefined && lineMedian !== undefined && fieldToLine.length >= opts.minField ? Math.round(line.at - from.at - ratio * lineMedian) : undefined;
-  const boxEnd = boxEnds.get(`${stop.carId}/${stop.lap}`);
-  return { laneMs, inLapMs, boxBeforeLine: boxEnd === undefined || line === undefined ? undefined : line.frame >= boxEnd };
-}
-
-/**
- * Adds to `superseded` the positions the crossings from `from` on supersede, among those `looked` takes, until each of
- * the `pending` cars with a lap in `lastLap` has a crossing `looked` takes of another lap (the mini-sector recorder
- * supersedes only within a car's current lap, C25).
- */
-function supersedersAfter(
-  crossings: readonly Crossing[],
-  from: number,
-  lastLap: readonly (number | undefined)[],
-  pending: number,
-  looked: (c: Crossing) => boolean,
-  superseded: Set<number>,
-): void {
-  const begun: boolean[] = [];
-  let left = pending;
-  for (let i = from; i < crossings.length && left > 0; i++) {
-    const c = crossings[i] as Crossing;
-    if (!looked(c)) continue;
-    if (c.supersedes !== undefined) superseded.add(c.supersedes.index);
-    const lap = lastLap[c.carId];
-    if (lap !== undefined && lap !== c.lap && begun[c.carId] !== true) {
-      begun[c.carId] = true;
-      left -= 1;
-    }
-  }
+  return { laneMs, inLapMs, boxBeforeLine: line === undefined || boxBeforeLine === undefined ? undefined : boxBeforeLine(stop, line) };
 }
 
 /** The car's nearest crossing at or before position `i` (`step` −1) or at or after it (`step` +1), within `[lo, hi)`, superseded or not. */
@@ -331,16 +305,15 @@ function nearestOwn(crossings: readonly Crossing[], car: CarId, i: number, step:
 
 /**
  * The stretch of every counted stop (no penalty), keyed `carId/lap`, with where its box lies against the line
- * (`boxEnds`: per stop key the frame its box span closed on); a stop without a boundary on either side or with fewer
- * than `minField` cars to compare with has none. `crossings` in log order (sorted by `at`), superseded ones skipped
+ * (`boxBeforeLine`'s answer at the stopping car's line crossing); a stop without a boundary on either side or with fewer
+ * than `minField` cars to compare with has none. `crossings` in log order (sorted by `at`), only the current ones read
  * (C25); `laps` the laps, each lap's current record taken (`currentLaps`, C25).
  */
 export function stopStretches(
   pitStops: readonly Stop[],
   crossings: readonly DeepReadonly<MiniSectorCrossing>[],
   laps: readonly Lap[],
-  // B6FIX test phase: `BoxBeforeLine` is the new form; the implement phase drops the map
-  boxEnds: ReadonlyMap<string, number> | BoxBeforeLine = new Map(),
+  boxBeforeLine?: BoxBeforeLine,
   opts: StretchOptions = STRETCH_DEFAULTS,
 ): Map<string, StopStretch> {
   const out = new Map<string, StopStretch>();
@@ -367,59 +340,19 @@ export function stopStretches(
     if (from !== undefined) segments.add(from.segment);
     if (to !== undefined) segments.add(to.segment);
   }
-  // by segment (a typed array: a segment outside it reads `undefined`, so not picked)
-  const isPicked = new Uint8Array(Math.max(...segments) + 1);
-  for (const s of segments) isPicked[s] = 1;
-  // one pass over the windows' union: the crossings of those segments, the superseded positions; then on until every
-  // car seen has begun another lap (no later crossing can supersede one of the union); arrays by segment and car id
+  // the windows' union: its current crossings of those segments, through the domain's helper (C25)
   let lo = crossings.length;
   let hi = 0;
   for (const w of windows) {
     lo = Math.min(lo, w.lo);
     hi = Math.max(hi, w.hi);
   }
-  // A crossing supersedes one of its own car, lap and segment: the picked crossings' superseders are picked crossings
-  // themselves, so only those are looked at, and each car's lap from its picked crossings (a later lap of it, picked
-  // or not, comes no sooner than the picked crossing that shows it).
-  const picked: number[] = [];
-  const at: number[] = [];
-  const car: number[] = [];
-  const segment: number[] = [];
-  let cars = 0;
-  const superseded = new Set<number>();
-  const lastLap: (number | undefined)[] = slots();
-  let pending = 0;
-  for (let i = lo; i < hi; i++) {
-    const c = crossings[i] as Crossing;
-    if (isPicked[c.segment] !== 1) continue;
-    picked.push(i);
-    at.push(c.at);
-    car.push(c.carId);
-    segment.push(c.segment);
-    if (c.carId >= cars) cars = c.carId + 1;
-    if (c.supersedes !== undefined) superseded.add(c.supersedes.index);
-    if (lastLap[c.carId] === undefined) pending += 1;
-    lastLap[c.carId] = c.lap;
-  }
-  supersedersAfter(crossings, hi, lastLap, pending, (c) => isPicked[c.segment] === 1, superseded);
-  const reading: Reading = { crossings, picked, at, car, segment, cars, superseded };
+  const reading = readingOf(crossings, lo, hi, segments);
   for (const w of windows) {
-    let s = stretchOf(w.stop, w.lo, w.hi, reading, segments, pitLaps, lapsAt, boxEnds as ReadonlyMap<string, number>, opts);
+    let s = stretchOf(w.stop, w.lo, w.hi, reading, segments, pitLaps, lapsAt, boxBeforeLine, opts);
     if (s === 'notPicked') {
-      // a superseded crossing moved the stretch's ends: this stop reads its whole window, every crossing's superseder
-      // looked at
-      const all = Array.from({ length: w.hi - w.lo }, (_, k) => w.lo + k);
-      const every = new Set<number>();
-      const laps: (number | undefined)[] = [];
-      let seen = 0;
-      for (const i of all) {
-        const c = crossings[i] as Crossing;
-        if (c.supersedes !== undefined) every.add(c.supersedes.index);
-        if (laps[c.carId] === undefined) seen += 1;
-        laps[c.carId] = c.lap;
-      }
-      supersedersAfter(crossings, w.hi, laps, seen, () => true, every);
-      s = stretchOf(w.stop, w.lo, w.hi, readingOf(crossings, all, every), null, pitLaps, lapsAt, boxEnds as ReadonlyMap<string, number>, opts);
+      // a superseded crossing moved the stretch's ends: this stop reads the current crossings of its whole window
+      s = stretchOf(w.stop, w.lo, w.hi, readingOf(crossings, w.lo, w.hi, null), null, pitLaps, lapsAt, boxBeforeLine, opts);
     }
     if (s !== undefined && s !== 'notPicked') out.set(`${w.stop.carId}/${w.stop.lap}`, s);
   }
@@ -438,6 +371,6 @@ export function stretchLosses(
   opts: StretchOptions = STRETCH_DEFAULTS,
 ): Map<string, StretchLoss> {
   const out = new Map<string, StretchLoss>();
-  for (const [key, s] of stopStretches(pitStops, crossings, laps, new Map(), opts)) out.set(key, { laneMs: s.laneMs, inLapMs: s.inLapMs });
+  for (const [key, s] of stopStretches(pitStops, crossings, laps, undefined, opts)) out.set(key, { laneMs: s.laneMs, inLapMs: s.inLapMs });
   return out;
 }

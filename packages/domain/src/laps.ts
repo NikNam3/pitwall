@@ -42,11 +42,36 @@ export function currentCrossings(list: readonly MiniSectorCrossing[]): MiniSecto
 
 /**
  * The windowed form of `currentCrossings` (C25): the positions in `[from, to)` of `list` whose crossings
- * `currentCrossings(list)` keeps, ascending; with `segments`, only crossings of those segments. The mini-sector recorder
- * supersedes only within a car's current lap, so the helper reads past `to` only until every car seen in the window has
- * begun another lap. (B6FIX test phase: declared only; the implement phase writes it.)
+ * `currentCrossings(list)` keeps, ascending; with `segments`, only crossings of those segments.
+ *
+ * The mini-sector recorder's rule, stated here once: a crossing supersedes only the newest earlier crossing of its car,
+ * lap and segment within the car's current lap, and a crossing of another lap begins the car's current lap. So no
+ * crossing after a car has begun another lap supersedes one of that car's earlier ones: the helper reads past `to` only
+ * until every car seen in the window has begun another lap.
  */
-export declare function currentCrossingPositions(list: readonly MiniSectorCrossing[], from: number, to: number, segments?: ReadonlySet<number>): number[];
+export function currentCrossingPositions(list: readonly MiniSectorCrossing[], from: number, to: number, segments?: ReadonlySet<number>): number[] {
+  const lo = Math.max(0, from);
+  const hi = Math.min(to, list.length);
+  if (lo >= hi) return [];
+  const kept: number[] = [];
+  const superseded = new Set<number>();
+  // each car seen in the window: the lap of its last crossing there, until a later crossing begins another lap
+  const lapOf = new Map<CarId, number>();
+  for (let i = lo; i < hi; i++) {
+    const c = list[i] as MiniSectorCrossing;
+    if (segments === undefined || segments.has(c.segment)) kept.push(i);
+    if (c.supersedes !== undefined) superseded.add(c.supersedes.index);
+    lapOf.set(c.carId, c.lap);
+  }
+  for (let i = hi; i < list.length && lapOf.size > 0; i++) {
+    const c = list[i] as MiniSectorCrossing;
+    const lap = lapOf.get(c.carId);
+    if (lap === undefined) continue;
+    if (lap !== c.lap) lapOf.delete(c.carId);
+    else if (c.supersedes !== undefined) superseded.add(c.supersedes.index);
+  }
+  return superseded.size === 0 ? kept : kept.filter((p) => !superseded.has(p));
+}
 
 /** The current crossings by car id, then lap number, then segment; slots may be empty. */
 export type CrossingIndex = Map<CarId, Map<number, (MiniSectorCrossing | undefined)[]>>;

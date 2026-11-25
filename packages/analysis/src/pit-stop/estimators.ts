@@ -64,7 +64,7 @@ const POPULATION_OF: Readonly<Record<Role, ProfileId>> = { ai: AI_POPULATION, hu
 /** One driver role's raw stops in one session: routine stationary times, repair stops' stationary times, double stacks as the second car (its box exit − the first car's box exit). */
 type RoleStops = { profile: ProfileId; role: Role; routine: readonly number[]; repair: readonly number[]; stackedAfter: readonly number[] };
 
-/** One session: its ref, its round (its weekend id), its age weight and every driver role it names (data or none), by profile. */
+/** One session: its ref, its round (`SessionSlice.round`, C62: never its weekend id), its age weight and every driver role it names (data or none), by profile. */
 type SessionStops = { ref: SessionRef; round: string; weight: number; roles: readonly RoleStops[] };
 
 /** The statistic: the sessions in the order combined (raw values: mergeable where a median is not, math §8.2). */
@@ -133,7 +133,7 @@ function measureStops(slice: DeepReadonly<SessionSlice>): PitStopStat {
   for (const s of classes.repair) add(s.carId, s.frame, (r) => r.repair.push(s.stationaryTimeMs));
   for (const d of classes.doubleStacks) add(d.second.carId, d.second.frame, (r) => r.stackedAfter.push(d.secondBoxExit - d.firstBoxExit));
   const roles = [...byRole.values()].sort((x, y) => (x.role === y.role ? (x.profile < y.profile ? -1 : x.profile > y.profile ? 1 : 0) : x.role === 'ai' ? -1 : 1));
-  return [{ ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.ref.weekendId, weight: 1, roles }];
+  return [{ ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.round, weight: 1, roles }];
 }
 
 /** The statistic's algebra (math §8.1): concatenation; `subtract` removes the last sessions; `discount` scales each session's age weight. */

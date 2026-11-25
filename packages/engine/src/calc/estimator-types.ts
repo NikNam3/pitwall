@@ -23,9 +23,9 @@ export type SessionSlice = {
   /**
    * The id of the session's round (C62 "Rounds", glossary "round"): a stored slice's from M3's `rounds()`, a live or
    * basis slice's the round its session's basis defines; never its weekend id. Every estimator grouping sessions by
-   * round reads it. (B6FIX test phase: optional until the implement phase sets it everywhere and makes it required.)
+   * round reads it.
    */
-  round?: string;
+  round: string;
 };
 export type FrameRange = { from: FrameNumber; to?: FrameNumber };
 export type ReadValue = (profile: ProfileId, key: EntryKey) => ProfileValue | undefined;

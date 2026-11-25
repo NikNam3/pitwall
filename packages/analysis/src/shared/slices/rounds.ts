@@ -41,6 +41,17 @@ export type Round = { members: SessionRef[]; races: SessionRef[]; open: boolean 
 
 const keyOf = (r: SessionRef): string => `${r.sessionUid}@${r.weekendId}`;
 
+/**
+ * A round's id from its members (C62 "Rounds"): `round:<sessionUid>/<weekendId>` of its first member in that key's
+ * order, so it depends neither on the members' order nor on any one weekend id; the stored rounds' rule, used for the
+ * live session with its basis sessions too.
+ */
+export function roundIdOf(members: readonly DeepReadonly<SessionRef>[]): string {
+  const first = members.map((r) => `${r.sessionUid}/${r.weekendId}`).sort()[0];
+  if (first === undefined) throw new Error('roundIdOf: a round without members');
+  return `round:${first}`;
+}
+
 /** Every round of `sessions`; a session listed twice (two feeds) counts once. */
 export function rounds(sessions: readonly RoundSession[]): Round[] {
   // One entry per session (two feeds count once); a session listed twice is complete once any of its rows is.
