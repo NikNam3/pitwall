@@ -29,6 +29,14 @@ export type SlotsKnown = {
   gameVersion: string | null;
 };
 
+/**
+ * A replay's snapshot inputs with `pitwall score`'s association hook (race model Plan 2 Task M10; design §16; C62c):
+ * `association` gives the association every snapshot of the run starts with, from the start association of the
+ * session's slots; a profile it names that a snapshot lacks takes its declared defaults (M5's no-sidecar rule). Unset:
+ * each snapshot's own start, as recorded.
+ */
+export type ScoredSnapshot = RecordedSnapshot & { association?: (fromSlots: Association) => Association };
+
 export type SnapshotRunOptions = {
   feedId: FeedId;
   sessionUid: SessionUid;
@@ -36,7 +44,7 @@ export type SnapshotRunOptions = {
   /** Live: the store, the ratings files and the session scope; unset in a replay. */
   live?: LiveSnapshot;
   /** A replay: the recording's decoded snapshots (`null`: none, declared defaults) and what builds the declared ones. */
-  recorded?: { snapshots: RunSnapshots | null; decode: RecordedSnapshot };
+  recorded?: { snapshots: RunSnapshots | null; decode: ScoredSnapshot };
   /** A continued recording's sidecar (C59): its start and `startAt` are kept. */
   continued?: RunSnapshots;
   /** Where a live run writes its sidecar; unset: nowhere. */
@@ -45,6 +53,21 @@ export type SnapshotRunOptions = {
 };
 
 type Values = Record<ProfileId, Record<EntryKey, ProfileValue>>;
+
+/**
+ * Every snapshot of `snapshots` starting with `start` (`ScoredSnapshot.association`), under its own fingerprint (the
+ * recorded decisions name it); a profile `start` names that a snapshot lacks takes its declared defaults.
+ */
+function startingWith(snapshots: RunSnapshots, start: Association, decode: RecordedSnapshot): RunSnapshots {
+  const declared = declaredSnapshot(start, decode.entries, decode.declared).values;
+  const out: Record<string, RunSnapshot> = {};
+  for (const [fp, snapshot] of Object.entries(snapshots.snapshots)) {
+    const values: Values = { ...snapshot.values };
+    for (const [id, byKey] of Object.entries(declared)) values[id] ??= byKey;
+    out[fp] = { fingerprint: snapshot.fingerprint, start: structuredClone(start), values };
+  }
+  return { ...snapshots, snapshots: out };
+}
 
 export class SnapshotRun {
   readonly #o: SnapshotRunOptions;
@@ -73,7 +96,9 @@ export class SnapshotRun {
   atSlots(known: SlotsKnown, placed: RunSnapshots | null): RunSnapshots | null {
     const { recorded, continued, live } = this.#o;
     if (recorded !== undefined) {
-      this.#snapshots = placed ?? recorded.snapshots ?? this.#declared(known.association, recorded.decode);
+      const snapshots = placed ?? recorded.snapshots ?? this.#declared(known.association, recorded.decode);
+      const hook = recorded.decode.association;
+      this.#snapshots = hook === undefined ? snapshots : startingWith(snapshots, hook(known.association), recorded.decode);
       return this.#snapshots;
     }
     if (live === undefined) return null;
