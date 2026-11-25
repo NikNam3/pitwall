@@ -4,6 +4,10 @@ import { join } from 'node:path';
 import { FORECAST_SCORE } from '@pitwall/analysis';
 import type { ServerMessage, TopicName } from '@pitwall/contracts';
 import { unknown, type ForecastScoreReport, type Known, type ScoreTable, type Summary } from '@pitwall/domain';
+import type { Estimator, EstimatorId } from '@pitwall/engine/readers';
+import type { ChainInput } from '../../profiles/learn/chain.ts';
+import type { StoredSlice } from '../../profiles/slices.ts';
+import type { RecordedSnapshot } from '../../profiles/snapshot/index.ts';
 import { loadFeatureConfig, recordingConfig } from '../../feature-config.ts';
 import { FEATURES } from '../../features/index.generated.ts';
 import type { FeedPipeline } from '../../pipeline/feed-pipeline.ts';
@@ -196,6 +200,43 @@ function readOld(file: string): OldReport {
   } catch (error) {
     throw new StartupError(`cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Scoring with given profiles (race model Plan 2 Task M10; design §16; C47's diagnostic rule)
+
+/** The flags of `pitwall score` that choose the profiles it scores with (M10). */
+export type ScoreProfiles = {
+  /** `--profiles <snapshots.json>`: a `RunSnapshots` file in place of the recording's snapshot sidecar. */
+  profiles?: string;
+  /** `--defaults <estimatorId>[,…]`: the named estimators' entries back to their declared defaults. */
+  defaults?: readonly EstimatorId[];
+  /** `--leave-out-learn`: M7a's chain over every session of every other complete round, then scored with that snapshot. */
+  leaveOutLearn?: boolean;
+};
+
+/**
+ * What `scoreSnapshot` reads: the recording, its flags, the recording's snapshot inputs as a reprocess reads them
+ * (`recordedSnapshotOf(path)`), the data dir its session's correction is read from (its final association, C62c), the
+ * registered estimators (`--defaults` names them, `--leave-out-learn` runs them) and, for `--leave-out-learn`, the stored
+ * sessions (`cliStoredSlices`) and the chain's other inputs.
+ */
+export type ScoreSnapshotInput = {
+  path: string;
+  flags: ScoreProfiles;
+  recorded: RecordedSnapshot;
+  dataDir: string;
+  estimators: readonly Estimator<unknown>[];
+  learn?: { sessions: () => Promise<readonly StoredSlice[]>; chain: Omit<ChainInput, 'sessions' | 'stats' | 'estimators'> };
+};
+
+/**
+ * The snapshot inputs score's run gets in place of the recording's (`FeedPipelineOptions.recordedSnapshot`; M10): the
+ * profiles the flags choose, entering at the record the recording's slots are known, with the session's final
+ * association. Writes nothing.
+ */
+export async function scoreSnapshot(_i: ScoreSnapshotInput): Promise<RecordedSnapshot> {
+  throw new Error('M10: scoreSnapshot is the implement phase\'s');
 }
 
 /**
