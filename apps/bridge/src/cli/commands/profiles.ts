@@ -8,7 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LEARN_HYPER_DEFAULTS, type Association, type EntryKey, type ProfileId, type SessionRef } from '@pitwall/domain';
 import type { Estimator } from '@pitwall/engine/readers';
-import type { CheckReport, Expected, TodaysNumbers } from '../../profiles/check/report.ts';
+import type { CheckReport, CheckReportValue, Expected, TodaysNumbers } from '../../profiles/check/report.ts';
 import type { ChainInput } from '../../profiles/learn/chain.ts';
 import type { ReadStoredSlicesOptions, SliceDataError, StoredSliceSet } from '../../profiles/slices.ts';
 import { cliLogger, type CliIo } from '../io.ts';
@@ -73,6 +73,41 @@ export async function checkAll(o: CheckAllOptions): Promise<CheckAllReport> {
     checkReport(r, { estimator, leave: o.leave, fromNeutral: o.fromNeutral, expectedOf: o.expectedOf, dataErrors }),
   );
   return { leave: o.leave, fromNeutral: o.fromNeutral, folds: result.folds, sessions: sessions.length, estimators, dataErrors };
+}
+
+/** `pitwall profiles learn [--from-neutral] [--json <file>]` (M7): fit everything over the complete stored sessions. */
+export type LearnOptions = { fromNeutral: boolean; json?: string };
+
+/**
+ * `profiles learn`'s report (M7; the supervisor's learn-all run at the ready marker): the stored sessions read, the run's
+ * duration and the process's peak resident memory, and every learned value beside its entry's expected value (`diff` =
+ * learned − expected, unknown without either). A diagnostic (C47): it stores nothing; `--json` writes it.
+ */
+export type LearnAllReport = {
+  fromNeutral: boolean;
+  /** The stored sessions read; `used` those learned from (an open round's never). */
+  sessions: number;
+  used: number;
+  durationMs: number;
+  peakRssBytes: number;
+  values: (CheckReportValue & { noData: boolean })[];
+  dataErrors: SliceDataError[];
+};
+
+/** `learnAll`'s input: the stored slices as `checkAll` reads them, the chain's input without sessions and cache. */
+export type LearnAllOptions = Omit<CheckAllOptions, 'leave'>;
+
+/** `profiles learn` over the stored sessions (M7): one chain run, statistics in memory (C47; review I11), nothing saved. */
+export async function learnAll(o: LearnAllOptions): Promise<LearnAllReport> {
+  void o;
+  throw new Error('M7: profiles learn is the implement phase\'s');
+}
+
+/** `learn` with its flags; a usage error for any other. */
+export function parseLearnArgs(positionals: readonly string[], values: ProfilesValues): LearnOptions {
+  void positionals;
+  void values;
+  throw new Error('M7: profiles learn is the implement phase\'s');
 }
 
 /** `check <estimatorId>` or `check --all` with its flags (`--leave` defaults to `session`); a usage error otherwise. */

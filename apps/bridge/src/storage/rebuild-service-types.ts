@@ -42,3 +42,13 @@ export type RebuildService = {
   /** Finishes the session being rebuilt, drops the queue and stops the worker. */
   close(): Promise<void>;
 };
+
+/** The rebuild service's completion event (race model Plan 2 Task M7; review H4): what the learning's staleness listens to. */
+export type RebuildEvents = {
+  /**
+   * Calls `listener` with each session (one feed's key) once its rebuild completed: its new log swapped in, current
+   * (math §9.3: staleness when a session's rebuild completes). A session that was current already, or whose rebuild
+   * failed, is not announced. Returns the unsubscribe.
+   */
+  onRebuilt(listener: (session: SessionKey) => void): () => void;
+};

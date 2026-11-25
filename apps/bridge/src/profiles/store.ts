@@ -5,8 +5,8 @@
 // the one profile that holds its entry; flags values stale without dropping them; and loads around a broken file
 // without touching it (it resolves to declared defaults and rejects every change until the user fixes it).
 import { mkdirSync } from 'node:fs';
-import type { ProfileAction } from '@pitwall/contracts';
-import { profileKindOf, type EntryDeclaration, type EntryKey, type Profile, type ProfileId, type ProfileValue, type RatingsFile, type SessionRef, type ZeroPoint } from '@pitwall/domain';
+import type { ProfileAction, ProfilesPreviewRun } from '@pitwall/contracts';
+import { profileKindOf, type EntryDeclaration, type EntryKey, type LearnHyper, type Profile, type ProfileId, type ProfileValue, type RatingsFile, type SessionRef, type ZeroPoint } from '@pitwall/domain';
 import type { Logger } from '../log.ts';
 import type { AssociationAction } from './association/routing.ts';
 import { ACTUAL_COMPOUNDS, declaredValue, defaultName, F1_TEAM_IDS, POPULATION_IDS, type TrackFiles } from './defaults.ts';
@@ -27,13 +27,32 @@ export type ProfileStoreDeps = {
   zeroPoints?: readonly ZeroPoint[];
   /** Where a broken profile file is reported, once. */
   log?: Logger;
+  /**
+   * A test's crash point in `saveRun`'s roll-forward journal (M7; review C6, G4): called after each step; a throw from it
+   * stops the save there as a crash would (the save catches nothing, cleans nothing up), and the next `open` recovers.
+   */
+  saveSteps?: (step: SaveStep) => void;
 };
+
+/**
+ * `saveRun`'s steps (M7; review C6, G4): the run's profile files staged in `profiles/.run-<fingerprint>/`; the journal
+ * `profiles/.commit-<fingerprint>.json` listing them written and fsynced; each file renamed into `profiles/` (`renamed`:
+ * how many so far); the journal and the staging folder deleted.
+ */
+export type SaveStep = { step: 'staged' } | { step: 'journaled' } | { step: 'renamed'; count: number } | { step: 'done' };
+
+/** The newest saved run (M7): its fingerprint, hyperparameters and game version, what staleness compares with (math §9.3; R22, R25a). */
+export type LastRun = { fingerprint: string; hyper: LearnHyper; gameVersion: string | null; sessions: SessionRef[]; savedAt: string };
+
+/** The learning route (M7's `LearnService`): `apply` hands it every valid `profiles.learn.preview`; without one it answers `notYet`. */
+export type LearnRoute = (action: Extract<ProfileAction, { kind: 'profiles.learn.preview' }>) => { ok: true } | { ok: false; reason: string };
 
 /** A session's slots as its start names them: the profiles `ensureFor` makes sure exist. */
 export type SessionProfiles = { trackId: number; teamIds: readonly number[]; aiDriverIds: readonly number[]; compounds: readonly number[] };
 
 const OK = { ok: true } as const;
 const NOT_YET = { ok: false, reason: 'notYet' } as const;
+const NOT_M7 = 'M7: learning in the bridge is the implement phase\'s';
 const PLAN_2 = new Set<ProfileAction['kind']>(['profiles.learn.preview', 'profiles.learn.save']);
 
 type LearnedSource = Extract<ProfileValue['source'], { kind: 'learned' }>;
@@ -209,6 +228,42 @@ export class ProfileStore {
    */
   routeAssociations(route: (action: AssociationAction) => { ok: true } | { ok: false; reason: string }): void {
     this.#associationRoute = route;
+  }
+
+  /**
+   * The learning route (M7): `apply` hands it every valid `profiles.learn.preview` and answers with its answer; without
+   * one the action answers `notYet`.
+   */
+  routeLearning(route: LearnRoute): void {
+    void route;
+    throw new Error(NOT_M7);
+  }
+
+  /**
+   * Holds a learning preview (M7; R37) that a `saveRun` may name by its fingerprint: its `profiles[*].next` values. It
+   * stays saveable until the next change of the store (any profile written, a stale flag included); then a save of it is
+   * refused as stale. A newer preview replaces it.
+   */
+  holdPreview(run: ProfilesPreviewRun): void {
+    void run;
+    throw new Error(NOT_M7);
+  }
+
+  /**
+   * Saves every profile of the held preview `preview` all or none (R33, R37), by a roll-forward journal (review C6, G4):
+   * stage the run's profile files in `profiles/.run-<fingerprint>/`; write `profiles/.commit-<fingerprint>.json` listing
+   * them, fsync; rename file by file into `profiles/`; delete the journal and the staging folder. Only the run's profile
+   * files are touched. Records the run as the newest (`lastRun`). Throws, saving nothing, when no held preview has that
+   * fingerprint, when it is stale (a store change since), or when any of its values is invalid or its profile's file broken.
+   */
+  saveRun(preview: string): void {
+    void preview;
+    throw new Error(NOT_M7);
+  }
+
+  /** The newest saved run (M7), kept across restarts; null before the first save. */
+  lastRun(): LastRun | null {
+    throw new Error(NOT_M7);
   }
 
   /** Flags every learned value not stale yet whose source `rests` says so; never drops one. Returns how many it flagged. */

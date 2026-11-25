@@ -9,7 +9,7 @@ import type { Logger } from '../log.ts';
 import type { DataDir } from './data-dir.ts';
 import type { Db, SessionKey, StoredSessionRow } from './db.ts';
 import { REBUILD_WORKER, type FallbackConfig, type WorkerJob, type WorkerReply } from './rebuild-messages.ts';
-import type { RebuildPriority, RebuildService, ReplayJob } from './rebuild-service-types.ts';
+import type { RebuildEvents, RebuildPriority, RebuildService, ReplayJob } from './rebuild-service-types.ts';
 import { StorageWriter } from './storage-writer.ts';
 import { isStale, WeekendRepository } from './weekend-repository.ts';
 
@@ -55,7 +55,7 @@ type Queued = { rank: number; turn: number; run: () => Promise<void> };
 const LEVELS: Record<number, 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'> = { 10: 'trace', 20: 'debug', 30: 'info', 40: 'warn', 50: 'error', 60: 'fatal' };
 
 /** The bridge's one rebuild service (`RebuildService`). Nothing runs until a reader asks: no rebuild at start (C61). */
-export function createRebuildService(o: RebuildServiceOptions): RebuildService {
+export function createRebuildService(o: RebuildServiceOptions): RebuildService & RebuildEvents {
   const writeProbe = o.writeProbe ?? ((write: () => void) => write());
   const fallback: FallbackConfig = { ...(o.config && { config: o.config }), ...(o.dataDir && { root: o.dataDir.root }) };
   const repo = new WeekendRepository(o.db, { rulesVersion: o.rulesVersion });
@@ -282,6 +282,12 @@ export function createRebuildService(o: RebuildServiceOptions): RebuildService {
           }
         });
       });
+    },
+
+    onRebuilt(listener) {
+      // Test phase (M7): the completion event is the implement phase's.
+      void listener;
+      throw new Error('M7: onRebuilt is the implement phase\'s');
     },
 
     async close() {
