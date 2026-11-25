@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-24T23:33+01:00",
+ "updated": "2026-11-25T02:31+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -248,7 +248,7 @@
      "id": "E3",
      "name": "tyre-pace",
      "state": "implement",
-     "updated": "2026-11-24T23:33+01:00"
+     "updated": "2026-11-25T02:31+01:00"
     },
     {
      "id": "E4",
@@ -296,7 +296,7 @@
      "id": "E12",
      "name": "wear-factors",
      "state": "implement",
-     "updated": "2026-11-24T23:33+01:00"
+     "updated": "2026-11-25T02:31+01:00"
     },
     {
      "id": "E13",
@@ -326,7 +326,7 @@
      "id": "E17",
      "name": "race-interaction",
      "state": "implement",
-     "updated": "2026-11-24T22:33+01:00"
+     "updated": "2026-11-25T02:31+01:00"
     },
     {
      "id": "E18",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "STOPPED on usage limit 00:05 Nov 25 (batch 6 in progress: E2, M9b, C1R80 ready; E3, E12, E17, M8B cut off). Resumes after the limit resets."
+ "eta": "resumed 02:25 Nov 25: batch 6 check running (E2, M9b, C1R80); E3, E12, E17 implementing; M8B (shared refine speed + blocks) implementing; E14 round 2 partly waits Q11. Batch 6 merge ~05:00; Plan 2 end ~evening Nov 25"
 }
