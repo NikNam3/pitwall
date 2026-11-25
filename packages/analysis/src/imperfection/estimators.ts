@@ -17,7 +17,7 @@ import { IMPERFECTION_BLOCKS } from './entries.ts';
 import { epsilonsOf, type SessionEpsilons } from './epsilon.ts';
 import { biasCorrected, gammaFit, type GammaFit } from './gamma.ts';
 import { fitGroup, type PooledMember } from './pooling.ts';
-import { epsilonsAt, epsilonsMoved, prepare, STATE_SUBTRACTS, type Prepared } from './state.ts';
+import { epsilonsAt, fitsOf, prepare, STATE_SUBTRACTS, type Prepared, type ReadCache } from './state.ts';
 
 /** How an estimator's refined calculator reads this session (M8's `refinedCalculator` spec): its live triggers and `liveFrom` `mistakes`. */
 export type ImperfectionLive = {
@@ -85,20 +85,19 @@ const fitAt = (p: Prepared): GammaFit | undefined => gammaFit(epsilonsAt(p));
 
 /**
  * The block of `profile`'s scale and shape, their covariance, and their sensitivities to each value read: the fit's
- * central secant in the value (`epsilonsMoved`; ruling Q5), so the fit's curvature and a lap crossing ε = 0 within the
- * step are in it as in the fit; a value at which one side has no fit gives none.
+ * central secant in the value (`fitsOf`; ruling Q5), so the fit's curvature and a lap crossing ε = 0 within the
+ * step are in it as in the fit; a value at which one side has no fit, or which moves no lap, gives none.
  */
-function blockOf(sessions: readonly SessionEpsilons[], profile: ProfileId, read: ReadValue): BlockObservation | undefined {
-  const p = prepare(sessions, profile, read);
-  const fit = fitAt(p);
+function blockOf(sessions: readonly SessionEpsilons[], profile: ProfileId, read: ReadValue, cache: ReadCache): BlockObservation | undefined {
+  const p = prepare(sessions, profile, read, cache);
+  const { fit, moved } = fitsOf(p);
   if (fit === undefined) return undefined;
   const scaleRef = refOf(profile, SCALE);
   const shapeRef = refOf(profile, SHAPE);
   const dScale: Record<ValueRef, number> = {};
   const dShape: Record<ValueRef, number> = {};
-  for (const m of epsilonsMoved(p)) {
-    const up = gammaFit(m.up);
-    const down = gammaFit(m.down);
+  for (const m of moved) {
+    const { up, down } = m;
     if (up === undefined || down === undefined) continue;
     const ref = p.refs[m.index] as ValueRef;
     const scale = (up.scale - down.scale) / (2 * m.step);
@@ -141,6 +140,7 @@ const distribution: Estimator<DistributionStat> = {
   discount: discountSessions,
   estimate: (s, prior, read, ctx) => {
     const out: ProfileValues = {};
+    const cache: ReadCache = new Map();
     for (const [population, named] of groupsOf(namedOf(s))) {
       const members: Record<typeof SCALE | typeof SHAPE, PooledMember[]> = { [SCALE]: [], [SHAPE]: [] };
       for (const id of named) {
@@ -148,9 +148,9 @@ const distribution: Estimator<DistributionStat> = {
         const shape: PooledMember = { id, sessions: [] };
         for (const e of s) {
           if (!Object.hasOwn(e.byProfile, id)) continue;
-          const fit = fitAt(prepare([e], id, read));
+          const fit = fitAt(prepare([e], id, read, cache));
           if (fit === undefined) continue;
-          const session = { weight: e.weight, round: `${e.ref.sessionUid}@${e.ref.weekendId}`, ref: e.ref };
+          const session = { weight: e.weight, round: e.round, ref: e.ref };
           // the bias-corrected shape and scale (round-2 ruling Q1 (c)) on the log (the entries' levelUnit), each se by
           // the delta method from the fit's Fisher information
           const c = biasCorrected(fit);
@@ -169,8 +169,9 @@ const distribution: Estimator<DistributionStat> = {
   fromValue: () => [],
   observe: (s, read) => {
     const blocks: BlockObservation[] = [];
+    const cache: ReadCache = new Map();
     for (const p of namedOf(s)) {
-      const b = blockOf(s, p, read);
+      const b = blockOf(s, p, read, cache);
       if (b !== undefined) blocks.push(b);
     }
     return { values: {}, blocks };

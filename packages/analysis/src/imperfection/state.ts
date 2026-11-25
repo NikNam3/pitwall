@@ -5,13 +5,16 @@
 // linear between the order statistics) of those reference laps' state parts, each at its own state with its own
 // compound's values. The car, driver, difficulty and race-mode terms are one session's constants and cancel. A lap whose
 // ε is then ≤ 0 gives none (dropped, never clamped, Q3); a lap a value is missing for gives none (C3). The values are
-// read once per observation into a table by value reference.
+// read once per observation into a table by value reference. A lap record's state is one point however many laps it
+// serves (its own and up to F6's five later ones as a reference lap): each point's state part is evaluated once per
+// table, and once per moved value only where the point reads that value.
 import { isPerRaceLength, type EntryKey, type ProfileId, type RaceLength, type ValueRef } from '@pitwall/domain';
 import type { ReadValue } from '@pitwall/engine/readers';
 import { refOf } from '../incident-rates/pooling.ts';
 import { REFERENCE_QUANTILE } from '../mistakes/fold.ts';
 import { entryOf } from '../shared/entries/index.ts';
 import { LOSS_CURVE_KNOTS_PCT, statePartMs, type LapState, type LossCurveMs } from '../shared/lap-formula/index.ts';
+import { gammaFitOf, type GammaFit } from './gamma.ts';
 import type { LapEpsilon, LapStateOf, SessionEpsilons } from './epsilon.ts';
 
 /** The state part's values (`statePartMs`, R80): the track's T, evolution and fuel effect; the compound's fresh offset, loss curve (its knots), loss scale and warm-up. */
@@ -34,23 +37,25 @@ const keyAt = (key: EntryKey, rl: RaceLength | 'unknown'): EntryKey => {
   return e !== undefined && rl !== 'unknown' && isPerRaceLength(e) ? `${key}#${rl}` : key;
 };
 
-/** One lap with the table indices of the values its state part reads: the track's three, its tyre's, each reference lap's tyre's. */
-type PreparedLap = {
-  lap: LapEpsilon;
-  lapState: LapState;
-  refStates: readonly LapState[];
-  track: readonly number[];
-  own: readonly number[];
-  reference: readonly (readonly number[])[];
-  uses: readonly number[];
-};
+/** One lap record's state with the table indices of the values its state part reads: the track's three and its tyre's. */
+type Point = { state: LapState; track: readonly number[]; tyre: readonly number[] };
 
-/** A profile's laps whose every value the table holds, and the table: each value's ref and number. */
-export type Prepared = { laps: PreparedLap[]; refs: ValueRef[]; values: Float64Array };
+/** One lap: its own losses' sum, its own point and its reference laps' points. */
+type PreparedLap = { eps: number; own: number; reference: readonly number[] };
 
-/** `profile`'s laps over the sessions of a statistic, and every value they read, read once through `read`; a lap with a value `read` lacks is left out (C3). */
-export function prepare(sessions: readonly SessionEpsilons[], profile: ProfileId, read: ReadValue): Prepared {
+/** A profile's laps whose every value the table holds, their points, and the table: each value's ref and number. */
+export type Prepared = { laps: PreparedLap[]; points: Point[]; refs: ValueRef[]; values: Float64Array };
+
+/** The values read so far in one observation, by value reference (null: `read` holds none): every profile's table reads through it. */
+export type ReadCache = Map<ValueRef, number | null>;
+
+/**
+ * `profile`'s laps over the sessions of a statistic, and every value they read, read once through `read` (once per
+ * observation with a shared `cache`); a lap with a value `read` lacks is left out (C3).
+ */
+export function prepare(sessions: readonly SessionEpsilons[], profile: ProfileId, read: ReadValue, cache: ReadCache = new Map()): Prepared {
   const laps: PreparedLap[] = [];
+  const points: Point[] = [];
   const refs: ValueRef[] = [];
   const numbers: number[] = [];
   const index = new Map<ValueRef, number>();
@@ -59,11 +64,16 @@ export function prepare(sessions: readonly SessionEpsilons[], profile: ProfileId
     const ref = refOf(p, key);
     let i = index.get(ref);
     if (i === undefined) {
-      const v = read(p, key);
-      if (v !== undefined && v.value.known) {
+      let x = cache.get(ref);
+      if (x === undefined) {
+        const v = read(p, key);
+        x = v !== undefined && v.value.known ? v.value.value : null;
+        cache.set(ref, x);
+      }
+      if (x !== null) {
         i = refs.length;
         refs.push(ref);
-        numbers.push(v.value.value);
+        numbers.push(x);
       } else i = -1;
       index.set(ref, i);
     }
@@ -85,21 +95,28 @@ export function prepare(sessions: readonly SessionEpsilons[], profile: ProfileId
       }
       return r;
     };
-    const toState = (s: LapStateOf): LapState => ({ ...s, difficulty: null, race: e.race });
+    // a lap record's state is one object for every lap it serves (`epsilonsOf`): one point per state and tyre
+    const byState = new Map<LapStateOf, Map<ProfileId | null, number>>();
+    const pointOf = (s: LapStateOf, p: ProfileId | null, t: readonly number[]): number => {
+      let m = byState.get(s);
+      if (m === undefined) byState.set(s, (m = new Map()));
+      let i = m.get(p);
+      if (i === undefined) {
+        i = points.length;
+        points.push({ state: { progressLaps: s.progressLaps, fuelKg: s.fuelKg, setAgeLaps: s.setAgeLaps, wearPct: s.wearPct, difficulty: null, race: e.race }, track, tyre: t });
+        m.set(p, i);
+      }
+      return i;
+    };
     for (const lap of own) {
       const ownTyre = tyre(lap.tyre);
-      const reference: (readonly number[])[] = [];
-      for (const r of lap.reference) {
-        const t = tyre(r.tyre);
-        if (t === null) break;
-        reference.push(t);
-      }
-      if (ownTyre === null || reference.length === 0 || reference.length !== lap.reference.length) continue;
-      const uses = [...new Set([...track, ...ownTyre, ...reference.flat()])];
-      laps.push({ lap, lapState: toState(lap.state), refStates: lap.reference.map((r) => toState(r.state)), track, own: ownTyre, reference, uses });
+      if (ownTyre === null || lap.reference.length === 0) continue;
+      if (lap.reference.some((r) => tyre(r.tyre) === null)) continue;
+      const reference = lap.reference.map((r) => pointOf(r.state, r.tyre, tyre(r.tyre) as readonly number[]));
+      laps.push({ eps: lap.eps, own: pointOf(lap.state, lap.tyre, ownTyre), reference });
     }
   }
-  return { laps, refs, values: Float64Array.from(numbers) };
+  return { laps, points, refs, values: Float64Array.from(numbers) };
 }
 
 /** The `q` quantile of `xs` (F6's rule: ascending, linear between the order statistics); sorts `xs` in place. */
@@ -111,69 +128,143 @@ function quantileOf(xs: number[], q: number): number {
   return (xs[lo] as number) + ((xs[hi] as number) - (xs[lo] as number)) * (pos - lo);
 }
 
-/** The state part at `state` with the track's values and the tyre's, at the table's values `v`. */
-function partAt(track: readonly number[], tyre: readonly number[], state: LapState, v: Float64Array): number {
-  const at = (i: number): number => v[tyre[i] as number] as number;
-  const curve: LossCurveMs = [at(CURVE), at(CURVE + 1), at(CURVE + 2), at(CURVE + 3), at(CURVE + 4), at(CURVE + 5), at(CURVE + 6)];
-  return statePartMs(
-    {
-      baseMs: v[track[0] as number] as number,
-      evolution: v[track[1] as number] as number,
-      fuelEffectMsPerKg: v[track[2] as number] as number,
-      freshOffset: at(FRESH),
-      lossCurveMs: curve,
-      lossScale: at(LOSS_SCALE),
-      warmupMs: [at(WARMUP1), at(WARMUP2)],
-    },
-    state,
-  );
+/** The state part's values, filled per evaluation (a scratch object: filled and read within `partAt` only). */
+const CURVE_SCRATCH: number[] = LOSS_CURVE_KNOTS_PCT.map(() => 0);
+const WARMUP_SCRATCH: [number, number] = [0, 0];
+const SCRATCH = { baseMs: 0, evolution: 0, fuelEffectMsPerKg: 0, freshOffset: 0, lossCurveMs: CURVE_SCRATCH as unknown as LossCurveMs, lossScale: 0, warmupMs: WARMUP_SCRATCH as readonly [number, number] };
+
+/** A point's state part with the track's values and the tyre's, at the table's values `v`. */
+function partAt(p: Point, v: Float64Array): number {
+  const tr = p.track;
+  const ty = p.tyre;
+  SCRATCH.baseMs = v[tr[0] as number] as number;
+  SCRATCH.evolution = v[tr[1] as number] as number;
+  SCRATCH.fuelEffectMsPerKg = v[tr[2] as number] as number;
+  SCRATCH.freshOffset = v[ty[FRESH] as number] as number;
+  for (let k = 0; k < CURVE_SCRATCH.length; k++) CURVE_SCRATCH[k] = v[ty[CURVE + k] as number] as number;
+  SCRATCH.lossScale = v[ty[LOSS_SCALE] as number] as number;
+  WARMUP_SCRATCH[0] = v[ty[WARMUP1] as number] as number;
+  WARMUP_SCRATCH[1] = v[ty[WARMUP2] as number] as number;
+  return statePartMs(SCRATCH, p.state);
 }
 
-/** The lap's change in state since the state its reference stands for, at the table's values `v`. */
-function changeOf(l: PreparedLap, v: Float64Array): number {
-  const own = partAt(l.track, l.own, l.lapState, v);
-  const parts = l.refStates.map((s, i) => partAt(l.track, l.reference[i] as readonly number[], s, v));
-  return own - quantileOf(parts, REFERENCE_QUANTILE);
+/** Every point's state part at the table's values. */
+const partsAt = (p: Prepared): Float64Array => Float64Array.from(p.points, (pt) => partAt(pt, p.values));
+
+/** The lap's ε less its change in state since the state its reference stands for, given every point's state part. */
+function signedOf(l: PreparedLap, parts: ArrayLike<number>): number {
+  const ref = l.reference.map((i) => parts[i] as number);
+  return l.eps - ((parts[l.own] as number) - quantileOf(ref, REFERENCE_QUANTILE));
 }
 
 /** Each lap's ε after the state's change at the table's values, signed (in `p.laps` order). */
-const signedAt = (p: Prepared): number[] => p.laps.map((l) => l.lap.eps - changeOf(l, p.values));
+const signedAt = (p: Prepared, parts: ArrayLike<number> = partsAt(p)): number[] => p.laps.map((l) => signedOf(l, parts));
 
-/** Those > 0 only (Q3: dropped, never clamped). */
-const positive = (signed: readonly number[]): number[] => signed.filter((x) => x > 0);
+/** The laps' ε after the state's change at the table's values, those > 0 only (Q3: dropped, never clamped). */
+export const epsilonsAt = (p: Prepared): number[] => signedAt(p).filter((x) => x > 0);
 
-/** The laps' ε after the state's change at the table's values, those > 0 only (Q3). */
-export const epsilonsAt = (p: Prepared): number[] => positive(signedAt(p));
+/** The sufficient statistics of the laps' ε > 0 (Q3): their number, sum and sum of logs. */
+type Stats = { n: number; sum: number; sumLog: number };
+
+/** One value's moved fits: its table index, its secant step, the fit with it moved up and down. */
+export type MovedFit = { index: number; step: number; up: GammaFit | undefined; down: GammaFit | undefined };
 
 /**
- * Per value of the table the laps' ε (> 0 only, Q3) with that one value moved up and down by its secant step
- * (1e-5 · max(1, |x|)), so a statistic's sensitivity to it is the central secant of the statistic itself (ruling Q5:
- * secant sensitivities); only the laps that read the value are recomputed.
+ * The gamma fit of the laps' ε (> 0 only, Q3) at the table's values and, per value of the table, the fits with that one
+ * value moved up and down by its secant step (1e-5 · max(1, |x|)), so a statistic's sensitivity to it is the central
+ * secant of the fit itself (ruling Q5: secant sensitivities). Only the points that read the value are re-evaluated,
+ * only the laps resting on a point whose state part moved are recomputed, and each moved fit is the unmoved laps'
+ * statistics with those laps' changes; a value no lap moves gives none (its sensitivity is 0).
  */
-export function* epsilonsMoved(p: Prepared): Generator<{ index: number; step: number; up: number[]; down: number[] }> {
-  const signed = signedAt(p);
+export function fitsOf(p: Prepared): { fit: GammaFit | undefined; moved: MovedFit[] } {
+  const parts = partsAt(p);
+  const signed = signedAt(p, parts);
+  const base: Stats = { n: 0, sum: 0, sumLog: 0 };
+  for (const x of signed) {
+    if (!(x > 0)) continue;
+    base.n += 1;
+    base.sum += x;
+    base.sumLog += Math.log(x);
+  }
+  const fit = gammaFitOf(base.n, base.sum, base.sumLog);
+  if (fit === undefined) return { fit, moved: [] };
+  // per value the points reading it (points of one track and tyre read the same values: their index lists are one
+  // array, `prepare`); per point the laps resting on it
+  const byValues = new Map<readonly number[], Map<readonly number[], number[]>>();
+  p.points.forEach((pt, i) => {
+    let m = byValues.get(pt.track);
+    if (m === undefined) byValues.set(pt.track, (m = new Map()));
+    let list = m.get(pt.tyre);
+    if (list === undefined) m.set(pt.tyre, (list = []));
+    list.push(i);
+  });
   const readers = new Map<number, number[]>();
-  p.laps.forEach((l, i) => {
-    for (const j of l.uses) {
-      let list = readers.get(j);
-      if (list === undefined) readers.set(j, (list = []));
-      list.push(i);
+  for (const [track, m] of byValues) {
+    for (const [tyre, points] of m) {
+      for (const j of new Set([...track, ...tyre])) {
+        const list = readers.get(j);
+        if (list === undefined) readers.set(j, [...points]);
+        else for (const i of points) list.push(i);
+      }
     }
+  }
+  const lapsOf: number[][] = p.points.map(() => []);
+  p.laps.forEach((l, i) => {
+    for (const pt of new Set([l.own, ...l.reference])) (lapsOf[pt] as number[]).push(i);
   });
   const v = p.values;
-  for (const [j, laps] of readers) {
+  const moved = Float64Array.from(parts);
+  const stamp = new Int32Array(p.laps.length).fill(-1);
+  let round = 0;
+  /** The fit with value `j` at `to` (null: no point's part moved); `moved` holds the moved parts while the laps are recomputed, then the base again. */
+  const fitAtValue = (j: number, to: number, points: readonly number[]): GammaFit | undefined | null => {
+    const x = v[j] as number;
+    v[j] = to;
+    const changed: number[] = [];
+    for (const pt of points) {
+      const part = partAt(p.points[pt] as Point, v);
+      if (part !== parts[pt]) {
+        moved[pt] = part;
+        changed.push(pt);
+      }
+    }
+    v[j] = x;
+    if (changed.length === 0) return null;
+    round += 1;
+    let dn = 0;
+    let dSum = 0;
+    let dLog = 0;
+    for (const pt of changed) {
+      for (const i of lapsOf[pt] as number[]) {
+        if (stamp[i] === round) continue;
+        stamp[i] = round;
+        const before = signed[i] as number;
+        const after = signedOf(p.laps[i] as PreparedLap, moved);
+        if (before > 0 && after > 0) {
+          dSum += after - before;
+          dLog += Math.log(after / before);
+        } else if (before > 0) {
+          dn -= 1;
+          dSum -= before;
+          dLog -= Math.log(before);
+        } else if (after > 0) {
+          dn += 1;
+          dSum += after;
+          dLog += Math.log(after);
+        }
+      }
+    }
+    for (const pt of changed) moved[pt] = parts[pt] as number;
+    return gammaFitOf(base.n + dn, base.sum + dSum, base.sumLog + dLog);
+  };
+  const out: MovedFit[] = [];
+  for (const [j, points] of readers) {
     const x = v[j] as number;
     const h = 1e-5 * Math.max(1, Math.abs(x));
-    const moved = (to: number): number[] => {
-      v[j] = to;
-      const out = [...signed];
-      for (const i of laps) {
-        const l = p.laps[i] as PreparedLap;
-        out[i] = l.lap.eps - changeOf(l, v);
-      }
-      v[j] = x;
-      return positive(out);
-    };
-    yield { index: j, step: h, up: moved(x + h), down: moved(x - h) };
+    const up = fitAtValue(j, x + h, points);
+    const down = fitAtValue(j, x - h, points);
+    if (up === null && down === null) continue;
+    out.push({ index: j, step: h, up: up === null ? fit : up, down: down === null ? fit : down });
   }
+  return { fit, moved: out };
 }

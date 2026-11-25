@@ -44,14 +44,18 @@ const TOL = 1e-15;
  * than two values, or all equal (the likelihood grows without bound in k).
  */
 export function gammaFit(xs: readonly number[]): GammaFit | undefined {
-  const n = xs.length;
-  if (n < 2) return undefined;
   let sum = 0;
   let sumLog = 0;
   for (const x of xs) {
     sum += x;
     sumLog += Math.log(x);
   }
+  return gammaFitOf(xs.length, sum, sumLog);
+}
+
+/** `gammaFit` from the values' sufficient statistics: their number, sum and sum of logs. */
+export function gammaFitOf(n: number, sum: number, sumLog: number): GammaFit | undefined {
+  if (n < 2) return undefined;
   const mean = sum / n;
   const s = Math.log(mean) - sumLog / n;
   if (!(s > 0) || !Number.isFinite(s)) return undefined;
