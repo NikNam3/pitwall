@@ -1,8 +1,8 @@
 // The only place numbers become text (spec 5): every value cell formats through one of these.
 import {
-  carCode, trackName, type Celsius, type CarId, type EntryUnit, type Kg, type Ms, type Percent, type Psi, type QualifyingFormat, type WeekendPhase,
+  carCode, trackName, type Celsius, type CarId, type EntryUnit, type Kg, type Ms, type Percent, type Psi, type QualifyingFormat, type RaceLength, type WeekendPhase,
 } from '@pitwall/domain';
-import { unknownMark } from '../text.ts';
+import { raceLengthLabel, unknownMark } from '../text.ts';
 
 /** The one minus glyph of every signed value (U+2212): as wide as `+` in the mono font. */
 export const MINUS = '−';
@@ -406,3 +406,6 @@ export function parseEntryValue(typed: string, unit: EntryUnit | undefined): num
   if (t === '') return undefined;
   return Number(t.replace('−', '-')) / entryShownOf(unit).scale;
 }
+
+/** A race-length setting's name (R68): `mediumLong` → `medium long`. */
+export const formatRaceLength = (rl: RaceLength): string => raceLengthLabel[rl];

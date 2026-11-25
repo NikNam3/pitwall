@@ -28,6 +28,8 @@ export const profiles = {
   head: { entry: 'ENTRY', value: 'VALUE', spread: '±', source: 'SOURCE' },
   learned: (sessions: number, day: string): string => `learned ${sessions} · ${day}`,
   override: 'override',
+  /** A race-length copy's key cell, indented under its shared row: its setting, and a copy's τ by its name (Q6 A). */
+  copy: (setting: string, tau?: string): string => `  ${setting}${tau === undefined ? '' : ` .${tau}`}`,
   newPerson: '+ person',
   personHover: 'profiles.person.create',
 } as const;

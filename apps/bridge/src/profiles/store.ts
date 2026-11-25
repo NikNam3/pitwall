@@ -13,7 +13,7 @@ import { ACTUAL_COMPOUNDS, declaredValue, defaultName, F1_TEAM_IDS, POPULATION_I
 import { findProfileFiles, profilesDir, typeOfId, writeProfileFile } from './files.ts';
 import { isStaleValue, resolveProfile, type ResolvedValue } from './resolve.ts';
 import { SqliteStatsCache, type StatsCache } from './stats-cache.ts';
-import { actionProblem, slugOf, validateProfileFile } from './validate.ts';
+import { actionProblem, overrideKeys, slugOf, validateProfileFile } from './validate.ts';
 
 export type { ResolvedValue } from './resolve.ts';
 
@@ -144,13 +144,18 @@ export class ProfileStore {
       case 'profiles.override.set': {
         const profile = this.#profile(action.profile);
         const override = { ...(action.value !== undefined && { value: action.value }), ...(action.total !== undefined && { total: action.total }), note: action.note };
-        this.#write({ ...profile, overrides: { ...profile.overrides, [action.key]: override } });
+        // a per-setting entry's shared key sets every copy too (Q6 A); a copy key sets that copy only
+        const overrides = { ...profile.overrides };
+        for (const key of overrideKeys(this.#deps.entries, action.profile, action.key)) overrides[key] = { ...override };
+        this.#write({ ...profile, overrides });
         break;
       }
       case 'profiles.override.clear': {
         const profile = this.#profile(action.profile);
-        if (!Object.hasOwn(profile.overrides, action.key)) return OK;
-        const { [action.key]: _cleared, ...overrides } = profile.overrides;
+        // the inverse of set (Q7): the shared key clears every copy too; a copy key that copy only
+        const keys = overrideKeys(this.#deps.entries, action.profile, action.key).filter((k) => Object.hasOwn(profile.overrides, k));
+        if (keys.length === 0) return OK;
+        const overrides = Object.fromEntries(Object.entries(profile.overrides).filter(([k]) => !keys.includes(k)));
         this.#write({ ...profile, overrides });
         break;
       }
