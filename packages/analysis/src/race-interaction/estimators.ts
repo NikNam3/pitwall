@@ -9,12 +9,14 @@
 //    session's pass difficulty (`levelReads`, R40); pooled the same way, an AI driver toward the zero point
 //    ai-racecraft-0 (the AI field's racecraft is 0, math §2.8), a person toward driver defaults; AI drivers and persons
 //    alike, solved apart (R60).
-// Both read the unit's one episode rule (`zones.ts` over `episodesOf`, C43). Only races teach them; wet zones never
+// Both read the unit's one episode rule (`zones.ts` over `held-zones.ts`'s fold of `episodes.ts`'s pieces, C43; in a
+// run this session through the held-zones calculator, M8's `liveFrom`). Only races teach them; wet zones never
 // (R31, R57). Raw zones per session: quick (C31.1).
 import { profileKindOf, type EntryKey, type ParentRef, type ProfileId, type ProfileKind, type ValueRef } from '@pitwall/domain';
 import type { CalculatorId, ChangeTrigger, DeepReadonly, Estimator, EstimatorCtx, EstimatorId, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { difficultyFit, fixedCurveOf, racecraftFit } from './curve.ts';
 import { keysOf, poolGroup, refOf, type Member, type PooledSession } from './pooling.ts';
+import { RACE_INTERACTION_ZONES, zonesStatistic } from './zones-calculator.ts';
 import { combineZones, discountZones, dropZones, DRIVER_DEFAULTS, measureZones, type SessionZones, type ZoneStat } from './zones.ts';
 
 /** How an estimator's refined calculator reads this session (M8's `refinedCalculator` spec): its live triggers and `liveFrom` (round 2: the held-zones calculator's output). */
@@ -221,12 +223,15 @@ const racecraft: Estimator<ZoneStat> = {
 export const RACE_INTERACTION_ESTIMATORS: readonly Estimator<unknown>[] = [passDifficulty, racecraft] as readonly Estimator<unknown>[];
 
 /**
- * Per estimator, its refined calculator's spec: `measure` reads, through `liveSlice`, the laps, the mini-sector
- * crossings and the session-phase and car-status spans (the episode rule's lap filter) (C41).
+ * Per estimator, its refined calculator's spec (C41, C43): this session's held zones come from the unit's incremental
+ * held-zones calculator (`race-interaction-zones`, M8's `liveFrom`; E17 round 2, ruling Q1 (a)), each with its
+ * follower's driver role from the live slice; it reruns when what the episode rule reads changes: the laps, the
+ * mini-sector crossings and the session-phase and car-status spans (the lap filter).
  */
 const LIVE: readonly ChangeTrigger[] = ['laps', 'miniSectors', 'spans:session-phase-race', 'spans:car-status'];
+const LIVE_FROM = { unit: RACE_INTERACTION_ZONES, statistic: zonesStatistic };
 
 export const RACE_INTERACTION_LIVE: Readonly<Record<EstimatorId, RaceInteractionLive>> = {
-  [PASS_DIFFICULTY]: { live: LIVE },
-  [RACECRAFT]: { live: LIVE },
+  [PASS_DIFFICULTY]: { live: LIVE, liveFrom: LIVE_FROM },
+  [RACECRAFT]: { live: LIVE, liveFrom: LIVE_FROM },
 };

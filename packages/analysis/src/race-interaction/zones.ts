@@ -1,17 +1,17 @@
 // What `race-interaction`'s estimators measure in one session (race model Plan 2 E17; math §2.8; R31, R44, R57, R60;
-// C26, C31, C39, C43, C62c): the held braking zones of the unit's one episode rule (`episodesOf`, C43), each with its
+// C26, C31, C39, C43, C62c): the held braking zones of the unit's one episode rule (`episodes.ts`, folded by
+// `held-zones.ts`, C43; in a run the held-zones calculator's output, M8's `liveFrom`), each with its
 // follower's driver role and profile, its pace advantage (raw field residuals over free-air laps, ruling Q5 (a)),
 // whether DRS led into it and whether the follower passed. A zone lies on its follower's lap, which describes the frame
 // that ends it (C26): the zone belongs to the role whose frames hold the frame before it (the slice's role frames, from
 // `roleFramesOf`, C39); an unassigned human role is driver defaults' (C62c). Wet zones teach nothing (R31, R57); only a
 // race teaches these entries (`teaches: ['race']`): another session names its profiles with no zone. Raw zones per
 // session (quick, C31.1); `measure` reads no learned value (C31).
-import { currentLaps, type CarId, type LapRecord, type ProfileId, type SessionRef } from '@pitwall/domain';
+import type { CarId, ProfileId, SessionRef } from '@pitwall/domain';
 import type { DeepReadonly, EstimatorCtx, FrameRange, SessionSlice } from '@pitwall/engine/readers';
-import { DRIVER_NOISE_CONFIG } from '../driver-noise/config.ts';
-import { configOf as sectionConfigOf } from '../shared/config-of.ts';
-import { configOf } from './bands.ts';
-import { episodesOf } from './episodes.ts';
+import { heldZonesOf, type HeldZone } from './held-zones.ts';
+
+export type { HeldZone } from './held-zones.ts';
 
 /** Driver defaults: what an unassigned human role reads and teaches (C62c). */
 export const DRIVER_DEFAULTS: ProfileId = 'driver:defaults';
@@ -53,25 +53,23 @@ function roleAt(slice: DeepReadonly<SessionSlice>, car: CarId, frame: number): {
 
 /** One session's zones (see the file header). */
 export function measureZones(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx): SessionZones {
+  return sessionZonesOf(slice, () => (slice.track.known ? heldZonesOf(slice.projection, slice.track.value, ctx.config) : []));
+}
+
+/**
+ * One session's zones from its held zones (`held`: `heldZonesOf` of its projection, or in a run the held-zones
+ * calculator's output, M8's `liveFrom`): each with its follower's role and profile; none outside a race or without a
+ * track file.
+ */
+export function sessionZonesOf(slice: DeepReadonly<SessionSlice>, held: () => readonly HeldZone[]): SessionZones {
   const rows: ZoneRow[] = [];
   const drivers = namedDrivers(slice);
   const out: SessionZones = { ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.ref.weekendId, weight: 1, track: slice.association.track ?? null, drivers, rows };
   if (slice.kind !== 'race' || !slice.track.known) return out;
-  const freeAirGapMs = sectionConfigOf(DRIVER_NOISE_CONFIG, { config: ctx.config }).freeAirGapMs;
-  const episodes = episodesOf({ history: slice.projection }, slice.track.value, configOf(ctx.config), freeAirGapMs);
-  if (episodes.length === 0) return out;
-  // the frame each follower lap describes (C25: the current laps)
-  const lapFrame = new Map<number, number>();
-  for (const lap of currentLaps(slice.projection.laps as readonly LapRecord[])) lapFrame.set(lap.carId * 10_000 + lap.lapNumber, lap.frame);
-  for (const episode of episodes) {
-    for (const zone of episode.zones) {
-      if (zone.wet) continue;
-      const frame = lapFrame.get(episode.follower * 10_000 + zone.lap);
-      if (frame === undefined) continue;
-      const who = roleAt(slice, episode.follower, frame);
-      if (who === undefined) continue;
-      rows.push({ profile: who.profile, role: who.role, advantageMs: zone.advantageMs, drs: zone.drs, passed: zone.passed });
-    }
+  for (const zone of held()) {
+    const who = roleAt(slice, zone.follower, zone.frame);
+    if (who === undefined) continue;
+    rows.push({ profile: who.profile, role: who.role, advantageMs: zone.advantageMs, drs: zone.drs, passed: zone.passed });
   }
   return out;
 }
