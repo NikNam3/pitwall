@@ -1,7 +1,7 @@
 // `pit-loss`'s entries (race model, Plan 1 F8; estimator task E2): a track's lane loss per condition, measured over the
 // stretch against the field (decision R10), and the part of it before the timing line. Keys:
 // `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`.
-import type { EntryDeclaration } from '@pitwall/domain';
+import { known, type EntryDeclaration } from '@pitwall/domain';
 import { neutralWithTau, withTau } from '../shared/entries/tau.ts';
 import type { NeutralValues } from '../shared/entries/neutral.ts';
 
@@ -67,6 +67,25 @@ export const PIT_LOSS_ENTRIES: readonly EntryDeclaration[] = withTau([
     teaches: ['race'],
     conditions: [],
   },
+  {
+    key: 'pit-loss.inLapShare.noise',
+    type: 'track',
+    owner: 'pit-loss',
+    estimator: 'pit-loss.in-lap-share-noise',
+    unit: 'share',
+    range: [0, 0.5],
+    scope: 'each',
+    declared: {
+      value: known(0.25, 0),
+      spread: 0.25,
+      from: { kind: 'neutral', note: "E2 Q1 A (supervisor, by the user's Q4 A precedent, 2026-11-24): one stop's scatter of its in-lap share around its session's share, like σ_stop (math §8.3, R62); the middle of the range" },
+    },
+    kind: 1,
+    levelUnit: 'dimensionless',
+    between: true,
+    teaches: ['race'],
+    conditions: [],
+  },
 ]);
 
 export const PIT_LOSS_NEUTRAL: NeutralValues = neutralWithTau(PIT_LOSS_ENTRIES, {
@@ -74,4 +93,5 @@ export const PIT_LOSS_NEUTRAL: NeutralValues = neutralWithTau(PIT_LOSS_ENTRIES, 
   'pit-loss.laneMs.vsc': { value: 25000, spread: 10000, note: 'the middle of the range' },
   'pit-loss.laneMs.sc': { value: 25000, spread: 10000, note: 'the middle of the range' },
   'pit-loss.inLapShare': { value: 0.5, spread: 0.25, note: 'the middle of the range' },
+  'pit-loss.inLapShare.noise': { value: 0.25, spread: 0.25, note: 'the middle of the range' },
 });

@@ -126,6 +126,7 @@ const LIST_TAGS: Readonly<Record<string, ChangeTag>> = {
   penalties: 'penalties',
   decisions: 'decisions',
   clock: 'clock',
+  weather: 'weather',
 };
 
 /** The live state's fields every unit may read: which feed and session, the race clock's time, the last frame id, realism. */

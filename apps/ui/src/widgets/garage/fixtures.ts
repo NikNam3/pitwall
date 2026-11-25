@@ -190,6 +190,43 @@ export const values: ProfilesValues = {
   },
 };
 
+// ---------------------------------------------------------------- a per-setting entry's copies (Task M9b, Q6 A)
+
+/**
+ * `driver-pace.raceMode` as a per-setting entry (R68: the race-length condition), with the six copies
+ * `driver-pace.raceMode#<rl>` the entry generator declares (its conditions without the race-length one). Driver defaults
+ * hold the shared value and every copy: `#short` learned with data of its own, `#long` overridden, `#medium` learned
+ * without data of its own (`noData`), `#veryShort`, `#mediumLong`, `#full` declared. The garage shows the shared row
+ * and, under it, `#short` and `#long` only.
+ */
+export const PER_SETTING = { key: KEY.raceMode, shown: ['short', 'long'], hidden: ['veryShort', 'medium', 'mediumLong', 'full'] } as const;
+const RL = ['veryShort', 'short', 'medium', 'mediumLong', 'long', 'full'] as const;
+export const copyKey = (rl: (typeof RL)[number]): EntryKey => `${KEY.raceMode}#${rl}`;
+
+const perSettingEntries: EntryDeclaration[] = entries.flatMap((e) => {
+  if (e.key !== KEY.raceMode) return [e];
+  const shared: EntryDeclaration = { ...e, conditions: ['raceLength'] };
+  return [shared, ...RL.map((rl): EntryDeclaration => ({ ...e, key: copyKey(rl), between: false, declared: neutral(0, 0.0045) }))];
+});
+const noData = (v: Resolved): Resolved => (v.source.kind === 'learned' ? { ...v, source: { ...v.source, noData: true } } : v);
+
+export const valuesWithCopies: ProfilesValues = {
+  entries: perSettingEntries,
+  byProfile: {
+    ...values.byProfile,
+    [ID.defaults]: {
+      ...values.byProfile[ID.defaults],
+      [KEY.raceMode]: learned(0.0051, 0.0019, NINE),
+      [copyKey('veryShort')]: declared(0, 0.0045, 'neutral'),
+      [copyKey('short')]: learned(0.0072, 0.0026, NINE.slice(0, 3)),
+      [copyKey('medium')]: noData(learned(0.0051, 0.0045, [])),
+      [copyKey('mediumLong')]: declared(0, 0.0045, 'neutral'),
+      [copyKey('long')]: overridden(0.004, 0.002, 'league: long races'),
+      [copyKey('full')]: declared(0, 0.0045, 'neutral'),
+    },
+  },
+};
+
 // ---------------------------------------------------------------- the learning run
 
 const pv = (value: number, total: number, kind: 'learned' | 'declared' = 'learned'): ProfileValue => {
@@ -360,6 +397,8 @@ export const cases = {
   session: { ...base, association, cars, driver: driverSpans() },
   /** association-correction.html: the stored tab. */
   stored: base,
+  /** Task M9b (Q6 A): driver defaults with a per-setting entry, its shared value and the two copies with data of their own. */
+  copies: { ...base, values: valuesWithCopies },
 } satisfies Record<string, Data>;
 
 export const caseOptions: Record<keyof typeof cases, Record<string, unknown>> = {
@@ -370,6 +409,7 @@ export const caseOptions: Record<keyof typeof cases, Record<string, unknown>> = 
   learnEmpty: { tab: 'learn' },
   session: { tab: 'session' },
   stored: { tab: 'stored' },
+  copies: { tab: 'profiles', type: 'driver' },
 };
 
 /** The fit sizes: both mode minimums. */

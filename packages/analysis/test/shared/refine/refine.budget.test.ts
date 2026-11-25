@@ -15,6 +15,8 @@ const PASSES = 5;
 const REFINED_MS = 2;
 /** At most 150 ms per run of a round calculator (Global constraints). */
 const ROUND_MS = 150;
+/** At most 0.5 ms per refined pass with an empty statistic: refinement's own overhead (M8b). */
+const EMPTY_REFINED_MS = 0.5;
 
 const race = longRace();
 const finalLaps = race.viewAt(race.lastFrame).history.laps as readonly LapRecord[];
@@ -65,6 +67,26 @@ describe('refinement budgets', () => {
       }) / views.length;
       console.info(`[refine budget] refined:${est.id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
+    }, 120_000);
+  }
+
+  // M8b: refinement's own overhead per pass, with an estimator whose statistic is empty (it observes nothing), so the
+  // whole figure is M8's (the slices, the moving values, the terms, the level draws), not the estimator's.
+  for (const [name, e] of [['field', toyField()], ['driver', toyDriverPace()]] as const) {
+    const est = { ...(e as unknown as Estimator<unknown>), measure: () => ({}) } as Estimator<unknown>;
+
+    it(`budget: the ${name} refined calculator with an empty statistic over lap 70 of the long race, three basis sessions, at most ${EMPTY_REFINED_MS} ms per pass`, () => {
+      const frames = race.framesOfLap(70);
+      const roundOut = roundCalculator(est).compute(viewAt(frames[0]!));
+      const views = frames.map((f) => viewAt(f, new Map([[roundId(est.id), roundOut]])));
+      expect(views.length).toBeGreaterThan(0);
+      expect(views.every((v) => v.basis?.sessions.length === 3)).toBe(true);
+      const calc = refinedCalculator(est, { live: ['laps'] });
+      const ms = best(() => {
+        for (const v of views) calc.compute(v);
+      }) / views.length;
+      console.info(`[refine budget] refined:${est.id}, empty statistic: ${ms.toFixed(3)} ms per pass (target ${EMPTY_REFINED_MS} ms)`);
+      expect(ms).toBeLessThanOrEqual(EMPTY_REFINED_MS);
     }, 120_000);
   }
 });

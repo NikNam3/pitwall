@@ -11,7 +11,7 @@ import type { Component } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import ActionsHarness from '../../../test/kit/ActionsHarness.svelte';
 import type { ResolvedLink } from '../../kit/types.ts';
-import { caseOptions, cases, fit, ID } from './fixtures.ts';
+import { caseOptions, cases, copyKey, fit, ID } from './fixtures.ts';
 import Garage from './Garage.svelte';
 // The gallery's cases and fit sizes come from fixtures.ts: only the gallery imports gallery.ts (C69).
 import { TABS, widget } from './widget.ts';
@@ -71,11 +71,12 @@ const MARKER: Record<keyof typeof cases, string> = {
   learnEmpty: 'learn-run',
   session: 'car-0',
   stored: 'stored-row-suzuka-r',
+  copies: `entry-${copyKey('short')}`,
 };
 
 describe('garage gallery', () => {
-  it('a case per tab: the driver profiles (the baseline), the track profiles, the learning run, a run in progress, no run, the session\'s association, the stored sessions', () => {
-    expect(Object.keys(cases)).toEqual(['profiles', 'tracks', 'learn', 'learnRunning', 'learnEmpty', 'session', 'stored']);
+  it('a case per tab: the driver profiles (the baseline), the track profiles, the learning run, a run in progress, no run, the session\'s association, the stored sessions; and a per-setting entry\'s copies (M9b)', () => {
+    expect(Object.keys(cases)).toEqual(['profiles', 'tracks', 'learn', 'learnRunning', 'learnEmpty', 'session', 'stored', 'copies']);
     expect(caseOptions).toEqual({
       profiles: { tab: 'profiles', type: 'driver' },
       tracks: { tab: 'profiles', type: 'track' },
@@ -84,6 +85,7 @@ describe('garage gallery', () => {
       learnEmpty: { tab: 'learn' },
       session: { tab: 'session' },
       stored: { tab: 'stored' },
+      copies: { tab: 'profiles', type: 'driver' },
     });
   });
 
