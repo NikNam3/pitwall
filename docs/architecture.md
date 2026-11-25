@@ -204,7 +204,7 @@ Every clause uses these words in exactly these meanings.
 - **C30. A rewind concerns only state derived from the projection.** `HistoryDelta` = `{ before, after, rewound? }` per list; `rewound` = void fact appeared. Then, and only then: every accumulator rebuilt by `init`; every running job cancelled + re-triggered; scheduler's bookkeeping = restored snapshot's; insight events after target dropped; publisher resends every append topic (insights included) whole. Stateless reader does nothing. `[type, test]`
 - **C31. The one exception: an incremental accumulator.** Unit may keep state derived from projection only as accumulator of incremental calculator or analysis, and only if all hold:
   1. from-scratch work grows with race, incremental work doesn't: on long-race builder (`test-support/builders`, 70 laps, 20 cars) projection entries its from-scratch computation reads per frame, averaged over lap's frames, at lap 70 ≥ 5 × those at lap 7; its incremental reads per frame, averaged same way, at lap 70 ≤ 2 × those at lap 7; else unit is quick `[test: entries counted by the guarded view, no timer]`;
-  2. accumulator = pure fold over projection entries + config, holding nothing else: no other unit's output, no frame data, no clock `[type, review]`;
+  2. accumulator = pure fold over projection entries + config + run's track file (C62b), holding nothing else: no other unit's output, no frame data, no clock `[type, review]`;
   3. at every frame, also after every rewind, equals `init` over current projection `[test: incremental = from scratch]`;
   4. never stored, never published, never read by another unit except through unit's output `[type]`;
   5. rebuilt by `init` on `rewound` and on nothing else.
