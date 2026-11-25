@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T02:50+01:00",
+ "updated": "2026-11-25T04:18+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -325,8 +325,8 @@
     {
      "id": "E17",
      "name": "race-interaction",
-     "state": "implement",
-     "updated": "2026-11-25T02:31+01:00"
+     "state": "review",
+     "updated": "2026-11-25T04:18+01:00"
     },
     {
      "id": "E18",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "04:05 Nov 25: 23 of 44 merged. E17 done (racecraft budget re-time after M8B). Running: M8B, E12 (impl r2), E3 (test r3), E14 (impl r2). Queued: B6FIX, E18 r2 after M8B; E13 after E12. Batch 7 merge ~08:00; Plan 2 end ~evening Nov 25"
+ "eta": "04:35 Nov 25: 23 of 44 merged. M8B done, its check under rerun before merge; E17 ready. Running: E12, E14, E3 (implement rounds). Then B6FIX, E18 r2, E13. Batch 7 merge ~08:30; Plan 2 end ~evening Nov 25"
 }
