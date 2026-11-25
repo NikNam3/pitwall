@@ -439,6 +439,85 @@ export function toy(o: ToyOptions): Estimator<ToyStat> {
   return e;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// A count toy (R43, R68): events over laps on the track
+
+/** One session's counts per track: its name, its setting, its age weight (1 until `discount`), its events and exposure. */
+export type RateToySession = { name: string; rl: RaceLength | 'unknown'; w: number; profile: ProfileId; events: number; exposure: number };
+export type RateToyStat = readonly RateToySession[];
+export type RateToyCall =
+  | { fn: 'measure'; session: string }
+  | { fn: 'estimateGroup'; sessions: string[]; rl: (RaceLength | 'unknown')[]; taus: Record<ValueRef, { round: number; session: number }>; rates: Record<ValueRef, { events: number; exposure: number; weight: number }[]> };
+
+/**
+ * A per-setting rate toy of `key` (a track's events per lap): each lap the track's driven laps hold is one lap of
+ * exposure, an event where its sample `y` is 1. Every session records its track, with no lap an exposure of 0 (as
+ * `race-hazard` records a race that teaches nothing). `estimateGroup` returns each session's counts (`rates`), the
+ * rate form `settingPoolRate` pools; `observe` the session's counts.
+ */
+export function rateToy(o: { id: EstimatorId; key: EntryKey; log: RateToyCall[] }): Estimator<RateToyStat> {
+  const profilesOf = (s: RateToyStat): ProfileId[] => [...new Set(s.map((x) => x.profile))].sort();
+  return {
+    id: o.id,
+    unit: 'toy',
+    entries: [o.key],
+    isolatedBy: 'the toy\'s events over its laps',
+    reads: [],
+    kind: 'quick',
+    version: 1,
+    parents: { [o.key]: {} },
+    measure: (slice) => {
+      let events = 0;
+      let exposure = 0;
+      for (const l of slice.projection.laps) {
+        if (profileOfLap(slice, 'track', l.carId as number, l.frame as number, l.actualCompound) === null) continue;
+        exposure += 1;
+        if ((l.lapTimeMs as number) === 1) events += 1;
+      }
+      const name = heldName(slice.ref);
+      o.log.push({ fn: 'measure', session: name });
+      return [{ name, rl: slice.settings.raceLength, w: 1, profile: slice.association.track, events, exposure }];
+    },
+    empty: [],
+    combine: (a, b) => [...a, ...b],
+    subtract: (a, b) => {
+      const drop = new Set(b.map((x) => x.name));
+      return a.filter((x) => !drop.has(x.name));
+    },
+    discount: (s, factor) => s.map((x) => ({ ...x, w: x.w * factor })),
+    estimate: (s) => {
+      const out: ProfileValues = {};
+      for (const p of profilesOf(s)) {
+        const mine = s.filter((x) => x.profile === p);
+        const k = mine.reduce((a, x) => a + x.w * x.events, 0);
+        const e = mine.reduce((a, x) => a + x.w * x.exposure, 0);
+        if (!(e > 0)) continue;
+        const rate = (k + 0.5) / e;
+        out[p] = { [o.key]: pv(rate, rate / Math.sqrt(k + 0.5)) };
+      }
+      return out;
+    },
+    fromValue: () => [],
+    observe: (s) => {
+      const values: Record<ValueRef, Observation> = {};
+      for (const p of profilesOf(s)) {
+        const mine = s.filter((x) => x.profile === p);
+        values[ref(p, o.key)] = { kind: 'counts', events: mine.reduce((a, x) => a + x.events, 0), exposure: mine.reduce((a, x) => a + x.exposure, 0), sensitivities: {} };
+      }
+      return { values, blocks: [] };
+    },
+    estimateGroup: (s, _read, taus) => {
+      const rates: Record<ValueRef, { events: number; exposure: number; weight: number }[]> = {};
+      for (const p of profilesOf(s)) rates[ref(p, o.key)] = s.filter((x) => x.profile === p).map((x) => ({ events: x.events, exposure: x.exposure, weight: x.w }));
+      o.log.push({ fn: 'estimateGroup', sessions: s.map((x) => x.name), rl: s.map((x) => x.rl), taus: { ...taus }, rates });
+      return { values: {}, blocks: [], rates };
+    },
+  };
+}
+
+/** `n` laps of a count toy, `events` of them events (spread over the laps). */
+export const countLaps = (n: number, events: number): number[] => Array.from({ length: n }, (_, j) => (events > 0 && j % Math.max(1, Math.floor(n / events)) === 0 && Math.floor(j / Math.max(1, Math.floor(n / events))) < events ? 1 : 0));
+
 /** The calls of `fn` an estimator got. */
 export const callsOf = <F extends ToyCall['fn']>(log: ToyLog, est: EstimatorId, fn: F): Extract<ToyCall, { fn: F }>[] =>
   log.filter((c): c is Extract<ToyCall, { fn: F }> => c.est === est && c.fn === fn);
