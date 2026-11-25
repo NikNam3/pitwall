@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T16:07+01:00",
+ "updated": "2026-11-25T16:43+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -331,8 +331,8 @@
     {
      "id": "E18",
      "name": "imperfection",
-     "state": "implement",
-     "updated": "2026-11-25T12:52+01:00"
+     "state": "review",
+     "updated": "2026-11-25T16:43+01:00"
     },
     {
      "id": "C1",
@@ -373,8 +373,8 @@
     {
      "id": "C7",
      "name": "Two-layer MC draw",
-     "state": "implement",
-     "updated": "2026-11-25T12:52+01:00"
+     "state": "review",
+     "updated": "2026-11-25T16:43+01:00"
     },
     {
      "id": "M7",
@@ -385,8 +385,8 @@
     {
      "id": "M10",
      "name": "Score with given profiles",
-     "state": "implement",
-     "updated": "2026-11-25T16:07+01:00"
+     "state": "review",
+     "updated": "2026-11-25T16:43+01:00"
     },
     {
      "id": "X1",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "16:35 Nov 25: winding down (user: no new launches). 30 of 44 merged; ready for batch 10: PROV1, M7. Finishing: E18 (impl r4), HUBER1, C7 (impl r3), M10 (impl). Next session: batch 10 check/merge/review, then X1, M9p, H3, H4"
+ "eta": "Stopped 17:05 Nov 25 (user). 30 of 44 merged; ready for batch 10: PROV1, M7, C7, E18, M10, HUBER1 (M10b cleanup first). Left: batch 10, X1, M9p, H3, H4"
 }
