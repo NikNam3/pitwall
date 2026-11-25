@@ -190,6 +190,7 @@ export const raceSlice = (o: {
   const track = o.track ?? TRACK;
   return sliceOf({
     ref: { sessionUid: o.uid, weekendId: o.weekend ?? `w-${o.uid}` },
+    round: o.weekend ?? `w-${o.uid}`,
     feedCar: carId(0),
     kind: o.kind ?? 'race',
     startedAt: '2026-11-01T00:00:00Z',
