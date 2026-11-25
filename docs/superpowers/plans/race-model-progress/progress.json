@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T08:57+01:00",
+ "updated": "2026-11-25T09:26+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -200,7 +200,7 @@
      "id": "M7a",
      "name": "Chain runner",
      "state": "test",
-     "updated": "2026-11-25T08:28+01:00"
+     "updated": "2026-11-25T09:26+01:00"
     },
     {
      "id": "M5",
@@ -247,8 +247,8 @@
     {
      "id": "E3",
      "name": "tyre-pace",
-     "state": "implement",
-     "updated": "2026-11-25T02:31+01:00"
+     "state": "review",
+     "updated": "2026-11-25T09:26+01:00"
     },
     {
      "id": "E4",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "09:30 Nov 25: batch 7 merged (E14, E17, M13 + B6FIX; 26 of 44 + shared M8B, M8C). Its review: 4 fixable findings (B7FIX queued) + Q12 for the user. Running: E3 (impl r3), M7a (impl r2), M8D, E18 (impl r3). Queued: E12 (impl r4), B7FIX, E13, C7, M7. Plan 2 end ~night Nov 25"
+ "eta": "10:00 Nov 25: 26 of 44 + M8B, M8C merged. E3 ready. Running: M8D, E18 (impl r3), E12 (impl r4), B7FIX (impl). Queued: M7a r3, E13, C7, M7. Waiting on the user: Q12 (track geometry in an accumulator). Batch 8 ~12:00; Plan 2 end ~night Nov 25"
 }
