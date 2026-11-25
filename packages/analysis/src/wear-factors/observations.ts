@@ -5,7 +5,7 @@
 // the sensitivities. A car without learned values leaves every field it would enter (R49).
 import type { EntryKey, ProfileId, ProfileValue, ValueRef } from '@pitwall/domain';
 import type { ReadValue } from '@pitwall/engine/readers';
-import { fieldReference, type LapResidual } from '../shared/field-reference/index.ts';
+import { fieldReferences, type LapResidual } from '../shared/field-reference/index.ts';
 import { DRIVER_KEY, NOISE_KEY, TYRE_KEY, wearFactorsOf, type CarWear, type Role, type SessionWear } from './wear.ts';
 
 /** Who an observation is of: a driver role's profile (by its stage, the cut), or a tyre or track profile (the field). */
@@ -147,25 +147,26 @@ export function driverObs(s: SessionWear, read: ReadValue): SessionObs[] {
     if (list === undefined) own.set(k, [f]);
     else list.push(f);
   }
-  // one pool and one field reference per compound and stage (AI-driven only, or every role), shared by its drivers
-  const pools = new Map<string, { pool: Full[]; refs: ReturnType<typeof fieldReference> }>();
+  // one pool and one batched field reference per compound and stage (AI-driven only, or every role), shared by its
+  // drivers: `fieldReferences` once per pass (C43), its arrays aligned with the pool's laps, each row's laps at `start`
+  const pools = new Map<string, { pool: Full[]; start: Map<Full, number>; refMs: Float64Array; n: Int32Array; total: number }>();
   const poolOf = (compound: number, aiOnly: boolean) => {
     const k = `${compound}|${aiOnly}`;
     let p = pools.get(k);
     if (p === undefined) {
       const pool = full.filter((f) => f.row.compound === compound && (!aiOnly || f.row.role === 'ai'));
-      const residuals: LapResidual[] = pool.flatMap((f) =>
-        f.row.x.map((x, i) => ({
-          car: f.row.slot as LapResidual['car'],
-          lap: f.row.laps[i] as number,
-          startAt: f.row.startAt[i] as LapResidual['startAt'],
-          residualMs: x - f.logPred,
-          clean: true,
-          ai: f.row.role === 'ai',
-          warmup: false,
-        })),
-      );
-      p = { pool, refs: fieldReference(residuals, Number.POSITIVE_INFINITY, { aiOnly }) };
+      const start = new Map<Full, number>();
+      const residuals: LapResidual[] = [];
+      for (const f of pool) {
+        start.set(f, residuals.length);
+        const ai = f.row.role === 'ai';
+        const car = f.row.slot as LapResidual['car'];
+        for (let i = 0; i < f.row.x.length; i++) {
+          residuals.push({ car, lap: f.row.laps[i] as number, startAt: f.row.startAt[i] as LapResidual['startAt'], residualMs: (f.row.x[i] as number) - f.logPred, clean: true, ai, warmup: false });
+        }
+      }
+      const refs = fieldReferences(residuals, Number.POSITIVE_INFINITY, { aiOnly });
+      p = { pool, start, refMs: refs.refMs, n: refs.n, total: residuals.length };
       pools.set(k, p);
     }
     return p;
@@ -178,15 +179,17 @@ export function driverObs(s: SessionWear, read: ReadValue): SessionObs[] {
     let sum = 0;
     const byCompound: { n: number; others: readonly Full[]; total: number }[] = [];
     for (const m of mine) {
-      const { pool, refs } = poolOf(m.row.compound, aiOnly);
-      const others = pool.filter((f) => f.row.slot !== m.row.slot);
+      const p = poolOf(m.row.compound, aiOnly);
+      const at = p.start.get(m);
+      // a row outside its own pool (a person's laps against the AI-only pool) is not among the reference's laps
+      if (at === undefined) continue;
+      const others = p.pool.filter((f) => f.row.slot !== m.row.slot);
       let total = 0;
       for (const f of others) total += f.row.x.length;
       let k = 0;
       for (let i = 0; i < m.row.x.length; i++) {
-        const r = refs.get(`${m.row.slot}/${m.row.laps[i] as number}`);
-        if (r === undefined) continue;
-        sum += (m.row.x[i] as number) - m.logPred - r.refMs;
+        if ((p.n[at + i] as number) <= 0) continue;
+        sum += (m.row.x[i] as number) - m.logPred - (p.refMs[at + i] as number);
         k += 1;
       }
       if (k === 0 || total === 0) continue;

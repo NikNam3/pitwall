@@ -17,9 +17,9 @@ import {
   type ProfileId,
   type SessionRef,
 } from '@pitwall/domain';
-import type { DeepReadonly, FrameRange, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import type { DeepReadonly, FrameRange, MembershipSource, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { touchesNeutralisation } from '../lap-classes/index.ts';
-import { dryLap } from '../shared/slices/dry.ts';
+import { dryLaps } from '../shared/slices/dry.ts';
 import { GAME_USABLE_LIFE_WEAR_PCT } from '../shared/tyre-prior.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -38,8 +38,6 @@ export const SLICK_CODES = [16, 17, 18, 19, 20, 21, 22] as const;
 /** The game's actual compound id of each actual compound the unit knows (the slicks, the inter, the wet). */
 const CODE_OF: ReadonlyMap<ActualCompound, number> = new Map([...SLICK_CODES, 7, 8].map((c) => [actualCompoundFromCode(c), c]));
 const SLICKS: ReadonlySet<number> = new Set(SLICK_CODES);
-const INTER = actualCompoundFromCode(7);
-const WET = actualCompoundFromCode(8);
 
 /** The game's actual compound id of `compound`, or none (an F2 or classic compound). */
 export const compoundCode = (compound: ActualCompound): number | undefined => CODE_OF.get(compound);
@@ -136,15 +134,12 @@ export function measureWear(slice: DeepReadonly<SessionSlice>): WearStat {
   if (!slice.settings.equalCars.known || slice.settings.equalCars.value) return [];
   const a = slice.association;
   const p = slice.projection;
-  const laps = currentLaps(p.laps as readonly LapRecord[]);
-  // `dryLap` reads the laps only for a car on an inter or a wet; without one the weather alone decides, so it gets none
-  let wetAny = false;
-  for (const l of laps) if (l.actualCompound === INTER || l.actualCompound === WET) wetAny = true;
-  // (it reads the laps and the car-driver spans only: no other list is touched, C41)
-  const drySource = { history: wetAny ? p : ({ laps: [], spans: p.spans } as unknown as typeof p) };
   const rows = new Map<number, { slot: number; role: Role; driver: ProfileId; compound: number; laps: number[]; startAt: number[]; x: number[] }>();
   const framesByCar = new Map(slice.roleFrames.map((r) => [r.car as number, r]));
-  for (const lap of laps) {
+  // the candidate laps first, then which of them are dry in one pass (`dryLaps`: the weather and, only with a car on an
+  // inter or a wet, the laps and the car-driver spans; no other list is touched, C41)
+  const candidates: { lap: LapRecord; slot: number; role: Role; driver: ProfileId; code: number; x: number }[] = [];
+  for (const lap of currentLaps(p.laps as readonly LapRecord[])) {
     if (lap.inLap || lap.outLap || touchesNeutralisation(lap)) continue;
     const code = compoundCode(lap.actualCompound);
     if (code === undefined || !SLICKS.has(code)) continue;
@@ -160,19 +155,23 @@ export function measureWear(slice: DeepReadonly<SessionSlice>): WearStat {
     const driver = (role === 'ai' ? a.aiDriver : a.humanDriver)[slot] ?? null;
     // an unassigned human role names no profile: no learned value, so its laps teach nothing and enter no reference (R49)
     if (driver === null) continue;
-    if (!dryLap(lap, p.weather, drySource)) continue;
+    // log(wear / (70 / life))
+    candidates.push({ lap, slot, role, driver, code, x: Math.log((wear * life) / GAME_USABLE_LIFE_WEAR_PCT) });
+  }
+  const dry = candidates.length === 0 ? [] : dryLaps(candidates.map((c) => c.lap), p.weather, { history: p } as unknown as MembershipSource);
+  candidates.forEach((c, i) => {
+    if (dry[i] !== true) return;
     // one row per slot, role and compound (compound ids < 100)
-    const k = (slot * 2 + (role === 'ai' ? 0 : 1)) * 100 + code;
+    const k = (c.slot * 2 + (c.role === 'ai' ? 0 : 1)) * 100 + c.code;
     let row = rows.get(k);
     if (row === undefined) {
-      row = { slot, role, driver, compound: code, laps: [], startAt: [], x: [] };
+      row = { slot: c.slot, role: c.role, driver: c.driver, compound: c.code, laps: [], startAt: [], x: [] };
       rows.set(k, row);
     }
-    row.laps.push(lap.lapNumber);
-    row.startAt.push(lap.completedAt - lap.lapTimeMs);
-    // log(wear / (70 / life))
-    row.x.push(Math.log((wear * life) / GAME_USABLE_LIFE_WEAR_PCT));
-  }
+    row.laps.push(c.lap.lapNumber);
+    row.startAt.push(c.lap.completedAt - c.lap.lapTimeMs);
+    row.x.push(c.x);
+  });
   const drivers = new Map<string, { profile: ProfileId; role: Role }>();
   for (const role of ['ai', 'human'] as const) {
     for (const profile of role === 'ai' ? a.aiDriver : a.humanDriver) if (profile !== null && profile !== undefined) drivers.set(`${role}|${profile}`, { profile, role });
