@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "04:35 Nov 25: 23 of 44 merged. M8B done, its check under rerun before merge; E17 ready. Running: E12, E14, E3 (implement rounds). Then B6FIX, E18 r2, E13. Batch 7 merge ~08:30; Plan 2 end ~evening Nov 25"
+ "eta": "05:15 Nov 25: 23 of 44 + M8B merged (review clean). Ready: E17, E12 (live budgets wait for M8C). Running: E14 (impl r2), E3 (impl r3), B6FIX (test), E18 (test r3). Queued: M8C (shared per-pass refine work), E13. Batch 7 merge ~09:00; Plan 2 end ~evening Nov 25"
 }
