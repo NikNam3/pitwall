@@ -92,6 +92,7 @@ const levelAt = (l: DeepReadonly<LevelDraw>, rl: RaceLength | 'unknown'): LevelD
     }
     return { session: o.session, value: o.value, variance: o.variance, ...(o.events !== undefined && { events: o.events }), ...(o.exposure !== undefined && { exposure: o.exposure }), sensitivities };
   }),
+  ...(l.members !== undefined && { members: l.members.map((x) => ({ ref: refAt(x.ref, rl), c: x.c })) }),
 });
 
 /** `values` in chain order: every value after each value its sensitivities name (stable otherwise); a cycle is a bug. */
@@ -181,10 +182,14 @@ export function drawnRefs(input: ChainedInput): ValueRef[] {
 
 /** A normal level's draw: `c + Σ a·d + sd · z`, `d` its term members' deviations (`a` = −c_m) and the earlier levels' draws. */
 type NormalLevel = { rate: false; c: number; vIdx: Int32Array; vA: Float64Array; lIdx: Int32Array; lA: Float64Array; sd: number; nu: number };
-/** One count observation of a count level: `events` over its exposure at the base rate, shifted by its reads. */
-type RateObs = { events: number; logExposure: number; target: boolean; vIdx: Int32Array; vS: Float64Array; lIdx: Int32Array; lS: Float64Array };
-/** A count level (R43): on the log-rate, its posterior through `rateLevel` given the drawn reads. */
-type RateLevel = { rate: true; obs: RateObs[]; tauRound: number; tauSession: number; nu: number };
+/** One count observation of a count level: `events` over its exposure at the base rate, shifted by earlier levels' draws. */
+type RateObs = { events: number; logExposure: number; target: boolean; lIdx: Int32Array; lS: Float64Array };
+/**
+ * A count level (R43; ruling C): the term's log-rate deviation `D_log` through `rateLevel`, prior `0 ± √(P / v̂² + τ_round²)`
+ * (`priorSd`), the level `D_log + Σ a·δ_m` (`a` = −c_m / v̂, R35 linearised as `rateSessionValue`); `none`: no level (v̂ ≤ 0,
+ * as `rateSessionValue` keeps the learned value).
+ */
+type RateLevel = { rate: true; none: boolean; obs: RateObs[]; priorSd: number; vIdx: Int32Array; vA: Float64Array; tauSession: number; nu: number };
 
 type Plan = {
   refs: ValueRef[];
@@ -325,29 +330,34 @@ const compile = (input: ChainedInput): Plan => {
     blocks.push({ members: Int32Array.from(members), chol: cholesky(cov), df: (input.values[members[0] as number] as ChainedValue).df });
     blockCov.push({ members: Int32Array.from(members), cov });
   }
-  // a count level: a sensitivity's target is the level of a ref drawn before, else its value
-  const split = (sens: Record<ValueRef, number>, k: number, weight: number, v: Map<number, number>, l: Map<number, number>): void => {
-    for (const [ref, s] of Object.entries(sens) as [ValueRef, number][]) {
-      const lj = levelIndex.get(ref);
-      if (lj !== undefined && lj < k) l.set(lj, (l.get(lj) ?? 0) + weight * s);
-      else {
-        const vj = valueIndex.get(ref);
-        if (vj !== undefined) v.set(vj, (v.get(vj) ?? 0) + weight * s);
-      }
-    }
-  };
   const levels = input.levels.map((l, k): NormalLevel | RateLevel => {
-    const counts = l.observations.filter((o) => o.events !== undefined && o.exposure !== undefined);
-    if (l.rate && counts.length > 0) {
+    // the term's deviation D from R35's posterior (math §12 as amended, R81): its prior the members' layer-1 variance
+    // widened by the τs; its observations shifted only by earlier levels' draws (ruling Q1); the level D − Σ c δ_m
+    const members = termMembersOf(l, (ref) => valueIndex.has(ref)).map((x) => ({ i: valueIndex.get(x.ref) as number, c: x.c }));
+    const termVar = members.length === 0 ? 0 : memberVariance(members, nv, order, sIdx, sVal, own, inBlock, blockCov);
+    if (l.rate) {
+      // a count term on the log-rate (R43): R35 linearised at its learned value v̂, as rateSessionValue (ruling C)
+      const vi = valueIndex.get(l.ref);
+      const vHat = vi === undefined ? 1 : (mean[vi] as number);
+      const none = vi !== undefined && !(vHat > 0);
+      const v = new Map<number, number>();
+      if (!none) for (const m of members) v.set(m.i, (v.get(m.i) ?? 0) - m.c / vHat);
+      const counts = l.observations.filter((o) => o.events !== undefined && o.exposure !== undefined);
       return {
         rate: true,
-        tauRound: l.tauRound,
+        none,
+        priorSd: none ? 0 : Math.sqrt(termVar / (vHat * vHat) + l.tauRound * l.tauRound),
+        vIdx: Int32Array.from(v.keys()),
+        vA: Float64Array.from(v.values()),
         tauSession: l.tauSession,
         nu: l.nu,
         obs: counts.map((o) => {
-          const v = new Map<number, number>();
+          // shifted only by earlier levels' draws (ruling Q1)
           const lv = new Map<number, number>();
-          split(o.sensitivities, k, 1, v, lv);
+          for (const [ref, s] of Object.entries(o.sensitivities) as [ValueRef, number][]) {
+            const lj = levelIndex.get(ref);
+            if (lj !== undefined && lj < k) lv.set(lj, (lv.get(lj) ?? 0) + s);
+          }
           const events = o.events as number;
           // the base rate the observation was measured against: log(max(events, ½) / exposure) − value
           const logBase = Math.log(Math.max(events, 0.5) / (o.exposure as number)) - o.value;
@@ -355,18 +365,12 @@ const compile = (input: ChainedInput): Plan => {
             events,
             logExposure: Math.log(o.exposure as number) + logBase,
             target: l.target !== 'new' && o.session === l.target,
-            vIdx: Int32Array.from(v.keys()),
-            vS: Float64Array.from(v.values()),
             lIdx: Int32Array.from(lv.keys()),
             lS: Float64Array.from(lv.values()),
           };
         }),
       };
     }
-    // the term's deviation D from R35's posterior (math §12 as amended, R81): its prior the members' layer-1 variance
-    // widened by the τs; its observations shifted only by earlier levels' draws (ruling Q1); the level D − Σ c δ_m
-    const members = termMembersOf(l, (ref) => valueIndex.has(ref)).map((x) => ({ i: valueIndex.get(x.ref) as number, c: x.c }));
-    const termVar = members.length === 0 ? 0 : memberVariance(members, nv, order, sIdx, sVal, own, inBlock, blockCov);
     const { gains, variance } = levelPosterior(l, termVar);
     const v = new Map<number, number>();
     const lv = new Map<number, number>();
@@ -512,22 +516,25 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
 }
 
 /**
- * A count level's draw on the log-rate (R43): each session's events over its exposure at the base rate it was measured
- * against, shifted by its reads' draws; the round level from every session but the target's (`rateLevel`, prior
- * 0 ± τ_round, each session's level t with τ_session), widened by the target's session level (its predictive variance),
- * updated by the target's own counts; then drawn from that normal posterior.
+ * A count level's draw on the log-rate (R43; R35 linearised as `rateSessionValue`, ruling C): each session's events over
+ * its exposure at the base rate it was measured against, shifted only by earlier levels' draws (ruling Q1); the term's
+ * round deviation from every session but the target's (`rateLevel`, prior 0 ± √(P / v̂² + τ_round²), each session's level
+ * t with τ_session), widened by the target's session level (its predictive variance), updated by the target's own counts;
+ * `D_log` drawn from that normal posterior; the level `D_log − Σ c δ_m / v̂`.
  */
 const rateDraw = (l: RateLevel, delta: Float64Array, level: Float64Array, normal: () => number): number => {
+  if (l.none) return 0;
   const others: { events: number; exposure: number; weight: number }[] = [];
   const own: { events: number; exposure: number; weight: number }[] = [];
   for (const o of l.obs) {
     let shift = 0;
-    for (let j = 0; j < o.vIdx.length; j++) shift += (o.vS[j] as number) * (delta[o.vIdx[j] as number] as number);
     for (let j = 0; j < o.lIdx.length; j++) shift += (o.lS[j] as number) * (level[o.lIdx[j] as number] as number);
     (o.target ? own : others).push({ events: o.events, exposure: Math.exp(o.logExposure - shift), weight: 1 });
   }
-  const round = rateLevel({ logMean: 0, logSd: l.tauRound }, { round: 0, session: l.tauSession }, l.nu, others);
+  const round = rateLevel({ logMean: 0, logSd: l.priorSd }, { round: 0, session: l.tauSession }, l.nu, others);
   const widened = { logMean: round.logMean, logSd: Math.sqrt(round.logSd * round.logSd + l.tauSession * l.tauSession * tFactor(l.nu)) };
   const post = own.length === 0 ? widened : rateLevel(widened, { round: 0, session: PINNED_SCALE }, l.nu, own);
-  return post.logMean + post.logSd * normal();
+  let x = post.logMean + post.logSd * normal();
+  for (let j = 0; j < l.vIdx.length; j++) x += (l.vA[j] as number) * (delta[l.vIdx[j] as number] as number);
+  return x;
 };

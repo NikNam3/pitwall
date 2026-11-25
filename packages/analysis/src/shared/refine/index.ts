@@ -1044,6 +1044,18 @@ const othersOf = (members: readonly Member[], m: Moving): { termCoef: number; ot
   return { termCoef, others: termCoef === 0 ? [] : members.filter((x) => x.ref !== m.ref && x.coef !== 0) };
 };
 
+/**
+ * A level draw's term members (R45; math §12 as amended, R81; ruling B): the level's own value first at `c` 1, then the
+ * term's other members at their coefficient relative to its; undefined (the level's value alone) where its own
+ * coefficient is 0.
+ */
+const drawMembers = (members: readonly Member[], m: Moving): { ref: ValueRef; c: number }[] | undefined => {
+  const { termCoef, others } = othersOf(members, m);
+  return termCoef === 0 ? undefined : [{ ref: m.ref, c: 1 }, ...others.map((x) => ({ ref: x.ref, c: x.coef / termCoef }))];
+};
+
+const withMembers = (d: LevelDraw, members: { ref: ValueRef; c: number }[] | undefined): LevelDraw => (members === undefined ? d : { ...d, members });
+
 /** Whether `chainSpread` of an unobserved value reads an upstream level: a draw of one of the term's other members. */
 const selectsUpstream = (members: readonly Member[], m: Moving, draws: readonly LevelDraw[]): boolean => {
   if (draws.length === 0) return false;
@@ -1057,8 +1069,8 @@ const selectsUpstream = (members: readonly Member[], m: Moving, draws: readonly 
  */
 const valueFigures = (m: Moving, all: readonly RoundObservation[], name: string, here: Term, race: Term, upLevels: readonly LevelDraw[], run: Run): { figures: Figures; part: ChainPart | null } => {
   const observations = drawObservations(m, all);
-  const draw = levelDrawAt(m, all, observations, name);
-  const nextDraw = levelDrawAt(m, all, observations, 'new');
+  const draw = withMembers(levelDrawAt(m, all, observations, name), drawMembers(here.members, m));
+  const nextDraw = withMembers(levelDrawAt(m, all, observations, 'new'), drawMembers(race.members, m));
   const v = valueIn(m, here.termVar, all, name);
   const n = valueIn(m, race.termVar, all, 'new');
   if (draw.rate) return { figures: { draw, nextDraw, live: v, next: n }, part: null };
