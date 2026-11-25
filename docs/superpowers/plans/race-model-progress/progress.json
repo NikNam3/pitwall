@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "03:00 Nov 25: batch 6 merged (E2, M9b, C1R80; 23 of 44); its review found 3 fixable findings → B6FIX after M8B. Running: E3, E12, E17, M8B. Next: E14 round 2, E18 round 2, E13. Batch 7 merge ~07:00; Plan 2 end ~evening Nov 25"
+ "eta": "03:35 Nov 25: batch 6 merged (23 of 44). Running: E17 (implement r2), M8B (shared speed), E14 (test r2), E12 (implement r2). Queued: E3 round 3, B6FIX and E18 round 2 after M8B, E13 after E12. Batch 7 merge ~07:30; Plan 2 end ~evening Nov 25"
 }
