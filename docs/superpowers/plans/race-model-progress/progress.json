@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T12:23+01:00",
+ "updated": "2026-11-25T12:52+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -332,7 +332,7 @@
      "id": "E18",
      "name": "imperfection",
      "state": "implement",
-     "updated": "2026-11-25T10:46+01:00"
+     "updated": "2026-11-25T12:52+01:00"
     },
     {
      "id": "C1",
@@ -373,8 +373,8 @@
     {
      "id": "C7",
      "name": "Two-layer MC draw",
-     "state": "test",
-     "updated": "2026-11-25T12:23+01:00"
+     "state": "implement",
+     "updated": "2026-11-25T12:52+01:00"
     },
     {
      "id": "M7",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "12:35 Nov 25 (resumed): 29 of 44 merged. User answered Q12 (contract C31.2 changed) and Q13 (math §12: the draw matches R35). Running: F6SUM, M7, M10 (tests), B8FIX (batch 8 review fixes). Queued: C7 round 2, E18 r4, then batch 9 (E13, F6SUM, B8FIX). Plan 2 end ~night Nov 25"
+ "eta": "13:00 Nov 25: 29 of 44 merged. Ready: E13, F6SUM. Running: M7 (test), B8FIX (impl), C7 (impl r2: the draw matches R35), E18 (impl r4). Queued: M10 impl after M7, batch 9, X1, M9p, H3, H4. Plan 2 end ~night Nov 25"
 }
