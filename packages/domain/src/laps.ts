@@ -40,6 +40,14 @@ export function currentCrossings(list: readonly MiniSectorCrossing[]): MiniSecto
   return list.filter((_, position) => !superseded.has(position));
 }
 
+/**
+ * The windowed form of `currentCrossings` (C25): the positions in `[from, to)` of `list` whose crossings
+ * `currentCrossings(list)` keeps, ascending; with `segments`, only crossings of those segments. The mini-sector recorder
+ * supersedes only within a car's current lap, so the helper reads past `to` only until every car seen in the window has
+ * begun another lap. (B6FIX test phase: declared only; the implement phase writes it.)
+ */
+export declare function currentCrossingPositions(list: readonly MiniSectorCrossing[], from: number, to: number, segments?: ReadonlySet<number>): number[];
+
 /** The current crossings by car id, then lap number, then segment; slots may be empty. */
 export type CrossingIndex = Map<CarId, Map<number, (MiniSectorCrossing | undefined)[]>>;
 

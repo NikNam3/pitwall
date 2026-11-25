@@ -232,11 +232,13 @@ export const stored = (o: {
   seats?: CarKey[];
   difficulty?: number;
   startedAt?: string;
+  /** Its weekend id (default `w1`). */
+  weekendId?: string;
 }): StoredSession => {
   const slots = Math.max(o.association.car.length, o.association.aiDriver.length, o.association.humanDriver.length, o.seats?.length ?? 0);
   return {
     sessionUid: o.uid as SessionUid,
-    weekendId: 'w1',
+    weekendId: o.weekendId ?? 'w1',
     playerCar: carId(0),
     cars: Array.from({ length: slots }, (_, slot) => ({ carId: carId(slot), carKey: o.seats?.[slot] ?? seatOf(slot) })),
     projection: history({ laps: o.laps, spans: { [carDriverSpans.machine]: o.spans ?? [], [weekendPhaseSpans.machine]: [phaseSpan(o.kind ?? 'practice')] } }),

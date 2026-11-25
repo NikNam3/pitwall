@@ -32,6 +32,13 @@ export type StretchLoss = { laneMs: Ms; inLapMs: Ms | undefined };
  */
 export type StopStretch = StretchLoss & { boxBeforeLine: boolean | undefined };
 
+/**
+ * Where a stop's box lies against the timing line, as F7's caller answers it through the projection's readers (C26): true
+ * when the box lies before the stopping car's line crossing `line` (the box span covers no frame from the crossing's on),
+ * false when not, undefined without a box span. F7 hands it its line crossing and reads no frame itself.
+ */
+export type BoxBeforeLine = (stop: Stop, line: Crossing) => boolean | undefined;
+
 /** Options: the window of crossings looked at around a stop, the field's minimum size, the pace laps of the ratio, the neutralised time a clean lap may hold. */
 export type StretchOptions = { windowMs: number; minField: number; paceLaps: number; maxNeutralisedMs: number };
 
@@ -332,7 +339,8 @@ export function stopStretches(
   pitStops: readonly Stop[],
   crossings: readonly DeepReadonly<MiniSectorCrossing>[],
   laps: readonly Lap[],
-  boxEnds: ReadonlyMap<string, number> = new Map(),
+  // B6FIX test phase: `BoxBeforeLine` is the new form; the implement phase drops the map
+  boxEnds: ReadonlyMap<string, number> | BoxBeforeLine = new Map(),
   opts: StretchOptions = STRETCH_DEFAULTS,
 ): Map<string, StopStretch> {
   const out = new Map<string, StopStretch>();
@@ -396,7 +404,7 @@ export function stopStretches(
   supersedersAfter(crossings, hi, lastLap, pending, (c) => isPicked[c.segment] === 1, superseded);
   const reading: Reading = { crossings, picked, at, car, segment, cars, superseded };
   for (const w of windows) {
-    let s = stretchOf(w.stop, w.lo, w.hi, reading, segments, pitLaps, lapsAt, boxEnds, opts);
+    let s = stretchOf(w.stop, w.lo, w.hi, reading, segments, pitLaps, lapsAt, boxEnds as ReadonlyMap<string, number>, opts);
     if (s === 'notPicked') {
       // a superseded crossing moved the stretch's ends: this stop reads its whole window, every crossing's superseder
       // looked at
@@ -411,7 +419,7 @@ export function stopStretches(
         laps[c.carId] = c.lap;
       }
       supersedersAfter(crossings, w.hi, laps, seen, () => true, every);
-      s = stretchOf(w.stop, w.lo, w.hi, readingOf(crossings, all, every), null, pitLaps, lapsAt, boxEnds, opts);
+      s = stretchOf(w.stop, w.lo, w.hi, readingOf(crossings, all, every), null, pitLaps, lapsAt, boxEnds as ReadonlyMap<string, number>, opts);
     }
     if (s !== undefined && s !== 'notPicked') out.set(`${w.stop.carId}/${w.stop.lap}`, s);
   }

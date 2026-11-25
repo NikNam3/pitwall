@@ -20,6 +20,13 @@ export type StopClasses = {
   doubleStacks: DoubleStack[];
   /** Teaches nothing (math §2.4, R52; review I7). */
   unclassified: PitStopRecord[];
+  /**
+   * Whether the stop's box lies before frame `frame` (a timing-line crossing's): its box span covers no frame from
+   * `frame` on, decided by the projection module's readers (`spansOverlapping` or `situationAt` at `frame`, C26), never
+   * by a comparison against the span's bounds; undefined for a stop without a box. (B6FIX test phase: optional until
+   * the implement phase gives it.)
+   */
+  boxBefore?: (stop: DeepReadonly<PitStopRecord>, frame: number) => boolean | undefined;
 };
 
 const ACTIVITY = carActivityRaceSpans.machine;
