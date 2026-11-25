@@ -3,8 +3,13 @@
 // profile, the AI stage in chain order on AI-driven frames, then the whole human stage with every AI-stage value fixed.
 // Test phase: types and signatures only; the bodies are the implement phase's.
 import type { EntryDeclaration, LearnHyper, ProfileId, SessionRef, ValueRef } from '@pitwall/domain';
-import type { Estimator, EstimatorCtx, ProfileValues, ReadValue } from '@pitwall/engine/readers';
-import type { StoredSlice } from '../slices.ts';
+import type { DeepReadonly, Estimator, EstimatorCtx, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+
+/**
+ * One stored session as the chain reads it: M12's `StoredSlice` (`readStoredSlices`, one feed per session, R29), declared
+ * here by shape so the held-out check can run the chain without a module cycle.
+ */
+export type ChainSession = { ref: SessionRef; slice: DeepReadonly<SessionSlice>; round: string; open: boolean; gameVersion: string | null };
 
 /**
  * The per-session statistics cache the chain reads and fills (C32): one statistic per estimator id, estimator version,
@@ -20,7 +25,7 @@ export type StatsCache = { get(key: string): unknown | undefined; set(key: strin
  */
 export type ChainInput = {
   estimators: readonly Estimator<unknown>[];
-  sessions: readonly StoredSlice[];
+  sessions: readonly ChainSession[];
   hyper: LearnHyper;
   excluded: (profile: ProfileId, ref: SessionRef) => boolean;
   declared: ReadValue;
