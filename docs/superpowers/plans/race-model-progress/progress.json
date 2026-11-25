@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T10:05+01:00",
+ "updated": "2026-11-25T10:46+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -199,8 +199,8 @@
     {
      "id": "M7a",
      "name": "Chain runner",
-     "state": "review",
-     "updated": "2026-11-25T10:05+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "M5",
@@ -247,8 +247,8 @@
     {
      "id": "E3",
      "name": "tyre-pace",
-     "state": "review",
-     "updated": "2026-11-25T10:05+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "E4",
@@ -295,14 +295,14 @@
     {
      "id": "E12",
      "name": "wear-factors",
-     "state": "review",
-     "updated": "2026-11-25T10:05+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "E13",
      "name": "wear-terms",
-     "state": "implement",
-     "updated": "2026-11-25T10:05+01:00"
+     "state": "review",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "E14",
@@ -332,7 +332,7 @@
      "id": "E18",
      "name": "imperfection",
      "state": "implement",
-     "updated": "2026-11-25T08:57+01:00"
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "C1",
@@ -373,20 +373,20 @@
     {
      "id": "C7",
      "name": "Two-layer MC draw",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "implement",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "M7",
      "name": "Learning in the bridge",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "M10",
      "name": "Score with given profiles",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "X1",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "10:10 Nov 25: batch 8 (E3, E12, M7a, B7FIX, M8D) in its check; all its live budgets now pass. Running: E18 (impl r3), E13 (impl). Then C7, M7, M10, X1, M9p, H3, H4. Waiting on the user: Q12. Plan 2 end ~night Nov 25"
+ "eta": "11:10 Nov 25: batch 8 merged (E3, E12, M7a + B7FIX, M8D): 29 of 44. E13 ready. Running: F6SUM, C7 (impl), M7, M10 (tests). Then E18 r4, M9p, X1, H3, H4. Waiting on the user: Q12. Plan 2 end ~night Nov 25"
 }
