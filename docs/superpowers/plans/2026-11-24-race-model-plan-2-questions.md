@@ -123,7 +123,7 @@ C31.2: an accumulator is a pure fold over projection entries + config, holding n
 - (B) No contract change: refactor the fold to keep geometry-free raw data and apply the geometry at output; likely costs the 2 ms live budget E17 just met.
 - (C) No contract change: the geometry enters each frame as an input of the fold (read from `view.track` per frame, never kept); the same cost question as (B), smaller.
 
-**Answer:** _open_
+**Answer:** (A) (user, 2026-11-25): C31.2 allows the run's track file (fixed for the run, C62b) beside projection entries and config; contract + ADR 0015 changed first (C0).
 
 ## Q13. Math §12 contradicts itself on the race draw's levels (C7)
 
@@ -133,4 +133,4 @@ C31.2: an accumulator is a pure fold over projection entries + config, holding n
 - (B) Make the draw match R35: layer 2 draws the term's round deviation from R35's posterior (prior = learned term spread widened by τ), the level = that deviation minus the drawn members. Needs each term's member list in `LevelDraw`, a change to `chainCovariance`'s layer 2 (M2b) and test 1's update.
 - (C) Condition layer 1 on the observations too (the exact joint posterior): moves learned values during a run, against R24a.
 
-**Answer:** _open_
+**Answer:** (B) (user, 2026-11-25): the draw matches R35: layer 2 draws each term's round deviation from R35's posterior, the level = that deviation minus the drawn members; math §12 amended; M2b's layer 2 and C7's test 1 follow.
