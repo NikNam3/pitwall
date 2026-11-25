@@ -114,3 +114,13 @@ A lap with ≥ 2 s of SC or VSC (the lap classes' threshold) counts as neutralis
 - (C) Keep as built: E14 the whole lap at its class; E13 share-weighted in logs.
 
 **Answer:** (A) (user, 2026-11-25): both units model a partly neutralised lap as a mixture by the lap record's shares, base · (1 − s_sc − s_vsc + s_sc · k_sc + s_vsc · k_vsc).
+
+## Q12. May an incremental accumulator hold the run's track geometry? (C31.2; batch 7 review finding 4, E17)
+
+C31.2: an accumulator is a pure fold over projection entries + config, holding nothing else. E17's held-zones calculator folds crossings into held braking zones; to do that it holds the zone geometry from the track file (C62b: loaded at session start, fixed for the run, written as a sidecar, replayed from it). That is neither a projection entry nor config.
+
+- (A) Contract change: C31.2 reads "a pure fold over projection entries + config + the run's track file (fixed for the run, C62b)"; ADR 0015 line added; nothing else changes (determinism holds: the track file is a sidecar).
+- (B) No contract change: refactor the fold to keep geometry-free raw data and apply the geometry at output; likely costs the 2 ms live budget E17 just met.
+- (C) No contract change: the geometry enters each frame as an input of the fold (read from `view.track` per frame, never kept); the same cost question as (B), smaller.
+
+**Answer:** _open_
