@@ -673,12 +673,25 @@ const roundValue = (m: Moving, termVar: number, round: readonly RoundObservation
   return withValue(m.learned, back.value, back.sd);
 };
 
-/** The observation refs at the session's setting (R68): an estimator names the pooled key, the session reads `<key>#<rl>`. */
-const observationsAt = (obs: Record<ValueRef, Observation>, run: Run): [ValueRef, Observation][] =>
-  (Object.entries(obs) as [ValueRef, Observation][]).map(([ref, o]) => {
+/**
+ * The observation refs at the session's setting (R68): an estimator names the pooled key, the session reads `<key>#<rl>`.
+ * A block's values enter as their marginals (math §8.1; M8b): per ref i one normal observation (values[i],
+ * covariance[i][i], the block's df, sensitivities[ref_i]); the off-diagonals are ignored by design, as refinement updates
+ * each moving value on its own marginal.
+ */
+const observationsAt = (observed: ReturnType<Estimator<unknown>['observe']>, run: Run): [ValueRef, Observation][] => {
+  const at = (ref: ValueRef): ValueRef => {
     const [profile, key] = splitRef(ref);
-    return [refOf(profile, keyAt(entryOf(key), key, run.rl)), o];
-  });
+    return refOf(profile, keyAt(entryOf(key), key, run.rl));
+  };
+  const out = (Object.entries(observed.values) as [ValueRef, Observation][]).map(([ref, o]): [ValueRef, Observation] => [at(ref), o]);
+  for (const b of observed.blocks ?? []) {
+    b.refs.forEach((ref, i) => {
+      out.push([at(ref), { kind: 'normal', value: b.values[i] as number, variance: (b.covariance[i] as number[])[i] as number, df: b.df, sensitivities: b.sensitivities[ref] ?? {} }]);
+    });
+  }
+  return out;
+};
 
 /** Whether `session` is in the value's provenance (design §8: it enters only as history, never twice). */
 const inProvenance = (v: ProfileValue, session: string): boolean => v.source.kind === 'learned' && v.source.sessions.some((s) => sessionName(s.ref) === session);
@@ -748,8 +761,7 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
         names.push(name);
         const levelValues = raceOnly(e) ? ups.map((u) => u.round as Values) : ups.map((u) => (u.bySession[name] ?? {}) as Values);
         const stat = e.measure(slice, run.ctx);
-        const { values } = e.observe(stat, readWith(run, levelValues), run.ctx);
-        for (const [ref, obs] of observationsAt(values, run)) {
+        for (const [ref, obs] of observationsAt(e.observe(stat, readWith(run, levelValues), run.ctx), run)) {
           const m = byRef.get(ref);
           if (m === undefined || inProvenance(m.learned, name) || !countsForRole(view, run, b, m)) continue;
           (observations[ref] ??= []).push({ session: name, obs });
@@ -880,9 +892,8 @@ export function refinedCalculator(
       const slice = liveSlice(view);
       const stat = spec.liveFrom === undefined ? e.measure(slice, run.ctx) : spec.liveFrom.statistic(view.outputs.get(spec.liveFrom.unit), slice);
       const levelValues = raceOnly(e) ? upRounds.map((u) => u.round as Values) : ups.map((u) => u.live as Values);
-      const { values: obs } = e.observe(stat, readWith(run, levelValues), run.ctx);
       const liveObs = new Map<ValueRef, RoundObservation[]>();
-      for (const [ref, o] of observationsAt(obs, run)) liveObs.set(ref, [...(liveObs.get(ref) ?? []), { session: name, obs: o }]);
+      for (const [ref, o] of observationsAt(e.observe(stat, readWith(run, levelValues), run.ctx), run)) liveObs.set(ref, [...(liveObs.get(ref) ?? []), { session: name, obs: o }]);
       const upLevels = ups.flatMap((u) => u.levels as LevelDraw[]);
       const live = new Map<ValueRef, ProfileValue>();
       const next = new Map<ValueRef, ProfileValue>();

@@ -139,14 +139,12 @@ export const zoneStartOf = (span: DeepReadonly<Span> | DeepReadonly<OpenSpan>): 
 export const segmentStart = (segment: number): number => segment / MINI_SECTORS;
 export const segmentEnd = (segment: number): number => (segment + 1) / MINI_SECTORS;
 
-/** A clean green lap: valid, no in or out lap, no time under an SC or VSC (C43), not lap 1 (a standing start). */
-const isClean = (lap: DeepReadonly<LapRecord> | undefined): boolean =>
+/**
+ * F6's clean-lap rule, the one every unit needing it reads (C43): a clean green lap: valid, no in or out lap, no time
+ * under an SC or VSC, not lap 1 (a standing start).
+ */
+export const isCleanLap = (lap: DeepReadonly<LapRecord> | undefined): boolean =>
   lap !== undefined && lap.lapNumber > 1 && lap.valid.lap && !lap.inLap && !lap.outLap && !touchesNeutralisation(lap);
-
-/** F6's clean-lap rule, exported for every unit that needs it (C43). Stub (M8b test phase): `isClean` above is the rule. */
-export const isCleanLap = (_lap: DeepReadonly<LapRecord> | undefined): boolean => {
-  throw new Error('isCleanLap: not exported yet (M8b)');
-};
 
 /** The `q` quantile of the first `n` (at least one) of `values`, sorted ascending, linear between the order statistics. */
 function quantileOfSorted(values: readonly number[], n: number, q: number): number {
@@ -315,7 +313,7 @@ function foldCrossing(acc: MistakesAcc, c: DeepReadonly<MiniSectorCrossing>, con
 function foldLap(acc: MistakesAcc, lap: DeepReadonly<LapRecord>): void {
   addLaps(acc.laps, [lap as LapRecord]);
   const car = (acc.cars[lap.carId] ??= emptyCar());
-  car.clean[lap.lapNumber] = isClean(acc.laps[lap.carId]?.[lap.lapNumber]);
+  car.clean[lap.lapNumber] = isCleanLap(acc.laps[lap.carId]?.[lap.lapNumber]);
   for (let i = car.segments.length - 1; i >= 0 && (car.segments[i] as Segment).lap > lap.lapNumber; i--) {
     const seg = car.segments[i] as Segment;
     seg.lossMs = lossOf(car, seg);

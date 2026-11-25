@@ -56,23 +56,43 @@ export function fullResidualMs(lapMs: number, v: LapValues, s: LapState): number
  * none. The field = every car with a lap record in `laps` (current versions, C25); a lap completed at `at` counts.
  */
 export function progressLapsAt(laps: readonly DeepReadonly<LapRecord>[], at: Ms): number {
-  const completed = new Map<number, number>();
-  for (const l of currentLaps(laps as readonly LapRecord[])) {
-    const done = completed.get(l.carId) ?? 0;
-    completed.set(l.carId, l.completedAt <= at ? done + 1 : done);
-  }
-  if (completed.size === 0) return 0;
-  let sum = 0;
-  for (const n of completed.values()) sum += n;
-  return sum / completed.size;
+  return indexOf(laps)(at);
 }
 
 /**
- * The batched form of `progressLapsAt` (the same definition): built once over `laps`, then each call answers
- * `progressLapsAt(laps, at)` (sorted completion times of the current laps ÷ field size, binary search). Stub (M8b test phase).
+ * `progressLapsIndex(laps)`, built once per list as it stands: a pure memo, keyed by the list and checked against its
+ * length and last entry (a projected list only grows; a rebuild makes a new one, C28), so it answers exactly what a
+ * fresh build does. It holds no state of its own beyond that result (C31).
  */
-export function progressLapsIndex(_laps: readonly DeepReadonly<LapRecord>[]): (at: Ms) => number {
-  throw new Error('progressLapsIndex: not implemented (M8b)');
+const built = new WeakMap<readonly unknown[], { length: number; last: unknown; index: (at: Ms) => number }>();
+const indexOf = (laps: readonly DeepReadonly<LapRecord>[]): ((at: Ms) => number) => {
+  const memo = built.get(laps);
+  if (memo !== undefined && memo.length === laps.length && memo.last === laps.at(-1)) return memo.index;
+  const index = progressLapsIndex(laps);
+  built.set(laps, { length: laps.length, last: laps.at(-1), index });
+  return index;
+};
+
+/**
+ * The batched form of `progressLapsAt` (the same definition): built once over `laps`, then each call answers
+ * `progressLapsAt(laps, at)`: the number of current laps completed at or before `at` (binary search over their sorted
+ * completion times) ÷ the field size.
+ */
+export function progressLapsIndex(laps: readonly DeepReadonly<LapRecord>[]): (at: Ms) => number {
+  const current = currentLaps(laps as readonly LapRecord[]);
+  const field = new Set(current.map((l) => l.carId)).size;
+  if (field === 0) return () => 0;
+  const times = current.map((l) => l.completedAt).sort((a, b) => a - b);
+  return (at) => {
+    let lo = 0;
+    let hi = times.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((times[mid] as number) <= at) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo / field;
+  };
 }
 
 /**
