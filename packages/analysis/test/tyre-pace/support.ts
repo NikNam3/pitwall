@@ -301,6 +301,7 @@ export const session = (o: {
   const association: Association = { track: o.track, car: o.seats.map((s) => s.car), tyre, aiDriver: o.seats.map((s) => s.ai ?? null), humanDriver: o.seats.map((s) => s.human ?? null) };
   return sliceOf({
     ref: { sessionUid: o.ref as never, weekendId: o.weekend ?? `w-${o.ref}` },
+    round: o.weekend ?? `w-${o.ref}`,
     feedCar: carId(0),
     kind: o.kind ?? 'race',
     startedAt: o.startedAt ?? '2026-11-20T10:00:00Z',

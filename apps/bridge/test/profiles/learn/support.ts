@@ -110,6 +110,7 @@ export function toySession(spec: ToySessionSpec): StoredSlice {
   });
   const slice: SessionSlice = {
     ref: r,
+    round: r.weekendId,
     feedCar: carId(0),
     kind: spec.kind ?? 'race',
     startedAt: new Date(Date.parse(NEWEST) - (spec.daysOld ?? 0) * DAY_MS).toISOString(),

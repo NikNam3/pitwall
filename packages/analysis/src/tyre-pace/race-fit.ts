@@ -81,7 +81,7 @@ export function measureRace(slice: DeepReadonly<SessionSlice>, teachesKey: strin
     laps.push({ car: l.carId, lap: l.lapNumber, ms: l.lapTimeMs, fuelKg: l.fuelAtStartKg.value, tyre, wearMid: (start + end) / 2, driver: who.profile, role: who.role });
   }
   const drivers = namedDrivers(slice).filter((d) => roles === 'both' || d.role === 'ai');
-  return [{ ref: refOfSlice(slice), round: slice.ref.weekendId, weight: 1, track: slice.association.track, raceLength: slice.settings.raceLength, tyres: namedTyres(slice), drivers, laps }];
+  return [{ ref: refOfSlice(slice), round: slice.round, weight: 1, track: slice.association.track, raceLength: slice.settings.raceLength, tyres: namedTyres(slice), drivers, laps }];
 }
 
 /** The statistic's algebra: concatenation; `subtract` removes the last sessions; `discount` scales each session's age weight. */
