@@ -17,8 +17,8 @@ export const WEAR_FACTORS_REFINED = 'wear-factors-refined';
 
 /**
  * The live tags each refined calculator reruns on: the estimator table's row (`laps`) plus every projection list and
- * machine its `measure` reads through `liveSlice` (C41): the weather (`dryLap`); the car-driver spans the refined
- * calculator reads itself.
+ * machine its statistic reads through `liveSlice` (C41): the weather (`dryLaps`); the car-driver spans the refined
+ * calculator reads itself. This session's laps reach it through `wear-factors-live` (`liveFrom`).
  */
 export const WEAR_FACTORS_LIVE: readonly ChangeTrigger[] = ['laps', 'weather'];
 
@@ -37,7 +37,7 @@ const estimator = (id: string): Estimator<unknown> => {
   return e;
 };
 const round = (id: string): QuickCalculator<Known<DeepReadonly<RoundOutput>>> => roundCalculator(estimator(id));
-const refined = (id: string): QuickCalculator<Known<DeepReadonly<LiveOutput>>> => refinedCalculator(estimator(id), { live: WEAR_FACTORS_LIVE });
+const refined = (id: string): QuickCalculator<Known<DeepReadonly<LiveOutput>>> => refinedCalculator(estimator(id), WEAR_FACTORS_REFINED_SPEC);
 
 // one export each, so every registry the package's exports feed finds them (the generic tests, C41, C44)
 export const wearFactorsLapNoiseRoundCalculator = round('wear-factors.lap-noise');
