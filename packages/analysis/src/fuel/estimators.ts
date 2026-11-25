@@ -170,7 +170,7 @@ const ofClass = (l: DeepReadonly<LapRecord>, cls: LapClassKind, opts: Pick<LapCl
 function measureFuel(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx, cls: LapClassKind, teaches: readonly SessionKind[], perLap: boolean): FuelStat {
   const session = {
     ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId },
-    round: slice.ref.weekendId,
+    round: slice.round,
     weight: 1,
     track: slice.association.track ?? null,
     named: namedRoles(slice),

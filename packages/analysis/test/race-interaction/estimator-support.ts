@@ -226,6 +226,7 @@ export function passSlice(race: PassRace): { slice: DeepReadonly<SessionSlice>; 
   const laps = race.laps ?? 20;
   const slice = sliceOf({
     ref: { sessionUid: (race.uid ?? 'sim') as never, weekendId: `w-${race.uid ?? 'sim'}` },
+    round: `w-${race.uid ?? 'sim'}`,
     feedCar: carId(0),
     kind: race.kind ?? 'race',
     startedAt: '2026-11-20T18:00:00Z',

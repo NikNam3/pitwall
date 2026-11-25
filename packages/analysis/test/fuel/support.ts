@@ -199,6 +199,7 @@ export const spansOf = (s: FuelSession): Record<string, Span[]> => ({
 export const fuelSlice = (s: FuelSession): DeepReadonly<SessionSlice> =>
   sliceOf({
     ref: { sessionUid: s.uid as SessionUid, weekendId: s.round ?? 'w1' },
+    round: s.round ?? 'w1',
     feedCar: carId(0),
     kind: s.kind,
     startedAt: s.startedAt ?? '2026-11-01T10:00:00Z',

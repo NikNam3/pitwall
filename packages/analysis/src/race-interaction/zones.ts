@@ -64,7 +64,7 @@ export function measureZones(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCt
 export function sessionZonesOf(slice: DeepReadonly<SessionSlice>, held: () => readonly HeldZone[]): SessionZones {
   const rows: ZoneRow[] = [];
   const drivers = namedDrivers(slice);
-  const out: SessionZones = { ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.ref.weekendId, weight: 1, track: slice.association.track ?? null, drivers, rows };
+  const out: SessionZones = { ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.round, weight: 1, track: slice.association.track ?? null, drivers, rows };
   if (slice.kind !== 'race' || !slice.track.known) return out;
   for (const zone of held()) {
     const who = roleAt(slice, zone.follower, zone.frame);
