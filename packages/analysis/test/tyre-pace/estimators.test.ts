@@ -393,10 +393,11 @@ describe("lap-noise: one clean dry AI lap's scatter around its state's predictio
 
   it('the reported spread matches the real scatter (ruling Q1: REML df correction, variance from the fit’s information): mean z² of the per-race observations within [0.7, 1.4]', () => {
     const all = perRace(races(102, 12));
-    const z2 = all.map(({ d, planted, o }) => {
-      if (o?.kind !== 'normal') throw new Error(`${d}: no normal observation`);
-      return (o.value - planted) ** 2 / o.variance;
-    });
+    // a driver whose REML maximum lies at variance 0 (no interior estimate) observes nothing in that race (ruling Q1:
+    // < 1 residual df); the z² is over the observations that exist, and at least 90 % of driver-races observe (E3 Q1 a)
+    const present = all.flatMap(({ planted, o }) => (o?.kind === 'normal' ? [{ planted, o }] : []));
+    expect(present.length / all.length).toBeGreaterThanOrEqual(0.9);
+    const z2 = present.map(({ planted, o }) => (o.value - planted) ** 2 / o.variance);
     const mean = z2.reduce((a, b) => a + b, 0) / z2.length;
     expect(mean).toBeGreaterThanOrEqual(0.7);
     expect(mean).toBeLessThanOrEqual(1.4);
