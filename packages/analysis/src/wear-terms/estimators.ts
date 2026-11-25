@@ -23,7 +23,8 @@
 //    own is exactly its parent ± its between spread (R63, C86); the inter's and the wet's value keeps its declared
 //    default (R31, R57).
 import { actualCompoundFromCode, currentLaps, isDeferred, known, type EntryDeclaration, type EntryKey, type LapRecord, type ParentRef, type ProfileId, type ProfileKind, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
-import type { DeepReadonly, Estimator, EstimatorCtx, FrameRange, MembershipSource, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import type { DeepReadonly, Estimator, EstimatorCtx, FrameRange, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import { membershipSourceOf } from '../shared/slices/index.ts';
 import { isNeutralisedLap, LAP_CLASSES_CONFIG, neutralisedMsByKind } from '../lap-classes/index.ts';
 import { entryOf } from '../shared/entries/index.ts';
 import { perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
@@ -134,7 +135,7 @@ function measureNeutralised(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx
     candidates.push({ lap, n: { slot, role, driver, code, life, x: Math.log(wear), s, t: ms[cls === 'sc' ? 'vsc' : 'sc'] / lap.lapTimeMs } });
   }
   // which of them are dry, in one pass (`dryLaps`, R19, R31)
-  const dry = candidates.length === 0 ? [] : dryLaps(candidates.map((c) => c.lap), slice.projection.weather, { history: slice.projection } as unknown as MembershipSource);
+  const dry = candidates.length === 0 ? [] : dryLaps(candidates.map((c) => c.lap), slice.projection.weather, membershipSourceOf(slice));
   const laps = candidates.filter((_, i) => dry[i] === true).map((c) => c.n);
   return [{ ...head, laps }];
 }
