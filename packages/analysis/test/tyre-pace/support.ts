@@ -617,11 +617,13 @@ export const plantedNoise = (car: number): number => 60 + 40 * car;
 /**
  * A lap-noise draw: four races, each its own round, every car the same pace (no car offsets, no field gain, no fuel
  * effect), the planted scale 1.3 on the learned curve: what is left of a clean lap around its state's prediction is
- * its car's own noise `plantedNoise(car)`. Plants each AI driver's `tyre-pace.lapNoiseMs`.
+ * its car's own noise `plantedNoise(car)`. Plants each AI driver's `tyre-pace.lapNoiseMs`, the same in every race (its
+ * session value θ_s, which `checkEstimator`'s observe recovery checks each race's observation against).
  */
 export const simulateNoise = (rng: Rng): Simulated => {
   const sessions = Array.from({ length: 4 }, (_, i) => noiseRace({ ref: `noise-${i}`, rng }));
-  return { truth: Object.fromEntries(AI_DRIVERS.map((d, c) => [d, { [LAP_NOISE]: plantedNoise(c) }])), sessions };
+  const perRace = Object.fromEntries(AI_DRIVERS.map((d, c) => [ref(d, LAP_NOISE), plantedNoise(c)]));
+  return { truth: Object.fromEntries(AI_DRIVERS.map((d, c) => [d, { [LAP_NOISE]: plantedNoise(c) }])), sessions, sessionTruth: sessions.map(() => perRace) };
 };
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -378,10 +378,63 @@ describe("lap-noise: one clean dry AI lap's scatter around its state's predictio
     for (const d of drivers) expect(closeTo(b[d]?.[LAP_NOISE], a[d]?.[LAP_NOISE], 1e-9), d).toBe(true);
   };
 
-  it("each AI driver's planted scatter comes back (60 … 420 ms; within 25 % over four races), in the planted order", () => {
+  /** Each AI driver's one normal observation of the lap noise in each of `slices`, with its planted value. */
+  const perRace = (slices: readonly DeepReadonly<SessionSlice>[]) =>
+    slices.flatMap((race) => {
+      const obs = observed(e(), race);
+      return AI_DRIVERS.map((d, c) => ({ d, planted: plantedNoise(c), o: obs[ref(d, LAP_NOISE)] }));
+    });
+
+  it("each race's observation of each AI driver's planted scatter (60 … 420 ms) lies within 2 reported spreads in ≥ 90 % of draws (as checkEstimator's observe recovery; feasible GLS, ruling Q1)", () => {
+    const all = perRace(races(101, 12));
+    const hits = all.filter(({ planted, o }) => o?.kind === 'normal' && Math.abs(o.value - planted) <= 2 * Math.sqrt(o.variance)).length;
+    expect(hits, `${hits} of ${all.length}`).toBeGreaterThanOrEqual(0.9 * all.length);
+  }, 120_000);
+
+  it('the reported spread matches the real scatter (ruling Q1: REML df correction, variance from the fit’s information): mean z² of the per-race observations within [0.7, 1.4]', () => {
+    const all = perRace(races(102, 12));
+    const z2 = all.map(({ d, planted, o }) => {
+      if (o?.kind !== 'normal') throw new Error(`${d}: no normal observation`);
+      return (o.value - planted) ** 2 / o.variance;
+    });
+    const mean = z2.reduce((a, b) => a + b, 0) / z2.length;
+    expect(mean).toBeGreaterThanOrEqual(0.7);
+    expect(mean).toBeLessThanOrEqual(1.4);
+  }, 120_000);
+
+  it('the estimate keeps the planted order: the 420 ms driver learns more than 3 × the 60 ms one', () => {
     const out = estimateOver(e(), races(101));
-    AI_DRIVERS.forEach((d, c) => expect(Math.abs(noiseOf(out, d) / plantedNoise(c) - 1), d).toBeLessThan(0.25));
     expect(noiseOf(out, AI_DRIVERS[9]!)).toBeGreaterThan(3 * noiseOf(out, AI_DRIVERS[0]!));
+  });
+
+  it('a driver with < 1 residual degree of freedom observes nothing in that race, and the others are unchanged by its laps (ruling Q1)', () => {
+    // car 9's one clean lap: lap 5 (set age 4, no warm-up, no pit lap); its car effect leaves it no residual df
+    const oneLap = (extraMs: number) => races(117, 1, { invalid: (car, l) => car === 9 && l !== 5, extra: (car, l) => (car === 9 && l === 5 ? extraMs : 0) })[0]!;
+    const none = races(117, 1, { invalid: (car) => car === 9 })[0]!;
+    const a = observed(e(), oneLap(0));
+    const b = observed(e(), oneLap(7000));
+    const c = observed(e(), none);
+    const lone = AI_DRIVERS[9]!;
+    for (const obs of [a, b]) expect(Object.keys(obs).filter((r) => r.startsWith(`${lone}|`))).toEqual([]);
+    for (const d of AI_DRIVERS.slice(0, 9)) {
+      const o = a[ref(d, LAP_NOISE)];
+      expect(o?.kind, d).toBe('normal');
+      for (const other of [b, c]) {
+        const p = other[ref(d, LAP_NOISE)];
+        if (o?.kind !== 'normal' || p?.kind !== 'normal') throw new Error(`${d}: no normal observation`);
+        expect(p.value, d).toBeCloseTo(o.value, 6);
+        expect(p.variance, d).toBeCloseTo(o.variance, 6);
+      }
+    }
+  });
+
+  it("observe reports the observation's sensitivity to the learned curve's knots (R44, ruling Q1; checkEstimator checks it against finite differences)", () => {
+    const [race] = races(119, 1);
+    const obs = observed(e(), race!);
+    const o = obs[ref(AI_DRIVERS[4]!, LAP_NOISE)];
+    if (o?.kind !== 'normal') throw new Error('no normal observation');
+    const knots = Object.entries(o.sensitivities).filter(([r, s]) => CURVE_KEYS.some((k) => r === ref(C3, k) || r === ref(tyreOf(CODE.C4), k)) && s !== 0);
+    expect(knots.length).toBeGreaterThan(0);
   });
 
   it('a driver with no laps is its parent ± its spread: the AI driver population (R61, R63)', () => {
@@ -411,11 +464,12 @@ describe("lap-noise: one clean dry AI lap's scatter around its state's predictio
   });
 
   it('neutralised, invalid, in-laps and out-laps teach nothing (cleanLap): 20 s more on each of them moves no lap noise', () => {
-    const a = estimateOver(e(), races(111));
+    // the base race marks the same laps neutralised and invalid, without the added seconds (as the hidden-wear tests do)
+    const marks = { scShare: (_: number, l: number) => (l >= 14 && l <= 16 ? 1 : 0), invalid: (car: number, l: number) => car === 3 && l > 22 };
+    const a = estimateOver(e(), races(111, 4, marks));
     const pit = (car: number, l: number): boolean => l === 8 + car || l === 9 + car;
     const disturbed = races(111, 4, {
-      scShare: (_, l) => (l >= 14 && l <= 16 ? 1 : 0),
-      invalid: (car, l) => car === 3 && l > 22,
+      ...marks,
       extra: (car, l) => ((l >= 14 && l <= 16) || (car === 3 && l > 22) || pit(car, l) ? 20_000 : 0),
     });
     same(a, estimateOver(e(), disturbed));
@@ -509,14 +563,18 @@ describe('loss-scale: the measured over the stated tyre loss, cars on different 
   });
 
   it('neutralised laps teach nothing (shared/neutralised.ts via cleanLap): laps 14–16 under SC, 20 s slower, move no scale', () => {
-    const a = estimateOver(e(), races(71, 4));
-    const sc = races(71, 4, { scShare: (_, l) => (l >= 14 && l <= 16 ? 1 : 0), extra: (_, l) => (l >= 14 && l <= 16 ? 20_000 : 0) });
+    // the base race marks the same laps neutralised, without the added seconds
+    const scShare = (_: number, l: number): number => (l >= 14 && l <= 16 ? 1 : 0);
+    const a = estimateOver(e(), races(71, 4, { scShare }));
+    const sc = races(71, 4, { scShare, extra: (_, l) => (l >= 14 && l <= 16 ? 20_000 : 0) });
     same(a, estimateOver(e(), sc));
   });
 
   it('invalid laps teach nothing (cleanLap)', () => {
-    const a = estimateOver(e(), races(73, 4));
-    const invalid = races(73, 4, { invalid: (car, l) => car === 3 && l > 20, extra: (car, l) => (car === 3 && l > 20 ? 4000 : 0) });
+    // the base race marks the same laps invalid, without the added seconds
+    const isInvalid = (car: number, l: number): boolean => car === 3 && l > 20;
+    const a = estimateOver(e(), races(73, 4, { invalid: isInvalid }));
+    const invalid = races(73, 4, { invalid: isInvalid, extra: (car, l) => (car === 3 && l > 20 ? 4000 : 0) });
     same(a, estimateOver(e(), invalid));
   });
 
