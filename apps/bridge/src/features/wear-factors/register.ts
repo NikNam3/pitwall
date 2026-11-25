@@ -1,13 +1,15 @@
-import { WEAR_FACTORS_ENTRIES, wearFactorsRefinedCalculator } from '@pitwall/analysis';
+import { WEAR_FACTORS_ENTRIES, WEAR_FACTORS_ESTIMATORS, WEAR_FACTORS_LEVEL_CALCULATORS, wearFactorsRefinedCalculator } from '@pitwall/analysis';
 import { defineFeature } from '../feature.ts';
 
 /**
- * `wear-factors` (race model, Plan 1 F8): the wear factors of the compound, the track and the driver. Its entries (C62a) and the skeleton of their refined output, a calculator
- * no unit reads yet; no topic. Its estimators come with Plan 2.
+ * `wear-factors` (race model, Plan 1 F8, Plan 2 E12): the wear factors of the compound, the track and the driver, and a
+ * driver's lap noise. Its entries and estimators (C62a); per estimator M8's round and refined calculator (live tags
+ * `laps`, `weather`); the unit's `wear-factors-refined`, a calculator no unit reads yet; no topic.
  */
 export default defineFeature({
   name: 'wear-factors',
-  calculators: [wearFactorsRefinedCalculator],
+  calculators: [...WEAR_FACTORS_LEVEL_CALCULATORS, wearFactorsRefinedCalculator],
   topics: [],
   entries: WEAR_FACTORS_ENTRIES,
+  estimators: WEAR_FACTORS_ESTIMATORS,
 });
