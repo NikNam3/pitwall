@@ -6,18 +6,62 @@
 // kept). A diagnostic command (C47): it stores and publishes nothing; `--json` writes the report to the file it names.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LEARN_HYPER_DEFAULTS, type Association, type ProfileId, type SessionRef } from '@pitwall/domain';
+import { LEARN_HYPER_DEFAULTS, type Association, type EntryKey, type ProfileId, type SessionRef } from '@pitwall/domain';
 import type { Estimator } from '@pitwall/engine/readers';
-import type { TodaysNumbers } from '../../profiles/check/report.ts';
-import type { ReadStoredSlicesOptions, StoredSliceSet } from '../../profiles/slices.ts';
+import type { CheckReport, Expected, TodaysNumbers } from '../../profiles/check/report.ts';
+import type { ChainInput } from '../../profiles/learn/chain.ts';
+import type { ReadStoredSlicesOptions, SliceDataError, StoredSliceSet } from '../../profiles/slices.ts';
 import { cliLogger, type CliIo } from '../io.ts';
 import { UsageError } from '../usage.ts';
 
-/** The options of `pitwall profiles check`. */
-export type CheckOptions = { estimator: string; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string };
+/**
+ * The options of `pitwall profiles check`: one estimator's check (`estimator`), or with `all` (`check --all`, race model
+ * Plan 2 Task M7a) every registered estimator in chain order, one chain run per fold.
+ */
+export type CheckOptions =
+  | { estimator: string; all?: undefined; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string }
+  | { estimator?: undefined; all: true; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string };
 
 /** The flags `pitwall profiles` reads. */
-export type ProfilesValues = { leave?: string | undefined; track?: string | undefined; 'from-neutral'?: boolean | undefined; json?: string | undefined; against?: string | undefined };
+export type ProfilesValues = {
+  leave?: string | undefined;
+  track?: string | undefined;
+  'from-neutral'?: boolean | undefined;
+  json?: string | undefined;
+  against?: string | undefined;
+  all?: boolean | undefined;
+};
+
+/** `check --all`'s report (M7a): a row set per estimator, as `checkReport` gives it, from one chain run per fold. */
+export type CheckAllReport = {
+  leave: 'session' | 'round';
+  fromNeutral: boolean;
+  /** The held-out units (sessions or rounds). */
+  folds: number;
+  /** The stored sessions read. */
+  sessions: number;
+  estimators: CheckReport[];
+  dataErrors: SliceDataError[];
+};
+
+/**
+ * `check --all`'s work (M7a): the stored slices read as `cliStoredSlices` reads them, with `readStoredSlices`' default
+ * association, the final one (M5's `storedAssociation`; review H2, I3); `heldOutChain` over them with a statistics
+ * cache in memory (a diagnostic stores nothing, C47; review I11); one `checkReport` per estimator.
+ */
+export type CheckAllOptions = {
+  slices: Omit<ReadStoredSlicesOptions, 'stale' | 'association'> & { dataDir: string; rebuild: (refs: SessionRef[]) => Promise<void>; err: (line: string) => void };
+  chain: Omit<ChainInput, 'sessions' | 'stats'>;
+  leave: 'session' | 'round';
+  fromNeutral: boolean;
+  expectedOf: (key: EntryKey) => Expected | undefined;
+};
+
+/** `check --all` over the stored sessions (M7a). Test phase: the signature only. */
+export async function checkAll(o: CheckAllOptions): Promise<CheckAllReport> {
+  void o;
+  throw new Error('M7a: check --all is the implement phase\'s');
+}
 
 /** `check <estimatorId>` with its flags (`--leave` defaults to `session`); a usage error otherwise. */
 export function parseCheckArgs(positionals: readonly string[], values: ProfilesValues): CheckOptions {
@@ -116,6 +160,7 @@ const profilesOf = (a: Association): ProfileId[] =>
 export async function run(positionals: string[], values: ProfilesValues, io: CliIo): Promise<number> {
   if (positionals[0] === 'learn') return learn(io);
   const o = parseCheckArgs(positionals, values);
+  if (o.all === true) throw new Error('M7a: check --all is the implement phase\'s');
   const against = o.against === undefined ? undefined : readAgainst(o.against);
   const [
     { ALL_ENTRIES, entryOf, neutralOf, ZERO_POINTS },

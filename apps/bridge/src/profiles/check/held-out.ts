@@ -7,7 +7,8 @@
 // weekend id). The rows are summed up as a whole, by role and by race-length setting (R50, R56). Pure: no I/O (C2).
 import { known, RACE_LENGTHS, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { Neutral } from '@pitwall/analysis';
-import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import type { DeepReadonly, Estimator, EstimatorCtx, EstimatorId, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import type { ChainInput } from '../learn/chain.ts';
 import type { ResolvedValue } from '../resolve.ts';
 
 /** The two-sided 80 % normal quantile: a held-out value is inside its 80 % interval when |z| ≤ this. */
@@ -120,6 +121,23 @@ export function heldOut(
     [...RACE_LENGTHS, 'unknown' as const].map((setting) => [setting, summaryOf(perHeldOut.filter((_, i) => settingOfRow[i] === setting))]),
   ) as Record<RaceLength | 'unknown', HeldOutSummary>;
   return { perHeldOut, ...all, fitted, skipped, byRole, byRaceLength };
+}
+
+/**
+ * The check of every estimator in chain order (race model Plan 2 Task M7a; design §13): one result per estimator, its
+ * rows held out by `leave`; `folds` the held-out units (sessions or rounds).
+ */
+export type HeldOutChainResult = { byEstimator: Record<EstimatorId, HeldOutResult>; folds: number };
+
+/**
+ * The held-out check onto the chain (M7a): per fold `runChain` on the training sessions (upstream first, then each
+ * checked estimator; statistics measured once, a fold a `subtract`); each held-out session's `measured` its
+ * `observe(measure(session))` with the fold's learned values as reads. Test phase: the signature only.
+ */
+export function heldOutChain(input: ChainInput, leave: 'session' | 'round'): HeldOutChainResult {
+  void input;
+  void leave;
+  throw new Error('M7a: heldOutChain is the implement phase\'s');
 }
 
 const ROLES: readonly HeldOutRole[] = ['ai', 'human', 'none'];
