@@ -99,15 +99,38 @@ export type LearnAllOptions = Omit<CheckAllOptions, 'leave'>;
 
 /** `profiles learn` over the stored sessions (M7): one chain run, statistics in memory (C47; review I11), nothing saved. */
 export async function learnAll(o: LearnAllOptions): Promise<LearnAllReport> {
-  void o;
-  throw new Error('M7: profiles learn is the implement phase\'s');
+  const [{ memoryStatsCache, runChain }, { known, unknown }] = await Promise.all([import('../../profiles/learn/chain.ts'), import('@pitwall/domain')]);
+  const started = performance.now();
+  const { sessions, dataErrors } = await cliStoredSlices(o.slices);
+  const used = sessions.filter((s) => !s.open).length;
+  // a diagnostic stores nothing: its statistics in memory (C47; review I11)
+  const result = sessions.length === 0 ? null : runChain({ ...o.chain, sessions, stats: memoryStatsCache() });
+  const noData = new Set<string>(result?.noData ?? []);
+  const values: LearnAllReport['values'] = Object.entries(result?.values ?? {}).flatMap(([profile, byKey]) =>
+    Object.entries(byKey).map(([key, v]) => {
+      const expected = o.expectedOf(key) ?? null;
+      const diff = expected === null ? unknown('notApplicable') : v.value.known ? known(v.value.value - expected.value, 0) : v.value;
+      return { profile, key, learned: v.value, total: v.total, expected, diff, noData: noData.has(`${profile}|${key}`) };
+    }),
+  );
+  return {
+    fromNeutral: o.fromNeutral,
+    sessions: sessions.length,
+    used,
+    durationMs: performance.now() - started,
+    // `maxRSS` in kilobytes: the process's peak resident memory so far
+    peakRssBytes: process.resourceUsage().maxRSS * 1024,
+    values,
+    dataErrors,
+  };
 }
 
 /** `learn` with its flags; a usage error for any other. */
 export function parseLearnArgs(positionals: readonly string[], values: ProfilesValues): LearnOptions {
-  void positionals;
-  void values;
-  throw new Error('M7: profiles learn is the implement phase\'s');
+  const [verb, ...extra] = positionals;
+  if (verb !== 'learn') throw new UsageError(`expected profiles learn, got "${verb ?? ''}"`);
+  if (extra.length > 0) throw new UsageError(`profiles learn takes no argument, got "${extra.join(' ')}"`);
+  return { fromNeutral: values['from-neutral'] === true, ...(values.json !== undefined && { json: values.json }) };
 }
 
 /** `check <estimatorId>` or `check --all` with its flags (`--leave` defaults to `session`); a usage error otherwise. */
@@ -191,8 +214,12 @@ export async function cliStoredSlices(
   return set;
 }
 
-/** `profiles learn` (Q4 a): beside a bridge it never saves (the store is the bridge's, review B4); without one, not yet (M7). */
-async function learn(io: CliIo): Promise<number> {
+/**
+ * `profiles learn` (M7; Q4 a; supervisor ruling Q2 a): every registered estimator in one chain run over the complete
+ * stored sessions (`learnAll`), the report printed, `--json` written. A diagnostic (C47): it never saves; beside a
+ * bridge it refuses (the store is the bridge's, review B4: learn through the running bridge).
+ */
+async function learn(o: LearnOptions, io: CliIo): Promise<number> {
   const [{ bridgeHolds, bridgeLockPath }, { dataRoot }] = await Promise.all([import('../../profiles/data-lock.ts'), import('./score.ts')]);
   const root = dataRoot(io.env);
   const holder = bridgeHolds(root);
@@ -200,15 +227,41 @@ async function learn(io: CliIo): Promise<number> {
     io.err(`pitwall: a bridge holds the data dir ${root} (${bridgeLockPath(root)}, pid ${holder.pid}): profiles learn never saves beside it; learn through the running bridge`);
     return 1;
   }
-  throw new UsageError('profiles learn is not available yet: only check');
+  return overStored({ fromNeutral: o.fromNeutral }, io, async (input) => {
+    const report = await learnAll(input);
+    io.out(`${report.sessions} stored sessions read, ${report.used} learned from, ${report.values.length} values in ${(report.durationMs / 1000).toFixed(1)} s, peak memory ${(report.peakRssBytes / 2 ** 20).toFixed(0)} MiB (nothing saved)`);
+    for (const v of report.values) {
+      const learned = v.learned.known ? v.learned.value.toFixed(4) : `unknown (${v.learned.reason})`;
+      const expected = v.expected === null ? 'none' : `${v.expected.value}${v.expected.spread === undefined ? '' : ` ± ${v.expected.spread}`} (${v.expected.source})`;
+      io.out(`  ${v.profile}  ${v.key}  ${learned} ± ${v.total.toFixed(4)}${v.noData ? '  noData' : ''}  expected ${expected}  diff ${v.diff.known ? v.diff.value.toFixed(4) : '—'}`);
+    }
+    if (o.json !== undefined) writeFileSync(o.json, `${JSON.stringify(report, null, 2)}\n`);
+    return 0;
+  });
 }
 
 /**
- * `check --all` from the CLI (M7a): every registered estimator in chain order over the complete stored sessions, its
- * priors every value's declared default (C86; `--from-neutral`: each entry's neutral start, a game-stated one kept), its
- * exclusions the profile files'; the report per estimator printed, `--json` written. A diagnostic (C47): nothing stored.
+ * `check --all` from the CLI (M7a): every registered estimator in chain order over the complete stored sessions
+ * (`overStored`); the report per estimator printed, `--json` written. A diagnostic (C47): nothing stored.
  */
 async function runAll(o: Extract<CheckOptions, { all: true }>, io: CliIo): Promise<number> {
+  const { reportText } = await import('../../profiles/check/report.ts');
+  return overStored({ fromNeutral: o.fromNeutral, ...(o.track !== undefined && { track: o.track }) }, io, async (input) => {
+    const report = await checkAll({ ...input, leave: o.leave });
+    io.out(`${report.sessions} stored sessions read${o.track === undefined ? '' : ` on track ${o.track}`}, ${report.folds} folds (leave one ${o.leave} out)`);
+    for (const r of report.estimators) io.out(`${reportText(r)}\n`);
+    if (o.json !== undefined) writeFileSync(o.json, `${JSON.stringify(report, null, 2)}\n`);
+    return 0;
+  });
+}
+
+/**
+ * The chain's input over the complete stored sessions as the diagnostic CLIs read them (`check --all`, `learn`): every
+ * registered estimator, its priors every value's declared default (C86; `fromNeutral`: each entry's neutral start, a
+ * game-stated one kept), its exclusions the profile files'; the CLI's own rebuild for a stale session (never beside a
+ * bridge, C61). `use` gets it; the database and the rebuild are closed after.
+ */
+async function overStored(o: { fromNeutral: boolean; track?: number }, io: CliIo, use: (input: Omit<CheckAllOptions, 'leave'>) => Promise<number>): Promise<number> {
   const [
     { ALL_ENTRIES, entryOf, neutralOf },
     { FEATURES },
@@ -222,7 +275,6 @@ async function runAll(o: Extract<CheckOptions, { all: true }>, io: CliIo): Promi
     { ratingsFor },
     { dataRoot },
     { readProfiles },
-    { reportText },
     { known: knownOf },
   ] = await Promise.all([
     import('@pitwall/analysis'),
@@ -237,13 +289,12 @@ async function runAll(o: Extract<CheckOptions, { all: true }>, io: CliIo): Promi
     import('../../ratings-files/load.ts'),
     import('./score.ts'),
     import('../../profiles/check/resolved.ts'),
-    import('../../profiles/check/report.ts'),
     import('@pitwall/domain'),
   ]);
   const root = dataRoot(io.env);
   const dbPath = join(root, 'pitwall.db');
   if (!existsSync(dbPath)) {
-    io.err(`pitwall: no database at ${dbPath}: no stored sessions to check`);
+    io.err(`pitwall: no database at ${dbPath}: no stored sessions to read`);
     return 1;
   }
   const warn = (text: string): void => io.err(`pitwall: ${text}`);
@@ -276,7 +327,7 @@ async function runAll(o: Extract<CheckOptions, { all: true }>, io: CliIo): Promi
     const profiles = readProfiles(root, ALL_ENTRIES, warn);
     const excluded = (profile: ProfileId, ref: SessionRef): boolean =>
       (profiles.get(profile)?.excluded ?? []).some((x) => x.sessionUid === ref.sessionUid && x.weekendId === ref.weekendId);
-    const report = await checkAll({
+    return await use({
       slices: {
         repo,
         weekendIds: repo.weekendIds(),
@@ -297,14 +348,9 @@ async function runAll(o: Extract<CheckOptions, { all: true }>, io: CliIo): Promi
         entries: ALL_ENTRIES,
         rulesVersion: version,
       },
-      leave: o.leave,
       fromNeutral: o.fromNeutral,
       expectedOf: (key) => entryOf(key)?.expected,
     });
-    io.out(`${report.sessions} stored sessions read${o.track === undefined ? '' : ` on track ${o.track}`}, ${report.folds} folds (leave one ${o.leave} out)`);
-    for (const r of report.estimators) io.out(`${reportText(r)}\n`);
-    if (o.json !== undefined) writeFileSync(o.json, `${JSON.stringify(report, null, 2)}\n`);
-    return 0;
   } finally {
     await stale?.close();
     db.close();
@@ -316,7 +362,7 @@ const profilesOf = (a: Association): ProfileId[] =>
   [a.track, ...a.car, ...Object.values(a.tyre), ...a.aiDriver, ...a.humanDriver].filter((p): p is ProfileId => p !== null);
 
 export async function run(positionals: string[], values: ProfilesValues, io: CliIo): Promise<number> {
-  if (positionals[0] === 'learn') return learn(io);
+  if (positionals[0] === 'learn') return learn(parseLearnArgs(positionals, values), io);
   const o = parseCheckArgs(positionals, values);
   if (o.all === true) return runAll(o, io);
   const against = o.against === undefined ? undefined : readAgainst(o.against);

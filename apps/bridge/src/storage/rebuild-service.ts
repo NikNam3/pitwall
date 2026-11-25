@@ -69,6 +69,17 @@ export function createRebuildService(o: RebuildServiceOptions): RebuildService &
   let turns = 0;
   let busy: Promise<void> | undefined;
   let closed = false;
+  /** `onRebuilt`'s listeners (M7; review H4). */
+  const rebuiltListeners = new Set<(session: SessionKey) => void>();
+  const announce = (key: SessionKey): void => {
+    for (const listener of [...rebuiltListeners]) {
+      try {
+        listener(keyOf(key));
+      } catch (error) {
+        o.log.error({ err: error }, 'onRebuilt listener failed');
+      }
+    }
+  };
 
   // --- the worker ---------------------------------------------------------------------------------------------------
   let worker: Worker | undefined;
@@ -216,6 +227,7 @@ export function createRebuildService(o: RebuildServiceOptions): RebuildService &
     } finally {
       for (const row of [...staged.values()]) drop(row);
     }
+    for (const key of swapped) announce(key);
     if (!swapped.some((k) => sameKey(k, wanted))) {
       given.add(keyText(wanted));
       o.log.info(rowFields(wanted), 'stored session not rebuilt from its recording: kept, not served');
@@ -285,9 +297,8 @@ export function createRebuildService(o: RebuildServiceOptions): RebuildService &
     },
 
     onRebuilt(listener) {
-      // Test phase (M7): the completion event is the implement phase's.
-      void listener;
-      throw new Error('M7: onRebuilt is the implement phase\'s');
+      rebuiltListeners.add(listener);
+      return () => void rebuiltListeners.delete(listener);
     },
 
     async close() {
