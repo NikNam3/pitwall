@@ -22,14 +22,14 @@
 // 3. each profile pulled toward the population through `tShrink` (Student-t, R65); a profile named without data of its
 //    own is exactly its parent ± its between spread (R63, C86); the inter's and the wet's value keeps its declared
 //    default (R31, R57).
-import { actualCompoundFromCode, currentLaps, isDeferred, known, type Corners, type EntryDeclaration, type EntryKey, type Known, type LapRecord, type ParentRef, type ProfileId, type ProfileKind, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
+import { actualCompoundFromCode, currentLaps, isDeferred, known, type EntryDeclaration, type EntryKey, type LapRecord, type ParentRef, type ProfileId, type ProfileKind, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, FrameRange, MembershipSource, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { isNeutralisedLap, LAP_CLASSES_CONFIG, neutralisedMsByKind } from '../lap-classes/index.ts';
 import { entryOf } from '../shared/entries/index.ts';
 import { perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { greenWearPct, WEAR_FACTORS_ESTIMATORS } from '../wear-factors/index.ts';
-import { compoundCode, NOISE_KEY, SLICK_CODES, teachesWear } from '../wear-factors/wear.ts';
+import { compoundCode, meanWearPctOf, NOISE_KEY, SLICK_CODES, teachesWear, usableLifeOf } from '../wear-factors/wear.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys and ids
@@ -88,25 +88,6 @@ const covers = (ranges: readonly DeepReadonly<FrameRange>[], frame: number): boo
   return false;
 };
 
-/** One corner's wear over the lap, or none when either end is unknown. */
-const cornerWear = (a: DeepReadonly<Known<number>>, b: DeepReadonly<Known<number>>): number | undefined => (a.known && b.known ? b.value - a.value : undefined);
-
-/** The lap's wear in the mean of the four corners (%, design §1), or none when a corner is unknown (realism hides a rival's, C8). */
-const meanWear = (start: DeepReadonly<Corners<Known<number>>>, end: DeepReadonly<Corners<Known<number>>>): number | undefined => {
-  const fl = cornerWear(start.fl, end.fl);
-  const fr = cornerWear(start.fr, end.fr);
-  const rl = cornerWear(start.rl, end.rl);
-  const rr = cornerWear(start.rr, end.rr);
-  return fl === undefined || fr === undefined || rl === undefined || rr === undefined ? undefined : (fl + fr + rl + rr) / 4;
-};
-
-/** The usable life of the lap's fitted set of its own compound, or none. */
-const usableLife = (lap: DeepReadonly<LapRecord>): number | undefined => {
-  if (!lap.tyreSets.known) return undefined;
-  for (const s of lap.tyreSets.value) if (s.fitted && s.actualCompound === lap.actualCompound) return s.usableLifeLaps > 0 ? s.usableLifeLaps : undefined;
-  return undefined;
-};
-
 /** The tyre profile of each compound the association names, by compound id. */
 const tyresOf = (slice: DeepReadonly<SessionSlice>): (readonly [number, ProfileId])[] =>
   Object.entries(slice.association.tyre)
@@ -137,9 +118,10 @@ function measureNeutralised(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx
     if (!(s > 0)) continue;
     const code = compoundCode(lap.actualCompound);
     if (code === undefined || !SLICKS.has(code)) continue;
-    const wear = meanWear(lap.wearAtStartPct, lap.wearAtEndPct);
+    // the lap's mean wear and usable life by `wear-factors`' one owner of each (C43)
+    const wear = meanWearPctOf(lap);
     if (wear === undefined || !(wear > 0)) continue;
-    const life = usableLife(lap);
+    const life = usableLifeOf(lap);
     if (life === undefined) continue;
     const slot = lap.carId as number;
     const frames = framesByCar.get(slot);

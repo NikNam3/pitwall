@@ -103,21 +103,29 @@ export type WearStat = readonly SessionWear[];
 /** One corner's wear over the lap, or none when either end is unknown. */
 const cornerWear = (a: DeepReadonly<Known<number>>, b: DeepReadonly<Known<number>>): number | undefined => (a.known && b.known ? b.value - a.value : undefined);
 
-/** The lap's wear in the mean of the four corners (%), or none when a corner is unknown (realism hides a rival's, C8). */
-const meanWear = (start: DeepReadonly<Corners<Known<number>>>, end: DeepReadonly<Corners<Known<number>>>): number | undefined => {
+/**
+ * The lap's wear in the mean of the four corners (%, design §1), or none when a corner is unknown (realism hides a
+ * rival's, C8). The one owner of a lap's mean wear (C43): `wear-terms` reads it.
+ */
+export function meanWearPctOf(lap: DeepReadonly<LapRecord>): number | undefined {
+  const start: DeepReadonly<Corners<Known<number>>> = lap.wearAtStartPct;
+  const end: DeepReadonly<Corners<Known<number>>> = lap.wearAtEndPct;
   const fl = cornerWear(start.fl, end.fl);
   const fr = cornerWear(start.fr, end.fr);
   const rl = cornerWear(start.rl, end.rl);
   const rr = cornerWear(start.rr, end.rr);
   return fl === undefined || fr === undefined || rl === undefined || rr === undefined ? undefined : (fl + fr + rl + rr) / 4;
-};
+}
 
-/** The usable life of the lap's fitted set of its own compound, or none. */
-const usableLife = (lap: DeepReadonly<LapRecord>): number | undefined => {
+/**
+ * The usable life of the lap's fitted set of its own compound, or none. The one owner of a lap's usable life (C43):
+ * `wear-terms` reads it.
+ */
+export function usableLifeOf(lap: DeepReadonly<LapRecord>): number | undefined {
   if (!lap.tyreSets.known) return undefined;
   for (const s of lap.tyreSets.value) if (s.fitted && s.actualCompound === lap.actualCompound) return s.usableLifeLaps > 0 ? s.usableLifeLaps : undefined;
   return undefined;
-};
+}
 
 /** Whether `frame` lies in one of the role's frame ranges (the engine's role reader's output, C39). */
 const inRanges = (frame: number, ranges: readonly DeepReadonly<FrameRange>[]): boolean => {
@@ -139,9 +147,9 @@ export function wearLapOf(lap: DeepReadonly<LapRecord>): WearLap | undefined {
   if (lap.inLap || lap.outLap || touchesNeutralisation(lap)) return undefined;
   const code = compoundCode(lap.actualCompound);
   if (code === undefined || !SLICKS.has(code)) return undefined;
-  const wear = meanWear(lap.wearAtStartPct, lap.wearAtEndPct);
+  const wear = meanWearPctOf(lap);
   if (wear === undefined || !(wear > 0)) return undefined;
-  const life = usableLife(lap);
+  const life = usableLifeOf(lap);
   if (life === undefined) return undefined;
   // log(wear / (70 / life))
   return { lap, code, x: Math.log((wear * life) / GAME_USABLE_LIFE_WEAR_PCT) };
