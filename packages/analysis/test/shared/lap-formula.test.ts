@@ -6,7 +6,7 @@
 // The wear part (R80; math §3.2 "Wear within a stint"): the learned scale times the game's stated loss, a
 // piecewise-linear table per compound at knots 0, 3, 6, 9, 12, 15, 20, 30 % (0 at 0 %), above 30 % its last segment's
 // slope (user Q7 A).
-import { carId, type LapRecord, type StintRecord } from '@pitwall/domain';
+import { carId, currentLaps, type LapRecord, type StintRecord } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import { field, lap } from '../../../../test-support/builders/index.ts';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
@@ -16,6 +16,7 @@ import {
   lossCurveAtMs,
   progressLapsAt,
   progressLapsIndex,
+  progressLapsIndexOfCurrent,
   statePartMs,
   warmupWindow,
   type LapState,
@@ -283,6 +284,35 @@ describe('progressLapsIndex: the batched form of progressLapsAt (R48; M8b)', () 
     expect(sample.length).toBeGreaterThan(25);
     for (const c of sample) expect(index(c.at)).toBe(progressLapsAt(laps, c.at));
     expect(progressLapsIndex([])(1_000_000)).toBe(0);
+  });
+});
+
+describe('progressLapsIndexOfCurrent: progressLapsIndex for laps already current (F6SUM)', () => {
+  /** Every 20th of the projection's crossing and lap-completion times, and 1 ms either side of each. */
+  const sampled = (laps: readonly LapRecord[], crossings: readonly { at: number }[]): number[] => {
+    const times = [...new Set<number>([0, ...crossings.map((c) => c.at), ...laps.map((l) => l.completedAt)])].filter((_, i) => i % 20 === 0);
+    return times.flatMap((t) => [t - 1, t, t + 1]);
+  };
+
+  it('progressLapsIndexOfCurrent(currentLaps(l)) equals progressLapsIndex(l) at every sampled time of the whole long race', () => {
+    const race = longRace();
+    const view = race.viewAt(race.lastFrame);
+    const laps = view.history.laps as readonly LapRecord[];
+    const index = progressLapsIndex(laps);
+    const ofCurrent = progressLapsIndexOfCurrent(currentLaps(laps));
+    const times = sampled(laps, view.history.crossings);
+    expect(times.length).toBeGreaterThan(150);
+    for (const at of times) expect(ofCurrent(at), `at ${at}`).toBe(index(at));
+  });
+
+  it('agrees on a partial projection (a lap record not yet confirmed, C25) and on none', () => {
+    const race = longRace();
+    const view = race.viewAt(race.framesOfLap(35)[3]!);
+    const laps = view.history.laps as readonly LapRecord[];
+    const index = progressLapsIndex(laps);
+    const ofCurrent = progressLapsIndexOfCurrent(currentLaps(laps));
+    for (const at of sampled(laps, view.history.crossings)) expect(ofCurrent(at), `at ${at}`).toBe(index(at));
+    expect(progressLapsIndexOfCurrent([])(1_000_000)).toBe(0);
   });
 });
 

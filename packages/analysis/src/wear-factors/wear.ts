@@ -17,9 +17,10 @@ import {
   type ProfileId,
   type SessionRef,
 } from '@pitwall/domain';
-import type { DeepReadonly, FrameRange, MembershipSource, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import type { DeepReadonly, FrameRange, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { touchesNeutralisation } from '../lap-classes/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
+import { membershipSourceOf } from '../shared/slices/membership.ts';
 import { GAME_USABLE_LIFE_WEAR_PCT } from '../shared/tyre-prior.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -60,6 +61,12 @@ export function wearFactorsOf(code: number, read: ReadValue, roles: WearRoles): 
   return { tyre, track, driver };
 }
 
+/** `greenWearPct`'s lap: its actual compound and its fitted set's usable life (`usableLifeOf`). */
+export type GreenLap = { actualCompound: ActualCompound; usableLifeLaps: number };
+
+/** The lap `greenWearPct` reads, from a compound and a usable life a caller got from `usableLifeOf` (E13 Q1 a). */
+export const greenLapOf = (actualCompound: ActualCompound, life: number): GreenLap => ({ actualCompound, usableLifeLaps: life });
+
 /**
  * The green wear prediction of one lap in % (the mean of the four corners; math §2.2): 70 / usableLife ×
  * `wear-factors.tyre` × `wear-factors.trackCorrection.<compound>` × `wear-factors.driver`, from the values `read` gives
@@ -67,7 +74,7 @@ export function wearFactorsOf(code: number, read: ReadValue, roles: WearRoles): 
  * its fitted set's usable life (as TyreSets gives it). Unknown for a compound the unit does not learn (the inter and the
  * wet are deferred, R31) or a factor the read holds none of (C3).
  */
-export function greenWearPct(lap: { actualCompound: ActualCompound; usableLifeLaps: number }, read: ReadValue, roles: WearRoles): Known<number> {
+export function greenWearPct(lap: GreenLap, read: ReadValue, roles: WearRoles): Known<number> {
   const code = compoundCode(lap.actualCompound);
   if (code === undefined || !SLICKS.has(code) || !(lap.usableLifeLaps > 0)) return unknown('notApplicable');
   const f = wearFactorsOf(code, read, roles);
@@ -103,21 +110,29 @@ export type WearStat = readonly SessionWear[];
 /** One corner's wear over the lap, or none when either end is unknown. */
 const cornerWear = (a: DeepReadonly<Known<number>>, b: DeepReadonly<Known<number>>): number | undefined => (a.known && b.known ? b.value - a.value : undefined);
 
-/** The lap's wear in the mean of the four corners (%), or none when a corner is unknown (realism hides a rival's, C8). */
-const meanWear = (start: DeepReadonly<Corners<Known<number>>>, end: DeepReadonly<Corners<Known<number>>>): number | undefined => {
+/**
+ * The lap's wear in the mean of the four corners (%, design §1), or none when a corner is unknown (realism hides a
+ * rival's, C8). The one owner of a lap's mean wear (C43): `wear-terms` reads it.
+ */
+export function meanWearPctOf(lap: DeepReadonly<LapRecord>): number | undefined {
+  const start: DeepReadonly<Corners<Known<number>>> = lap.wearAtStartPct;
+  const end: DeepReadonly<Corners<Known<number>>> = lap.wearAtEndPct;
   const fl = cornerWear(start.fl, end.fl);
   const fr = cornerWear(start.fr, end.fr);
   const rl = cornerWear(start.rl, end.rl);
   const rr = cornerWear(start.rr, end.rr);
   return fl === undefined || fr === undefined || rl === undefined || rr === undefined ? undefined : (fl + fr + rl + rr) / 4;
-};
+}
 
-/** The usable life of the lap's fitted set of its own compound, or none. */
-const usableLife = (lap: DeepReadonly<LapRecord>): number | undefined => {
+/**
+ * The usable life of the lap's fitted set of its own compound, or none. The one owner of a lap's usable life (C43):
+ * `wear-terms` reads it.
+ */
+export function usableLifeOf(lap: DeepReadonly<LapRecord>): number | undefined {
   if (!lap.tyreSets.known) return undefined;
   for (const s of lap.tyreSets.value) if (s.fitted && s.actualCompound === lap.actualCompound) return s.usableLifeLaps > 0 ? s.usableLifeLaps : undefined;
   return undefined;
-};
+}
 
 /** Whether `frame` lies in one of the role's frame ranges (the engine's role reader's output, C39). */
 const inRanges = (frame: number, ranges: readonly DeepReadonly<FrameRange>[]): boolean => {
@@ -139,9 +154,9 @@ export function wearLapOf(lap: DeepReadonly<LapRecord>): WearLap | undefined {
   if (lap.inLap || lap.outLap || touchesNeutralisation(lap)) return undefined;
   const code = compoundCode(lap.actualCompound);
   if (code === undefined || !SLICKS.has(code)) return undefined;
-  const wear = meanWear(lap.wearAtStartPct, lap.wearAtEndPct);
+  const wear = meanWearPctOf(lap);
   if (wear === undefined || !(wear > 0)) return undefined;
-  const life = usableLife(lap);
+  const life = usableLifeOf(lap);
   if (life === undefined) return undefined;
   // log(wear / (70 / life))
   return { lap, code, x: Math.log((wear * life) / GAME_USABLE_LIFE_WEAR_PCT) };
@@ -187,7 +202,7 @@ export function wearStatOf(slice: DeepReadonly<SessionSlice>, wearLaps: readonly
     if (driver === null) continue;
     candidates.push({ lap, slot, role, driver, code, x });
   }
-  const dry = candidates.length === 0 ? [] : dryLaps(candidates.map((c) => c.lap), p.weather, { history: p } as unknown as MembershipSource);
+  const dry = candidates.length === 0 ? [] : dryLaps(candidates.map((c) => c.lap), p.weather, membershipSourceOf(slice));
   candidates.forEach((c, i) => {
     if (dry[i] !== true) return;
     // one row per slot, role and compound (compound ids < 100)
