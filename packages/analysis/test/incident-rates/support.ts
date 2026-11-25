@@ -65,6 +65,9 @@ export type SimRace = {
   association: Association;
   kind?: 'race' | 'practice' | 'qualifying';
   uid?: string;
+  /** Its weekend id (default `w-<uid>`) and its round (C62; default `round:<weekend id>`, a round of its own). */
+  weekend?: string;
+  round?: string;
   /** Leave the mini-sector crossings out (the retirement draws do not need them). */
   noCrossings?: boolean;
   /** The race is finished (the session phase `finished`, then `postSession`) at this time; default: after the last crossing. */
@@ -135,8 +138,9 @@ export function raceProjection(race: SimRace): { projection: Projection; end: nu
 export function raceSlice(race: SimRace): DeepReadonly<SessionSlice> {
   const { projection } = raceProjection(race);
   const laps = Math.max(1, ...race.cars.map((c) => c.laps));
+  const weekendId = race.weekend ?? `w-${race.uid ?? 'sim'}`;
   return sliceOf({
-    ref: { sessionUid: (race.uid ?? 'sim') as never, weekendId: `w-${race.uid ?? 'sim'}` },
+    ref: { sessionUid: (race.uid ?? 'sim') as never, weekendId },
     feedCar: carId(0),
     kind: race.kind ?? 'race',
     startedAt: '2026-11-20T18:00:00Z',
@@ -145,6 +149,7 @@ export function raceSlice(race: SimRace): DeepReadonly<SessionSlice> {
     track: unknown('notApplicable'),
     association: race.association,
     gameVersion: null,
+    round: race.round ?? `round:${weekendId}`,
   }) as DeepReadonly<SessionSlice>;
 }
 

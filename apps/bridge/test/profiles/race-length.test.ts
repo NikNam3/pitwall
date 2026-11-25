@@ -8,14 +8,15 @@
 // store, in the check's `resolvedOf` and so in the run snapshot (`resolvedAll`). `holds()` reads `holders`: a driver
 // entry's τ between spread and race-length spread are held by both driver populations. Every test owns a fresh
 // temporary data dir (C84).
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ALL_ENTRIES, ZERO_POINTS } from '@pitwall/analysis';
 import { known, type EntryKey, type ProfileId, type ProfileValue } from '@pitwall/domain';
 import { holds } from '../../src/profiles/defaults.ts';
 import { resolvedOf } from '../../src/profiles/check/resolved.ts';
 import { validateProfileFile } from '../../src/profiles/validate.ts';
-import { learned, opener, profileJson, RATINGS, STOP_TAU, tempDataDir, trackFiles } from './support.ts';
+import { learned, opener, profileJson, profilePath, RATINGS, STOP_TAU, tempDataDir, trackFiles } from './support.ts';
 
 const stores = opener();
 afterEach(() => stores.closeAll());
@@ -113,11 +114,21 @@ describe('every <key>#<rl> resolves override, else learned, else its declared de
     expect(store.resolved('track:26')['fuel.base#short']).toEqual(before);
   });
 
-  it('an overridden pooled value changes no unlearned setting', () => {
+  it('an overridden pooled value reaches a setting only as the store writes it to the copy (Q6 A; override-copies.test.ts), never through its parent', () => {
+    // ported for M9b: the store now fans a shared override out to every copy, so the copy resolves from its own
+    // override; resolution still reads no parent: a pooled override in the file alone (as an old file holds it) changes
+    // no unlearned setting
     const store = real();
     const before = declaredOf('track:26', 'fuel.base#medium');
     expect(store.apply({ kind: 'profiles.override.set', profile: 'track:26', key: 'fuel.base', value: 2.4, note: 'n' })).toEqual({ ok: true });
-    expect(store.resolved('track:26')['fuel.base#medium']).toEqual(before);
+    expect(store.resolved('track:26')['fuel.base#medium']).toMatchObject({ value: known(2.4, 0), resolvedFrom: 'override' });
+    const dir = tempDataDir();
+    const file = profileJson('track:26');
+    mkdirSync(dirname(profilePath(dir, 'track:26')), { recursive: true });
+    writeFileSync(profilePath(dir, 'track:26'), JSON.stringify({ ...file, overrides: { 'fuel.base': { value: 2.4, note: 'n' } } }));
+    const old = stores.open(dir, { entries: ALL_ENTRIES, zeroPoints: ZERO_POINTS });
+    expect(old.resolved('track:26')['fuel.base']?.value).toEqual(known(2.4, 0));
+    expect(old.resolved('track:26')['fuel.base#medium']).toEqual(before);
   });
 
   it('a learned setting resolves as itself; an overridden one as its override', () => {

@@ -197,7 +197,9 @@ const OWNERS: OwnerRow[] = [
     source: (u) => codeNames(u, ['tyreSets', 'fittedIdx', 'usableLifeLaps', 'lapDeltaMs', 'lifeSpanLaps', 'tyres\\.sets', 'setsNow']),
     // `forecast-score` only writes `setsNow: null` into the past views it builds (a past frame has no sets now).
     // `shared/tyre-prior.ts` holds the shared rules over the sets (fix round 2: the fresh-set pick, the game's loss).
-    allowed: ['track-wetness', 'degradation', 'forecast-score', 'shared/tyre-prior.ts'],
+    // race model E12 (math §2.2): `wear-factors` measures wear against the fitted set's 70 / usableLife (the race model's
+    // replacement of tyre-model's rates; contract preface: the replaced code stays until the migration).
+    allowed: ['track-wetness', 'degradation', 'forecast-score', 'shared/tyre-prior.ts', 'wear-factors'],
   },
   // SP4.3c Task 12 fix round 2 (C43): `degradation` reads the game's sets only through `shared/tyre-prior.ts`: it hands
   // a lap record's `tyreSets` over and names no field of a set (its usable life, its delta, the fitted index).
@@ -205,7 +207,7 @@ const OWNERS: OwnerRow[] = [
     judgement: "the game's set fields (degradation through shared/tyre-prior)",
     owner: 'tyre-model',
     source: (u) => codeNames(u, ['usableLifeLaps', 'lapDeltaMs', 'fittedIdx', 'lifeSpanLaps']),
-    allowed: ['shared/tyre-prior.ts', 'track-wetness'],
+    allowed: ['shared/tyre-prior.ts', 'track-wetness', 'wear-factors'],
   },
   // SP4.3c Task 12 fix round 2 (C43): which set is fresh (new, `wearPct === 0`) is decided by `tyre-model` and the shared
   // pick `bestFreshSet` of `shared/tyre-prior.ts` alone.
@@ -215,7 +217,9 @@ const OWNERS: OwnerRow[] = [
   { judgement: 'laps to the limit', owner: 'shared/tyre-prior.ts', source: (u) => codeMatches(u, LAPS_TO_LIMIT), allowed: [] },
   // SP4.3c Task 12 fix round 2 (C47, C3): the wear limit 70 % is `tyre-model`'s config key `limitPct` alone; no other
   // unit has a literal 70 in its code (strings and comments left out).
-  { judgement: 'the wear limit literal', owner: 'tyre-model', source: (u) => literalMatches(u, LITERAL_70), allowed: [] },
+  // race model E12: `shared/tyre-prior.ts` holds the game's usable-life wear % (`GAME_USABLE_LIFE_WEAR_PCT`), the one
+  // literal beside tyre-model's config key; `wear-factors` imports it.
+  { judgement: 'the wear limit literal', owner: 'tyre-model', source: (u) => literalMatches(u, LITERAL_70), allowed: ['shared/tyre-prior.ts'] },
   // SP4.3c Task 13 (O2, spec §5.3): a car's pace (the fuel-corrected base pace, its line, the residuals) is
   // `degradation`'s; no other unit takes a pace from lap times less fuel or less a field median of the laps
   // (`forecast-field`'s raw-lap fallback and `race-interaction`'s own residuals are deleted).

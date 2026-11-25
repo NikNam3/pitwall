@@ -1,8 +1,10 @@
 // The garage's rows (C65: selection and formatting only; every value is the bridge's, as its topics carry it): the
 // profile tree in the mockup's order, an entry's value and spreads in its unit, the learning run's summary by filter
 // and type, the stored sessions' labels. Numbers become text through kit `fixed` (C68).
-import type { ProfilesList, ProfilesPreviewRun, ProfilesSession } from '@pitwall/contracts';
-import { profileAbove, type ProfileId, type ProfileType, type SessionRef } from '@pitwall/domain';
+import type { ProfilesList, ProfilesPreviewRun, ProfilesSession, ProfilesValues } from '@pitwall/contracts';
+import {
+  profileAbove, RACE_LENGTHS, type EntryDeclaration, type EntryKey, type ProfileId, type ProfileType, type RaceLength, type SessionRef,
+} from '@pitwall/domain';
 import { fixed } from '../../kit/values/format.ts';
 import { formatDay, formatTrack } from '../../kit/values/format.ts';
 import * as text from './text.ts';
@@ -51,6 +53,46 @@ export function treeOf(list: ProfilesList, type: ProfileType): TreeRow[] {
   };
   visit(null, 0);
   return rows;
+}
+
+// ---------------------------------------------------------------- an entry list (Q6 A: a per-setting entry's copies)
+
+/** A profile's value as `profiles.values` carries it. */
+type Carried = ProfilesValues['byProfile'][ProfileId][EntryKey];
+
+/** One row of the entry list: a key, and for a race-length copy (or one of its τs) its setting. */
+export type EntryRow = { key: EntryKey; copy?: { rl: RaceLength; tau?: 'tauRound' | 'tauSession' } };
+
+const COPY = new RegExp(`^(.+)#(${RACE_LENGTHS.join('|')})(?:\\.(tauRound|tauSession))?$`);
+
+/** Whether a value has data of its own, as the topic carries it: an override, or a learned value without `noData`. */
+const hasOwnData = (v: Carried): boolean =>
+  v.resolvedFrom === 'override' || (v.resolvedFrom === 'learned' && !(v.source.kind === 'learned' && v.source.noData === true));
+
+/**
+ * The entry list of a profile: every key in key order, except a per-setting entry's copies (`<key>#<rl>`, the shared
+ * key's declaration lists `raceLength`, R68): those follow their shared row in `RACE_LENGTHS` order, each only when it
+ * has data of its own, each copy's own τs (`<key>#<rl>.tauRound|tauSession`) directly after it, again only with data
+ * of their own (Q6 A; ruling Q1 a).
+ */
+export function entryRowsOf(byKey: Readonly<Record<EntryKey, Carried>>, declarations: ReadonlyMap<EntryKey, EntryDeclaration>): EntryRow[] {
+  const copies = new Map<EntryKey, EntryRow[]>();
+  const plain: EntryKey[] = [];
+  for (const key of Object.keys(byKey).sort()) {
+    const m = COPY.exec(key);
+    const shared = m?.[1];
+    if (m === null || shared === undefined || declarations.get(shared)?.conditions.includes('raceLength') !== true) {
+      plain.push(key);
+      continue;
+    }
+    const v = byKey[key];
+    if (v === undefined || !hasOwnData(v)) continue;
+    const tau = m[3] as 'tauRound' | 'tauSession' | undefined;
+    const row: EntryRow = { key, copy: { rl: m[2] as RaceLength, ...(tau !== undefined && { tau }) } };
+    copies.set(shared, [...(copies.get(shared) ?? []), row]);
+  }
+  const order = (r: EntryRow): number => RACE_LENGTHS.indexOf(r.copy?.rl ?? 'veryShort') * 3 + (r.copy?.tau === undefined ? 0 : r.copy.tau === 'tauRound' ? 1 : 2);
+  return plain.flatMap((key): EntryRow[] => [{ key }, ...(copies.get(key) ?? []).sort((a, b) => order(a) - order(b))]);
 }
 
 /** The persons (`driver:person:*`) in `profiles.list` order: the person picker's choices. */

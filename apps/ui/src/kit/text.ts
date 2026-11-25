@@ -1,5 +1,5 @@
 // Every fixed text of the kit and the shell (spec 4.3, 7.4): the one place UI wording changes.
-import type { Corners, DamageParts, EstimateSource, IncidentKind, InsightCategory, PitCondition, TeamId, UnknownReason } from '@pitwall/domain';
+import type { Corners, DamageParts, EstimateSource, IncidentKind, InsightCategory, PitCondition, RaceLength, TeamId, UnknownReason } from '@pitwall/domain';
 
 /** Header state while a required topic has no value yet. */
 export const noDataYet = 'no data yet';
@@ -515,3 +515,13 @@ export const warningKind = (kind: 'cornerCutting' | 'other', infringement?: numb
 /** A ghost's condition letter, at a ghost line's end and beside a map ring. */
 const ghostLetters: Record<PitCondition, string> = { green: 'G', vsc: 'VSC', sc: 'SC' };
 export const ghostLetter = (c: PitCondition): string => ghostLetters[c];
+
+/** The game's race-length settings (R68), as every display names them (plan board, garage). */
+export const raceLengthLabel = {
+  veryShort: 'very short',
+  short: 'short',
+  medium: 'medium',
+  mediumLong: 'medium long',
+  long: 'long',
+  full: 'full',
+} as const satisfies Record<RaceLength, string>;

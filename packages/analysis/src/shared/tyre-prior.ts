@@ -8,6 +8,13 @@ import type { DeepReadonly } from '@pitwall/engine/readers';
 type GameSet = DeepReadonly<TyreSet>;
 
 /**
+ * The game's usable-life wear in % (research 22 §1.1): a set's `usableLife` is its laps from new to this mean wear. A
+ * statement of the game, not a planning knob: `tyre-model`'s config key `limitPct` (the user's hard rule, C47) stays its
+ * own; the race model's wear rate 70 / usableLife (`wear-factors`, math §2.2) reads this one constant (C43).
+ */
+export const GAME_USABLE_LIFE_WEAR_PCT = 70;
+
+/**
  * The wear rate in % per lap a set's usable life implies for a driver of factor `k` (research 22 §1.2: the AI's measured
  * rate is 0.86 × the limit / `usableLife`): `k × limitPct / usableLife`. `usableLife` is the set's laps from new to the limit.
  */

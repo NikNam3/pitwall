@@ -166,6 +166,44 @@ export const toyField = (o: { seen?: ToyRead[]; minus?: readonly ToyMinus[] } = 
 /** A driver role's pace level: `driver-pace.offset` (entry scale), samples in % of lap. */
 export const toyDriverPace = (o: { seen?: ToyRead[]; sigma?: number } = {}) => toyLevel({ id: 'driver-pace.offset', key: 'driver-pace.offset', type: 'driver', sigma: o.sigma ?? 0.001, ...o });
 
+/** The tyre factor a toy driver wear observation is measured against (its sensitivity −1). */
+export const WEAR_TYRE_REF = ref('tyre:16', 'wear-factors.tyre');
+/** The track's correction of compound 16, which the tyre factor and every driver's wear factor read. */
+export const WEAR_TRACK_REF = ref('track:3', 'wear-factors.trackCorrection.16');
+
+/**
+ * A driver role's wear level shaped like E12's (M8c): `wear-factors.driver` (a log level), each lap one sample, measured
+ * against the tyre factor `tyre:16|wear-factors.tyre` (read, sensitivity −1), so every observation and every learned
+ * value reads a chain of values outside the term.
+ */
+export const toyDriverWear = (o: { seen?: ToyRead[]; sigma?: number } = {}) =>
+  toyLevel({
+    id: 'wear-factors.driver',
+    key: 'wear-factors.driver',
+    type: 'driver',
+    sigma: o.sigma ?? 5,
+    minus: [{ key: 'wear-factors.tyre', of: () => 'tyre:16' }],
+    ...(o.seen !== undefined && { seen: o.seen }),
+  });
+
+/**
+ * The values `toyDriverWear` reads: per driver i its wear factor 100 + i ± 3 (own 2) learned against the tyre factor and
+ * the track's correction (sensitivities 0.8 and 0.6), its τs (5 %, 8 %); the tyre factor 64 ± 4 learned against the track's
+ * correction (0.5); the correction 1 ± 0.05; the population's τs.
+ */
+export const driverWearValues = (drivers: readonly ProfileId[]): ProfileValues => {
+  const tau = { 'wear-factors.driver.tauRound': learned(0.05, 0), 'wear-factors.driver.tauSession': learned(0.08, 0) };
+  return {
+    ...Object.fromEntries(
+      drivers.map((d, i) => [d, { 'wear-factors.driver': learned(100 + i, 3, { own: 2, sensitivities: { [WEAR_TYRE_REF]: 0.8, [WEAR_TRACK_REF]: 0.6 } }), ...tau }]),
+    ),
+    'driver:ai-population': { 'wear-factors.driver': learned(100, 6), ...tau },
+    'driver:defaults': { 'wear-factors.driver': learned(100, 8), ...tau },
+    'tyre:16': { 'wear-factors.tyre': learned(64, 4, { own: 3, sensitivities: { [WEAR_TRACK_REF]: 0.5 } }) },
+    'track:3': { 'wear-factors.trackCorrection.16': learned(1, 0.05) },
+  };
+};
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Laps, spans, stored sessions and the view
 
@@ -232,11 +270,13 @@ export const stored = (o: {
   seats?: CarKey[];
   difficulty?: number;
   startedAt?: string;
+  /** Its weekend id (default `w1`). */
+  weekendId?: string;
 }): StoredSession => {
   const slots = Math.max(o.association.car.length, o.association.aiDriver.length, o.association.humanDriver.length, o.seats?.length ?? 0);
   return {
     sessionUid: o.uid as SessionUid,
-    weekendId: 'w1',
+    weekendId: o.weekendId ?? 'w1',
     playerCar: carId(0),
     cars: Array.from({ length: slots }, (_, slot) => ({ carId: carId(slot), carKey: o.seats?.[slot] ?? seatOf(slot) })),
     projection: history({ laps: o.laps, spans: { [carDriverSpans.machine]: o.spans ?? [], [weekendPhaseSpans.machine]: [phaseSpan(o.kind ?? 'practice')] } }),

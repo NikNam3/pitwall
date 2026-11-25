@@ -7,21 +7,31 @@ import { spansOverlapping, type DeepReadonly, type MembershipSource } from '@pit
 /** Two cars of one team in the box at once: `second` = the later arrival; box times from the `boxStop` spans (race clock, C35). */
 export type DoubleStack = { first: DeepReadonly<PitStopRecord>; second: DeepReadonly<PitStopRecord>; firstBoxExit: Ms; secondBoxArrival: Ms; secondBoxExit: Ms };
 
+/** A stop's box: its closed boxStop span's frames `[startFrame, endFrame)` and times on the race clock (C35). */
+export type StopBox = { startFrame: number; endFrame: number; start: Ms; end: Ms };
+
 /** A session's stops by class. */
 export type StopClasses = {
+  /** Each stop's box (every class), by the stop record in the lists; a stop without a boxStop span of its own has none. */
+  boxes: ReadonlyMap<DeepReadonly<PitStopRecord>, StopBox>;
   routine: PitStopRecord[];
   penalty: PitStopRecord[];
   repair: PitStopRecord[];
   doubleStacks: DoubleStack[];
   /** Teaches nothing (math §2.4, R52; review I7). */
   unclassified: PitStopRecord[];
+  /**
+   * Whether the stop's box lies before frame `frame` (a timing-line crossing's): its box span covers no frame from
+   * `frame` on, decided by the projection module's readers (`spansOverlapping` or `situationAt` at `frame`, C26), never
+   * by a comparison against the span's bounds; undefined for a stop without a box.
+   */
+  boxBefore: (stop: DeepReadonly<PitStopRecord>, frame: number) => boolean | undefined;
 };
 
 const ACTIVITY = carActivityRaceSpans.machine;
 const BOX = 'boxStop';
 
-/** A closed boxStop span as a stop's box: frames `[startFrame, endFrame)`, times on the race clock. */
-type Box = { startFrame: number; endFrame: number; start: Ms; end: Ms };
+type Box = StopBox;
 
 /** The front wing's damage of a known damage record: either side damaged. */
 const frontWing = (d: DeepReadonly<DamageParts>): number => d.frontLeftWingPct + d.frontRightWingPct;
@@ -60,17 +70,32 @@ export function stopClasses(source: MembershipSource, teamOf: (car: CarId) => nu
 
   // Each stop's box, from the projection module's span coverage (C26).
   const boxOf = new Map<PitStopRecord, Box>();
+  // each stop's box span itself, so its side of a frame is the projection module's answer (C26)
+  const spanOf = new Map<DeepReadonly<PitStopRecord>, unknown>();
   const previousFrame = new Map<CarId, number>();
   for (const stop of stops) {
     const from = (previousFrame.get(stop.carId) ?? -1) + 1;
     previousFrame.set(stop.carId, stop.frame);
     let box: Box | undefined;
+    let span: unknown;
     for (const s of spansOverlapping(source, from, stop.frame + 1, ACTIVITY, stop.carId)) {
       if (s.kind !== BOX || s.startFrame < from || !('endFrame' in s) || typeof s.endFrame !== 'number' || !('end' in s) || typeof s.end !== 'number') continue;
-      if (box === undefined || s.startFrame > box.startFrame) box = { startFrame: s.startFrame, endFrame: s.endFrame, start: s.start, end: s.end };
+      if (box === undefined || s.startFrame > box.startFrame) {
+        box = { startFrame: s.startFrame, endFrame: s.endFrame, start: s.start, end: s.end };
+        span = s;
+      }
     }
-    if (box !== undefined) boxOf.set(stop, box);
+    if (box !== undefined) {
+      boxOf.set(stop, box);
+      spanOf.set(stop, span);
+    }
   }
+  // the box lies before `frame` when its span covers no frame from `frame` on
+  const boxBefore = (stop: DeepReadonly<PitStopRecord>, frame: number): boolean | undefined => {
+    const span = spanOf.get(stop);
+    if (span === undefined) return undefined;
+    return !spansOverlapping(source, frame, Infinity, ACTIVITY, stop.carId).includes(span as never);
+  };
 
   // The second car of each double stack: a teammate's box covering a frame of this stop's box, arriving earlier
   // (frame, then car id on the same frame).
@@ -93,7 +118,7 @@ export function stopClasses(source: MembershipSource, teamOf: (car: CarId) => nu
     }
   }
 
-  const classes: StopClasses = { routine: [], penalty: [], repair: [], doubleStacks: [], unclassified: [] };
+  const classes: StopClasses = { boxes: boxOf, routine: [], penalty: [], repair: [], doubleStacks: [], unclassified: [], boxBefore };
   for (const stop of stops) {
     if (stop.penaltyServed) {
       classes.penalty.push(stop);

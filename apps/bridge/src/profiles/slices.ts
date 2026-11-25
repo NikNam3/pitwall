@@ -254,6 +254,8 @@ export async function readStoredSlices(o: ReadStoredSlicesOptions): Promise<Stor
       track: o.track(row) as Known<DeepReadonly<TrackData>>,
       association: association(plan.ref, storedSlotsOf(row, projection), row.pwrecPath),
       gameVersion,
+      // its round: `rounds()`' over every stored session (C62 "Rounds"), never its weekend id
+      round: plan.round,
     }) as DeepReadonly<SessionSlice>;
     out.push({ ref: plan.ref, slice, round: plan.round, open: plan.open, gameVersion });
   }
