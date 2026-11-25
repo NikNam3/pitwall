@@ -23,6 +23,7 @@ import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues,
 import { perSessionPooled } from '../shared/estimation/index.ts';
 import type { LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/index.ts';
+import { isNewSet } from '../shared/tyre-prior.ts';
 import {
   AI_POPULATION,
   C3_PROFILE,
@@ -121,12 +122,12 @@ function measureFresh(slice: DeepReadonly<SessionSlice>): readonly FreshSession[
     if (sets === null) continue;
     const by = new Map<ProfileId, number[]>();
     for (const s of sets) {
-      if (s.fitted || s.wearPct !== 0) continue;
+      if (!isNewSet(s)) continue;
       const p = tyreProfileOf(slice, s.actualCompound);
       if (p === null || deferred(p, FRESH_OFFSET)) continue;
       by.set(p, [...(by.get(p) ?? []), s.lapDeltaMs]);
     }
-    if (by.size < 2) continue;
+    if (by.size <= 1) continue; // a contrast needs two compounds
     rows.push(new Map([...by].map(([p, xs]) => [p, xs.reduce((a, b) => a + b, 0) / xs.length])));
   }
   const ks = sortedIds(rows.flatMap((r) => [...r.keys()]));
@@ -308,7 +309,7 @@ function measureCurve(slice: DeepReadonly<SessionSlice>): readonly CurveSession[
     if (fitted === undefined) continue;
     const p = tyreProfileOf(slice, fitted.actualCompound);
     if (p === null || deferred(p, CURVE_KEYS[0] as EntryKey)) continue;
-    const fresh = sets.filter((x) => !x.fitted && x.wearPct === 0 && x.actualCompound === fitted.actualCompound);
+    const fresh = sets.filter((x) => isNewSet(x) && x.actualCompound === fitted.actualCompound);
     if (fresh.length === 0) continue;
     const delta = fresh.reduce((a, x) => a + x.lapDeltaMs, 0) / fresh.length;
     (points[p] ??= []).push({ w: fitted.wearPct, loss: -delta, v: ROUNDING_VAR_MS2 / fresh.length });
