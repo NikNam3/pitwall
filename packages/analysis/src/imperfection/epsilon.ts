@@ -1,6 +1,6 @@
 // What `imperfection` measures in one session (race model Plan 2 E18; math §2.7; design §11; supervisor rulings Q2–Q5;
 // C26, C39, C43, C62c): per driver role the laps' ε, each the signed sum of the lap's own mini-sector losses against
-// the driver's own reference (F6, the one detector: `mistakes`), with the lap's state and the state of each clean lap
+// the driver's own reference (F6, the one detector: `mistakes`, read as its per-lap summaries, F6SUM), with the lap's state and the state of each clean lap
 // the reference rests on (F6's `isCleanLap`), so `observe` can subtract the lap formula's change in state (Q5). A lap
 // gives an ε only when F6 measured every one of its mini-sectors as `own` and none of them big (Q2, Q4): a neutralised,
 // traffic, contact or excluded mini-sector, a mini-sector without a reference or a big loss leaves the lap out; so does
@@ -13,11 +13,11 @@ import {
   ActualCompound,
   actualCompoundFromCode,
   addLaps,
+  carDriverSpans,
   emptyCurrentLaps,
-  MINI_SECTORS,
   type Association,
+  type CarId,
   type LapRecord,
-  type MiniSectorLoss,
   type MistakesOutput,
   type Ms,
   type ProfileId,
@@ -29,14 +29,24 @@ import { namedProfiles } from '../incident-rates/counts.ts';
 import { DRIVER_DEFAULTS } from '../incident-rates/pooling.ts';
 import { REFERENCE_LAPS } from '../mistakes/fold.ts';
 import { isCleanLap } from '../mistakes/index.ts';
-import { progressLapsIndex } from '../shared/lap-formula/index.ts';
+import { progressLapsIndexOfCurrent, type LapState } from '../shared/lap-formula/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 
-/** A lap's state as the lap formula's state part reads it (`statePartMs`): session progress, fuel, set age, wear. */
-export type LapStateOf = { progressLaps: number; fuelKg: number; setAgeLaps: number; wearPct: number };
+const CAR_DRIVER = carDriverSpans.machine;
 
-/** One lap's ε before the state is subtracted: its own losses' sum, its state and tyre profile, and each of F6's reference laps' state and tyre profile. */
-export type LapEpsilon = { eps: number; state: LapStateOf; tyre: ProfileId | null; reference: readonly { state: LapStateOf; tyre: ProfileId | null }[] };
+/**
+ * A lap record's state as the lap formula's state part reads it (`statePartMs`: session progress, fuel, set age, wear;
+ * no difficulty term, it cancels within a session) and its tyre profile: one object per lap record, whichever laps it
+ * serves (its own, and as a reference lap).
+ */
+export type LapPoint = { state: LapState; tyre: ProfileId | null };
+
+/**
+ * One lap's ε before the state is subtracted: its own losses' sum, its own point, and F6's reference laps as a range of
+ * its car's clean laps' points (`clean`, ascending by lap number, one array per car shared by the car's laps): the
+ * `count` before index `end`, each known (a lap with a hidden reference state gives none, C8).
+ */
+export type LapEpsilon = { eps: number; own: LapPoint; clean: readonly (LapPoint | null)[]; end: number; count: number };
 
 /** One session's laps per profile its roles name (none: named, no data), with its age weight, track and setting. */
 export type SessionEpsilons = {
@@ -69,10 +79,10 @@ const wearOf = (lap: DeepReadonly<LapRecord>): number | undefined => {
 };
 
 /** A lap's state at its start (the lap formula's state, R48: progress at the lap's start); undefined where realism hid a part (C8). */
-function stateOf(lap: DeepReadonly<LapRecord>, progressAt: (at: Ms) => number): LapStateOf | undefined {
+function stateOf(lap: DeepReadonly<LapRecord>, progressAt: (at: Ms) => number, race: boolean): LapState | undefined {
   const wear = wearOf(lap);
   if (!lap.fuelAtStartKg.known || wear === undefined) return undefined;
-  return { progressLaps: progressAt(lap.completedAt - lap.lapTimeMs), fuelKg: lap.fuelAtStartKg.value, setAgeLaps: lap.tyreAgeAtStart, wearPct: wear };
+  return { progressLaps: progressAt(lap.completedAt - lap.lapTimeMs), fuelKg: lap.fuelAtStartKg.value, setAgeLaps: lap.tyreAgeAtStart, wearPct: wear, difficulty: null, race };
 }
 
 /** A car's stretch of one driver role: its frames `[from, to)` and the profile the role names (null: none). */
@@ -93,16 +103,35 @@ function stretchesOf(slice: DeepReadonly<SessionSlice>): Map<number, Stretch[]> 
 }
 
 /**
+ * The slice's membership source for `dryLaps` (C20, C26, C39): its projection's closed spans and, as its situation, the
+ * open car-driver spans its role frames carry (a running session's); a stored slice, every span closed, has none. The
+ * same as fuel's (`fuel/estimators.ts`, not exported), until B8FIX's shared one in `shared/slices` replaces both.
+ */
+function membershipSourceOf(slice: DeepReadonly<SessionSlice>): MembershipSource {
+  const open: { machine: string; carId: CarId; kind: 'ai' | 'human'; startFrame: number }[] = [];
+  for (const r of slice.roleFrames) {
+    for (const kind of ['ai', 'human'] as const) {
+      for (const x of r[kind]) if (x.to === undefined) open.push({ machine: CAR_DRIVER, carId: r.car, kind, startFrame: x.from });
+    }
+  }
+  const history = slice.projection as unknown as MembershipSource['history'];
+  if (open.length === 0) return { history };
+  return { history, situation: { byMachine: { [CAR_DRIVER]: open } } } as unknown as MembershipSource;
+}
+
+/**
  * The profile of the role that drove every mini-sector of a lap: each loss describes its end crossing's frame, so it
- * belongs to the role holding the frame before it (C26); the frames are in order, so the first's and the last's lying in
- * one stretch puts every one in it. Undefined where none did.
+ * belongs to the role holding the frame before it (C26); F6's lap summary holds the lap's first and last such frame, so
+ * their lying in one stretch puts every one in it. Undefined where none did.
  */
 function profileOf(firstFrame: number, lastFrame: number, stretches: readonly Stretch[]): ProfileId | undefined {
   const first = firstFrame - 1;
   const last = lastFrame - 1;
-  const s = stretches.find((x) => x.from <= first && first < x.to);
-  if (s === undefined || s.profile === null || !(last < s.to)) return undefined;
-  return s.profile;
+  for (const s of stretches) {
+    if (!(s.from <= first && first < s.to)) continue;
+    return s.profile === null || !(last < s.to) ? undefined : s.profile;
+  }
+  return undefined;
 }
 
 /** The last index in ascending `xs` whose value is < `x`, or −1. */
@@ -127,90 +156,78 @@ export function epsilonsOf(out: DeepReadonly<MistakesOutput>, slice: DeepReadonl
   if (slice.kind !== 'race' && slice.kind !== 'practice') return result;
   const roles = stretchesOf(slice);
   const raw = slice.projection.laps as readonly LapRecord[];
-  // session progress (R48), built once per pass; the laps' dryness through one `dryLaps` pass over the candidates
-  // (round-2 ruling Q4, round-3 ruling Q1: one dry rule, C43; R19)
-  const progressAt = progressLapsIndex(raw);
-  const candidates: { lap: DeepReadonly<LapRecord>; list: LapEpsilon[]; entry: LapEpsilon }[] = [];
-  // per car its current lap records by lap number (the domain's rule, C25)
+  // per car its current lap records by lap number (the domain's rule, C25), and, flattened by car then lap number
+  // (`currentLaps`' order), the current laps session progress (R48) is built from, once per pass (F6SUM); the laps'
+  // dryness through one `dryLaps` pass over the candidates (round-2 ruling Q4, round-3 ruling Q1: one dry rule, C43; R19)
   const byCar = addLaps(emptyCurrentLaps(), raw) as readonly (Readonly<Record<number, DeepReadonly<LapRecord>>> | undefined)[];
-  out.byCar.forEach((entries, carIndex) => {
+  // with, per car, its clean lap numbers, ascending: F6's reference laps (F6's `isCleanLap`, C43)
+  const current: DeepReadonly<LapRecord>[] = [];
+  const cleanOf: number[][] = [];
+  byCar.forEach((records, car) => {
+    if (records === undefined) return;
+    const clean: number[] = [];
+    for (const r of Object.values(records)) {
+      current.push(r);
+      if (isCleanLap(r)) clean.push(r.lapNumber);
+    }
+    cleanOf[car] = clean;
+  });
+  const progressAt = progressLapsIndexOfCurrent(current);
+  // each named profile's list, by profile
+  const listOf = new Map<ProfileId, LapEpsilon[]>(Object.entries(byProfile));
+  // the candidates: each lap, the list it joins and its entry, in three parallel lists
+  const candidateLaps: DeepReadonly<LapRecord>[] = [];
+  const candidateLists: LapEpsilon[][] = [];
+  const candidateEntries: LapEpsilon[] = [];
+  out.lapSummaries.forEach((summaries, carIndex) => {
     const records = byCar[carIndex];
     const stretches = roles.get(carIndex);
-    if (records === undefined || stretches === undefined || entries.length === 0) return;
-    // per lap number its state (null: realism hid a part) and tyre profile, computed once
-    const states: (LapStateOf | null)[] = [];
-    const stateAt = (n: number): LapStateOf | null => {
-      const known = states[n];
+    const clean = cleanOf[carIndex];
+    if (records === undefined || stretches === undefined || clean === undefined || summaries.length === 0) return;
+    // per lap number its point (null: realism hid a part of its state, C8), one object for every lap it serves
+    const points: (LapPoint | null)[] = [];
+    const pointAt = (n: number): LapPoint | null => {
+      const known = points[n];
       if (known !== undefined) return known;
       const r = records[n];
-      const s = r === undefined ? null : (stateOf(r, progressAt) ?? null);
-      states[n] = s;
-      return s;
+      const s = r === undefined ? undefined : stateOf(r, progressAt, result.race);
+      const p = s === undefined ? null : { state: s, tyre: tyreOf(slice.association, r as DeepReadonly<LapRecord>) };
+      points[n] = p;
+      return p;
     };
-    const tyres: (ProfileId | null)[] = [];
-    const tyreAt = (n: number): ProfileId | null => {
-      const known = tyres[n];
-      if (known !== undefined) return known;
-      const s = tyreOf(slice.association, records[n] as DeepReadonly<LapRecord>);
-      tyres[n] = s;
-      return s;
-    };
-    // the car's clean lap numbers, ascending: F6's reference laps (F6's `isCleanLap`, C43)
-    const clean: number[] = [];
-    for (const r of Object.values(records)) if (isCleanLap(r)) clean.push(r.lapNumber);
-    let from = 0;
-    while (from < entries.length) {
-      // one run of entries of one lap: its own losses' sum when it has every mini-sector, each `own` and none big
-      const first = entries[from] as DeepReadonly<MiniSectorLoss>;
-      const lapNumber = first.lap;
-      let to = from;
-      let ownOnly = true;
-      let eps = 0;
-      let last = first;
-      for (; to < entries.length; to++) {
-        const e = entries[to] as DeepReadonly<MiniSectorLoss>;
-        if (e.lap !== lapNumber) break;
-        last = e;
-        if (!ownOnly) continue;
-        if (e.kind !== 'own' || e.big) ownOnly = false;
-        else eps += e.lossMs;
-      }
-      const count = to - from;
-      from = to;
-      if (!ownOnly || count !== MINI_SECTORS) continue;
+    // the clean laps' points, filled as laps reach back to them (index aligned with `clean`)
+    const cleanPoints: (LapPoint | null)[] = [];
+    for (const sum of summaries) {
+      // F6's lap summary (F6SUM, C43): every mini-sector measured, each `own` and none big, and their losses' sum
+      if (!sum.allOwn) continue;
+      const lapNumber = sum.lap;
       const lap = records[lapNumber];
       if (lap === undefined) continue;
-      const profile = profileOf(first.frame, last.frame, stretches);
+      const profile = profileOf(sum.firstFrame, sum.lastFrame, stretches);
       if (profile === undefined) continue;
-      const list = Object.hasOwn(byProfile, profile) ? byProfile[profile] : undefined;
+      const list = listOf.get(profile);
       if (list === undefined) continue;
-      const state = stateAt(lapNumber);
-      if (state === null) continue;
-      // the clean laps before it F6's reference rests on, at most REFERENCE_LAPS, the latest first; a hidden state among
-      // them leaves the lap out (C8)
-      const reference: { state: LapStateOf; tyre: ProfileId | null }[] = [];
+      const own = pointAt(lapNumber);
+      if (own === null) continue;
+      // the clean laps before it F6's reference rests on, at most REFERENCE_LAPS; a hidden state among them leaves the
+      // lap out (C8)
+      const end = lastBelow(clean, lapNumber) + 1;
+      const count = Math.min(REFERENCE_LAPS, end);
+      if (count === 0) continue;
       let hidden = false;
-      for (let k = lastBelow(clean, lapNumber); k >= 0 && reference.length < REFERENCE_LAPS; k--) {
-        const n = clean[k] as number;
-        const s = stateAt(n);
-        if (s === null) {
-          hidden = true;
-          break;
-        }
-        reference.push({ state: s, tyre: tyreAt(n) });
+      for (let k = end - count; k < end; k++) {
+        let p = cleanPoints[k];
+        if (p === undefined) cleanPoints[k] = p = pointAt(clean[k] as number);
+        if (p === null) hidden = true;
       }
-      if (hidden || reference.length === 0) continue;
-      candidates.push({ lap, list, entry: { eps, state, tyre: tyreAt(lapNumber), reference } });
+      if (hidden) continue;
+      candidateLaps.push(lap);
+      candidateLists.push(list);
+      candidateEntries.push({ eps: sum.ownLossMs, own, clean: cleanPoints, end, count });
     }
   });
-  if (candidates.length === 0) return result;
-  const dry = dryLaps(
-    candidates.map((c) => c.lap),
-    slice.projection.weather,
-    { history: slice.projection } as unknown as MembershipSource,
-  );
-  candidates.forEach((c, i) => {
-    if (dry[i] === true) c.list.push(c.entry);
-  });
+  if (candidateLaps.length === 0) return result;
+  const dry = dryLaps(candidateLaps, slice.projection.weather, membershipSourceOf(slice));
+  for (let i = 0; i < candidateLaps.length; i++) if (dry[i] === true) (candidateLists[i] as LapEpsilon[]).push(candidateEntries[i] as LapEpsilon);
   return result;
 }
