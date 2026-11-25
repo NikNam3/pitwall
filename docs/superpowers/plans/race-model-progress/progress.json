@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T10:46+01:00",
+ "updated": "2026-11-25T12:23+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -302,7 +302,7 @@
      "id": "E13",
      "name": "wear-terms",
      "state": "review",
-     "updated": "2026-11-25T10:46+01:00"
+     "updated": "2026-11-25T12:23+01:00"
     },
     {
      "id": "E14",
@@ -373,20 +373,20 @@
     {
      "id": "C7",
      "name": "Two-layer MC draw",
-     "state": "implement",
-     "updated": "2026-11-25T10:46+01:00"
+     "state": "test",
+     "updated": "2026-11-25T12:23+01:00"
     },
     {
      "id": "M7",
      "name": "Learning in the bridge",
      "state": "test",
-     "updated": "2026-11-25T10:46+01:00"
+     "updated": "2026-11-25T12:23+01:00"
     },
     {
      "id": "M10",
      "name": "Score with given profiles",
      "state": "test",
-     "updated": "2026-11-25T10:46+01:00"
+     "updated": "2026-11-25T12:23+01:00"
     },
     {
      "id": "X1",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "11:10 Nov 25: batch 8 merged (E3, E12, M7a + B7FIX, M8D): 29 of 44. E13 ready. Running: F6SUM, C7 (impl), M7, M10 (tests). Then E18 r4, M9p, X1, H3, H4. Waiting on the user: Q12. Plan 2 end ~night Nov 25"
+ "eta": "12:35 Nov 25 (resumed): 29 of 44 merged. User answered Q12 (contract C31.2 changed) and Q13 (math §12: the draw matches R35). Running: F6SUM, M7, M10 (tests), B8FIX (batch 8 review fixes). Queued: C7 round 2, E18 r4, then batch 9 (E13, F6SUM, B8FIX). Plan 2 end ~night Nov 25"
 }
