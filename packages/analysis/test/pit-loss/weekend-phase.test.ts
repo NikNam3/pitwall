@@ -66,7 +66,7 @@ const aggregateIn = (phase: WeekendPhase) => {
 
 describe('pit-loss: the weekend phase (C14, C41, C44)', () => {
   it("pit-loss's behaviour table covers every weekend-phase kind", () => {
-    expect(Object.keys(PIT_LOSS_BEHAVIOUR)).toEqual(['weekend-phase']);
+    expect(Object.keys(PIT_LOSS_BEHAVIOUR)).toEqual(['weekend-phase', 'car-activity-race']);
     expect(Object.keys(PIT_LOSS_BEHAVIOUR['weekend-phase']!).sort()).toEqual([...weekendPhaseSpans.kinds].sort());
     // the rows: only the race makes lap 1 no reference lap; `none` follows degradation's row (spec 4.3 names no phase)
     expect(PIT_LOSS_BEHAVIOUR['weekend-phase']).toEqual({
