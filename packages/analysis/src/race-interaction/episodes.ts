@@ -36,8 +36,12 @@ import { median } from '../shared/stats.ts';
 import { RACE_INTERACTION_BEHAVIOUR } from './behaviour.ts';
 import type { RaceInteractionConfig } from './config.ts';
 
-/** One braking zone passed while following: its index in the track's braking zones, the pace advantage, and what happened. */
-export type EpisodeZone = { zone: number; advantageMs: number; drs: boolean; wet: boolean; passed: boolean };
+/**
+ * One braking zone passed while following: its index in the track's braking zones, the follower's lap it lies on (so a
+ * reader can tell which driver role drove it, by the frame that lap describes, C26), the pace advantage, and what
+ * happened.
+ */
+export type EpisodeZone = { zone: number; lap: number; advantageMs: number; drs: boolean; wet: boolean; passed: boolean };
 
 /** A follower held behind one leader, zone by zone. */
 export type FollowingEpisode = { follower: CarId; leader: CarId; zones: EpisodeZone[] };
@@ -63,7 +67,7 @@ export function excludedLap(lap: DeepReadonly<LapRecord>, ctx: LapFilterCtx): bo
 }
 
 /** The lap filter's checks on the lap record itself (the cheap ones, so membership runs only for the laps they keep). */
-function excludedByLap(lap: DeepReadonly<LapRecord>, config: RaceInteractionConfig): boolean {
+export function excludedByLap(lap: DeepReadonly<LapRecord>, config: RaceInteractionConfig): boolean {
   if (lap.lapNumber <= 1 || lap.inLap || lap.outLap || touchesNeutralisation(lap)) return true;
   const damage = lap.damageAtEnd;
   if (!damage.known) return false;
@@ -109,7 +113,7 @@ const pointOf = (fraction: number): Point => {
 const AT_CROSSING = 1e-9;
 
 /** A projection without facts: the lap filter's sources hold only the spans of its machines. */
-const NO_FACTS = { laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], appendedAt: {} } as const;
+export const NO_FACTS ={ laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], appendedAt: {} } as const;
 
 /** The number of entries of the ascending `xs` at or below `x`. */
 const countAtOrBelow = (xs: readonly number[], x: number): number => {
@@ -129,7 +133,7 @@ const countAtOrBelow = (xs: readonly number[], x: number): number => {
  * (`filterSources`); a car's frames between the same two span boundaries (a span's start or end frame, C26) share one
  * membership, so it is computed once per such stretch.
  */
-function membershipFilter(source: MembershipSource): (lap: { carId: CarId; frame: FrameNumber }) => boolean {
+export function membershipFilter(source: MembershipSource): (lap: { carId: CarId; frame: FrameNumber }) => boolean {
   const sourceOf = filterSources(source);
   const memo = new Map<CarId, { boundaries: number[]; excluded: Map<number, boolean> }>();
   return (lap) => {
@@ -195,7 +199,206 @@ function filterSources(source: MembershipSource): (car: CarId) => MembershipSour
 const nth = (xs: ArrayLike<number>, i: number): number => xs[i] ?? Number.NaN;
 
 /** The race order at one point of one lap: the cars that passed it by time, their times, and each car's rank (-1 without). */
-type Order = { cars: CarId[]; at: number[]; rank: Int16Array };
+export type Order = { cars: CarId[]; at: number[]; rank: Int16Array };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The rule's pieces: `episodesOf` runs them over the whole projection, the held-zones calculator (`zones-calculator.ts`,
+// C31) over the laps a frame changed; one rule either way (C43)
+
+/**
+ * The braking zones' geometry on the lap (the track file's, C62b): the points read, by index: the line (0), each braking
+ * zone's start (1 + z), the DRS detection points after them; per braking zone the point of the DRS zone's detection
+ * leading into it (and whether it lies on the lap before); the mini-sector segments read, by column of a crossing table;
+ * per point its columns (`from`: its segment's, `to`: the next segment's, on the next lap after the last segment) and the
+ * fraction between them (`within`, 0 at the crossing itself).
+ */
+export type ZoneGeometry = {
+  zoneCount: number;
+  pointCount: number;
+  drsFeed: readonly ({ point: number; lapBefore: boolean } | undefined)[];
+  segmentsRead: readonly number[];
+  from: readonly number[];
+  to: readonly number[];
+  wraps: readonly boolean[];
+  within: readonly number[];
+};
+
+/** `track`'s zone geometry; undefined without braking zones (no zone, no episode). */
+export function zoneGeometry(track: DeepReadonly<TrackData>): ZoneGeometry | undefined {
+  if (!track.brakingZones.known || track.brakingZones.value.length === 0) return undefined;
+  const brakingStarts = track.brakingZones.value.map((z) => z.start).sort((a, b) => a - b);
+  const drsZones = track.drsZones.known ? track.drsZones.value : [];
+  const points: Point[] = [{ segment: 0, within: 0 }, ...brakingStarts.map(pointOf)];
+  const drsFeed = brakingStarts.map((start) => {
+    const zone = drsZones.find((d) => firstZoneAfter(brakingStarts, d.end) === start);
+    if (zone === undefined) return undefined;
+    points.push(pointOf(zone.detection));
+    return { point: points.length - 1, lapBefore: zone.detection > start };
+  });
+  // the segments read (each point's and the next), by column of the crossing table: -1 for a segment not read
+  const column = new Int8Array(MINI_SECTORS).fill(-1);
+  const segmentsRead: number[] = [];
+  for (const p of points) {
+    for (const segment of [p.segment, (p.segment + 1) % MINI_SECTORS]) {
+      if (column[segment] === -1) {
+        column[segment] = segmentsRead.length;
+        segmentsRead.push(segment);
+      }
+    }
+  }
+  return {
+    zoneCount: brakingStarts.length,
+    pointCount: points.length,
+    drsFeed,
+    segmentsRead,
+    from: points.map((p) => column[p.segment] as number),
+    to: points.map((p) => column[(p.segment + 1) % MINI_SECTORS] as number),
+    wraps: points.map((p) => p.segment + 1 >= MINI_SECTORS),
+    within: points.map((p) => (p.within < AT_CROSSING ? 0 : p.within)),
+  };
+}
+
+/**
+ * A car's time at point `p` of lap `lap`, from its crossing times `cell(lap, column)` (NaN without one): interpolated
+ * between the point's segment's crossing and the next one's (on the next lap after the last segment, only where
+ * `hasNext`); NaN where a crossing it needs is missing.
+ */
+export function pointTime(g: ZoneGeometry, cell: (lap: number, column: number) => number, lap: number, p: number, hasNext: boolean): number {
+  const t0 = cell(lap, g.from[p] as number);
+  if (Number.isNaN(t0)) return Number.NaN;
+  const w = g.within[p] as number;
+  if (w === 0) return t0;
+  const t1 = g.wraps[p] ? (hasNext ? cell(lap + 1, g.to[p] as number) : Number.NaN) : cell(lap, g.to[p] as number);
+  return Number.isNaN(t1) ? Number.NaN : t0 + w * (t1 - t0);
+}
+
+/** The race order of `cars` (in id order) at one point by `timeOf` (NaN: not there): insertion by time, ties by car id; a field of about 20 cars. */
+export function orderOf(cars: readonly CarId[], carSlots: number, timeOf: (car: CarId) => number): Order {
+  const byRank: CarId[] = [];
+  const at: number[] = [];
+  for (const car of cars) {
+    const t = timeOf(car);
+    if (Number.isNaN(t)) continue;
+    let i = at.length;
+    byRank.push(car);
+    at.push(t);
+    for (; i > 0 && nth(at, i - 1) > t; i--) {
+      byRank[i] = byRank[i - 1] as CarId;
+      at[i] = nth(at, i - 1);
+    }
+    byRank[i] = car;
+    at[i] = t;
+  }
+  const rank = new Int16Array(carSlots).fill(-1);
+  for (let i = 0; i < byRank.length; i++) rank[byRank[i] as CarId] = i;
+  return { cars: byRank, at, rank };
+}
+
+/** What the per-lap rule reads of a race: the order at a point, a car's time at a point, a lap's use and record. */
+export type LapTables = {
+  orderAt(lap: number, p: number): Order;
+  timeAt(car: CarId, lap: number, p: number): number;
+  isUsable(car: CarId, lap: number): boolean;
+  lapOf(car: CarId, lap: number): DeepReadonly<LapRecord> | undefined;
+};
+
+/**
+ * One held braking zone before the pace advantage is known: its sequence number (`(lap − 1) × zones + zone`), the
+ * follower and the car ahead, and what happened.
+ */
+export type ZoneCandidate = { seq: number; follower: CarId; leader: CarId; zone: number; lap: number; drs: boolean; wet: boolean; passed: boolean };
+
+/** Whether `car` has DRS at braking zone `z` of lap `lap` (relative: the car ahead is not itself in range). */
+function drsAt(g: ZoneGeometry, t: LapTables, config: RaceInteractionConfig, car: CarId, lap: number, z: number): boolean {
+  const feed = g.drsFeed[z];
+  if (feed === undefined || lap < config.drsFromLap) return false;
+  const detectionLap = feed.lapBefore ? lap - 1 : lap;
+  const order = t.orderAt(detectionLap, feed.point);
+  const i = order.rank[car] ?? -1;
+  if (i <= 0 || nth(order.at, i) - nth(order.at, i - 1) > config.drsRangeMs) return false;
+  return i === 1 || nth(order.at, i - 1) - nth(order.at, i - 2) > config.drsRangeMs;
+}
+
+/**
+ * The held braking zones of lap `lap` (2 or later), zone by zone in race order: a car within `minGapMs` plus
+ * `heldSlackMs` of the car directly ahead at the zone's start, both cars' laps and next laps usable, both seen at the
+ * next zone (`followerLaps` narrowing the follower's laps). Whether the follower is at least as fast is the episode's
+ * (`assembleEpisodes`: the pace is the race's).
+ */
+export function lapCandidates(lap: number, g: ZoneGeometry, t: LapTables, config: RaceInteractionConfig, followerLaps?: FollowerLaps): ZoneCandidate[] {
+  const heldGapMs = config.minGapMs + config.heldSlackMs;
+  const zoneCount = g.zoneCount;
+  const out: ZoneCandidate[] = [];
+  for (let z = 0; z < zoneCount; z++) {
+    const p = 1 + z;
+    const nextLap = z + 1 < zoneCount ? lap : lap + 1;
+    const nextP = 1 + ((z + 1) % zoneCount);
+    const seq = (lap - 1) * zoneCount + z;
+    const order = t.orderAt(lap, p);
+    for (let i = 1; i < order.cars.length; i++) {
+      const follower = order.cars[i];
+      const leader = order.cars[i - 1];
+      if (follower === undefined || leader === undefined || nth(order.at, i) - nth(order.at, i - 1) > heldGapMs) continue;
+      if (!t.isUsable(follower, lap) || !t.isUsable(leader, lap) || !t.isUsable(follower, nextLap) || !t.isUsable(leader, nextLap)) continue;
+      if (followerLaps !== undefined && !followerLaps(follower, lap)) continue;
+      const followerNext = t.timeAt(follower, nextLap, nextP);
+      const leaderNext = t.timeAt(leader, nextLap, nextP);
+      if (Number.isNaN(followerNext) || Number.isNaN(leaderNext)) continue;
+      const compound = t.lapOf(follower, lap)?.visualCompound;
+      out.push({ seq, follower, leader, zone: z, lap, drs: drsAt(g, t, config, follower, lap, z), wet: compound === 'inter' || compound === 'wet', passed: followerNext < leaderNext });
+    }
+  }
+  return out;
+}
+
+/**
+ * Each car's pace: the median of `degradation`'s residuals against the field (O2, C43; `residualsOf`, by lap) over its
+ * free-air laps (the shared rule, `isFree`), else over every lap with one; NaN without any.
+ */
+export function carPace(cars: readonly CarId[], carSlots: number, residualsOf: (car: CarId) => Iterable<readonly [number, number]>, isFree: (car: CarId, lap: number) => boolean): Float64Array {
+  const pace = new Float64Array(carSlots).fill(Number.NaN);
+  for (const car of cars) {
+    const freeAir: number[] = [];
+    const all: number[] = [];
+    for (const [lap, residual] of residualsOf(car)) {
+      all.push(residual);
+      if (isFree(car, lap)) freeAir.push(residual);
+    }
+    const carPace = median(freeAir.length > 0 ? freeAir : all);
+    if (carPace !== undefined) pace[car] = carPace;
+  }
+  return pace;
+}
+
+/**
+ * The following episodes of `candidates` (in sequence order, race order within a zone) at the cars' `pace`: a zone's pace
+ * advantage is the leader's pace minus the follower's; a slower car behind is not held (spec 5.4), so only a follower at
+ * least as fast keeps a zone. A pair's zones at consecutive sequence numbers are one episode.
+ */
+export function assembleEpisodes(candidates: Iterable<ZoneCandidate>, pace: ArrayLike<number>): FollowingEpisode[] {
+  const episodes: FollowingEpisode[] = [];
+  /** The open episode of each (follower, leader) pair, and the sequence number of its last zone. */
+  const open = new Map<number, { episode: FollowingEpisode; seq: number }>();
+  for (const c of candidates) {
+    const advantageMs = Math.round(nth(pace, c.leader) - nth(pace, c.follower));
+    if (Number.isNaN(advantageMs) || advantageMs < 0) continue;
+    const zone: EpisodeZone = { zone: c.zone, lap: c.lap, advantageMs, drs: c.drs, wet: c.wet, passed: c.passed };
+    const pair = c.follower * PAIR_STRIDE + c.leader;
+    const last = open.get(pair);
+    if (last !== undefined && last.seq === c.seq - 1) {
+      last.episode.zones.push(zone);
+      last.seq = c.seq;
+    } else {
+      const episode: FollowingEpisode = { follower: c.follower, leader: c.leader, zones: [zone] };
+      episodes.push(episode);
+      open.set(pair, { episode, seq: c.seq });
+    }
+  }
+  return episodes;
+}
+
+/** More than any car id: a pair's key is `follower × this + leader`. */
+const PAIR_STRIDE = 1 << 16;
 
 /**
  * The following episodes of `source` (its projection, and its situation's open spans for the filter's membership), on
@@ -209,33 +412,10 @@ export function episodesOf(
   freeAirGapMs: Ms,
   followerLaps?: FollowerLaps,
 ): FollowingEpisode[] {
-  if (!track.brakingZones.known || track.brakingZones.value.length === 0) return [];
-  const brakingStarts = track.brakingZones.value.map((z) => z.start).sort((a, b) => a - b);
-  const zoneCount = brakingStarts.length;
-  const drsZones = track.drsZones.known ? track.drsZones.value : [];
+  const g = zoneGeometry(track);
+  if (g === undefined) return [];
   const history = source.history;
-
-  // the points read, by index: the line (0), each braking zone's start (1 + z), the DRS detection points after them
-  const points: Point[] = [{ segment: 0, within: 0 }, ...brakingStarts.map(pointOf)];
-  /** Per braking zone, the point index of the detection point of the DRS zone leading into it, and whether it lies on the lap before. */
-  const drsFeed = brakingStarts.map((start) => {
-    const zone = drsZones.find((d) => firstZoneAfter(brakingStarts, d.end) === start);
-    if (zone === undefined) return undefined;
-    points.push(pointOf(zone.detection));
-    return { point: points.length - 1, lapBefore: zone.detection > start };
-  });
-  const pointCount = points.length;
-  // the segments read (each point's and the next), by column of the crossing table: -1 for a segment not read
-  const column = new Int8Array(MINI_SECTORS).fill(-1);
-  const segmentsRead: number[] = [];
-  for (const p of points) {
-    for (const segment of [p.segment, (p.segment + 1) % MINI_SECTORS]) {
-      if (column[segment] === -1) {
-        column[segment] = segmentsRead.length;
-        segmentsRead.push(segment);
-      }
-    }
-  }
+  const { pointCount, segmentsRead } = g;
   const columns = segmentsRead.length;
 
   // the current laps (C25) by car and lap number
@@ -269,27 +449,12 @@ export function episodesOf(
   // `(car * laps + lap) * columns + k` of `at` is the car's crossing of lap `lap` at column `k`
   const times = new Float64Array(carSlots * laps * pointCount).fill(Number.NaN);
   const slot = (car: number, lap: number, p: number): number => (car * laps + lap) * pointCount + p;
-  // per point its crossing table columns: its segment's (`from`) and the next segment's (`to`, on the next lap after the
-  // last segment); `within` the fraction between them, 0 at the crossing itself
-  const from = points.map((p) => column[p.segment] as number);
-  const to = points.map((p) => column[(p.segment + 1) % MINI_SECTORS] as number);
-  const wraps = points.map((p) => p.segment + 1 >= MINI_SECTORS);
-  const within = points.map((p) => (p.within < AT_CROSSING ? 0 : p.within));
   for (const car of cars) {
+    const cell = (lap: number, column: number): number => nth(at, (car * laps + lap) * columns + column);
     for (let lap = 1; lap < laps; lap++) {
-      const row = (car * laps + lap) * columns;
       const out = slot(car, lap, 0);
-      for (let p = 0; p < pointCount; p++) {
-        const t0 = at[row + (from[p] as number)] as number;
-        if (Number.isNaN(t0)) continue;
-        const w = within[p] as number;
-        if (w === 0) {
-          times[out + p] = t0;
-          continue;
-        }
-        const t1 = wraps[p] ? (lap + 1 < laps ? (at[row + columns + (to[p] as number)] as number) : Number.NaN) : (at[row + (to[p] as number)] as number);
-        if (!Number.isNaN(t1)) times[out + p] = t0 + w * (t1 - t0);
-      }
+      const hasNext = lap + 1 < laps;
+      for (let p = 0; p < pointCount; p++) times[out + p] = pointTime(g, cell, lap, p, hasNext);
     }
   }
   const timeAt = (car: CarId, lap: number, p: number): number => (lap < laps ? nth(times, slot(car, lap, p)) : Number.NaN);
@@ -298,101 +463,22 @@ export function episodesOf(
     const key = lap * pointCount + p;
     let order = orders[key];
     if (order === undefined) {
-      // insertion by time, ties by car id (cars come in id order): a field of about 20 cars
-      const byRank: CarId[] = [];
-      const at: number[] = [];
-      for (const car of cars) {
-        const t = timeAt(car, lap, p);
-        if (Number.isNaN(t)) continue;
-        let i = at.length;
-        byRank.push(car);
-        at.push(t);
-        for (; i > 0 && nth(at, i - 1) > t; i--) {
-          byRank[i] = byRank[i - 1] as CarId;
-          at[i] = nth(at, i - 1);
-        }
-        byRank[i] = car;
-        at[i] = t;
-      }
-      const rank = new Int16Array(carSlots).fill(-1);
-      for (let i = 0; i < byRank.length; i++) rank[byRank[i] as CarId] = i;
-      order = { cars: byRank, at, rank };
+      order = orderOf(cars, carSlots, (car) => timeAt(car, lap, p));
       orders[key] = order;
     }
     return order;
   };
+  const tables: LapTables = { orderAt, timeAt, isUsable, lapOf };
 
   // each car's pace: the median of `degradation`'s residuals against the field (O2, C43) over its free-air laps (the
   // shared rule), else over its usable laps
   const residuals = fieldResiduals(current, isUsable);
-  const pace = new Float64Array(carSlots).fill(Number.NaN);
   const free = freeAirLaps(history, freeAirGapMs);
-  for (const car of cars) {
-    const freeAir: number[] = [];
-    const all: number[] = [];
-    for (const [lap, residual] of residuals.get(car) ?? []) {
-      all.push(residual);
-      if (free.isFree(car, lap)) freeAir.push(residual);
-    }
-    const carPace = median(freeAir.length > 0 ? freeAir : all);
-    if (carPace !== undefined) pace[car] = carPace;
-  }
+  const pace = carPace(cars, carSlots, (car) => residuals.get(car) ?? [], (car, lap) => free.isFree(car, lap));
 
-  /** Whether `car` has DRS at braking zone `z` of lap `lap` (relative: the car ahead is not itself in range). */
-  const drsAt = (car: CarId, lap: number, z: number): boolean => {
-    const feed = drsFeed[z];
-    if (feed === undefined || lap < config.drsFromLap) return false;
-    const detectionLap = feed.lapBefore ? lap - 1 : lap;
-    const order = orderAt(detectionLap, feed.point);
-    const i = order.rank[car] ?? -1;
-    if (i <= 0 || nth(order.at, i) - nth(order.at, i - 1) > config.drsRangeMs) return false;
-    return i === 1 || nth(order.at, i - 1) - nth(order.at, i - 2) > config.drsRangeMs;
-  };
-
-  const heldGapMs = config.minGapMs + config.heldSlackMs;
-  const episodes: FollowingEpisode[] = [];
-  /** The open episode of each (follower, leader) pair, by `follower × slots + leader`, and the sequence number of its last zone. */
-  const open = new Map<number, { episode: FollowingEpisode; seq: number }>();
-  for (let lap = 2; lap <= lastLap; lap++) {
-    for (let z = 0; z < zoneCount; z++) {
-      const p = 1 + z;
-      const nextLap = z + 1 < zoneCount ? lap : lap + 1;
-      const nextP = 1 + ((z + 1) % zoneCount);
-      const seq = (lap - 1) * zoneCount + z;
-      const order = orderAt(lap, p);
-      for (let i = 1; i < order.cars.length; i++) {
-        const follower = order.cars[i];
-        const leader = order.cars[i - 1];
-        if (follower === undefined || leader === undefined || nth(order.at, i) - nth(order.at, i - 1) > heldGapMs) continue;
-        if (!isUsable(follower, lap) || !isUsable(leader, lap) || !isUsable(follower, nextLap) || !isUsable(leader, nextLap)) continue;
-        if (followerLaps !== undefined && !followerLaps(follower, lap)) continue;
-        const followerNext = timeAt(follower, nextLap, nextP);
-        const leaderNext = timeAt(leader, nextLap, nextP);
-        const advantageMs = Math.round(nth(pace, leader) - nth(pace, follower));
-        // a slower car behind is not held: only a car at least as fast follows (spec 5.4)
-        if (Number.isNaN(followerNext) || Number.isNaN(leaderNext) || Number.isNaN(advantageMs) || advantageMs < 0) continue;
-        const compound = lapOf(follower, lap)?.visualCompound;
-        const zone: EpisodeZone = {
-          zone: z,
-          advantageMs,
-          drs: drsAt(follower, lap, z),
-          wet: compound === 'inter' || compound === 'wet',
-          passed: followerNext < leaderNext,
-        };
-        const pair = follower * carSlots + leader;
-        const last = open.get(pair);
-        if (last !== undefined && last.seq === seq - 1) {
-          last.episode.zones.push(zone);
-          last.seq = seq;
-        } else {
-          const episode: FollowingEpisode = { follower, leader, zones: [zone] };
-          episodes.push(episode);
-          open.set(pair, { episode, seq });
-        }
-      }
-    }
-  }
-  return episodes;
+  const candidates: ZoneCandidate[] = [];
+  for (let lap = 2; lap <= lastLap; lap++) for (const c of lapCandidates(lap, g, tables, config, followerLaps)) candidates.push(c);
+  return assembleEpisodes(candidates, pace);
 }
 
 /** The first braking zone start at or after `fraction` around the lap. */

@@ -59,13 +59,21 @@ const unitOf = (c: Calculator): string => c.id.replace(REFINED, '').split('.')[0
  * The reads a unit's own table answers for: its plain calculator's, and, when the unit also has round or refined
  * calculators, every machine they read that shared/refine's table does not cover (E2 request 1: `pit-loss`).
  */
+/**
+ * The unit folder a calculator id belongs to: the folder of that name, else the longest folder name it starts with
+ * followed by `-` (a unit's second calculator, E17's `race-interaction-zones`).
+ */
+const folderOf = (id: string): string =>
+  folders.some((f) => f.unit === id) ? id : (folders.map((f) => f.unit).filter((u) => id.startsWith(`${u}-`)).sort((a, b) => b.length - a.length)[0] ?? id);
+
 function ownReads(unit: string): Calculator | undefined {
   const plain = UNITS.find((c) => c.id === unit);
   if (plain === undefined) return undefined;
   const refined = REFINE_CALCS.filter((c) => unitOf(c) === unit).flatMap((c) =>
     c.reads.filter((read) => typeof read === 'string' && read.startsWith('spans:') && !Object.hasOwn(REFINE_BEHAVIOUR, read.slice('spans:'.length))),
   );
-  return { ...plain, reads: [...new Set([...plain.reads, ...refined])] } as Calculator;
+  const siblings = UNITS.filter((c) => c.id !== unit && folderOf(c.id) === unit).flatMap((c) => c.reads.filter((read) => typeof read === 'string' && read.startsWith('spans:')));
+  return { ...plain, reads: [...new Set([...plain.reads, ...refined, ...siblings])] } as Calculator;
 }
 
 describe('behaviour tables (C44)', () => {
@@ -88,7 +96,7 @@ describe('behaviour tables (C44)', () => {
 
   it('every unit that reads a sub-machine exports its behaviour table', () => {
     const withTable = new Set(folders.filter((f) => f.table !== undefined).map((f) => f.unit));
-    const missing = UNITS.filter((calc) => machinesRead(calc).length > 0 && !withTable.has(calc.id)).map(
+    const missing = UNITS.filter((calc) => machinesRead(calc).length > 0 && !withTable.has(folderOf(calc.id))).map(
       (calc) => `${calc.id}: reads ${machinesRead(calc).join(', ')} but its index.ts does not export ${behaviourExport(calc.id)}`,
     );
     expect(missing).toEqual([]);
