@@ -68,18 +68,21 @@ const folderOf = (id: string): string =>
 
 function ownReads(unit: string): Calculator | undefined {
   const plain = UNITS.find((c) => c.id === unit);
-  if (plain === undefined) return undefined;
-  const refined = REFINE_CALCS.filter((c) => unitOf(c) === unit).flatMap((c) =>
-    c.reads.filter((read) => typeof read === 'string' && read.startsWith('spans:') && !Object.hasOwn(REFINE_BEHAVIOUR, read.slice('spans:'.length))),
-  );
-  const siblings = UNITS.filter((c) => c.id !== unit && folderOf(c.id) === unit).flatMap((c) => c.reads.filter((read) => typeof read === 'string' && read.startsWith('spans:')));
-  return { ...plain, reads: [...new Set([...plain.reads, ...refined, ...siblings])] } as Calculator;
+  const sibling = UNITS.filter((c) => c.id !== unit && folderOf(c.id) === unit);
+  if (plain === undefined && sibling.length === 0) return undefined;
+  const notRefine = (read: unknown): boolean => typeof read === 'string' && read.startsWith('spans:') && !Object.hasOwn(REFINE_BEHAVIOUR, read.slice('spans:'.length));
+  const refined = REFINE_CALCS.filter((c) => unitOf(c) === unit).flatMap((c) => c.reads.filter(notRefine));
+  // a folder's other calculators (E17's `race-interaction-zones`, E12's `wear-factors-live`; E12: a folder with no plain
+  // calculator is checked against them too); the refine path's own machines stay shared/refine's table's
+  const siblings = sibling.flatMap((c) => c.reads.filter(notRefine));
+  const base = plain ?? ({ kind: 'quick', id: unit, reads: [], cadence: 'frame', compute: () => 0 } as unknown as Calculator);
+  return { ...base, reads: [...new Set([...base.reads, ...refined, ...siblings])] } as Calculator;
 }
 
 describe('behaviour tables (C44)', () => {
   it('every exported table covers every kind of every sub-machine its unit reads, and nothing else', () => {
     const problems = folders.flatMap(({ unit, table }) =>
-      table === undefined ? [] : UNITS.some((c) => c.id === unit) || !REFINE_CALCS.some((c) => unitOf(c) === unit) ? tableProblems(unit, table, ownReads(unit)) : [],
+      table === undefined ? [] : UNITS.some((c) => c.id === unit || folderOf(c.id) === unit) || !REFINE_CALCS.some((c) => unitOf(c) === unit) ? tableProblems(unit, table, ownReads(unit)) : [],
     );
     expect(problems).toEqual([]);
   });

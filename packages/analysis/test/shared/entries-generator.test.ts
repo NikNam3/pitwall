@@ -271,7 +271,9 @@ describe('the catalogue as generated (R61, R68, R74; review K1, K9, N2, N3)', ()
     for (const e of DECLARED.filter((x) => isPerRaceLength(x))) {
       const rlb = ALL.get(`${e.key}.raceLengthBetween`)?.declared;
       if (rlb === undefined || !('value' in rlb) || !rlb.value.known) throw new Error(`${e.key}: no declared raceLengthBetween`);
-      const want = Math.hypot(e.declared.spread, rlb.value.value);
+      const rate = e.unit === 'perLap' || e.unit === 'count'; // a rate's on the log-rate (R43; M7a Q2)
+      const value = 'value' in e.declared && e.declared.value.known ? e.declared.value.value : Number.NaN;
+      const want = rate ? Math.hypot(e.declared.spread, value * rlb.value.value) : Math.hypot(e.declared.spread, rlb.value.value);
       for (const rl of RACE_LENGTHS) {
         const d = ALL.get(`${e.key}#${rl}`)?.declared;
         expect(d === undefined ? NaN : Math.abs(d.spread - want) / want, `${e.key}#${rl}`).toBeLessThan(1e-5);

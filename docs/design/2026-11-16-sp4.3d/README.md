@@ -47,3 +47,7 @@ Sample on every page: Spa, 44 laps dry, 20 cars, L14/44. Our cars KUH (Mercedes 
 
 - **The strategy table is visible on the plan workbook**, below each driver's plan board, Field plans below it (stacked; side by side does not fit: 84 + 90 cells ≈ 1,390 px per driver). In the planning round it shows the planning job's ranking (header `SPA · race`). The table is the 4.3b panel as approved; its TRG column and trigger hover go with the triggers (spec §5.1), a change for the implement phase, not redrawn here.
 - **The circle label rule** (`labelPlaces` in `gen.mjs`): codes closer on the label ring than a label's width form a group; a group of two (or a loose group) fans out to an outer ring; a group of three or more within two label widths keeps one code (the teammate's, else the car closest to us), the others a dot only. Applied on `circle-of-doom.html` and `strategy-workbook.html` (LIN's circle: KUH and RUS now on two rings).
+
+## Plan 2 addition (race model, U1; 2026-11-24, for the user to check)
+
+- **Planning round, race-length setting** (contract change 10, R73): the race inputs line gains `LENGTH` (the game's race-length setting: very short, short, medium, medium long, long, full) between LAPS and RAIN, a select. The round opens with `not set`: no planning job runs, the board holds no plan and its header reads `no plan · LENGTH` (amber); N shows `–`. The choice is sent with the race inputs (`plans.race.set`); the bridge validates it (C73). Drawn under "Planning round: the race-length setting".

@@ -7,7 +7,10 @@
 // - the race-length setting among its conditions (R68): `<key>#<rl>` for the six settings, each a copy of the pooled
 //   entry whose parent is the pooled key, declared R76's default (the pooled declared value ± √(spread² + declared
 //   raceLengthBetween²), C62a, P1 review fix 1), with, for kind 1, its own round and session τ (R74); and one
-//   `<key>.raceLengthBetween` on the population. The pooled key keeps its own τs (R77).
+//   `<key>.raceLengthBetween` on the population. The pooled key keeps its own τs (R77). A rate entry's (unit `perLap` or
+//   `count`) setting levels live on the log-rate (R43): its `raceLengthBetween` is in logs, and its settings' declared
+//   spread is widened on the log-rate, value · √((spread / value)² + between²) = √(spread² + (value · between)²)
+//   (supervisor ruling on M7a implement round 1's Q2).
 // A driver population entry is held by the AI driver population and driver defaults (`holders`; review K9, N3) when the
 // entry acts on both kinds of frames, by the AI driver population alone when the game makes it AI-only. No `.ai` or
 // `.human` suffix: the holding population says which. The generator makes no entry the unit already declares by name
@@ -105,23 +108,38 @@ function levelTaus(entry: EntryDeclaration, declared: ReadonlySet<EntryKey>): En
 /** A declared default with another spread, its `from` of the same kind with another note. */
 const widened = <D extends EntryDeclaration['declared']>(d: D, spread: number, note: string): D => ({ ...d, spread, from: { ...d.from, note } });
 
+/** Whether `entry` is a rate (events per lap or a count): its setting levels on the log-rate (R43). */
+export const isRateEntry = (entry: Pick<EntryDeclaration, 'unit'>): boolean => entry.unit === 'perLap' || entry.unit === 'count';
+
+/**
+ * A pooled spread widened by a race-length spread `between` (R76): √(spread² + between²); for a rate on the log-rate,
+ * √(spread² + (value · between)²) (logSd = spread / value, R43).
+ */
+export const widenedBySetting = (rate: boolean, value: number | null, spread: number, between: number): number => {
+  if (!rate) return Math.hypot(spread, between);
+  if (value === null) throw new Error('a rate entry widened on the log-rate needs its declared value');
+  return Math.hypot(spread, value * between);
+};
+
 /** The per-setting values of `entry` (R68, R74) and its race-length spread. */
 function perSetting(entry: EntryDeclaration, declared: ReadonlySet<EntryKey>): EntryDeclaration[] {
   if (!isPerRaceLength(entry)) return [];
   const { expected: _expected, ...pooled } = entry;
+  const rate = isRateEntry(entry);
   const spread = spreadEntry(entry, `${entry.key}.${RACE_LENGTH_BETWEEN}`, {
-    unit: entry.unit,
-    prior: ownUnitPrior(entry),
+    unit: rate ? 'dimensionless' : entry.unit,
+    prior: rate ? LOG_PRIOR : ownUnitPrior(entry),
     scope: 'population',
     between: false,
-    what: 'how a race-length setting’s value differs around the pooled value',
+    what: rate ? 'how a race-length setting’s log-rate differs around the pooled one (R43)' : 'how a race-length setting’s value differs around the pooled value',
   });
   // R76 at declaration time (C62a; math §4.3): the pooled declared value, its spread widened by the declared
-  // raceLengthBetween, √(spread² + between²); resolution then reads no parent (P1 review fix 1).
+  // raceLengthBetween, √(spread² + between²), a rate's on the log-rate; resolution then reads no parent (P1 review fix 1).
+  const value = 'value' in entry.declared && entry.declared.value.known ? entry.declared.value.value : null;
   const settingDeclared = widened(
     entry.declared,
-    Math.hypot(entry.declared.spread, spread.declared.spread),
-    `${entry.key}'s declared default (${entry.declared.from.note}), widened by its declared ${RACE_LENGTH_BETWEEN} (R76)`,
+    widenedBySetting(rate, value, entry.declared.spread, spread.declared.spread),
+    `${entry.key}'s declared default (${entry.declared.from.note}), widened by its declared ${RACE_LENGTH_BETWEEN}${rate ? ' on the log-rate' : ''} (R76)`,
   );
   const copies = RACE_LENGTHS.flatMap((rl): EntryDeclaration[] => {
     const copy: EntryDeclaration = {
@@ -171,9 +189,14 @@ export function neutralWithTau(entries: readonly EntryDeclaration[], own: Neutra
     const pooled = own[key];
     if (pooled === undefined) continue;
     const between = byKey.get(`${key}.${RACE_LENGTH_BETWEEN}`)?.declared.spread;
+    const rate = isRateEntry(byKey.get(key) ?? e);
     out[e.key] = 'gameStated' in pooled || between === undefined
       ? pooled
-      : { value: pooled.value, spread: Math.hypot(pooled.spread, between), note: `${key}'s neutral start, widened by its declared ${RACE_LENGTH_BETWEEN} (R76)` };
+      : {
+          value: pooled.value,
+          spread: widenedBySetting(rate, pooled.value, pooled.spread, between),
+          note: `${key}'s neutral start, widened by its declared ${RACE_LENGTH_BETWEEN}${rate ? ' on the log-rate' : ''} (R76)`,
+        };
   }
   return { ...out, ...own };
 }

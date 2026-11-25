@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-23T18:00+01:00",
+ "updated": "2026-11-25T10:46+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -117,8 +117,26 @@
      "M6",
      "M7",
      "M10",
+     "M13",
      "X1",
-     "C7"
+     "C7",
+     "E1",
+     "E2",
+     "E3",
+     "E4",
+     "E5",
+     "E7",
+     "E11",
+     "E8",
+     "E9",
+     "E10",
+     "E12",
+     "E13",
+     "E14",
+     "E15",
+     "E16",
+     "E17",
+     "E18"
     ],
     "handoff": "docs/superpowers/plans/2026-11-22-race-model-handoff-plan-3.md",
     "reachedAt": null
@@ -127,254 +145,266 @@
     {
      "id": "P0",
      "name": "Plan 2 contracts",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "P1",
+     "name": "P0 logic",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "W1",
      "name": "Weather recorder",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "S1",
      "name": "Check data",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "S2",
      "name": "Item 23 spike",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "M12",
-     "name": "Stored-slice reader, check follow-ups",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "name": "Stored-slice reader",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "M2b",
-     "name": "Student-t levels, age weights, chain covariance",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "name": "Student-t levels, age weights",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "L1",
      "name": "Shared measurement helpers",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "M8",
-     "name": "Refinement through the levels",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "name": "Refinement through levels",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "M7a",
      "name": "Chain runner",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "M5",
      "name": "Run snapshot",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
     },
     {
      "id": "M6",
      "name": "Roles and association",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "M13",
+     "name": "Seat-link migration",
+     "state": "merged",
+     "updated": "2026-11-25T08:57+01:00"
     },
     {
      "id": "M9",
      "name": "Garage panel",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "U1",
+     "name": "Plan board race length",
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
     },
     {
      "id": "E1",
      "name": "pit-stop",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
     },
     {
      "id": "E2",
      "name": "pit-loss",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T02:50+01:00"
     },
     {
      "id": "E3",
      "name": "tyre-pace",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "E4",
      "name": "track-evolution",
      "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "updated": "2026-11-24T01:01+01:00"
     },
     {
      "id": "E5",
-     "name": "session-levels: tau-session",
+     "name": "session-levels τ_S",
      "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
-    },
-    {
-     "id": "E6",
-     "name": "rating-slope",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "updated": "2026-11-24T01:01+01:00"
     },
     {
      "id": "E7",
      "name": "car-pace",
      "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "updated": "2026-11-24T01:01+01:00"
     },
     {
      "id": "E11",
-     "name": "driver-pace: offset",
+     "name": "driver-pace offset",
      "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "updated": "2026-11-24T01:01+01:00"
     },
     {
      "id": "E8",
-     "name": "session-levels: levels",
+     "name": "session-levels levels",
      "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "updated": "2026-11-24T01:01+01:00"
     },
     {
      "id": "E9",
-     "name": "driver-pace: slope, race mode",
+     "name": "driver-pace slope, race mode",
      "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "updated": "2026-11-24T01:01+01:00"
     },
     {
      "id": "E10",
      "name": "tyre-warmup",
      "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "updated": "2026-11-24T01:01+01:00"
     },
     {
      "id": "E12",
      "name": "wear-factors",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "E13",
-     "name": "wear-terms (neutralised)",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "name": "wear-terms",
+     "state": "review",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "E14",
      "name": "fuel",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T08:57+01:00"
     },
     {
      "id": "E15",
      "name": "race-hazard",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
     },
     {
      "id": "E16",
      "name": "incident-rates",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
     },
     {
      "id": "E17",
      "name": "race-interaction",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T08:57+01:00"
     },
     {
      "id": "E18",
      "name": "imperfection",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "implement",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "C1",
-     "name": "Lap model on profiles",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "name": "lap-model",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "C2",
-     "name": "Stop cost",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "name": "stop-cost",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "C3",
-     "name": "Wear rate on profiles",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "name": "tyre-model",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "C4",
-     "name": "Race hazard on profiles",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "name": "race-hazard consumer",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "C5",
-     "name": "Pass curve on profiles",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "name": "race-interaction consumer",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
     },
     {
      "id": "C6",
-     "name": "Imperfection on profiles",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "name": "driver-noise",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "C7",
+     "name": "Two-layer MC draw",
+     "state": "implement",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "M7",
      "name": "Learning in the bridge",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "test",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "M10",
      "name": "Score with given profiles",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "state": "test",
+     "updated": "2026-11-25T10:46+01:00"
     },
     {
      "id": "X1",
      "name": "Closure check",
      "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
-    },
-    {
-     "id": "C7",
-     "name": "Two-layer Monte Carlo",
-     "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "updated": "2026-11-24T01:01+01:00"
     },
     {
      "id": "H3",
-     "name": "Handoff for Plan 3",
+     "name": "Handoff Plan 3",
      "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "updated": "2026-11-24T01:01+01:00"
     },
     {
      "id": "H4",
      "name": "Close Plan 2",
      "state": "todo",
-     "updated": "2026-11-23T18:00+01:00"
+     "updated": "2026-11-24T01:01+01:00"
     }
    ]
   },
@@ -402,5 +432,6 @@
     }
    ]
   }
- ]
+ ],
+ "eta": "11:10 Nov 25: batch 8 merged (E3, E12, M7a + B7FIX, M8D): 29 of 44. E13 ready. Running: F6SUM, C7 (impl), M7, M10 (tests). Then E18 r4, M9p, X1, H3, H4. Waiting on the user: Q12. Plan 2 end ~night Nov 25"
 }

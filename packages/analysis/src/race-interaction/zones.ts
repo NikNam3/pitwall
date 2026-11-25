@@ -3,10 +3,12 @@
 // `held-zones.ts`, C43; in a run the held-zones calculator's output, M8's `liveFrom`), each with its
 // follower's driver role and profile, its pace advantage (raw field residuals over free-air laps, ruling Q5 (a)),
 // whether DRS led into it and whether the follower passed. A zone lies on its follower's lap, which describes the frame
-// that ends it (C26): the zone belongs to the role whose frames hold the frame before it (the slice's role frames, from
-// `roleFramesOf`, C39); an unassigned human role is driver defaults' (C62c). Wet zones teach nothing (R31, R57); only a
-// race teaches these entries (`teaches: ['race']`): another session names its profiles with no zone. Raw zones per
-// session (quick, C31.1); `measure` reads no learned value (C31).
+// that ends it (C26): the zone belongs to the role whose frames hold that frame (the slice's role frames, from
+// `roleFramesOf`, C39), as fuel, pit-loss and pit-stop take a lap's role; an unassigned human role is driver defaults'
+// (C62c). Wet zones teach nothing (R31, R57); only a race teaches these entries (`teaches: ['race']`): another session
+// names its profiles with no zone. Raw zones per session (quick, C31.1); `measure` reads no learned value (C31).
+// `measure` is for a stored slice, where every span is closed; a run's slice takes its held zones from the held-zones
+// calculator (`liveFrom`), whose output applies the open spans (ruling Q1 (a), C20, C26).
 import type { CarId, ProfileId, SessionRef } from '@pitwall/domain';
 import type { DeepReadonly, EstimatorCtx, FrameRange, SessionSlice } from '@pitwall/engine/readers';
 import { heldZonesOf, type HeldZone } from './held-zones.ts';
@@ -38,16 +40,15 @@ function namedDrivers(slice: DeepReadonly<SessionSlice>): ProfileId[] {
   return [...named];
 }
 
-/** The role and profile that drove `car` up to `frame` (the frame before it, C26); undefined where no role's frames hold it or the AI role names no profile. */
+/** The role and profile that drove `car` at `frame`, the frame its lap describes (C26); undefined where no role's frames hold it or the AI role names no profile. */
 function roleAt(slice: DeepReadonly<SessionSlice>, car: CarId, frame: number): { role: 'ai' | 'human'; profile: ProfileId } | undefined {
   const frames = slice.roleFrames.find((r) => r.car === car);
   if (frames === undefined) return undefined;
-  const before = frame - 1;
-  if (frames.ai.some((x) => covers(x, before))) {
+  if (frames.ai.some((x) => covers(x, frame))) {
     const profile = slice.association.aiDriver[car] ?? null;
     return profile === null ? undefined : { role: 'ai', profile };
   }
-  if (frames.human.some((x) => covers(x, before))) return { role: 'human', profile: slice.association.humanDriver[car] ?? DRIVER_DEFAULTS };
+  if (frames.human.some((x) => covers(x, frame))) return { role: 'human', profile: slice.association.humanDriver[car] ?? DRIVER_DEFAULTS };
   return undefined;
 }
 
