@@ -52,7 +52,9 @@ const withSuperseded = (): MiniSectorCrossing[] => {
 };
 
 describe("F7 keeps no superseding logic of its own (C25: the domain's helper only)", () => {
-  beforeEach(() => windowed.mockClear());
+  beforeEach(() => {
+    windowed.mockClear();
+  });
 
   it('its code reads no crossing\'s `supersedes`', () => {
     expect(codeOf(readFileSync(SOURCE, 'utf8'))).not.toMatch(/\bsupersedes\b/);
