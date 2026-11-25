@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-25T02:31+01:00",
+ "updated": "2026-11-25T02:50+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -241,8 +241,8 @@
     {
      "id": "E2",
      "name": "pit-loss",
-     "state": "implement",
-     "updated": "2026-11-24T22:33+01:00"
+     "state": "merged",
+     "updated": "2026-11-25T02:50+01:00"
     },
     {
      "id": "E3",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "resumed 02:25 Nov 25: batch 6 check running (E2, M9b, C1R80); E3, E12, E17 implementing; M8B (shared refine speed + blocks) implementing; E14 round 2 partly waits Q11. Batch 6 merge ~05:00; Plan 2 end ~evening Nov 25"
+ "eta": "03:00 Nov 25: batch 6 merged (E2, M9b, C1R80; 23 of 44); its review found 3 fixable findings → B6FIX after M8B. Running: E3, E12, E17, M8B. Next: E14 round 2, E18 round 2, E13. Batch 7 merge ~07:00; Plan 2 end ~evening Nov 25"
 }
