@@ -552,9 +552,9 @@ Per simulated race, two layers, in chain order (R39; DW1):
    draw_i = v̂_i + Σ_j s_ij · (draw_j − v̂_j) + σ_own,i · z_i        j over the values estimator i read; z_i Student-t with its df
    ```
    A block's values are drawn jointly from its covariance. Together this layer has every value's total spread (§8.1).
-2. **Levels:** each kind-1 level is drawn from its posterior **given the drawn values**. Its prior is `0 ±` its own round and session spread (Student-t with its ν), never the total. Its observations (the basis and this session so far) are shifted by their sensitivities to the drawn values and to earlier levels' draws.
+2. **Levels** (user, 2026-11-25, Q13 B): for each term (R45), its round and session deviation `D` is drawn from **R35's posterior**: prior the term's learned spread (its members' chain covariance, §8.1) widened by its round and session spread (Student-t with its ν), updated by its observations (the basis and this session so far, shifted by their sensitivities to earlier levels' draws). The kind-1 level is `D` minus the term's drawn members' deviations from their learned values (layer 1), so the race's term value equals R35's draw whatever layer 1 drew.
 
-Integrated over layer 1, a term's session value has exactly R35's starting point and its update, so the parameter uncertainty enters once. Refinement's point forecast uses R35's marginal form; the Monte Carlo uses these two layers; both describe the same distribution.
+Integrated over layer 1, a term's session value has exactly R35's starting point and its update, so the parameter uncertainty enters once (layer 2 conditions on the term, not on the members' draws: where the data is strong and the learned spread wide, the term follows the data as R35 does). Refinement's point forecast uses R35's marginal form; the Monte Carlo uses these two layers; both describe the same distribution.
 
 - **Only `σ_own` enters layer 1:** the inherited part arrives through `s_ij · (draw_j − v̂_j)`. Adding it again through the total spread would count the earlier stage twice.
 - One seeded sub-stream per race index (C2). The strategy DP uses point values.
