@@ -20,6 +20,7 @@ import {
 import type { DeepReadonly, FrameRange, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { touchesNeutralisation } from '../lap-classes/index.ts';
 import { dryLap } from '../shared/slices/dry.ts';
+import { GAME_USABLE_LIFE_WEAR_PCT } from '../shared/tyre-prior.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys
@@ -73,7 +74,7 @@ export function greenWearPct(lap: { actualCompound: ActualCompound; usableLifeLa
   if (code === undefined || !SLICKS.has(code) || !(lap.usableLifeLaps > 0)) return unknown('notApplicable');
   const f = wearFactorsOf(code, read, roles);
   if (f === undefined) return unknown('notApplicable');
-  return known((70 / lap.usableLifeLaps) * f.tyre * f.track * f.driver, 0);
+  return known((GAME_USABLE_LIFE_WEAR_PCT / lap.usableLifeLaps) * f.tyre * f.track * f.driver, 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -170,7 +171,7 @@ export function measureWear(slice: DeepReadonly<SessionSlice>): WearStat {
     row.laps.push(lap.lapNumber);
     row.startAt.push(lap.completedAt - lap.lapTimeMs);
     // log(wear / (70 / life))
-    row.x.push(Math.log((wear * life) / 70));
+    row.x.push(Math.log((wear * life) / GAME_USABLE_LIFE_WEAR_PCT));
   }
   const drivers = new Map<string, { profile: ProfileId; role: Role }>();
   for (const role of ['ai', 'human'] as const) {
