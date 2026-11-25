@@ -147,6 +147,16 @@ function decodeRunSnapshots(json: unknown): RunSnapshots | undefined {
   return { start, startAt: startAt ?? null, snapshots: out };
 }
 
+/**
+ * A plain run-snapshots file read (`pitwall score --profiles`, M10): its `RunSnapshots` as a snapshot sidecar holds them
+ * (`decodeRunSnapshots`), or, for a file that is missing, unreadable, no JSON or of another shape, an error value naming
+ * the file (C3). Never throws.
+ */
+export type RunSnapshotsFile = { ok: true; snapshots: RunSnapshots } | { ok: false; file: string; error: string };
+
+/** Reads a plain run-snapshots file (`RunSnapshotsFile`; type stub, M10b test phase). */
+export declare function readRunSnapshotsFile(path: string): RunSnapshotsFile;
+
 /** The recording's snapshot sidecar; `null` without one, or when it fails to read or decode (with a warning). */
 export function readSnapshotSidecar(recordingPath: string, log?: Logger): RunSnapshots | null {
   return readSidecar(snapshotSidecarPath(recordingPath), decodeRunSnapshots, log) ?? null;
@@ -188,6 +198,11 @@ export type RecordedSnapshot = {
   sidecar: RunSnapshots | null;
   entries: readonly EntryDeclaration[];
   declared: (id: ProfileId, key: EntryKey) => ProfileValue;
+  /**
+   * `pitwall score`'s association hook (M10; C62c): the association every snapshot of the run starts with, from the
+   * start association of the session's slots. Unset: each snapshot's own start, as recorded.
+   */
+  association?: (fromSlots: Association) => Association;
 };
 
 /**

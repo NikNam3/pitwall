@@ -8,6 +8,9 @@ export type CliIo = {
   signal: AbortSignal;
 };
 
+/** The data dir's root as `dataDir` resolves it, without creating anything (type stub, M10b test phase). */
+export declare function dataRoot(env: CliIo['env']): string;
+
 /** The exit code of a command stopped by `CliIo.signal` (128 + SIGINT, as a shell reports it). */
 export const EXIT_INTERRUPTED = 130;
 
