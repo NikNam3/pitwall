@@ -100,7 +100,7 @@ function testUnits(): { feature: Feature; passes: Pass[] } {
 /** M8's round and refined calculators of a toy kind-1 per-setting estimator of the track (R78's pass reads `next`). */
 /** The synthetic recordings' laps are 0 ms, which a log-scale level cannot observe: the toy reads each lap as 90 s longer. */
 const toy = () => {
-  const base = toyLevel({ id: 'wear-factors.track-correction-16', key: TC16, type: 'track', sigma: 0.01 });
+  const base = toyLevel({ id: 'final-pass-toy.track-correction-16', key: TC16, type: 'track', sigma: 0.01 });
   return { ...base, measure: (slice: Parameters<typeof base.measure>[0], ctx: Parameters<typeof base.measure>[1]) => base.measure({ ...slice, projection: { ...slice.projection, laps: slice.projection.laps.map((l) => ({ ...l, lapTimeMs: l.lapTimeMs + 90_000 })) } }, ctx) };
 };
 const toyFeature = (): Feature => {
