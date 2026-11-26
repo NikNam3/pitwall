@@ -13,11 +13,10 @@
 // every car: design §4, Q3 a), the driver's difficulty term on AI frames (`driver-pace.difficultySlope`), no race mode
 // (push sessions; R44). Its field reference is the other car slots' counted laps in the race-clock window
 // (`fieldReferences`, R42), each against its full prediction with its driver at its prior (R46, R49); a lap whose driver
-// has no value in the view leaves the reference (R49). A driver's session value is its prior plus the mean of its laps'
-// full residual (its driver term at that prior) less their reference, over the stage's lap scale (Q2 b: the AI stage's
-// `medianCleanLapMs` over its AI-driven laps, the persons' `sessionLapScaleMs` over every clean lap), so the scale turns
-// only the residual about the prior into a fraction; its variance its learned lap noise over its laps plus the mean of
-// the references' own variances (as `car-pace.offset`).
+// has no value in the view leaves the reference (R49). A driver's session value is the mean of its laps' own residual
+// (the formula without its driver term) less their reference, ÷ T (`session-levels.base`, read through `subtracts`,
+// R44): the driver term enters the formula as T · p_d (round 2's Q2 b; no median lap); its variance its learned lap
+// noise over its laps plus the mean of the references' own variances, ÷ T² (as `car-pace.offset`).
 //
 // The cut (R44, R60): the AI stage observes AI drivers against AI-driven laps only; the persons' stage after it observes
 // persons against every counted lap, the AI drivers at the AI stage's values, fixed. Per stage `estimate`:
@@ -27,7 +26,7 @@
 // 3. each profile pulled toward its parent through `tShrink` (Student-t, R65): an AI driver's rating default
 //    `β_guess · (ratings.pace − r_ref)` (R60, R70), a person's driver defaults' value; without data exactly its parent ±
 //    its between spread (C86, R63). An AI driver missing from the ratings file stands at its population's mean, widened by
-//    the spread of the ratings times β_guess (design §2, math §5; Q1 a).
+//    `ratings.paceSd` × |β_guess| (design §2, math §4; RATSD).
 import {
   ActualCompound,
   actualCompoundFromCode,
@@ -51,7 +50,6 @@ import { fieldReferences, type LapResidual } from '../shared/field-reference/ind
 import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
-import { medianCleanLapMs, sessionLapScaleMs } from '../shared/slices/lap-scale.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
 import { DRIVER_PACE_CONFIG } from './config.ts';
 
@@ -84,6 +82,7 @@ const RACE_MODE = 'driver-pace.raceMode';
 const RATING_GUESS = 'driver-pace.ratingGuess';
 const PACE_REF = 'ratings.paceRef';
 const PACE_RATING = 'ratings.pace';
+const PACE_SD = 'ratings.paceSd';
 
 /** The difficulty the difficulty term is centred on (math §2.1 stored form; L1's formula). */
 const DIFFICULTY_CENTRE = 90;
@@ -119,7 +118,7 @@ type DriverLap = {
   tyre: ProfileId;
 };
 
-/** One session: its ref, round, age weight, track, setting, AI difficulty, each stage's lap scale (Q2 b), the drivers its association names, its laps. */
+/** One session: its ref, round, age weight, track, setting, AI difficulty, the drivers its association names, its laps. */
 type DriverSession = {
   ref: SessionRef;
   round: string;
@@ -127,8 +126,6 @@ type DriverSession = {
   track: ProfileId | null;
   raceLength: RaceLength | 'unknown';
   difficulty: number | null;
-  /** The AI stage's lap scale: the median clean AI-driven lap; the persons' stage's: the median clean lap. */
-  scale: { ai: number | null; human: number | null };
   named: { ai: readonly ProfileId[]; human: readonly ProfileId[] };
   laps: readonly DriverLap[];
 };
@@ -168,7 +165,7 @@ const TEACHES: readonly string[] = entryOf(KEY)?.teaches ?? [];
 /** One session's laps (see the header): every session names its drivers; only a push session counts laps. */
 function measureDrivers(slice: DeepReadonly<SessionSlice>): DriverStat {
   const d = slice.settings.aiDifficulty;
-  const session: Omit<DriverSession, 'laps' | 'scale'> = {
+  const session: Omit<DriverSession, 'laps'> = {
     ref: refOfSlice(slice),
     round: slice.round,
     weight: 1,
@@ -178,8 +175,7 @@ function measureDrivers(slice: DeepReadonly<SessionSlice>): DriverStat {
     named: { ai: namedIn(slice.association.aiDriver), human: namedIn(slice.association.humanDriver) },
   };
   const equal = slice.settings.equalCars;
-  const none = { ai: null, human: null };
-  if (slice.kind === 'none' || !TEACHES.includes(slice.kind) || !equal.known) return [{ ...session, scale: none, laps: [] }];
+  if (slice.kind === 'none' || !TEACHES.includes(slice.kind) || !equal.known) return [{ ...session, laps: [] }];
   const projection = slice.projection;
   const current = currentLaps(projection.laps as readonly LapRecord[]);
   const progressAt = progressLapsIndexOfCurrent(current);
@@ -194,10 +190,8 @@ function measureDrivers(slice: DeepReadonly<SessionSlice>): DriverStat {
   const startOf = (l: DeepReadonly<LapRecord>): number => crossings.get(`${l.carId}/${l.lapNumber - 1}`) ?? l.completedAt - l.lapTimeMs;
   const candidates: DeepReadonly<LapRecord>[] = [];
   const rows: Omit<DriverLap, 'progress'>[] = [];
-  const aiDriven: DeepReadonly<LapRecord>[] = [];
   for (const l of current) {
     const role = roleOf(l);
-    if (role === 'ai') aiDriven.push(l);
     if (role === null || !cleanLap(l) || !(l.lapTimeMs > 0) || !l.fuelAtStartKg.known || !l.fuelAtEndKg.known) continue;
     const car = slice.association.car[l.carId] ?? null;
     const driver = (role === 'ai' ? slice.association.aiDriver[l.carId] : slice.association.humanDriver[l.carId]) ?? null;
@@ -227,7 +221,7 @@ function measureDrivers(slice: DeepReadonly<SessionSlice>): DriverStat {
   rows.forEach((r, i) => {
     if (dry[i] === true) laps.push({ ...r, progress: progressAt(r.startAt) });
   });
-  return [{ ...session, scale: { ai: medianCleanLapMs(aiDriven), human: sessionLapScaleMs(slice) }, laps }];
+  return [{ ...session, laps }];
 }
 
 const combine = (a: DriverStat, b: DriverStat): DriverStat => (b.length === 0 ? a : a.length === 0 ? b : [...a, ...b]);
@@ -436,14 +430,14 @@ type DriverObs = { y: number; v: number; n: number; dy: Record<ValueRef, number>
 /**
  * Each driver role's value of `stage` in session `s` (the header): per observed lap its own residual less its field
  * reference (the other slots' counted laps, each against its full prediction with its driver at `priorOf`; the AI stage
- * AI-driven laps only), averaged over the driver's laps with a reference, over the stage's lap scale. A lap whose
+ * AI-driven laps only), averaged over the driver's laps with a reference, ÷ T (`session-levels.base`). A lap whose
  * driver has no value (`priorOf` undefined) leaves the reference (R49), its own still observed.
  */
 function sessionDrivers(s: DriverSession, prep: Prepared | null, stage: Role, priorOf: (l: DriverLap) => number | undefined, windowMs: number): Map<ProfileId, DriverObs> {
   const out = new Map<ProfileId, DriverObs>();
-  const t = s.scale[stage];
-  if (t === null || prep === null) return out;
+  if (prep === null) return out;
   const nr = prep.refs.length;
+  // T (`session-levels.base`): the driver term enters the formula as T · p_d, so its residual is measured ÷ T (Q2 b)
   const T = prep.baseMs;
   // the stage's laps (positions in `prep`): the AI stage's reference holds AI-driven laps only (R46)
   const idx: number[] = [];
@@ -512,7 +506,7 @@ function sessionDrivers(s: DriverSession, prep: Prepared | null, stage: Role, pr
     if (observed.some((i) => prep.D[row(i) + j] !== 0)) used.push(j);
   }
   const dRef = used.map((j) => references((i) => (prep.D[row(i) + j] as number) + (j === 0 ? (priors[i] ?? 0) : 0)).refMs);
-  const acc = new Map<ProfileId, { n: number; sum: number; p0: number; noise: number; field: number; dy: Float64Array }>();
+  const acc = new Map<ProfileId, { n: number; sum: number; noise: number; field: number; dy: Float64Array }>();
   for (const i of observed) {
     const n = refs.n[i] as number;
     const se = refs.se[i] as number;
@@ -520,28 +514,28 @@ function sessionDrivers(s: DriverSession, prep: Prepared | null, stage: Role, pr
     const l = laps[i] as DriverLap;
     let a = acc.get(l.driver);
     if (a === undefined) {
-      // the driver's own prior (0 without one): the lap scale turns only the residual about it into a fraction
-      a = { n: 0, sum: 0, p0: priors[i] ?? 0, noise: 0, field: 0, dy: new Float64Array(used.length) };
+      a = { n: 0, sum: 0, noise: 0, field: 0, dy: new Float64Array(used.length) };
       acc.set(l.driver, a);
     }
     const sigma = prep.sigma[idx[i] as number] as number;
-    // its full residual (its driver at its prior) less its reference
-    a.sum += l.ms - (prep.predMs[idx[i] as number] as number) - T * a.p0 - (refs.refMs[i] as number);
+    // its own residual (the formula without its driver term) less its reference
+    a.sum += l.ms - (prep.predMs[idx[i] as number] as number) - (refs.refMs[i] as number);
     a.n += 1;
     a.noise += sigma * sigma;
     a.field += se * se;
     used.forEach((j, m) => {
-      const own = (prep.D[row(i) + j] as number) + (j === 0 ? a.p0 : 0);
-      a.dy[m] = (a.dy[m] as number) - own + ((dRef[m] as Float64Array)[i] as number);
+      a.dy[m] = (a.dy[m] as number) - (prep.D[row(i) + j] as number) + ((dRef[m] as Float64Array)[i] as number);
     });
   }
   for (const [driver, a] of acc) {
+    // y = mean(residual − reference) / T; ∂y/∂r = mean(∂(residual − reference)/∂r) / T, and for T itself less y / T
+    const y = a.sum / a.n / T;
     const dy: Record<ValueRef, number> = {};
     used.forEach((j, m) => {
-      const x = a.dy[m] as number;
-      if (x !== 0) dy[prep.refs[j] as ValueRef] = x / a.n / t;
+      const x = (a.dy[m] as number) / a.n / T - (j === 0 ? y / T : 0);
+      if (x !== 0) dy[prep.refs[j] as ValueRef] = x;
     });
-    out.set(driver, { y: a.p0 + a.sum / a.n / t, v: (a.noise / (a.n * a.n) + a.field / a.n) / (t * t), n: a.n, dy });
+    out.set(driver, { y, v: (a.noise / (a.n * a.n) + a.field / a.n) / (T * T), n: a.n, dy });
   }
   return out;
 }
@@ -726,14 +720,10 @@ function estimateStage(
     const r = shrink(swy / sw, 1 / Math.sqrt(sw), root.value, root.spread);
     return { value: r.value, sd: r.spread };
   })();
-  // the spread of the ratings × β_guess: how far an unrated AI driver may lie from its population's mean (design §2)
-  const ratingsSpread = (() => {
-    if (role !== 'ai' || beta === undefined) return 0;
-    const rs = withData.map(ratingOf).filter((r): r is number => r !== undefined);
-    if (rs.length < 2) return 0;
-    const m = rs.reduce((a, b) => a + b, 0) / rs.length;
-    return Math.abs(beta) * Math.sqrt(rs.reduce((a, b) => a + (b - m) ** 2, 0) / (rs.length - 1));
-  })();
+  // the ratings' spread (`ratings.paceSd`, game-stated, RATSD) × |β_guess|: how far an unrated AI driver may lie from its
+  // population's mean (design §2, math §4; Q4); none computed from data
+  const paceSd = numberOf(read(AI_POPULATION, PACE_SD));
+  const ratingsSpread = role === 'ai' && beta !== undefined && paceSd !== undefined ? paceSd * Math.abs(beta) : 0;
   const popSessions = withData.flatMap((id) => (data.get(id) as ProfileData).sessions);
   out[pop] = {
     ...out[pop],
@@ -852,7 +842,7 @@ function offsetEstimator(): Estimator<DriverStat> {
     blockBecause:
       "a driver role's push pace with its own level spreads: its round and session τ (each profile's, toward its population's, R61) and the between spread around its parents are learned from the same profiles' sessions they pull (math §3.2, §4.3)",
     isolatedBy:
-      "every driver alike (R60): each driver role's dry clean laps of push sessions (practice, qualifying; R44), outside warm-up windows, against the leave-one-out field (fieldReference: the other car slots' laps in a race-clock window, each against its full learned prediction, the other drivers at their prior, R42, R46, R49), net of its car's learned offset (none in an equal-car session) and of every learned value the lap formula holds (R44), as a fraction of the stage's median clean lap; AI drivers against AI-driven laps only, persons after the whole AI stage with its values fixed (the cut)",
+      "every driver alike (R60): each driver role's dry clean laps of push sessions (practice, qualifying; R44), outside warm-up windows, against the leave-one-out field (fieldReference: the other car slots' laps in a race-clock window, each against its full learned prediction, the other drivers at their prior, R42, R46, R49), net of its car's learned offset (none in an equal-car session) and of every learned value the lap formula holds (R44), ÷ T (session-levels.base, through subtracts); AI drivers against AI-driven laps only, persons after the whole AI stage with its values fixed (the cut)",
     reads: [CAR_OFFSET, 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'],
     subtracts: [BASE, RACE_MODE, DIFFICULTY_SLOPE],
     kind: 'quick',
