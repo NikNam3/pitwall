@@ -172,6 +172,18 @@ const WORST_CORNER_RATE = /\{\s*fl\s*,\s*fr\s*,\s*rl\s*,\s*rr\s*\}\s*=\s*[\w?.]*
 /** `gaps`' leader lap re-exported by a unit other than its owner (SP4.3c Task 25g: `shared/neutralised.ts`' re-export is deleted). */
 const LEADER_LAP_REEXPORT = /\bexport\s*\{[^}]*\bleaderLapAt\b[^}]*\}\s*from\b/;
 
+/**
+ * A crossing's share of its lap: a ratio over `(<lap>.completedAt - …)`, the lap's time from its line crossing
+ * (`(ak - start) / (l.completedAt - start)`, or its complement `(l.completedAt - ak) / (l.completedAt - start)`).
+ */
+const CROSSING_LAP_SHARE = /\)\s*\/\s*\(\s*[\w.]+\.completedAt\s*-/;
+
+/**
+ * The pit-exit boundary search: the car's pit-lane or garage coverage (`pitAwayCoverage`) read to find the out-lap's
+ * first crossing after pit exit.
+ */
+const PIT_EXIT_SEARCH = ['pitAwayCoverage'];
+
 /** `code` without its string and template literals (a note that quotes "70" is no literal of the limit). */
 const withoutStrings = (code: string): string => code.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''");
 
@@ -308,6 +320,17 @@ const OWNERS: OwnerRow[] = [
   // SP4.3c Task 25g: the leader's lap at a frame is `gaps`' (`leaderLapAt`, O10); no other unit re-exports it
   // (`shared/neutralised.ts`' re-export "only for the tests" is deleted; the tests import it from `gaps`).
   { judgement: "the leader's lap at a frame (re-export)", owner: 'gaps', source: (u) => codeMatches(u, LEADER_LAP_REEXPORT), allowed: [] },
+  // Race model B15FIX (C43; X1 round 2 ruling Q1 b; design §8): the out-lap's pit-exit boundary and its lap share are
+  // `shared/pit-stretch`'s (`pitExitSegmentOf`, `lapSharesBefore`); no unit searches crossings for the first boundary
+  // after pit exit itself (the lane coverage read for it) or takes a crossing's share of its lap itself. tyre-warmup
+  // calls the helper (taking `1 − share`); its `exitBoundaries` and `sharesOf` are deleted. `shared/neutralised.ts`
+  // defines `pitAwayCoverage`.
+  {
+    judgement: "the out-lap's pit-exit boundary and its lap share",
+    owner: 'shared/pit-stretch',
+    source: (u) => codeNames(u, PIT_EXIT_SEARCH) || codeMatches(u, CROSSING_LAP_SHARE),
+    allowed: ['shared/neutralised.ts'],
+  },
   // Out of this guard's scope (it sees the analysis units only): O1a, the lap record's tyre fields, is the engine
   // recorder's (`engine/src/recorders`, step 3, its own tests); O17's bridge side (the bridge's `humanLapCount` deleted,
   // the bridge shows `driver-noise`'s `samples`) is `apps/bridge`'s (`bridge/test/drivers`).
@@ -568,6 +591,18 @@ describe('owners guard (spec §5.8)', () => {
         const u = unit(name);
         expect(u !== undefined && codeNames(u, ['timeLossExcludedOf']), `${name} calls timeLossExcludedOf`).toBe(true);
       }
+    });
+
+    it('B15FIX patterns: a crossing’s lap share either way round, in code only; the pit-exit search by its lane coverage; tyre-warmup calls the owner', () => {
+      expect(CROSSING_LAP_SHARE.test(codeOf('ratios.push((ak - start) / (l.completedAt - start));'))).toBe(true);
+      expect(CROSSING_LAP_SHARE.test(codeOf('ratios.push((l.completedAt - ak) / (l.completedAt - start));'))).toBe(true);
+      expect(CROSSING_LAP_SHARE.test(codeOf('// (completion − crossing k) / (l.completedAt - start)'))).toBe(false);
+      expect(CROSSING_LAP_SHARE.test(codeOf('const ms = r.lap.completedAt - exitAt;'))).toBe(false);
+      const owner = unit('shared/pit-stretch');
+      expect(owner !== undefined && codeNames(owner, PIT_EXIT_SEARCH) && codeMatches(owner, CROSSING_LAP_SHARE), 'shared/pit-stretch holds the search and the share').toBe(true);
+      const warmup = unit('tyre-warmup');
+      for (const name of ['pitExitSegmentOf', 'lapSharesBefore']) expect(warmup !== undefined && codeNames(warmup, [name]), `tyre-warmup calls ${name}`).toBe(true);
+      expect(warmup !== undefined && codeNames(warmup, ['exitBoundaries', 'sharesOf']), 'tyre-warmup keeps no copy').toBe(false);
     });
 
     it("no file of the analysis package (sources and tests) imports gaps' leaderLapAt from shared/neutralised.ts", () => {
