@@ -36,12 +36,16 @@ export const sessionLevelsTauSessionRefinedCalculator = refinedCalculator(estima
 export const SESSION_LEVELS_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [sessionLevelsTauSessionRoundCalculator, sessionLevelsTauSessionRefinedCalculator] as readonly QuickCalculator<unknown>[];
 
 const owned = unitRefinedCalculator<SessionLevelsRefined>(SESSION_LEVELS_REFINED, SESSION_LEVELS_ESTIMATORS);
+/** The estimators' own keys: their `refined:<id>` outputs hold them (E5's τ_S and its between spread). */
+const ESTIMATED: ReadonlySet<EntryKey> = new Set(SESSION_LEVELS_ESTIMATORS.flatMap((e) => e.entries));
 /**
- * The snapshot's values of every entry of the unit, under the estimators' refined ones: E8's entries until its estimator,
- * and τ_S itself, which M8's `refined:<id>` leaves out of its values (its key ends in `.tauSession`, read as a generated
- * τ: see the E5 report); kind 3, so the snapshot's value is its refined value (R24a, R30).
+ * The snapshot's values of the unit's entries no estimator of it learns yet (E8's T, τ_W, δ_diff until its estimator;
+ * ruling Q2 A), as they are.
  */
-const passed = refinedSkeleton<SessionLevelsRefined>(SESSION_LEVELS_REFINED, SESSION_LEVELS_ENTRIES);
+const passed = refinedSkeleton<SessionLevelsRefined>(
+  SESSION_LEVELS_REFINED,
+  SESSION_LEVELS_ENTRIES.filter((d) => !ESTIMATED.has(d.key)),
+);
 
 export const sessionLevelsRefinedCalculator: QuickCalculator<Known<DeepReadonly<SessionLevelsRefined>>> = {
   id: SESSION_LEVELS_REFINED,

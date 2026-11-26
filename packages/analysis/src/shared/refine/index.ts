@@ -113,12 +113,27 @@ const splitRef = (ref: ValueRef): [ProfileId, EntryKey] => {
 /** The generated spreads' suffixes (a τ, a between spread, a race-length spread). */
 const GENERATED = /\.(tauRound|tauSession|tauBetween|raceLengthBetween)$/;
 
-/** The entry a held key belongs to: its key without `#<rl>` and without a generated spread's suffix. */
+/** A held key without its `#<rl>`. */
+const withoutSetting = (key: EntryKey): EntryKey => {
+  const hash = key.indexOf('#');
+  return hash < 0 ? key : key.slice(0, hash);
+};
+
+/**
+ * The entry a held key belongs to: its key without `#<rl>` and without a generated spread's suffix. A generated spread
+ * is declared with its entry's estimator; a key the catalogue declares by name (`session-levels.base.tauSession`, its
+ * `.tauBetween`: another estimator's) is its own root, never a generated τ of the entry it extends (E5 round 2 Req 4).
+ */
 const rootOf = (key: EntryKey): EntryKey => {
   let k = key;
-  while (GENERATED.test(k)) k = k.replace(GENERATED, '');
-  const hash = k.indexOf('#');
-  return hash < 0 ? k : k.slice(0, hash);
+  while (GENERATED.test(k)) {
+    const base = k.replace(GENERATED, '');
+    const own = entryOf(withoutSetting(k));
+    const of = entryOf(withoutSetting(base));
+    if (own !== undefined && of !== undefined && own.estimator !== of.estimator) break;
+    k = base;
+  }
+  return withoutSetting(k);
 };
 
 /** The key a session with setting `rl` reads of entry `e` (R68): `<key>#<rl>` for a per-setting entry at a known setting. */

@@ -81,6 +81,42 @@ export const mixtureNodes = (nu: number): MixtureNodes => {
   return nodes;
 };
 
+/** Gauss–Hermite nodes for a standard normal: `∫ f(x) φ(x) dx ≈ Σ wₖ f(xₖ)` (Σ w = 1). */
+export type HermiteNodes = { x: Float64Array; weight: Float64Array };
+
+const hermiteCache = new Map<number, HermiteNodes>();
+
+/**
+ * `n` Gauss–Hermite nodes for the standard normal (probabilists' Hermite) by Golub–Welsch: the eigenvalues of the Jacobi
+ * matrix (diagonal 0, sub-diagonal √k) are the nodes, the squared first components of its eigenvectors the weights.
+ */
+export const hermiteNodes = (n: number): HermiteNodes => {
+  const hit = hermiteCache.get(n);
+  if (hit !== undefined) return hit;
+  const d = new Float64Array(n);
+  const e = new Float64Array(n);
+  for (let i = 1; i < n; i++) e[i] = Math.sqrt(i);
+  const z = Array.from({ length: n }, (_, i) => {
+    const row = new Float64Array(n);
+    row[i] = 1;
+    return row;
+  });
+  tridiagonalEigen(d, e, z);
+  const x = new Float64Array(n);
+  const weight = new Float64Array(n);
+  let total = 0;
+  for (let k = 0; k < n; k++) {
+    const v = (z[0] as Float64Array)[k] as number;
+    x[k] = d[k] as number;
+    weight[k] = v * v;
+    total += v * v;
+  }
+  for (let k = 0; k < n; k++) weight[k] = (weight[k] as number) / total;
+  const nodes = { x, weight };
+  hermiteCache.set(n, nodes);
+  return nodes;
+};
+
 /**
  * The eigen-decomposition of a symmetric tridiagonal matrix in place (implicit QL; `d` the diagonal → eigenvalues, `e[i]`
  * the sub-diagonal entry left of `d[i]` (e[0] unused), `z` starts as I and ends with the eigenvectors as columns).

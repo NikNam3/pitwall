@@ -43,9 +43,8 @@ import {
 } from '@pitwall/domain';
 import { type DeepReadonly, type Estimator, type EstimatorCtx, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import { noDataTauValue, profileTau, storedTau, tauValue, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { noDataTauValue, pairLogLik, profileTau, storedTau, tauValue, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { dropTail } from '../shared/estimation/matrix.ts';
-import { logNormal, mixtureNodes } from '../shared/estimation/quadrature.ts';
 import { fullResidualMs, LOSS_CURVE_KNOTS_PCT, progressLapsIndexOfCurrent, warmupWindow, type LapState, type LapValues, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
@@ -321,35 +320,6 @@ function pairsByTrack(s: TauSessionStat): Map<ProfileId, [SessionTau, SessionTau
   return out;
 }
 
-/**
- * One round's log-likelihood of τ_S (math §3, §3.2): its two session levels `y = μ + u + e`, `u ~ t_ν(0, τ)`, `e` the
- * level's measurement error, the round's level μ flat and integrated out, is the density of their difference
- * `d = y_p − y_q`. As a scale mixture of normals (the one convention, `mixtureNodes`): per pair of mixing nodes
- * `N(d; 0, v_p + v_q + τ² (1/λ_k + 1/λ_l))`, weighted `w_k w_l`. ν = ∞: the normal, `N(d; 0, v_p + v_q + 2τ²)`.
- */
-function pairLogLik(d: number, v: number, tau: number, nu: number): number {
-  const tau2 = tau * tau;
-  if (!Number.isFinite(nu)) return logNormal(d, v + 2 * tau2);
-  const { lambda, weight } = mixtureNodes(nu);
-  const n = lambda.length;
-  let max = Number.NEGATIVE_INFINITY;
-  const terms = PAIR_TERMS.length === n * n ? PAIR_TERMS : (PAIR_TERMS = new Float64Array(n * n));
-  for (let k = 0; k < n; k++) {
-    const ik = 1 / (lambda[k] as number);
-    const lk = Math.log(weight[k] as number);
-    for (let l = 0; l < n; l++) {
-      const t = lk + Math.log(weight[l] as number) + logNormal(d, v + tau2 * (ik + 1 / (lambda[l] as number)));
-      terms[k * n + l] = t;
-      if (t > max) max = t;
-    }
-  }
-  let sum = 0;
-  for (let i = 0; i < terms.length; i++) sum += Math.exp((terms[i] as number) - max);
-  return max + Math.log(sum);
-}
-/** `pairLogLik`'s scratch terms (filled and read within one call only). */
-let PAIR_TERMS = new Float64Array(0);
-
 /** A τ's posterior as a value, learned from `sessions` (the one stored form, `tauValue`). */
 const tauOf = (t: TauPosterior, ctx: EstimatorCtx, sessions: readonly SessionRef[]): ProfileValue => tauValue(t, ctx, { sessions, df: sessions.length });
 
@@ -415,12 +385,13 @@ function estimateTau(s: TauSessionStat, read: ReadValue, ctx: EstimatorCtx): Pro
 // ---------------------------------------------------------------------------------------------------------------------
 // The declaration
 
-// Two entries, no block: the between spread is τ_S's own spread between tracks, learned with it (R61), not a second
-// value no measurement isolates; `defineEstimator` would take it for a block (see the E5 report).
+// τ_S and its own between spread: one block (supervisor ruling, E5 round 2 Req 1; as car-pace, E7 Q3 a).
 const tauSession: Estimator<TauSessionStat> = {
   id: TAU_SESSION_ID,
   unit: UNIT,
   entries: [TAU_S, TAU_S_BETWEEN],
+  blockBecause:
+    "the spread of log τ_S between tracks is no measurement's own: it is learned only with the tracks' τ_S, from the same pairs, as the between spread their pull toward the global value reads (R61)",
   isolatedBy:
     "the field level's spread between the push sessions (practice, qualifying) of one round, at one lobby difficulty: per round and kind the session with most laps that count (AI-driven, dry, clean, outside warm-up windows), each lap against its car's full learned prediction (R44); T, δ_diff and the round level cancel",
   reads: [FUEL_EVOLUTION_ID],
