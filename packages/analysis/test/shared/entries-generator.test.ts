@@ -201,10 +201,16 @@ describe('no τ the unit declares by name is generated (review J6)', () => {
     expect(keys).toContain('session-levels.base.tauSession');
   });
 
-  it('the catalogue: session-levels.base gets no τ beside .base.tauSession and .base.tauRound, both the unit\'s own population entries', () => {
+  it('the catalogue: session-levels.base gets no τ beside its named .base.tauSession and .base.tauRound, each track\'s own (R61), and their between spreads', () => {
     const levels = ALL_ENTRIES.filter((e) => /^session-levels\.base\.tau(Round|Session)/.test(e.key));
-    expect(keysOf(levels)).toEqual(['session-levels.base.tauRound', 'session-levels.base.tauSession']);
-    for (const e of levels) expect(e, e.key).toMatchObject({ scope: 'population', holder: 'track:population', unit: 'pctLap' });
+    expect(keysOf(levels)).toEqual([
+      'session-levels.base.tauRound',
+      'session-levels.base.tauRound.tauBetween',
+      'session-levels.base.tauSession',
+      'session-levels.base.tauSession.tauBetween',
+    ]);
+    for (const e of levels.filter((x) => !x.key.endsWith('.tauBetween'))) expect(e, e.key).toMatchObject({ scope: 'each', unit: 'pctLap' });
+    for (const e of levels.filter((x) => x.key.endsWith('.tauBetween'))) expect(e, e.key).toMatchObject({ scope: 'population', holder: 'track:population', unit: 'dimensionless' });
   });
 });
 
