@@ -13,10 +13,8 @@ import {
   ActualCompound,
   actualCompoundFromCode,
   addLaps,
-  carDriverSpans,
   emptyCurrentLaps,
   type Association,
-  type CarId,
   type LapRecord,
   type MistakesOutput,
   type Ms,
@@ -24,15 +22,15 @@ import {
   type RaceLength,
   type SessionRef,
 } from '@pitwall/domain';
-import type { DeepReadonly, MembershipSource, SessionSlice } from '@pitwall/engine/readers';
+import type { DeepReadonly, SessionSlice } from '@pitwall/engine/readers';
 import { namedProfiles } from '../incident-rates/counts.ts';
 import { DRIVER_DEFAULTS } from '../incident-rates/pooling.ts';
 import { REFERENCE_LAPS } from '../mistakes/fold.ts';
 import { isCleanLap } from '../mistakes/index.ts';
 import { progressLapsIndexOfCurrent, type LapState } from '../shared/lap-formula/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
+import { membershipSourceOf } from '../shared/slices/membership.ts';
 
-const CAR_DRIVER = carDriverSpans.machine;
 
 /**
  * A lap record's state as the lap formula's state part reads it (`statePartMs`: session progress, fuel, set age, wear;
@@ -100,23 +98,6 @@ function stretchesOf(slice: DeepReadonly<SessionSlice>): Map<number, Stretch[]> 
     out.set(car, list);
   }
   return out;
-}
-
-/**
- * The slice's membership source for `dryLaps` (C20, C26, C39): its projection's closed spans and, as its situation, the
- * open car-driver spans its role frames carry (a running session's); a stored slice, every span closed, has none. The
- * same as fuel's (`fuel/estimators.ts`, not exported), until B8FIX's shared one in `shared/slices` replaces both.
- */
-function membershipSourceOf(slice: DeepReadonly<SessionSlice>): MembershipSource {
-  const open: { machine: string; carId: CarId; kind: 'ai' | 'human'; startFrame: number }[] = [];
-  for (const r of slice.roleFrames) {
-    for (const kind of ['ai', 'human'] as const) {
-      for (const x of r[kind]) if (x.to === undefined) open.push({ machine: CAR_DRIVER, carId: r.car, kind, startFrame: x.from });
-    }
-  }
-  const history = slice.projection as unknown as MembershipSource['history'];
-  if (open.length === 0) return { history };
-  return { history, situation: { byMachine: { [CAR_DRIVER]: open } } } as unknown as MembershipSource;
 }
 
 /**
