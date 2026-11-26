@@ -1,10 +1,15 @@
-// `session-levels-refined` (race model, Plan 1 F8; C43, C62a): the one owner of `session-levels`'s entries' refined values. A skeleton
-// until Plan 2's estimators: per profile the values the run snapshot holds for its own entries, unrefined (no basis,
-// no live layer); `unknown` without profiles (C3).
-import type { EntryKey, Known, ProfileId, ProfileValue } from '@pitwall/domain';
-import type { ChangeTrigger, DeepReadonly, QuickCalculator } from '@pitwall/engine/readers';
+// `session-levels`' refinement (race model Plan 1 F8, Plan 2 E5 on M8; C41, C43, C62a): per estimator M8's round
+// calculator (`round:<id>`, the basis) and refined calculator (`refined:<id>`, this session), and
+// `session-levels-refined`, the one owner of the unit's refined values: the union of its estimators' `refined:<id>`
+// outputs (M8's `unitRefinedCalculator`) over the values the run snapshot holds of every entry of the unit, as F8's
+// skeleton gave them (E8's `session-levels.levels`: T, τ_W, δ_diff, until its estimator); `unknown`
+// without profiles (C3). E5's τ_S is kind 3: a run never moves it (R24a, R30).
+import { known, type EntryKey, type Known, type ProfileId, type ProfileValue } from '@pitwall/domain';
+import type { ChangeTrigger, DeepReadonly, Estimator, QuickCalculator } from '@pitwall/engine/readers';
 import { refinedSkeleton } from '../shared/entries/refined.ts';
+import { refinedCalculator, roundCalculator, unitRefinedCalculator } from '../shared/refine/index.ts';
 import { SESSION_LEVELS_ENTRIES } from './entries.ts';
+import { SESSION_LEVELS_ESTIMATORS } from './estimators.ts';
 
 /** Per profile, `session-levels`'s refined value of each of its entries. */
 export type SessionLevelsRefined = { byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> };
@@ -12,8 +17,38 @@ export type SessionLevelsRefined = { byProfile: Record<ProfileId, Record<EntryKe
 /** The calculator id. */
 export const SESSION_LEVELS_REFINED = 'session-levels-refined';
 
-/** E5 test phase, type-only stubs: the live tags each refined calculator reruns on, and every round and refined calculator of the unit (the implement phase fills them). */
-export const SESSION_LEVELS_LIVE: readonly ChangeTrigger[] = [];
-export const SESSION_LEVELS_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [];
+/**
+ * The live tags each refined calculator reruns on (the estimator table's row: none) and the projection lists `measure`
+ * reads (C41; batch 5's lesson 2): the laps, the stints (`warmupWindow`) and the weather (`dryLaps`).
+ */
+export const SESSION_LEVELS_LIVE: readonly ChangeTrigger[] = ['laps', 'stints', 'weather'];
 
-export const sessionLevelsRefinedCalculator: QuickCalculator<Known<DeepReadonly<SessionLevelsRefined>>> = refinedSkeleton<SessionLevelsRefined>(SESSION_LEVELS_REFINED, SESSION_LEVELS_ENTRIES);
+/** Every round and refined calculator of the unit, in chain order: what its feature registers. */
+export const SESSION_LEVELS_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = SESSION_LEVELS_ESTIMATORS.flatMap((e: Estimator<unknown>) => [
+  roundCalculator(e) as QuickCalculator<unknown>,
+  refinedCalculator(e, { live: SESSION_LEVELS_LIVE }) as QuickCalculator<unknown>,
+]);
+
+const owned = unitRefinedCalculator<SessionLevelsRefined>(SESSION_LEVELS_REFINED, SESSION_LEVELS_ESTIMATORS);
+/**
+ * The snapshot's values of every entry of the unit, under the estimators' refined ones: E8's entries until its estimator,
+ * and τ_S itself, which M8's `refined:<id>` leaves out of its values (its key ends in `.tauSession`, read as a generated
+ * τ: see the E5 report); kind 3, so the snapshot's value is its refined value (R24a, R30).
+ */
+const passed = refinedSkeleton<SessionLevelsRefined>(SESSION_LEVELS_REFINED, SESSION_LEVELS_ENTRIES);
+
+export const sessionLevelsRefinedCalculator: QuickCalculator<Known<DeepReadonly<SessionLevelsRefined>>> = {
+  id: SESSION_LEVELS_REFINED,
+  kind: 'quick',
+  reads: owned.reads,
+  cadence: owned.cadence,
+  compute: (view) => {
+    const a = owned.compute(view);
+    if (!a.known) return a;
+    const b = passed.compute(view);
+    if (!b.known) return b;
+    const byProfile: Record<ProfileId, Record<EntryKey, DeepReadonly<ProfileValue>>> = { ...a.value.byProfile };
+    for (const [profile, values] of Object.entries(b.value.byProfile)) byProfile[profile] = { ...values, ...byProfile[profile] };
+    return known({ byProfile } as DeepReadonly<SessionLevelsRefined>, 0);
+  },
+};
