@@ -5,7 +5,7 @@
 // a qualifying (τ_S learns from push sessions only), every car AI-driven. Each figure is the best of several warm
 // passes, so machine load cannot flake it (docs/testing.md 6). The timer is in this test only.
 import { carDriverSpans, carId, known, weekendPhaseSpans, type Association, type EntryKey, type ProfileId, type ProfileValue, type Span } from '@pitwall/domain';
-import { chainOrder, type EngineView, type Estimator, type StoredSession } from '@pitwall/engine/readers';
+import { type EngineView, type Estimator, type StoredSession } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
@@ -99,7 +99,8 @@ describe('session-levels refinement budgets', () => {
     it(`budget: refined:${e.id} over lap 70 of the long race, at most ${REFINED_MS} ms per pass`, () => {
       const frames = race.framesOfLap(70);
       const outputs = new Map<string, unknown>();
-      const chain = chainOrder(SESSION_LEVELS_ESTIMATORS as readonly Estimator<unknown>[]);
+      // the unit's own list (supervisor ruling, round 2 Req 3: the chain order over every feature is M7a's)
+      const chain = SESSION_LEVELS_ESTIMATORS as readonly Estimator<unknown>[];
       for (const u of chain) outputs.set(roundId(u.id), roundCalculator(u).compute(viewAt(frames[0]!, outputs)));
       const views = frames.map((f) => viewAt(f, outputs));
       expect(views.length).toBeGreaterThan(0);

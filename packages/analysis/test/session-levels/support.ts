@@ -44,6 +44,7 @@ import { createRng, type Rng } from '../../../engine/src/util/rng.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import type { Simulated } from '../../../engine/test/support/estimator-properties.ts';
 import { normal } from '../../../engine/test/support/toy-estimators.ts';
+import { gammaDraw } from '../imperfection/support.ts';
 import { ALL_ENTRIES } from '../../src/shared/entries/index.ts';
 import { sliceOf } from '../../src/shared/slices/index.ts';
 
@@ -379,26 +380,18 @@ export const pushRound = (o: { round: string; track?: ProfileId; practice: numbe
   ];
 };
 
-/** `n` normals scaled to mean 0 and mean square exactly 1 (a planted spread comes back from its sample exactly). */
-export const standardised = (n: number, rng: Rng): number[] => {
-  const z = Array.from({ length: n }, () => normal(rng));
-  const mean = z.reduce((a, b) => a + b, 0) / n;
-  const c = z.map((x) => x - mean);
-  const rms = Math.sqrt(c.reduce((a, b) => a + b * b, 0) / n);
-  return c.map((x) => (n === 1 || rms === 0 ? 0 : x / rms));
-};
-
 /**
- * `rounds` rounds on `track` whose two sessions' levels differ by a planted τ_S exactly: per round a round level W (sd
- * 0.2 %) and a difference d = √2 · τ_S · u (u `standardised`), the practice at W + d / 2, the qualifying at W − d / 2,
- * so E_p − E_q has mean square exactly 2 τ_S² (the session levels' spread τ_S).
+ * `rounds` rounds on `track` at a planted τ_S: per round a round level W (sd 0.2 %) and each session's level E, Student-t
+ * of scale τ_S at the run's ν (`studentLevel`; R25: τ is the Student-t scale, supervisor ruling round 2 Req 2), the
+ * practice at W + E_p, the qualifying at W + E_q.
  */
 export const plantedRounds = (track: ProfileId, tau: number, rounds: number, rng: Rng): PushSession[] =>
-  standardised(rounds, rng).flatMap((u, r) => {
+  Array.from({ length: rounds }, (_, r) => {
     const w = 0.002 * normal(rng);
-    const d = Math.SQRT2 * tau * u;
-    return pushRound({ round: `${track}-r${r}`, track, practice: w + d / 2, qualifying: w - d / 2 });
-  });
+    const ep = studentLevel(rng, tau, CTX.hyper.nu);
+    const eq = studentLevel(rng, tau, CTX.hyper.nu);
+    return pushRound({ round: `${track}-r${r}`, track, practice: w + ep, qualifying: w + eq });
+  }).flat();
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The simulated draws (`checkEstimator`'s `simulate`): each track's planted τ_S, the global one and the spread of log
@@ -410,10 +403,20 @@ const SIM_TRACKS: readonly ProfileId[] = ['track:3', 'track:5', 'track:10', 'tra
 const ROUNDS = 6;
 
 /**
+ * A session level of scale `tau` (R25: τ is the Student-t scale, supervisor ruling round 2 Req 2): `τ · z / √λ`,
+ * λ ~ Gamma(ν/2, rate ν/2) at the run's ν; ν = ∞ the normal `τ · z`.
+ */
+export const studentLevel = (rng: Rng, tau: number, nu: number): number => {
+  const z = normal(rng);
+  if (!Number.isFinite(nu)) return tau * z;
+  return (tau * z) / Math.sqrt(gammaDraw(rng, nu / 2, 2 / nu));
+};
+
+/**
  * τ_S per track (R61): the global τ_S drawn around 0.44 % of a lap (log sd 0.3), the spread of log τ_S between tracks
  * drawn in [0.15, 0.6], each track's τ_S = global · exp(spread · z); per round on each track a round level W (sd 0.2 %)
- * and a lobby difficulty (80, 90 or 100, the same for the round's two sessions); per session its level E (sd the
- * track's τ_S); a practice (C3, 60 kg, 10 laps) and a qualifying (C5, 10 kg, 4 laps) per round, the eight AI cars, every
+ * and a lobby difficulty (80, 90 or 100, the same for the round's two sessions); per session its level E, Student-t of
+ * scale the track's τ_S at the run's ν (`studentLevel`, R25); a practice (C3, 60 kg, 10 laps) and a qualifying (C5, 10 kg, 4 laps) per round, the eight AI cars, every
  * lap with lap noise of sd 0.2 % of T. Every learned value the observation subtracts is at its planted value.
  */
 export const simulateTauSession = (rng: Rng): Simulated => {
@@ -431,7 +434,7 @@ export const simulateTauSession = (rng: Rng): Simulated => {
       for (const s of pushRound({ round: `${track}-r${r}`, track, practice: 0, qualifying: 0, difficulty })) {
         const draws = AI_FIELD.map(() => Array.from({ length: s.laps }, () => 0.002 * tMs * normal(rng)));
         const cars = AI_FIELD.map((c, slot) => ({ ...c, noiseMs: (n: number) => draws[slot]?.[n - 1] as number }));
-        sessions.push(pushSlice({ ...s, cars, level: w + tau * normal(rng) }));
+        sessions.push(pushSlice({ ...s, cars, level: w + studentLevel(rng, tau, CTX.hyper.nu) }));
       }
     }
   }

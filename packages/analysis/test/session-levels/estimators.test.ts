@@ -101,12 +101,14 @@ const ROUNDS: readonly PushSession[] = Array.from({ length: 12 }, (_, r) => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 describe('the declarations (C62a; entry keys §1, §3; the plan row E5; R61)', () => {
-  it('one estimator, session-levels.tau-session, learning each track\'s τ_S and the spread of log τ_S between tracks; the unit keeps its registry a list for E8', () => {
+  it('one estimator, session-levels.tau-session, learning each track\'s τ_S and the spread of log τ_S between tracks as one block (its reason stated); the unit keeps its registry a list for E8', () => {
     expect(Array.isArray(SESSION_LEVELS_ESTIMATORS)).toBe(true);
     const e = tauSession();
     expect(e.unit).toBe('session-levels');
     expect([...e.entries].sort()).toEqual([TAU_S, TAU_S_BETWEEN].sort());
-    expect(e.blockBecause).toBeUndefined();
+    // an entry and its own `.tauBetween` learned together are a block, declared with `blockBecause` (supervisor ruling, round 2 Req 1; as car-pace, E7 Q3 a)
+    expect(typeof e.blockBecause).toBe('string');
+    expect((e.blockBecause ?? '').trim()).not.toBe('');
     expect(e.version).toBe(1);
     expect(e.isolatedBy.trim()).not.toBe('');
     expect(() => defineEstimator('session-levels', e)).not.toThrow();

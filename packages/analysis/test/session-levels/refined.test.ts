@@ -6,7 +6,7 @@
 // T, τ_W, δ_diff) pass through as the run snapshot holds them, as the skeleton gave them (Plan 1 F8).
 import { describe, expect, it } from 'vitest';
 import { carDriverSpans, carId, known, weekendPhaseSpans, type EntryKey, type ProfileId, type ProfileValue, type Span } from '@pitwall/domain';
-import { chainOrder, type DeepReadonly, type EngineView, type Estimator, type ProfileValues, type StoredSession } from '@pitwall/engine/readers';
+import { type DeepReadonly, type EngineView, type Estimator, type ProfileValues, type StoredSession } from '@pitwall/engine/readers';
 import { engineView } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
@@ -17,7 +17,8 @@ import { associationOf, BASE, declaredPv, fieldValues, learnedPv, mergeValues, p
 
 type AnyEstimator = Estimator<unknown>;
 
-const ESTIMATORS = (): AnyEstimator[] => chainOrder((SESSION_LEVELS_ESTIMATORS ?? []) as readonly AnyEstimator[]);
+/** The unit's own list, in its own order (supervisor ruling, round 2 Req 3: the chain order over every feature is M7a's; tau-session reads E4's estimator, outside the unit). */
+const ESTIMATORS = (): AnyEstimator[] => [...((SESSION_LEVELS_ESTIMATORS ?? []) as readonly AnyEstimator[])];
 
 /** This practice session (its laps at a field level 1 % off) and a round of basis sessions. */
 const [LIVE_PRACTICE, LIVE_QUALIFYING] = pushRound({ round: 'live', practice: 0.01, qualifying: -0.01 }) as [PushSession, PushSession];

@@ -20,6 +20,7 @@ export { robust, type RobustEstimate, type RobustFamily, type RobustStat, type R
 export { logistic, type LogisticFamily, type LogisticLevel, type LogisticRow, type LogisticStat } from './logistic.ts';
 export { rateLevel } from './rate-level.ts';
 export { tauPosterior, type TauGroup, type TauPosterior } from './tau.ts';
+export { pairLogLik } from './pair.ts';
 export { penalisedMarginal } from './penalised.ts';
 export { profileTau, profileTaus, type ProfileTau, type ProfileTaus } from './profile-taus.ts';
 export { noDataTau, noDataTauValue, storedTau, tauValue, type TauValueExtra } from './tau-value.ts';
