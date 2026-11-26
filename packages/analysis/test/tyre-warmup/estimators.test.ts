@@ -6,7 +6,7 @@
 // `checkEstimator` (its observe properties included), then the row's own tests. The held-out checks by role (handoff
 // §7a: AI and human laps apart) are the supervisor's batched data checks, not these tests.
 import { describe, expect, it } from 'vitest';
-import type { ProfileId, ProfileValue } from '@pitwall/domain';
+import type { ProfileId, ProfileValue, SessionRef } from '@pitwall/domain';
 import { createRng, defineEstimator, type DeepReadonly, type Estimator, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
 import { checkEstimator } from '../../../engine/test/support/estimator-properties.ts';
 import { ALL_ENTRIES, TYRE_WARMUP_ESTIMATORS, ZERO_POINTS } from '../../src/index.ts';
@@ -16,6 +16,7 @@ import {
   CODE,
   CTX,
   docParents,
+  EXIT_SEGMENT,
   genSession,
   IDS,
   INTER,
@@ -287,6 +288,91 @@ describe('tyre-warmup estimators: which sessions teach (R31, R57; design §4; th
       const out = { lap1: estimateOf('lap1', [warmSession({ ref: `alone-${kind}`, kind, rng: createRng(36) })]), lap2: estimateOf('lap2', [warmSession({ ref: `alone-${kind}`, kind, rng: createRng(36) })]) };
       expect(valueIn(out.lap1, CODE.C3, 'lap1'), kind).toBeGreaterThan(450);
       expect(valueIn(out.lap1, CODE.C5, 'lap1'), kind).toBeLessThan(valueIn(out.lap1, CODE.C3, 'lap1'));
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('tyre-warmup estimators: the race start and the garage (rulings Q3 b, Q5 a; design §8; C26)', () => {
+  /** Two practices and a race of round r1 (seed `seed`), the race's laps with `raceExtra` added. */
+  const withRace = (seed: number, raceExtra?: SessionOptions['extraMs']): DeepReadonly<SessionSlice>[] => {
+    const rng = createRng(seed);
+    return [
+      warmSession({ ref: `p1-${seed}`, round: 'r1', kind: 'practice', rng }),
+      warmSession({ ref: `p2-${seed}`, round: 'r1', kind: 'practice', rng }),
+      warmSession({ ref: `r-${seed}`, round: 'r1', kind: 'race', rng, ...(raceExtra !== undefined && { extraMs: raceExtra }) }),
+    ];
+  };
+
+  it('a race’s lap 1 teaches nothing (a standing start, not a tyre effect): a start loss of 2–4.7 s on every car’s lap 1 moves no value and no observation', () => {
+    const start = withRace(51, (car, l) => (l === 1 ? 2_000 + 300 * car : 0));
+    const usual = withRace(51);
+    for (const lap of LAPS) {
+      sameValues(estimateOf(lap, start), estimateOf(lap, usual), 1, 1e-3);
+      const a = observeOf(lap, start[2]!);
+      const b = observeOf(lap, usual[2]!);
+      expect(Object.keys(a).sort(), lap).toEqual(Object.keys(b).sort());
+      for (const [r, o] of Object.entries(a)) {
+        const p = b[r as keyof typeof b];
+        if (o.kind !== 'normal' || p?.kind !== 'normal') throw new Error(`${lap} ${r}: no normal observation`);
+        expect(Math.abs(o.value - p.value), `${lap} ${r}`).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  /** On a garage out-lap (lap 1 of a practice) the first boundary after pit exit differs by car: segment 2 to 5. */
+  const exitSegment = (car: number, l: number): number => (l === 1 ? 2 + (car % 4) : EXIT_SEGMENT);
+
+  it('a garage out-lap in practice teaches only from the first boundary after pit exit: up to 40 s more out of the garage before it (the boundary by car) moves no value', () => {
+    const slow = sessions(52, { exitSegment, garageExtraMs: (car) => 4_000 * (car + 1) });
+    const usual = sessions(52, { exitSegment });
+    for (const lap of LAPS) sameValues(estimateOf(lap, slow), estimateOf(lap, usual), 1, 1e-3);
+  });
+
+  it('a garage out-lap’s part from that boundary enters lap 1: 1.5 s more there raises every slick’s lap 1, not its lap 2', () => {
+    // the race's lap 1 gets it too and teaches nothing: only the practices' garage out-laps carry it
+    const slowOut = sessions(53, { exitSegment, extraMs: (_car, l) => (l === 1 ? 1_500 : 0) });
+    const usual = sessions(53, { exitSegment });
+    for (const code of SLICKS) {
+      expect(valueIn(estimateOf('lap1', slowOut), code, 'lap1') - valueIn(estimateOf('lap1', usual), code, 'lap1'), `${code}`).toBeGreaterThan(300);
+      expect(Math.abs(valueIn(estimateOf('lap2', slowOut), code, 'lap2') - valueIn(estimateOf('lap2', usual), code, 'lap2')), `${code}`).toBeLessThan(1);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('tyre-warmup estimators: estimate reads each session’s E (ruling Q2 c; R38, R40; C62a)', () => {
+  /** A read that may name a session (the requested `ReadValue` change): in learning, a `levelReads` value's session value for that session. */
+  type SessionReadValue = (profile: ProfileId, key: string, session?: DeepReadonly<SessionRef>) => ProfileValue | undefined;
+  const isBase = (k: string): boolean => k === BASE || (k.startsWith(`${BASE}#`) && !k.includes('.tau'));
+
+  it('two practices on track 3 with the field at 0 and 1 % slow (T 90 s and 90.9 s), the learned T 90 s: warm-up comes back with each session’s session value of T, not with the learned value alone', () => {
+    const tOf: Readonly<Record<string, number>> = { 'e-lo': 90_000, 'e-hi': 90_900 };
+    const slices = [
+      warmSession({ ref: 'e-lo', round: 'r1', kind: 'practice', tMs: 90_000, rng: createRng(54) }),
+      warmSession({ ref: 'e-hi', round: 'r2', kind: 'practice', tMs: 90_900, rng: createRng(55) }),
+    ];
+    const learned = lookup(VALUES);
+    const bySession: SessionReadValue = (profile, key, session) => {
+      const v = VALUES[profile]?.[key];
+      const t = session === undefined ? undefined : tOf[session.sessionUid];
+      if (v === undefined || t === undefined || profile !== 'track:3' || !isBase(key)) return v;
+      return { ...v, value: { known: true, value: t, at: 0 } };
+    };
+    for (const lap of LAPS) {
+      const e = E(lap);
+      const s = slices.reduce((acc, slice) => e.combine(acc, e.measure(slice, CTX)), e.empty);
+      const right = e.estimate(s, learned, bySession, CTX);
+      const learnedOnly = e.estimate(s, learned, learned, CTX);
+      for (const code of SLICKS) {
+        const planted = WARM[code]?.[lap === 'lap1' ? 0 : 1] ?? 0;
+        const v = right[tyreOf(code)]?.[KEYS[lap]] as ProfileValue;
+        expect(Math.abs(num(v) - planted), `${lap} ${code} with the session values: ${num(v)} ± ${v.total}`).toBeLessThanOrEqual(2 * v.total);
+        // the learned value alone takes the slow field of e-hi for warm-up
+        expect(Math.abs(valueIn(learnedOnly, code, lap) - planted), `${lap} ${code} with the learned value: ${valueIn(learnedOnly, code, lap)}`).toBeGreaterThan(200);
+      }
     }
   });
 });

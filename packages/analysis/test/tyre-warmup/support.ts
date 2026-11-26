@@ -1,12 +1,15 @@
 // Shared by `tyre-warmup`'s estimator, refinement and budget tests (race model Plan 2 E10; math §3.2, §7.1; design §8;
 // R31, R38, R40, R44, R57, R60, R61; C8, C25, C26, C31, C62a): practices and races of ten AI cars (and persons where a
 // test names them), each car on two sets: a set from the session's first lap, then, after a stop at the end of lap
-// `pitLapOf(car)`, a set fitted in the box whose first lap is an out-lap. Every lap follows the one lap formula
-// (`lapFormulaMs`) with the planted warm-up of its compound on its set's laps 1 and 2; on an out-lap only the part
-// from the first mini-sector boundary after pit exit carries the lap's own pace and warm-up (design §8: the stretch
-// before it is the lane loss's). Every lap holds its 50 mini-sector crossings, evenly spaced in time within the part
-// they lie in, so any reading of a part of a lap by its crossings (by distance or against the field's median over the
-// same segments) gives the same fraction of the lap.
+// `pitLapOf(car)`, a set fitted in the box whose first lap is an out-lap. A practice or qualifying starts in the
+// garage, so its lap 1 is an out-lap from the garage (ruling Q5 a); a race starts on the grid, its lap 1 a standing
+// start (ruling Q3 b: it teaches nothing). Every lap follows the one lap formula (`lapFormulaMs`) with the planted
+// warm-up of its compound on its set's laps 1 and 2; on an out-lap only the part from the first mini-sector boundary
+// after pit exit (`exitSegment`, default `EXIT_SEGMENT`) carries the lap's own pace and warm-up (design §8: the
+// stretch before it is the lane's). Each car's car-location spans (garage, pit lane, track) give its pit exits. Every
+// lap holds its 50 mini-sector crossings, evenly spaced in time within the part they lie in, so any reading of a part
+// of a lap by its crossings (by distance or against the field's median over the same segments, ruling Q4 b) gives the
+// same fraction of the lap.
 //
 // The field's level E of a session is planted in the session's own T (`tMs`): its track's `session-levels.base` in
 // the values the tests hand the estimate and `observe` is the session's T (in a run: the upstream levels' session
@@ -16,6 +19,7 @@ import {
   ActualCompound,
   carDriverSpans,
   carId,
+  carLocationSpans,
   known,
   unknown,
   VisualCompound,
@@ -137,6 +141,8 @@ export const EXIT_SEGMENT = 3;
 export const ENTRY_SEGMENT = 47;
 /** The out-lap's time before `EXIT_SEGMENT` (ms): the pit lane from the line to past the exit. */
 export const LANE_OUT_MS = 18_000;
+/** A garage out-lap's time before its exit segment (ms): out of the garage, down the pit lane to past the exit. */
+export const LANE_GARAGE_MS = 14_000;
 /** The in-lap's time lost after `ENTRY_SEGMENT` (ms). */
 export const LANE_IN_MS = 16_000;
 /** The stationary time of every stop (ms). */
@@ -194,8 +200,12 @@ export type SessionOptions = {
   code?: (car: number, stint: 0 | 1) => Code;
   /** Added to a lap's time outside any stretch: on an out-lap to its part from `EXIT_SEGMENT` on. */
   extraMs?: (car: number, lapNumber: number) => number;
-  /** Added to an out-lap's part inside the stretch (before `EXIT_SEGMENT`), so to the lap's time as well. */
+  /** Added to a stop's out-lap's part inside the stretch (before its exit segment), so to the lap's time as well. */
   laneExtraMs?: (car: number) => number;
+  /** Added to a garage out-lap's part inside the stretch (practice and qualifying lap 1, before its exit segment). */
+  garageExtraMs?: (car: number) => number;
+  /** The first mini-sector boundary after pit exit on an out-lap of `car` (default `EXIT_SEGMENT`): the stretch ends there. */
+  exitSegment?: (car: number, lapNumber: number) => number;
   /** Rain from the start (no dry lap); equal car performance; the lobby's AI difficulty. */
   rain?: boolean;
   equalCars?: boolean;
@@ -204,7 +214,9 @@ export type SessionOptions = {
   cars?: number;
 };
 
-type Built = { laps: LapRecord[]; crossings: MiniSectorCrossing[]; stints: StintRecord[]; pitStops: PitStopRecord[] };
+/** Where a car is from `at` on (its car-location spans' starts, C17). */
+type Location = { kind: 'garage' | 'pitLane' | 'track'; at: number };
+type Built = { laps: LapRecord[]; crossings: MiniSectorCrossing[]; stints: StintRecord[]; pitStops: PitStopRecord[]; locations: Location[] };
 
 const corners = (x: number, at: number) => ({ fl: known(x, at), fr: known(x, at), rl: known(x, at), rr: known(x, at) });
 
@@ -221,7 +233,9 @@ function buildCar(o: SessionOptions, car: number, tMs: number, race: boolean, hu
   const p = pitLapOf(car);
   const warm = o.warm ?? PLANTED;
   const codes = [o.code?.(car, 0) ?? codeOf(car, 0), o.code?.(car, 1) ?? codeOf(car, 1)] as const;
-  const out: Built = { laps: [], crossings: [], stints: [], pitStops: [] };
+  // practice and qualifying start in the garage: lap 1 is an out-lap from it (supervisor ruling Q5 a); a race on the grid
+  const garage = !race;
+  const out: Built = { laps: [], crossings: [], stints: [], pitStops: [], locations: [{ kind: garage ? 'garage' : 'track', at: 0 }] };
   let t = 0;
   for (let l = 1; l <= n; l++) {
     const stint = l <= p ? 0 : 1;
@@ -249,19 +263,26 @@ function buildCar(o: SessionOptions, car: number, tMs: number, race: boolean, hu
     const extra = o.extraMs?.(car, l) ?? 0;
     const start = t;
     const inLap = l === p && l < n;
-    const outLap = l === p + 1;
+    const garageOut = garage && l === 1;
+    const outLap = l === p + 1 || garageOut;
     let ms: number;
     if (outLap) {
-      // the stretch: the line to the first boundary after pit exit (lane, box, release); then the lap's own part
+      // the stretch: the line (or the garage) to the first boundary after pit exit (lane, box, release); then the lap's own part
       const w1 = warm(code)[0];
-      const fraction = (MINI_SECTORS - EXIT_SEGMENT) / MINI_SECTORS;
-      const lane = LANE_OUT_MS + STATIONARY_MS + (o.laneExtraMs?.(car) ?? 0);
+      const exitSegment = o.exitSegment?.(car, l) ?? EXIT_SEGMENT;
+      const fraction = (MINI_SECTORS - exitSegment) / MINI_SECTORS;
+      const lane = garageOut ? LANE_GARAGE_MS + (o.garageExtraMs?.(car) ?? 0) : LANE_OUT_MS + STATIONARY_MS + (o.laneExtraMs?.(car) ?? 0);
       const outside = fraction * (predicted - w1) + w1 + noise + extra;
       ms = lane + outside;
-      out.crossings.push(...spaced(car, l, 1, EXIT_SEGMENT, start + lane / EXIT_SEGMENT, lane - lane / EXIT_SEGMENT), ...spaced(car, l, EXIT_SEGMENT, MINI_SECTORS, start + lane, outside));
-      const entryAt = out.crossings.find((c) => c.lap === p && c.segment === ENTRY_SEGMENT)?.at ?? start;
+      out.crossings.push(...spaced(car, l, 1, exitSegment, start + lane / exitSegment, lane - lane / exitSegment), ...spaced(car, l, exitSegment, MINI_SECTORS, start + lane, outside));
       const exitAt = start + lane - 1_000;
-      out.pitStops.push({ carId: carId(car), lap: p, pitLaneEntry: entryAt + 1_000, pitLaneExit: exitAt, pitLaneTimeMs: exitAt - entryAt - 1_000, stationaryTimeMs: STATIONARY_MS, flag: 'green', penaltyServed: false, frame: frameOf(exitAt) as PitStopRecord['frame'] });
+      if (garageOut) {
+        out.locations.push({ kind: 'pitLane', at: start + 100 }, { kind: 'track', at: exitAt });
+      } else {
+        const entryAt = out.crossings.find((c) => c.lap === p && c.segment === ENTRY_SEGMENT)?.at ?? start;
+        out.locations.push({ kind: 'pitLane', at: entryAt + 1_000 }, { kind: 'track', at: exitAt });
+        out.pitStops.push({ carId: carId(car), lap: p, pitLaneEntry: entryAt + 1_000, pitLaneExit: exitAt, pitLaneTimeMs: exitAt - entryAt - 1_000, stationaryTimeMs: STATIONARY_MS, flag: 'green', penaltyServed: false, frame: frameOf(exitAt) as PitStopRecord['frame'] });
+      }
     } else if (inLap) {
       const before = (ENTRY_SEGMENT / MINI_SECTORS) * predicted;
       ms = predicted + noise + extra + LANE_IN_MS;
@@ -310,13 +331,15 @@ export const warmSession = (o: SessionOptions): DeepReadonly<SessionSlice> => {
   const tMs = o.tMs ?? 90_000;
   const cars = o.cars ?? N_CARS;
   const human = new Set(o.human ?? []);
-  const built: Built = { laps: [], crossings: [], stints: [], pitStops: [] };
+  const built: Omit<Built, 'locations'> = { laps: [], crossings: [], stints: [], pitStops: [] };
+  const locations: Location[][] = [];
   for (let c = 0; c < cars; c++) {
     const b = buildCar(o, c, tMs, kind === 'race', human.has(c));
     built.laps.push(...b.laps);
     built.crossings.push(...b.crossings);
     built.stints.push(...b.stints);
     built.pitStops.push(...b.pitStops);
+    locations.push(b.locations);
   }
   // the log's order: by race-clock time (each list), as the recorders append them
   built.laps.sort((a, b) => a.completedAt - b.completedAt);
@@ -326,6 +349,13 @@ export const warmSession = (o: SessionOptions): DeepReadonly<SessionSlice> => {
   const endAt = Math.max(1, ...built.laps.map((l) => l.completedAt)) + 1_000;
   const end = frameOf(endAt);
   const drivers: Span[] = Array.from({ length: cars }, (_, slot) => ({ machine: carDriverSpans.machine, id: 0, carId: carId(slot), kind: human.has(slot) ? 'human' : 'ai', start: 0, end: endAt, confirmed: true, detail: undefined, startFrame: 0, endFrame: end }) as Span);
+  // each car's location spans (C17), contiguous, the last closed at the session's end; ids per car (C26)
+  const located: Span[] = locations.flatMap((list, slot) =>
+    list.map((x, i) => {
+      const until = list[i + 1]?.at ?? endAt;
+      return { machine: carLocationSpans.machine, id: i, carId: carId(slot), kind: x.kind, start: x.at, end: until, confirmed: true, detail: undefined, startFrame: frameOf(x.at), endFrame: frameOf(until) } as Span;
+    }),
+  );
   const tyre: Record<number, ProfileId> = {};
   for (const code of [...ALLOCATION, CODE.inter, CODE.wet]) tyre[code] = tyreOf(code);
   const association: Association = {
@@ -342,7 +372,7 @@ export const warmSession = (o: SessionOptions): DeepReadonly<SessionSlice> => {
     feedCar: carId(0),
     kind,
     startedAt: o.startedAt ?? '2026-11-20T10:00:00Z',
-    projection: history({ laps: built.laps, crossings: built.crossings, stints: built.stints, pitStops: built.pitStops, weather: weatherOf(o.rain ?? false), spans: { [carDriverSpans.machine]: drivers } }),
+    projection: history({ laps: built.laps, crossings: built.crossings, stints: built.stints, pitStops: built.pitStops, weather: weatherOf(o.rain ?? false), spans: { [carDriverSpans.machine]: drivers, [carLocationSpans.machine]: located } }),
     settings: { aiDifficulty: known(90, 0), equalCars: known(o.equalCars ?? false, 0), totalLaps: known(o.laps ?? N_LAPS, 0), raceLength: 'full' },
     track: unknown('notApplicable'),
     association,
