@@ -9,7 +9,7 @@ import type { Logger } from '../log.ts';
 import type { DataDir } from './data-dir.ts';
 import type { Db, SessionKey, StoredSessionRow } from './db.ts';
 import { REBUILD_WORKER, type FallbackConfig, type WorkerJob, type WorkerReply } from './rebuild-messages.ts';
-import type { RebuildPriority, RebuildService, ReplayJob } from './rebuild-service-types.ts';
+import type { RebuildEvents, RebuildPriority, RebuildService, ReplayJob } from './rebuild-service-types.ts';
 import { StorageWriter } from './storage-writer.ts';
 import { isStale, WeekendRepository } from './weekend-repository.ts';
 
@@ -55,7 +55,7 @@ type Queued = { rank: number; turn: number; run: () => Promise<void> };
 const LEVELS: Record<number, 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'> = { 10: 'trace', 20: 'debug', 30: 'info', 40: 'warn', 50: 'error', 60: 'fatal' };
 
 /** The bridge's one rebuild service (`RebuildService`). Nothing runs until a reader asks: no rebuild at start (C61). */
-export function createRebuildService(o: RebuildServiceOptions): RebuildService {
+export function createRebuildService(o: RebuildServiceOptions): RebuildService & RebuildEvents {
   const writeProbe = o.writeProbe ?? ((write: () => void) => write());
   const fallback: FallbackConfig = { ...(o.config && { config: o.config }), ...(o.dataDir && { root: o.dataDir.root }) };
   const repo = new WeekendRepository(o.db, { rulesVersion: o.rulesVersion });
@@ -69,6 +69,17 @@ export function createRebuildService(o: RebuildServiceOptions): RebuildService {
   let turns = 0;
   let busy: Promise<void> | undefined;
   let closed = false;
+  /** `onRebuilt`'s listeners (M7; review H4). */
+  const rebuiltListeners = new Set<(session: SessionKey) => void>();
+  const announce = (key: SessionKey): void => {
+    for (const listener of [...rebuiltListeners]) {
+      try {
+        listener(keyOf(key));
+      } catch (error) {
+        o.log.error({ err: error }, 'onRebuilt listener failed');
+      }
+    }
+  };
 
   // --- the worker ---------------------------------------------------------------------------------------------------
   let worker: Worker | undefined;
@@ -216,6 +227,7 @@ export function createRebuildService(o: RebuildServiceOptions): RebuildService {
     } finally {
       for (const row of [...staged.values()]) drop(row);
     }
+    for (const key of swapped) announce(key);
     if (!swapped.some((k) => sameKey(k, wanted))) {
       given.add(keyText(wanted));
       o.log.info(rowFields(wanted), 'stored session not rebuilt from its recording: kept, not served');
@@ -282,6 +294,11 @@ export function createRebuildService(o: RebuildServiceOptions): RebuildService {
           }
         });
       });
+    },
+
+    onRebuilt(listener) {
+      rebuiltListeners.add(listener);
+      return () => void rebuiltListeners.delete(listener);
     },
 
     async close() {
