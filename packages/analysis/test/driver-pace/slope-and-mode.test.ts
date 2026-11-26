@@ -285,6 +285,60 @@ describe('driver-pace E9: the difficulty slope, the trend of a driver’s round 
 
 // ---------------------------------------------------------------------------------------------------------------------
 
+describe('driver-pace E9C1: a person’s difficulty slope stays at its declared default (ruling E9 Q1 c1; design §1 goal 2; entry keys §3)', () => {
+  // A person has no difficulty input: its slope is never learned and never read. The estimator returns no value for a
+  // person or for driver defaults, which keep the run snapshot's (declared) value; only AI drivers and the AI population learn.
+  const human = [6, 13];
+  const persons = human.map(personOf);
+  /** Two push sessions per round at each difficulty of `DIFFICULTIES`, slots 6 and 13 persons whose laps carry `trend(D)` (ms). */
+  const withPersons = (seed: number, trend: (difficulty: number) => number): DeepReadonly<SessionSlice>[] => {
+    const rng = createRng(seed);
+    return DIFFICULTIES.flatMap((difficulty, r) =>
+      (['practice', 'qualifying'] as const).map((kind, k) =>
+        paceSession({ ref: `p${seed}-${r}-${kind}`, round: `r${r}`, kind, index: 2 * r + k, rng, offsets: {}, difficulty, human, extraMs: (s) => (human.includes(s) ? trend(difficulty) : 0) }),
+      ),
+    );
+  };
+
+  it('a person’s difficulty slope is its declared default: no person’s laps at any difficulty move it (the estimate holds none, so the snapshot’s declared value stands)', () => {
+    const values = modeValues({ persons });
+    // none, a trend as steep as 1 % per 10 points, and the opposite one
+    for (const perPoint of [0, 0.001, -0.001]) {
+      const slices = withPersons(21, (difficulty) => 90_000 * perPoint * (difficulty - 90));
+      const out = estimateOf(SLOPE_ID, slices, values, sessionRead(values, offsetSessionValues(slices, values)));
+      for (const p of persons) expect(out[p]?.[SLOPE], `${p} at ${perPoint} per point`).toBeUndefined();
+      // nor a session's own value of it (observe)
+      const e = byId(SLOPE_ID);
+      for (const slice of slices) {
+        const obs = e.observe(e.measure(slice, CTX), lookup(values), CTX).values;
+        for (const ref of Object.keys(obs)) expect(persons.some((p) => ref.startsWith(`${p}|`)), ref).toBe(false);
+      }
+    }
+  });
+
+  it('difficulty-slope’s estimate holds no person or driver-defaults value: without any data, with a named person without data, and with persons driving at every difficulty', () => {
+    const e = byId(SLOPE_ID);
+    const values = modeValues({ persons });
+    const driven = withPersons(22, () => 0);
+    const cases: [string, ProfileValues][] = [
+      ['no data', e.estimate(e.empty, lookup(values), lookup(values), CTX)],
+      ['a new person without data', estimateOf(SLOPE_ID, [noDataSlice('driver:person:check-new')], values)],
+      ['driver defaults without data', estimateOf(SLOPE_ID, [noDataSlice(DRIVER_DEFAULTS)], values)],
+      ['persons at every difficulty', estimateOf(SLOPE_ID, driven, values, sessionRead(values, offsetSessionValues(driven, values)))],
+    ];
+    for (const [what, out] of cases) {
+      expect(out[DRIVER_DEFAULTS]?.[SLOPE], `${what}: driver defaults`).toBeUndefined();
+      for (const [profile, byKey] of Object.entries(out)) if (profile.startsWith('driver:person:')) expect(byKey[SLOPE], `${what}: ${profile}`).toBeUndefined();
+    }
+    // the AI side still learns: every AI driver the sessions name, and the AI population
+    const out = cases[3]![1];
+    for (const d of FIELD.filter((_, s) => !human.includes(s))) expect(out[d]?.[SLOPE], d).toBeDefined();
+    expect(out[AI_POPULATION]?.[SLOPE]).toBeDefined();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
 describe('driver-pace E9: race mode, a round’s race against its absolute push prediction (review F1, I5; R55, R60)', () => {
   /** Round `round`'s practice and qualifying (seed `seed`), every driver at its parent plus `dev`. */
   const pushes = (seed: number, round: string, dev?: (s: number) => number): DeepReadonly<SessionSlice>[] => {
