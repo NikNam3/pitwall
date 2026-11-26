@@ -139,16 +139,26 @@ const populationOf = (e: EntryDeclaration, stage: Stage): ProfileId => {
 // ---------------------------------------------------------------------------------------------------------------------
 // Statistics
 
-/** The session's slice holding only `stage`'s role frames (supervisor ruling Q2 a); null without any. */
+/**
+ * The session's slice as `stage` measures it (the cut, spec §2, R44, R46; B12FIX): the AI stage holds the AI role frames
+ * only (its reference holds AI-driven laps only); the human stage holds every car's role frames, the AI ones as
+ * reference context (the persons' field reference holds every counted lap, as `observe` sees the full slice in a run,
+ * C62a), while what it learns stays persons and driver defaults (`isHumanProfile`). Null where the stage has no frames
+ * of its own role.
+ */
 function stageSlice(slice: DeepReadonly<SessionSlice>, stage: Stage): DeepReadonly<SessionSlice> | null {
-  const roleFrames = slice.roleFrames.map((r) => ({ car: r.car, ai: stage === 'ai' ? r.ai : [], human: stage === 'human' ? r.human : [] }));
-  if (!roleFrames.some((r) => (stage === 'ai' ? r.ai : r.human).length > 0)) return null;
+  if (stage === 'human') return slice.roleFrames.some((r) => r.human.length > 0) ? slice : null;
+  const roleFrames = slice.roleFrames.map((r) => ({ car: r.car, ai: r.ai, human: [] }));
+  if (!roleFrames.some((r) => r.ai.length > 0)) return null;
   return { ...slice, roleFrames } as DeepReadonly<SessionSlice>;
 }
 
+/** The cut `stageSlice` makes, part of the cache key: a statistic cached under an earlier cut is never read (C32; B12FIX). */
+const CUT = 'cut-2';
+
 /** The statistics cache key (C32; review C7). */
 const statKey = (e: Estimator<unknown>, s: ChainSession, stage: Stage, rulesVersion: string): string =>
-  JSON.stringify([e.id, e.version, sessionName(s.ref), s.slice.feedCar, rulesVersion, stage, fingerprint(JSON.stringify(s.slice.association))]);
+  JSON.stringify([e.id, e.version, sessionName(s.ref), s.slice.feedCar, rulesVersion, stage, fingerprint(JSON.stringify(s.slice.association)), CUT]);
 
 /** One session's statistic of `e` in `stage`, from the cache or measured once (C32); undefined where the stage has no frames in it. */
 export function statOf(e: Estimator<unknown>, s: ChainSession, stage: Stage, i: Pick<ChainInput, 'stats' | 'rulesVersion' | 'ctx'>): unknown {
