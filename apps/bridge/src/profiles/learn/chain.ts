@@ -715,8 +715,9 @@ const plain = (value: number, sd: number): ProfileValue => ({
 });
 
 /**
- * Central secants (math §8.1): each value's sensitivity to each value it read that this run learned, the step the
- * read's own spread.
+ * Secants (math §8.1): each value's sensitivity to each value it read that this run learned, the step the read's own
+ * spread, central where the read's declared range allows it, else one-sided on the side inside it; a non-finite
+ * secant is a bug (C3).
  */
 function secants(run: Run, e: Estimator<unknown>, fit: Fit, refit: (read: ReadValue) => ProfileValues, read: ReadValue, stage: Stage): Map<ValueRef, Record<ValueRef, number>> {
   const out = new Map<ValueRef, Record<ValueRef, number>>();
@@ -727,14 +728,24 @@ function secants(run: Run, e: Estimator<unknown>, fit: Fit, refit: (read: ReadVa
     const x = v.value.value;
     // the moved learned value under the same session-value reads as the fit's (`levelRead`)
     const at = (by: number): ProfileValues => refit(levelRead(run, e, stage, (p, k) => (p === profile && k === key ? { ...v, value: known(x + by, 0) } : read(p, k))));
-    const plus = at(v.own);
-    const minus = at(-v.own);
+    // the step stays inside the read's declared range (math §8.1): central where both sides stay inside, else
+    // one-sided with the same step on the side that does, else one-sided with the larger in-range distance
+    const range = declOf(run, key)?.range;
+    const [lo, hi] = range ?? [-Infinity, Infinity];
+    const up = hi - x;
+    const down = x - lo;
+    const step = v.own;
+    const [byPlus, byMinus] = up >= step && down >= step ? [step, -step] : up >= step ? [step, 0] : down >= step ? [0, -step] : up >= down ? [up, 0] : [0, -down];
+    if (!(byPlus - byMinus > 0)) continue;
+    const plus = at(byPlus);
+    const minus = at(byMinus);
     for (const [p, byKey] of Object.entries(fit.values)) {
       for (const k of Object.keys(byKey)) {
         const a = plus[p]?.[k];
         const b = minus[p]?.[k];
         if (a === undefined || b === undefined || !a.value.known || !b.value.known) continue;
-        const s = (a.value.value - b.value.value) / (2 * v.own);
+        const s = (a.value.value - b.value.value) / (byPlus - byMinus);
+        if (!Number.isFinite(s)) throw new Error(`chain: non-finite secant of ${refOf(p, k)} to ${ref}`);
         if (s === 0) continue;
         const target = refOf(p, k);
         out.set(target, { ...out.get(target), [ref]: s });
