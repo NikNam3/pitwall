@@ -4,9 +4,12 @@
 // current first (C61), with the values it fixes from the profile files, resolved as the profile store resolves them
 // (`--from-neutral`: every value of the checked estimator's own entries replaced by its neutral start, game-stated ones
 // kept). A diagnostic command (C47): it stores and publishes nothing; `--json` writes the report to the file it names.
+// Also `profiles check --all`, `profiles learn` (M7a, M7) and `profiles closure [--track id] [--json out]` (X1: the
+// closure check, leave-round-out).
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LEARN_HYPER_DEFAULTS, type Association, type EntryKey, type ProfileId, type SessionRef } from '@pitwall/domain';
+import type { ClosureStat, ClosureSummary } from '@pitwall/analysis';
 import type { Estimator } from '@pitwall/engine/readers';
 import type { CheckReport, CheckReportValue, Expected, TodaysNumbers } from '../../profiles/check/report.ts';
 import type { ChainInput } from '../../profiles/learn/chain.ts';
@@ -125,6 +128,68 @@ export async function learnAll(o: LearnAllOptions): Promise<LearnAllReport> {
   };
 }
 
+/** `pitwall profiles closure [--track id] [--json out]` (race model Plan 2 Task X1; R36, R50, R56). */
+export type ClosureOptions = { track?: number; json?: string };
+
+/**
+ * `profiles closure`'s report (X1): per window kind and track, and per window kind and race-length setting pooled across
+ * tracks, the mean residual ± SE (`closureSummary`), each session's rows from values learned on the other rounds.
+ */
+export type ClosureReport = {
+  /** The stored sessions read. */
+  sessions: number;
+  /** The held-out rounds. */
+  folds: number;
+  rows: number;
+  summary: ClosureSummary;
+  dataErrors: SliceDataError[];
+};
+
+/**
+ * `profiles closure` over the stored sessions (X1): per round, M7a's chain on every other round's sessions
+ * (leave-round-out; a value the fold holds none of is its declared default, as `heldOutChain` reads it), then each of
+ * the round's sessions closed against those values (`learnedModel`: C1's lap values, C2's stop cost) window by window.
+ * Statistics in memory (C47; review I11): a diagnostic stores nothing.
+ */
+export async function closureAll(o: LearnAllOptions): Promise<ClosureReport> {
+  const [{ memoryStatsCache, runChain, sessionName }, { closure, closureSummary, learnedModel, windowsOf }] = await Promise.all([
+    import('../../profiles/learn/chain.ts'),
+    import('@pitwall/analysis'),
+  ]);
+  const { sessions: read, dataErrors } = await cliStoredSlices(o.slices);
+  const seen = new Set<string>();
+  const sessions = read.filter((s) => {
+    const name = sessionName(s.ref);
+    if (seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+  const stats = memoryStatsCache();
+  const rounds = new Map<string, typeof sessions>();
+  for (const s of sessions) rounds.set(s.round, [...(rounds.get(s.round) ?? []), s]);
+  const keys = o.chain.entries.map((e) => e.key);
+  const closed: { slice: (typeof sessions)[number]['slice']; rows: ReturnType<typeof closure> }[] = [];
+  for (const members of rounds.values()) {
+    const training = sessions.filter((s) => !members.includes(s));
+    const fold = training.some((s) => !s.open) ? runChain({ ...o.chain, sessions: training, stats }) : undefined;
+    const readValue = (profile: ProfileId, key: EntryKey) => fold?.values[profile]?.[key] ?? o.chain.declared(profile, key);
+    for (const m of members) {
+      const model = learnedModel(m.slice, readValue, keys);
+      closed.push({ slice: m.slice, rows: closure(m.slice, model.values, model.stop, windowsOf(m.slice.projection)) });
+    }
+  }
+  return { sessions: sessions.length, folds: rounds.size, rows: closed.reduce((n, s) => n + s.rows.length, 0), summary: closureSummary(closed), dataErrors };
+}
+
+/** `closure` with its flags; a usage error for any other. */
+export function parseClosureArgs(positionals: readonly string[], values: ProfilesValues): ClosureOptions {
+  const [verb, ...extra] = positionals;
+  if (verb !== 'closure') throw new UsageError(`expected profiles closure, got "${verb ?? ''}"`);
+  if (extra.length > 0) throw new UsageError(`profiles closure takes no argument, got "${extra.join(' ')}"`);
+  if (values.track !== undefined && !/^\d+$/.test(values.track)) throw new UsageError(`--track is a track id (a whole number), got "${values.track}"`);
+  return { ...(values.track !== undefined && { track: Number(values.track) }), ...(values.json !== undefined && { json: values.json }) };
+}
+
 /** `learn` with its flags; a usage error for any other. */
 export function parseLearnArgs(positionals: readonly string[], values: ProfilesValues): LearnOptions {
   const [verb, ...extra] = positionals;
@@ -235,6 +300,28 @@ async function learn(o: LearnOptions, io: CliIo): Promise<number> {
       const expected = v.expected === null ? 'none' : `${v.expected.value}${v.expected.spread === undefined ? '' : ` ± ${v.expected.spread}`} (${v.expected.source})`;
       io.out(`  ${v.profile}  ${v.key}  ${learned} ± ${v.total.toFixed(4)}${v.noData ? '  noData' : ''}  expected ${expected}  diff ${v.diff.known ? v.diff.value.toFixed(4) : '—'}`);
     }
+    if (o.json !== undefined) writeFileSync(o.json, `${JSON.stringify(report, null, 2)}\n`);
+    return 0;
+  });
+}
+
+/** One cell's numbers: n, mean ± SE, and against the field (n, mean ± SE; — with none). */
+const cellText = (c: ClosureStat): string =>
+  `n ${c.n}  ${c.meanMs.toFixed(0)} ± ${c.seMs.toFixed(0)} ms  field n ${c.fieldN}  ${c.fieldMeanMs.known && c.fieldSeMs.known ? `${c.fieldMeanMs.value.toFixed(0)} ± ${c.fieldSeMs.value.toFixed(0)} ms` : '—'}`;
+
+/**
+ * `profiles closure` from the CLI (X1): over the complete stored sessions (`overStored`, declared defaults as priors),
+ * leave-round-out; the cells printed, `--json` written. A diagnostic (C47): it stores and publishes nothing, writes no
+ * sidecar; beside a bridge it rebuilds nothing (`cliStoredSlices`).
+ */
+async function closureRun(o: ClosureOptions, io: CliIo): Promise<number> {
+  return overStored({ fromNeutral: false, ...(o.track !== undefined && { track: o.track }) }, io, async (input) => {
+    const report = await closureAll(input);
+    io.out(`${report.sessions} stored sessions read${o.track === undefined ? '' : ` on track ${o.track}`}, ${report.folds} rounds held out, ${report.rows} windows closed`);
+    io.out('by window kind and track:');
+    for (const c of report.summary.byTrack) io.out(`  ${c.kind}  ${c.track}  ${cellText(c)}`);
+    io.out('by window kind and race-length setting (every track):');
+    for (const c of report.summary.bySetting) io.out(`  ${c.kind}  ${c.raceLength}  ${cellText(c)}`);
     if (o.json !== undefined) writeFileSync(o.json, `${JSON.stringify(report, null, 2)}\n`);
     return 0;
   });
@@ -361,6 +448,7 @@ const profilesOf = (a: Association): ProfileId[] =>
 
 export async function run(positionals: string[], values: ProfilesValues, io: CliIo): Promise<number> {
   if (positionals[0] === 'learn') return learn(parseLearnArgs(positionals, values), io);
+  if (positionals[0] === 'closure') return closureRun(parseClosureArgs(positionals, values), io);
   const o = parseCheckArgs(positionals, values);
   if (o.all === true) return runAll(o, io);
   const against = o.against === undefined ? undefined : readAgainst(o.against);

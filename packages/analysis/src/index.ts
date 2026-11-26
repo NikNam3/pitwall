@@ -177,5 +177,6 @@ export {
   type Window,
   type WindowKind,
 } from './shared/closure/index.ts';
+export { learnedModel, type ClosureModel } from './shared/closure/learned.ts';
 // The AI drivers' rating default β_guess · (pace − r_ref), its one owner (R60, R70; C43; B11FIX).
 export { aiRatingDefault } from './shared/rating-default.ts';
