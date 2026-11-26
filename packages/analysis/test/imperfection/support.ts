@@ -46,7 +46,6 @@ export const PACE_CHAIN = [
   'driver-pace.offset',
   'car-pace.offset',
   'tyre-pace.fresh-offset',
-  'tyre-pace.loss-per-pct',
   'tyre-pace.loss-curve',
   'tyre-pace.loss-scale',
   'track-evolution.fuel-evolution',
