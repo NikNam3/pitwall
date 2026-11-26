@@ -62,7 +62,7 @@ import {
   type SessionSlice,
 } from '@pitwall/engine/readers';
 import { ALL_ENTRIES, entryOf } from '../shared/entries/index.ts';
-import { linearTau, profileTaus, shrink, tauPosterior, type LinearGroup, type LinearStat, type Prior, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { linearTau, noDataTauValue, profileTaus, shrink, storedTau, tauPosterior, tauValue as sharedTauValue, type LinearGroup, type LinearStat, type Prior, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { linearMarginal, roundIndex } from '../shared/estimation/linear.ts';
 import { LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
@@ -99,8 +99,6 @@ const KEYS = {
   fuelBetween: `${FUEL_EFFECT}.tauBetween`,
   fuelRaceLength: `${FUEL_EFFECT}.raceLengthBetween`,
 } as const;
-
-const Z95 = 1.959963984540054;
 
 const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key}`;
 const splitRef = (ref: ValueRef): [ProfileId, EntryKey] => {
@@ -162,12 +160,6 @@ const learned = (
   },
   stale: false,
 });
-
-/** A spread's posterior as a value: its median, its spread from the 95 % interval on the log scale. */
-const tauValue = (t: TauPosterior, ctx: EstimatorCtx, sessions: readonly SessionRef[]): ProfileValue => {
-  const spread = (t.median * Math.log(t.hi / t.lo)) / (2 * Z95);
-  return learned(t.median, spread, spread, { ctx, sessions });
-};
 
 /** R63: a value with no data of its own: its parent `parentRef` ± its between spread (C86). */
 const noDataValue = (parent: ProfileValue, parentRef: ValueRef, between: number, ctx: EstimatorCtx): ProfileValue => {
@@ -568,7 +560,7 @@ const pool = (key: EntryKey, between: EntryKey, groups: readonly { y: number; v:
   const root = declaredOf(key);
   const r = shrink(swy / sw, 1 / Math.sqrt(sw), root.value, root.spread);
   const sessions = groups.flatMap((g) => g.sessions);
-  return { value: learned(r.value, r.spread, r.spread, { ctx, sessions }), between: tauValue(post, ctx, sessions) };
+  return { value: learned(r.value, r.spread, r.spread, { ctx, sessions }), between: sharedTauValue(post, ctx, { sessions: sessions }) };
 };
 
 /** Central-difference step for a value `x ± total`. */
@@ -614,10 +606,10 @@ function estimate(s: EvoStat, prior: ReadValue, read: ReadValue, ctx: EstimatorC
       logPrior(readOr(prior, POPULATION, KEYS.tauRoundBetween)),
     );
     const sessions = withData.flatMap((id) => (data.get(id) as { d: TrackData }).d.sessions);
-    popValues[KEYS.tauRound] = tauValue(taus.population.round, ctx, sessions);
-    popValues[KEYS.tauSession] = tauValue(taus.population.session, ctx, sessions);
-    popValues[KEYS.tauRoundBetween] = tauValue(taus.spread, ctx, sessions);
-    popValues[KEYS.tauSessionBetween] = tauValue(taus.spread, ctx, sessions);
+    popValues[KEYS.tauRound] = sharedTauValue(taus.population.round, ctx, { sessions: sessions });
+    popValues[KEYS.tauSession] = sharedTauValue(taus.population.session, ctx, { sessions: sessions });
+    popValues[KEYS.tauRoundBetween] = sharedTauValue(taus.spread, ctx, { sessions: sessions });
+    popValues[KEYS.tauSessionBetween] = sharedTauValue(taus.spread, ctx, { sessions: sessions });
   }
   const tauOf = (id: ProfileId): { round: number; session: number } => {
     const t = taus?.byProfile[id] ?? taus?.population;
@@ -654,9 +646,11 @@ function estimate(s: EvoStat, prior: ReadValue, read: ReadValue, ctx: EstimatorC
     [FUEL_EFFECT]: { value: gammaPool.value, ref: refOf(POPULATION, FUEL_EFFECT), between: numberOf(gammaPool.between) as number },
     [EVOLUTION]: { value: evoPool.value, ref: refOf(POPULATION, EVOLUTION), between: numberOf(evoPool.between) as number },
   } as const;
+  // R61, C86: a no-data track's τ = the population's, widened by the spread of log τ between tracks (TAUFIX's one owner)
+  const stored = (key: EntryKey): TauPosterior => { const v = popValues[key] as ProfileValue; return storedTau({ value: numberOf(v) as number, total: v.total }); };
   const noDataTaus = (): Record<EntryKey, ProfileValue> => ({
-    [KEYS.tauRound]: noDataValue(popValues[KEYS.tauRound] as ProfileValue, refOf(POPULATION, KEYS.tauRound), numberOf(popValues[KEYS.tauRoundBetween]) as number, ctx),
-    [KEYS.tauSession]: noDataValue(popValues[KEYS.tauSession] as ProfileValue, refOf(POPULATION, KEYS.tauSession), numberOf(popValues[KEYS.tauSessionBetween]) as number, ctx),
+    [KEYS.tauRound]: noDataTauValue(stored(KEYS.tauRound), stored(KEYS.tauRoundBetween), ctx, refOf(POPULATION, KEYS.tauRound)),
+    [KEYS.tauSession]: noDataTauValue(stored(KEYS.tauSession), stored(KEYS.tauSessionBetween), ctx, refOf(POPULATION, KEYS.tauSession)),
   });
   const noData = (key: typeof FUEL_EFFECT | typeof EVOLUTION): ProfileValue => noDataValue(parent[key].value, parent[key].ref, parent[key].between, ctx);
   for (const id of named) {
@@ -714,7 +708,7 @@ function estimate(s: EvoStat, prior: ReadValue, read: ReadValue, ctx: EstimatorC
     out[id] = {
       ...out[id],
       ...values,
-      ...(t === undefined ? noDataTaus() : { [KEYS.tauRound]: tauValue(t.round, ctx, d.sessions), [KEYS.tauSession]: tauValue(t.session, ctx, d.sessions) }),
+      ...(t === undefined ? noDataTaus() : { [KEYS.tauRound]: sharedTauValue(t.round, ctx, { sessions: d.sessions }), [KEYS.tauSession]: sharedTauValue(t.session, ctx, { sessions: d.sessions }) }),
     };
   }
   return out;

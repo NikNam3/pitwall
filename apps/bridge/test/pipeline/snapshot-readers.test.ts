@@ -29,7 +29,8 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
  * `topicStreamHash` stub ignored `leaveOut`, so it hashed those topics too.
  */
 // E14 (2026-11-24): the `fuel` feature registers FUEL_CONFIG (`fieldWindowMs`, C47), so the effective config carries a `fuel` key.
-const REFERENCE = '7401aae5bb859f8cd0902d14db8a66e2af6261d1202bd1bd2b80c3eabaa80c7b';
+// E7 (2026-11-26): the `car-pace` feature registers CAR_PACE_CONFIG (`fieldWindowMs`, C47), so the effective config carries a `car-pace` key.
+const REFERENCE = '4109a8ffff4701e1c849184827f892cb1cd9b882e96f2202d973c716495da1a3';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */
