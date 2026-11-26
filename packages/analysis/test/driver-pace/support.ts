@@ -214,7 +214,7 @@ export const driverValues = (
     lapNoiseValues(LAP_NOISE_MS, undefined, persons),
     Object.fromEntries([...TEAMS].map((t) => [t, { [CAR_OFFSET]: pv(o.cars?.[t] ?? 0, 0.0001) }])),
     Object.fromEntries(AI_DRIVERS.map((d) => [d, { [KEY]: pv(defaultOf(rating(d), beta), 0.015) }])),
-    { [AI_POPULATION]: taus, [DRIVER_DEFAULTS]: taus },
+    { [AI_POPULATION]: { ...taus, 'ratings.paceSd': pv(RATINGS_SD, 0) }, [DRIVER_DEFAULTS]: taus }, // the run snapshot declares ratings.paceSd (RATSD)
     { [NEW_RATED_AI]: { 'ratings.pace': pv(R_REF + 7, 0) } },
   );
 };
