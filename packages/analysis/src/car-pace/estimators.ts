@@ -26,8 +26,10 @@ import {
   currentLaps,
   isPerRaceLength,
   known,
+  unknown,
   type CarId,
   type EntryKey,
+  type Known,
   type LapRecord,
   type ProfileId,
   type ProfileValue,
@@ -46,6 +48,7 @@ import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
 import { medianOf } from '../shared/slices/lap-scale.ts';
+import { aiRatingDefault } from '../shared/rating-default.ts';
 import { CAR_PACE_CONFIG } from './config.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -314,12 +317,14 @@ function predictor(s: CarSession, read: ReadValue): ((l: CarLap) => Predicted | 
   if (base === null || evolution === null || gamma === null) return null;
   const difficulty = s.difficulty;
   const off = difficulty === null ? 0 : difficulty - DIFFICULTY_CENTRE;
-  // an AI driver's declared default (R60, R70): β_guess · (ratings.pace − r_ref), a fixed number; unrated: the entry's declared value
+  // an AI driver's declared default (R60, R70) through its one owner (C43), a fixed number; unrated: the entry's declared value
+  const asKnown = (v: { x: number } | null): Known<number> => (v === null ? unknown('notApplicable') : known(v.x, 0));
   const defaults = new Map<ProfileId, number | null>();
   const defaultOf = (driver: ProfileId): number | null => {
     if (!defaults.has(driver)) {
       const r = get(driver, PACE_RATING);
-      defaults.set(driver, r === null ? declaredOf(DRIVER_PACE).value : beta === null || rRef === null ? null : beta.x * (r.x - rRef.x));
+      const rated = r === null ? null : aiRatingDefault(asKnown(beta), asKnown(r), asKnown(rRef));
+      defaults.set(driver, rated === null ? declaredOf(DRIVER_PACE).value : rated.known ? rated.value : null);
     }
     return defaults.get(driver) as number | null;
   };
@@ -573,7 +578,8 @@ function carOffsetEstimator(): Estimator<CarStat> {
     isolatedBy:
       "each team's dry clean AI-driven laps of push sessions (practice, qualifying; R58), outside warm-up windows, against the leave-one-out field (fieldReference: the other car slots' laps in a race-clock window, each against its full learned prediction, the other cars at their prior, R42, R46, R49), net of every learned value the lap formula holds (R44) and of each AI driver's declared default β_guess · (rating.pace − r_ref) as a fixed number (R60), as a fraction of the session's median clean lap",
     reads: ['tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'],
-    subtracts: [BASE, DIFFICULTY_SLOPE],
+    // the rating default's inputs are read as fixed numbers, sensitivities 0 (R60; C62a): subtracted, no ordering edge (R44)
+    subtracts: [BASE, DIFFICULTY_SLOPE, RATING_GUESS, PACE_REF, PACE_RATING],
     kind: 'quick',
     version: VERSION,
     parents: {

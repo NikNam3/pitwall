@@ -7,6 +7,7 @@ import {
   known, profileKindOf, unknown,
   type EntryDeclaration, type Known, type ProfileId, type ProfileValue, type RatingsFile, type TrackFile,
 } from '@pitwall/domain';
+import { aiRatingDefault } from '@pitwall/analysis';
 import { typeOfId } from './files.ts';
 
 /**
@@ -168,7 +169,9 @@ function ratingDefault(id: ProfileId, sources: DefaultSources): number | undefin
   const beta = guess !== undefined && 'value' in guess && guess.value.known ? guess.value.value : undefined;
   const pace = fileValue({ file: 'ratings', field: RATING_DEFAULT.field }, id, sources);
   const ref = ratingsMean(RATING_DEFAULT.field, sources.ratings);
-  return beta === undefined || pace === undefined || ref === undefined ? undefined : beta * (pace - ref);
+  const orUnknown = (v: number | undefined): Known<number> => (v === undefined ? unknown('notApplicable') : known(v, 0));
+  const value = aiRatingDefault(orUnknown(beta), orUnknown(pace), orUnknown(ref));
+  return value.known ? value.value : undefined;
 }
 
 /**
