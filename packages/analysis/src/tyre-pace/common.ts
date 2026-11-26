@@ -24,7 +24,7 @@ import {
 } from '@pitwall/domain';
 import type { DeepReadonly, EstimatorCtx, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { ALL_ENTRIES, entryOf } from '../shared/entries/index.ts';
-import { perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys and ids
@@ -110,11 +110,12 @@ export const learned = (
   stale: false,
 });
 
-/** A spread's posterior as a value: its median, its spread from the 95 % interval on the log scale. */
-export const tauValue = (t: TauPosterior, ctx: EstimatorCtx, sessions: readonly SessionRef[]): ProfileValue => {
-  const spread = (t.median * Math.log(t.hi / t.lo)) / (2 * Z95);
-  return learned(t.median, spread, spread, { ctx, sessions });
-};
+/** A spread's posterior as a value (the one stored form, `tauValue`), learned from `sessions`. */
+const tauOf = (t: TauPosterior, ctx: EstimatorCtx, sessions: readonly SessionRef[]): ProfileValue => tauValue(t, ctx, { sessions, df: sessions.length });
+
+/** R61: a level τ with no data of its own: its parent `parentRef` widened by the spread of log τ `between` (C86). */
+const noDataTauOf = (parent: ProfileValue, parentRef: ValueRef, between: ProfileValue, ctx: EstimatorCtx): ProfileValue =>
+  noDataTauValue(storedTau({ value: numberOf(parent) as number, total: parent.total }), storedTau({ value: numberOf(between) as number, total: between.total }), ctx, parentRef);
 
 /** R63: a value with no data of its own: its parent `parentRef` ± its between spread (C86). */
 export const noDataValue = (parent: ProfileValue, parentRef: ValueRef, between: number, ctx: EstimatorCtx): ProfileValue => {
@@ -286,7 +287,7 @@ export function kind3Pool(o: {
     const r = shrink(swy / sw, 1 / Math.sqrt(sw), root.value, root.spread);
     const sessions = withData.flatMap((p) => (o.own.get(p) as Own).sessions);
     popValue = learned(r.value, r.spread, r.spread, { ctx, sessions });
-    tbValue = tauValue(tbPost, ctx, sessions);
+    tbValue = tauOf(tbPost, ctx, sessions);
   }
   out[pop] = { ...out[pop], [key]: popValue, [tbKey]: tbValue };
   const tb = numberOf(tbValue) as number;
@@ -497,19 +498,19 @@ export function kind1Stage(o: {
     const r = shrink(swy / sw, 1 / Math.sqrt(sw), root.value, root.spread);
     const sessions = withData.flatMap((id) => (own.get(id) as Own).sessions);
     popValues[key] = learned(r.value, r.spread, r.spread, { ctx, sessions });
-    popValues[k.between] = tauValue(tbPost, ctx, sessions);
-    popValues[k.tauRound] = tauValue(taus.population.round, ctx, sessions);
-    popValues[k.tauSession] = tauValue(taus.population.session, ctx, sessions);
-    popValues[k.tauRoundBetween] = tauValue(taus.spread, ctx, sessions);
-    popValues[k.tauSessionBetween] = tauValue(taus.spread, ctx, sessions);
+    popValues[k.between] = tauOf(tbPost, ctx, sessions);
+    popValues[k.tauRound] = tauOf(taus.population.round, ctx, sessions);
+    popValues[k.tauSession] = tauOf(taus.population.session, ctx, sessions);
+    popValues[k.tauRoundBetween] = tauOf(taus.spread, ctx, sessions);
+    popValues[k.tauSessionBetween] = tauOf(taus.spread, ctx, sessions);
   }
   out[pop] = { ...out[pop], ...popValues };
   const popValue = popValues[key] as ProfileValue;
   const tb = numberOf(popValues[k.between]) as number;
   const popRef = refOf(pop, key);
   const noDataTaus = (): Record<EntryKey, ProfileValue> => ({
-    [k.tauRound]: noDataValue(popValues[k.tauRound] as ProfileValue, refOf(pop, k.tauRound), numberOf(popValues[k.tauRoundBetween]) as number, ctx),
-    [k.tauSession]: noDataValue(popValues[k.tauSession] as ProfileValue, refOf(pop, k.tauSession), numberOf(popValues[k.tauSessionBetween]) as number, ctx),
+    [k.tauRound]: noDataTauOf(popValues[k.tauRound] as ProfileValue, refOf(pop, k.tauRound), popValues[k.tauRoundBetween] as ProfileValue, ctx),
+    [k.tauSession]: noDataTauOf(popValues[k.tauSession] as ProfileValue, refOf(pop, k.tauSession), popValues[k.tauSessionBetween] as ProfileValue, ctx),
   });
   for (const id of o.named) {
     if (id === pop) continue;
@@ -526,8 +527,8 @@ export function kind1Stage(o: {
     out[id] = {
       ...out[id],
       [key]: pulledValue(w, popValue, popRef, tb, o.read, ctx, w.df),
-      [k.tauRound]: tauValue(t.round, ctx, w.sessions),
-      [k.tauSession]: tauValue(t.session, ctx, w.sessions),
+      [k.tauRound]: tauOf(t.round, ctx, w.sessions),
+      [k.tauSession]: tauOf(t.session, ctx, w.sessions),
     };
   }
 }

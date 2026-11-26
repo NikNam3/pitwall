@@ -9,7 +9,7 @@
 import { known, profileKindOf, type EntryKey, type LearnHyper, type ProfileId, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { ProfileValues, ReadValue } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import type { TauPosterior } from '../shared/estimation/tau.ts';
+import { noDataTauValue, storedTau, tauValue, type TauPosterior } from '../shared/estimation/index.ts';
 import type { TauPrior } from '../shared/estimation/types.ts';
 
 export const AI_POPULATION: ProfileId = 'driver:ai-population';
@@ -54,12 +54,6 @@ const LOG_SD_FLOOR = 0.01;
 /** A spread's weak log-normal prior from its value ± total (math §4.3): log τ ~ N(ln value, (total / value)²). */
 export const tauPriorOf = (s: Scalar): TauPrior => ({ logMean: Math.log(s.value), logSd: Math.max(s.total / s.value, LOG_SD_FLOOR) });
 
-/** The normal's 97.5 % quantile. */
-const Z95 = 1.959963984540054;
-
-/** A τ's posterior as a value: its median ± the half-width of its 95 % interval over 2 × 1.96. */
-export const fromPosterior = (t: TauPosterior): Scalar => ({ value: t.median, total: (t.hi - t.lo) / (2 * Z95) });
-
 /** One learned value (math §9.2): `own` given the parent, `total` with it; `sessions` its provenance (C62a). */
 export function learnedValue(
   v: { value: number; own: number; total: number; sensitivities?: Record<ValueRef, number>; df?: number },
@@ -92,13 +86,13 @@ export function learnedValue(
 /** A profile's value of the entry and its two τs, as a group's fit gives them. */
 export type MemberFit = {
   value: { value: number; own: number; total: number; sensitivity: number };
-  tau: { round: Scalar; session: Scalar };
+  tau: { round: TauPosterior; session: TauPosterior };
   sessions: readonly SessionRef[];
 };
 
 /** A group's fit: the population's learned values (absent: no data, the roots stand) and each member's with data. */
 export type GroupFit = {
-  population?: { value: Scalar; tauBetween: Scalar; tau: { round: Scalar; session: Scalar }; spread: Scalar; sessions: readonly SessionRef[] };
+  population?: { value: Scalar; tauBetween: Scalar; tau: { round: TauPosterior; session: TauPosterior }; spread: TauPosterior; sessions: readonly SessionRef[] };
   members: ReadonlyMap<ProfileId, MemberFit>;
 };
 
@@ -124,21 +118,24 @@ export function writeGroup(
   const root = (k2: EntryKey): Scalar => resolvedOf(prior, population, k2);
   const value = p?.value ?? root(key);
   const tauBetween = p?.tauBetween ?? root(k.tauBetween);
-  const tau = p?.tau ?? { round: root(k.tauRound), session: root(k.tauSession) };
-  const spread = p?.spread ?? root(k.tauRoundBetween);
+  // the τs as posteriors: the learned ones, else the roots as the log-normals they are stored as (`storedTau`)
+  const tau = p?.tau ?? { round: storedTau(root(k.tauRound)), session: storedTau(root(k.tauSession)) };
+  const spread = p?.spread ?? storedTau(root(k.tauRoundBetween));
+  const sessionSpread = p?.spread ?? storedTau(root(k.tauSessionBetween));
   const sessions = p?.sessions ?? [];
   const scalar = (s: Scalar): ProfileValue => learnedValue({ value: s.value, own: s.total, total: s.total }, hyper, sessions, noData);
+  const ctx = { hyper };
+  const tauOf = (t: TauPosterior): ProfileValue => tauValue(t, ctx, { sessions, df: sessions.length, noData });
   out[population] = {
     ...out[population],
     [key]: scalar(value),
     [k.tauBetween]: scalar(tauBetween),
-    [k.tauRound]: scalar(tau.round),
-    [k.tauSession]: scalar(tau.session),
-    [k.tauRoundBetween]: scalar(spread),
-    [k.tauSessionBetween]: scalar(p?.spread ?? root(k.tauSessionBetween)),
+    [k.tauRound]: tauOf(tau.round),
+    [k.tauSession]: tauOf(tau.session),
+    [k.tauRoundBetween]: tauOf(spread),
+    [k.tauSessionBetween]: tauOf(sessionSpread),
     ...(raceLength && { [k.raceLengthBetween]: scalar(root(k.raceLengthBetween)) }),
   };
-  const sessionSpread = p?.spread ?? root(k.tauSessionBetween);
   for (const member of named) {
     if (member === population) continue;
     const m = fit.members.get(member);
@@ -146,8 +143,8 @@ export function writeGroup(
       out[member] = {
         ...out[member],
         [key]: learnedValue({ value: m.value.value, own: m.value.own, total: m.value.total, sensitivities: { [refOf(population, key)]: m.value.sensitivity } }, hyper, m.sessions),
-        [k.tauRound]: learnedValue({ value: m.tau.round.value, own: m.tau.round.total, total: m.tau.round.total }, hyper, m.sessions),
-        [k.tauSession]: learnedValue({ value: m.tau.session.value, own: m.tau.session.total, total: m.tau.session.total }, hyper, m.sessions),
+        [k.tauRound]: tauValue(m.tau.round, ctx, { sessions: m.sessions, df: m.sessions.length }),
+        [k.tauSession]: tauValue(m.tau.session, ctx, { sessions: m.sessions, df: m.sessions.length }),
       };
       continue;
     }
@@ -157,8 +154,9 @@ export function writeGroup(
     out[member] = {
       ...out[member],
       [key]: parentOf(value, tauBetween.value, key),
-      [k.tauRound]: parentOf(tau.round, spread.value, k.tauRound),
-      [k.tauSession]: parentOf(tau.session, sessionSpread.value, k.tauSession),
+      // its τs the population's widened by the spread of log τ between profiles (R61, C86)
+      [k.tauRound]: noDataTauValue(tau.round, spread, ctx, refOf(population, k.tauRound)),
+      [k.tauSession]: noDataTauValue(tau.session, sessionSpread, ctx, refOf(population, k.tauSession)),
     };
   }
 }

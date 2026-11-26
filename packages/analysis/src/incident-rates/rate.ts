@@ -19,7 +19,6 @@ import {
   combineSessions,
   discountSessions,
   dropSessions,
-  fromPosterior,
   gridOf,
   groupsOf,
   keysOf,
@@ -171,10 +170,9 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
     const up = memberRate(lik, mu.mean + step, tb.mean, nu, work).mean;
     const down = memberRate(lik, Math.max(MU_FLOOR, mu.mean - step), tb.mean, nu, work).mean;
     const sensitivity = (up - down) / (mu.mean + step - Math.max(MU_FLOOR, mu.mean - step));
-    const t = taus.byProfile[m.id] as { round: Parameters<typeof fromPosterior>[0]; session: Parameters<typeof fromPosterior>[0] };
     fits.set(m.id, {
       value: { value: at.mean, own: at.sd, total: Math.hypot(at.sd, sensitivity * mu.sd), sensitivity },
-      tau: { round: fromPosterior(t.round), session: fromPosterior(t.session) },
+      tau: taus.byProfile[m.id] as MemberFit['tau'],
       sessions: m.refs,
     });
   });
@@ -184,8 +182,8 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
     population: {
       value,
       tauBetween: { value: tb.mean, total: tb.sd },
-      tau: { round: fromPosterior(taus.population.round), session: fromPosterior(taus.population.session) },
-      spread: fromPosterior(taus.spread),
+      tau: taus.population,
+      spread: taus.spread,
       sessions,
     },
     members: fits,

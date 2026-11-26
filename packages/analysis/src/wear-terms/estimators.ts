@@ -27,7 +27,7 @@ import type { DeepReadonly, Estimator, EstimatorCtx, FrameRange, Observation, Pr
 import { membershipSourceOf } from '../shared/slices/index.ts';
 import { isNeutralisedLap, LAP_CLASSES_CONFIG, neutralisedMsByKind } from '../lap-classes/index.ts';
 import { entryOf } from '../shared/entries/index.ts';
-import { perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { greenWearPct, WEAR_FACTORS_ESTIMATORS } from '../wear-factors/index.ts';
 import { compoundCode, greenLapOf, meanWearPctOf, NOISE_KEY, SLICK_CODES, teachesWear, usableLifeOf } from '../wear-factors/wear.ts';
@@ -312,9 +312,6 @@ const logPrior = (s: Scalar): TauPrior => ({ logMean: Math.log(s.value), logSd: 
 /** A τ posterior as a log-normal prior (its median and central 95 % interval). */
 const fromPosterior = (p: TauPosterior): TauPrior => ({ logMean: Math.log(p.median), logSd: Math.max((Math.log(p.hi) - Math.log(p.lo)) / (2 * Z95), 1e-6) });
 
-/** A τ posterior as a value: its median ± half its 95 % interval in sds. */
-const tauScalar = (p: TauPosterior): Scalar => ({ value: p.median, total: (p.hi - p.lo) / (2 * Z95) });
-
 const value = (x: number, total: number, own: number, o: { ctx: EstimatorCtx; df?: number; sensitivities?: Record<ValueRef, number>; sessions?: readonly SessionRef[]; noData?: boolean }): ProfileValue => ({
   value: known(x, 0),
   total,
@@ -455,17 +452,18 @@ function estimateField(spec: Spec, s: NStat, prior: ReadValue, read: ReadValue, 
   const root = (k2: EntryKey): Scalar => resolvedOf(prior, pop, k2);
 
   // the population's values: learned from the profiles below it, else its roots as `prior` resolves them (R63)
-  let population: { value: Scalar; tauBetween: Scalar; tauRound: Scalar; tauSession: Scalar; spread: Scalar; sessionSpread: Scalar };
+  // its τs as posteriors: the learned ones, else the roots as the log-normals they are stored as (`storedTau`)
+  let population: { value: Scalar; tauBetween: TauPosterior; tauRound: TauPosterior; tauSession: TauPosterior; spread: TauPosterior; sessionSpread: TauPosterior };
   const own = new Map<ProfileId, { value: number; se: number }>();
   let tausOf: (id: ProfileId) => Taus | null = () => null;
   if (withData.length === 0) {
     population = {
       value: root(key),
-      tauBetween: root(k.tauBetween),
-      tauRound: root(k.tauRound),
-      tauSession: root(k.tauSession),
-      spread: root(k.tauRoundBetween),
-      sessionSpread: root(k.tauSessionBetween),
+      tauBetween: storedTau(root(k.tauBetween)),
+      tauRound: storedTau(root(k.tauRound)),
+      tauSession: storedTau(root(k.tauSession)),
+      spread: storedTau(root(k.tauRoundBetween)),
+      sessionSpread: storedTau(root(k.tauSessionBetween)),
     };
   } else {
     // 1. each profile's round and session τ, pulled toward the population's (R61)
@@ -489,26 +487,25 @@ function estimateField(spec: Spec, s: NStat, prior: ReadValue, read: ReadValue, 
     }
     const r0 = root(key);
     const r = shrink(swy / sw, 1 / Math.sqrt(sw), r0.value, r0.total);
-    const spread = tauScalar(taus.spread);
     population = {
       value: { value: r.value, total: r.spread },
-      tauBetween: tauScalar(tbPost),
-      tauRound: tauScalar(taus.population.round),
-      tauSession: tauScalar(taus.population.session),
-      spread,
-      sessionSpread: spread,
+      tauBetween: tbPost,
+      tauRound: taus.population.round,
+      tauSession: taus.population.session,
+      spread: taus.spread,
+      sessionSpread: taus.spread,
     };
   }
   const noData = withData.length === 0;
   const popSessions = withData.flatMap((id) => (data.get(id) as ProfileData).sessions);
-  const popValue = (x: Scalar) => scalarValue(x, ctx, { sessions: popSessions, noData });
+  const popTau = (t: TauPosterior) => tauValue(t, ctx, { sessions: popSessions, noData });
   out[pop] = {
-    [key]: popValue(population.value),
-    [k.tauBetween]: popValue(population.tauBetween),
-    [k.tauRound]: popValue(population.tauRound),
-    [k.tauSession]: popValue(population.tauSession),
-    [k.tauRoundBetween]: popValue(population.spread),
-    [k.tauSessionBetween]: popValue(population.sessionSpread),
+    [key]: scalarValue(population.value, ctx, { sessions: popSessions, noData }),
+    [k.tauBetween]: popTau(population.tauBetween),
+    [k.tauRound]: popTau(population.tauRound),
+    [k.tauSession]: popTau(population.tauSession),
+    [k.tauRoundBetween]: popTau(population.spread),
+    [k.tauSessionBetween]: popTau(population.sessionSpread),
     // R68: learned by M7a's chain over the settings; passed through as `prior` resolves it
     [k.raceLengthBetween]: scalarValue(root(k.raceLengthBetween), ctx, { noData: true }),
   };
@@ -516,7 +513,7 @@ function estimateField(spec: Spec, s: NStat, prior: ReadValue, read: ReadValue, 
   // a value with no data of its own (R63, C86): its parent ± its between spread, own the spread, sensitivity 1 to it
   const fromParent = (parent: Scalar, between: number, parentKey: EntryKey): ProfileValue =>
     value(parent.value, Math.hypot(between, parent.total), between, { ctx, sensitivities: { [refOf(pop, parentKey)]: 1 }, noData: true });
-  const tb = population.tauBetween.value;
+  const tb = population.tauBetween.median;
   const pulled = (o: { value: number; se: number }, mean: number) => tShrink(o, { mean, tauBetween: tb }, nu);
 
   // 3. each profile pulled toward the population (R65)
@@ -529,8 +526,9 @@ function estimateField(spec: Spec, s: NStat, prior: ReadValue, read: ReadValue, 
       out[id] = {
         ...out[id],
         [key]: deferred ? scalarValue(declaredOf(key), ctx, { noData: true }) : fromParent(population.value, tb, key),
-        [k.tauRound]: fromParent(population.tauRound, population.spread.value, k.tauRound),
-        [k.tauSession]: fromParent(population.tauSession, population.sessionSpread.value, k.tauSession),
+        // its τs the population's widened by the spread of log τ between profiles (R61, C86)
+        [k.tauRound]: noDataTauValue(population.tauRound, population.spread, ctx, refOf(pop, k.tauRound)),
+        [k.tauSession]: noDataTauValue(population.tauSession, population.sessionSpread, ctx, refOf(pop, k.tauSession)),
       };
       continue;
     }
@@ -559,13 +557,11 @@ function estimateField(spec: Spec, s: NStat, prior: ReadValue, read: ReadValue, 
       sensitivities[r] = sens;
       variance += (sens * rv.total) ** 2;
     }
-    const tr = tauScalar(t.round);
-    const ts = tauScalar(t.session);
     out[id] = {
       ...out[id],
       [key]: value(p.value, Math.sqrt(variance), p.sd, { ctx, sensitivities, sessions: d.sessions, df: Math.max(0, d.groups.length - 1) }),
-      [k.tauRound]: value(tr.value, tr.total, tr.total, { ctx, sessions: d.sessions }),
-      [k.tauSession]: value(ts.value, ts.total, ts.total, { ctx, sessions: d.sessions }),
+      [k.tauRound]: tauValue(t.round, ctx, { sessions: d.sessions }),
+      [k.tauSession]: tauValue(t.session, ctx, { sessions: d.sessions }),
     };
   }
   return out;

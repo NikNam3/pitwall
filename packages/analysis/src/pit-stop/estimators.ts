@@ -31,7 +31,20 @@ import {
 } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import { HUBER_PROPOSAL_2, huberSpread, perSessionPooled, profileTaus, robust, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import {
+  HUBER_PROPOSAL_2,
+  huberSpread,
+  noDataTauValue,
+  perSessionPooled,
+  profileTaus,
+  robust,
+  shrink,
+  tauPosterior,
+  tauValue,
+  tShrink,
+  type TauPosterior,
+  type TauPrior,
+} from '../shared/estimation/index.ts';
 import { stopClasses } from '../shared/slices/index.ts';
 import { PIT_STOP_BEHAVIOUR } from './behaviour.ts';
 
@@ -359,12 +372,6 @@ const value = (x: number, total: number, own: number, o: { df?: number; spreadKi
   stale: false,
 });
 
-/** A τ posterior as a stored value: its median ± half its 95 % interval in sds. */
-const tauValue = (p: TauPosterior, ctx: EstimatorCtx): ProfileValue => {
-  const sd = (p.hi - p.lo) / (2 * 1.959963984540054);
-  return value(p.median, sd, sd, { ctx });
-};
-
 /** One profile's sessions on the level's scale with the refs of the sessions it learned from. */
 type ProfileData = { groups: Group[]; sessions: SessionRef[]; reads: Set<ValueRef> };
 
@@ -463,7 +470,14 @@ function estimateStage(spec: Spec, s: PitStopStat, role: Role, prior: ReadValue,
   const pulled = (o: { value: number; se: number }, mean: number) => tShrink(o, { mean, tauBetween: tb }, nu);
   for (const id of named) {
     const t = tausOf(id);
-    const levelTaus = { [`${key}.tauRound`]: tauValue(t.round, ctx), [`${key}.tauSession`]: tauValue(t.session, ctx) };
+    // a profile without data: its population's τs widened by the spread of log τ between profiles (R61, C86)
+    const levelTaus =
+      taus.byProfile[id] === undefined
+        ? {
+            [`${key}.tauRound`]: noDataTauValue(taus.population.round, taus.spread, ctx, refOf(pop, `${key}.tauRound`)),
+            [`${key}.tauSession`]: noDataTauValue(taus.population.session, taus.spread, ctx, refOf(pop, `${key}.tauSession`)),
+          }
+        : { [`${key}.tauRound`]: tauValue(t.round, ctx), [`${key}.tauSession`]: tauValue(t.session, ctx) };
     const o = own.get(id);
     if (o === undefined) {
       out[id] = { ...out[id], [key]: value(population.value, Math.hypot(tb, population.sd), tb, { ctx, sensitivities: { [popRef]: 1 }, noData: true }), ...levelTaus };
