@@ -1,7 +1,7 @@
 // The default profiles and the declared defaults (C3, C62a, C62b): which profiles the bridge creates, which entries a
 // profile holds, and an entry's declared default in one profile: the declaration's own value, or, for a value a committed
-// file holds per thing, that thing's file's (a track's track file, an AI driver's ratings), `unknown('notApplicable')`
-// where the file lacks it. Never a parent's value: parents enter only through the owning estimator (C43).
+// file holds per thing, that thing's file's (a track's track file, an AI driver's ratings; the track population's: the
+// mean over the committed track files), `unknown('notApplicable')` where no file holds it. Never a parent's value: parents enter only through the owning estimator (C43).
 import { readdirSync } from 'node:fs';
 import {
   known, profileKindOf, unknown,
@@ -116,8 +116,27 @@ function trackField(file: TrackFile, field: string): number | undefined {
   return typeof current === 'number' && Number.isFinite(current) ? current : undefined;
 }
 
-/** The number a committed file holds for profile `id` at `field`; `undefined` where the thing has no file or the file lacks it. */
+const TRACK_POPULATION: ProfileId = 'track:population';
+
+/**
+ * The track population's value of a track-file field (POPFILE ruling (a)): the mean of `field` over every committed track
+ * file that holds it, with the number of files; `undefined` where none holds it (as `ratingsMean` for the ratings file).
+ */
+function trackFilesMean(field: string, tracks: TrackFiles): { mean: number; n: number } | undefined {
+  const values = tracks.ids().flatMap((trackId) => {
+    const file = tracks.get(trackId);
+    const v = file.known ? trackField(file.value, field) : undefined;
+    return v === undefined ? [] : [v];
+  });
+  return values.length === 0 ? undefined : { mean: values.reduce((a, b) => a + b, 0) / values.length, n: values.length };
+}
+
+/**
+ * The number a committed file holds for profile `id` at `field`; `undefined` where the thing has no file or the file
+ * lacks it. The track population's value of a track-file field = the mean over the committed track files (`trackFilesMean`).
+ */
 function fileValue(declared: { file: 'track' | 'ratings'; field: string }, id: ProfileId, sources: DefaultSources): number | undefined {
+  if (declared.file === 'track' && id === TRACK_POPULATION) return trackFilesMean(declared.field, sources.tracks)?.mean;
   const kind = profileKindOf(id);
   const gameId = gameIdOf(id);
   if (gameId === undefined) return undefined;
@@ -194,9 +213,14 @@ export function declaredValue(entry: EntryDeclaration, id: ProfileId, sources: D
             ? orUnknown(ratingsMean(declared.ratingsMean, sources.ratings))
             : orUnknown(ratingsSd(declared.ratingsSd, sources.ratings));
   const spread = value.known ? declared.spread : 0;
+  const populationMean = 'file' in declared && declared.file === 'track' && id === TRACK_POPULATION
+    ? trackFilesMean(declared.field, sources.tracks)
+    : undefined;
   const from = rating !== undefined
     ? `ratings file: ${RATING_DEFAULT.guess} × (ratings.pace − ratings.paceRef) of ${sources.ratings.version} (R70)`
-    : `${declared.from.kind}: ${declared.from.note}`;
+    : populationMean !== undefined && 'file' in declared
+      ? `track files: mean of ${declared.field} over ${populationMean.n} files`
+      : `${declared.from.kind}: ${declared.from.note}`;
   return {
     value, total: spread, own: spread, df: 0, spreadKind: 'parameter', sensitivities: {},
     source: { kind: 'declared', from }, stale: false,
