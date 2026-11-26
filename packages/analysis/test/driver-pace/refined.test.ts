@@ -30,10 +30,16 @@ import {
   driverSession,
   driverValues,
   KEY,
+  LEVELS_ID,
+  levelsStubOutputs,
   LIVE,
   merged,
+  MODE,
+  MODE_ID,
   num,
   personOf,
+  SLOPE,
+  SLOPE_ID,
   storedOf,
   TAU_ROUND,
   TAU_SESSION,
@@ -80,9 +86,12 @@ const practiceView = (o: { laps?: boolean; upTo?: number; basis?: boolean; delta
   return { ...view, basis: o.basis === true ? basisOf(BASIS) : undefined };
 };
 
+/** `session-levels.levels`' round and refined outputs (E8, not built yet: planted, no level of its own) beside the view's. */
+const withLevels = (outputs: ReadonlyMap<string, unknown>): Map<string, unknown> => new Map<string, unknown>([...levelsStubOutputs(roundId, refinedId), ...outputs]);
+
 /** Every round and refined calculator in chain order, then the unit's: what the scheduler hands on. */
 const runUnit = (view: EngineView): DeepReadonly<DriverPaceRefined> => {
-  const outputs = new Map<string, unknown>(view.outputs);
+  const outputs = withLevels(view.outputs);
   for (const e of ESTIMATORS()) {
     outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
     outputs.set(refinedId(e.id), refinedCalculator(e, { live: DRIVER_PACE_LIVE }).compute({ ...view, outputs }));
@@ -151,7 +160,7 @@ describe('driver-pace-refined (M8: unitRefinedCalculator over the unit’s estim
   // batch 5's lesson (B5FIX; C41): with profiles, each registered calculator reads only what it declares
   it('each registered calculator reads only what it declares, with profiles and a basis (C41: the guarded view does not throw)', () => {
     const view = practiceView({ basis: true });
-    let outputs = new Map(view.outputs);
+    let outputs = withLevels(view.outputs);
     expect(DRIVER_PACE_LEVEL_CALCULATORS.filter((c) => c.id.startsWith('refined:')).length).toBeGreaterThan(0);
     for (const calc of DRIVER_PACE_LEVEL_CALCULATORS) {
       const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
@@ -161,6 +170,47 @@ describe('driver-pace-refined (M8: unitRefinedCalculator over the unit’s estim
     }
     const guarded = guardedView({ ...view, outputs }, driverPaceRefinedCalculator.reads, { unit: driverPaceRefinedCalculator.id });
     expect(driverPaceRefinedCalculator.compute(guarded).known).toBe(true);
+  });
+
+  it('the unit’s list holds offset, difficulty-slope and race-mode (E9), each with its round and refined calculator', () => {
+    const ids = ESTIMATORS().map((e) => e.id);
+    expect(ids).toEqual(expect.arrayContaining(['driver-pace.offset', SLOPE_ID, MODE_ID]));
+    const calcs = DRIVER_PACE_LEVEL_CALCULATORS.map((c) => c.id);
+    for (const id of [SLOPE_ID, MODE_ID]) {
+      expect(calcs, id).toContain(roundId(id));
+      expect(calcs, id).toContain(refinedId(id));
+    }
+  });
+
+  it('race mode’s refined calculator reads the round output of its levelReads (review I5: the round level given the round’s push sessions)', () => {
+    const calc = DRIVER_PACE_LEVEL_CALCULATORS.find((c) => c.id === refinedId(MODE_ID));
+    expect(calc).toBeDefined();
+    expect(calc?.reads).toEqual(expect.arrayContaining([{ calculator: roundId('driver-pace.offset') }, { calculator: roundId(LEVELS_ID) }]));
+  });
+
+  /** Every value of `values` the unit's kind-2 entries hold (pooled and per setting), by profile. */
+  const kindTwo = (values: ProfileValues): [ProfileId, string, ProfileValue][] =>
+    Object.entries(values).flatMap(([p, byKey]) => Object.entries(byKey).filter(([k]) => k.startsWith(SLOPE) || k.startsWith(MODE)).map(([k, v]): [ProfileId, string, ProfileValue] => [p, k, v]));
+
+  it('no level, never refined (kind 2; R24a, R30): with a basis and this practice’s laps every difficulty slope and race mode is the snapshot’s', () => {
+    const values = merged(VALUES, Object.fromEntries(DRIVERS.map((d, i) => [d, { [SLOPE]: learned(-0.0008 + 0.00001 * i, 0.0002), [MODE]: learned(0.02 + 0.0005 * (i % 4), 0.003) }])));
+    const out = runUnit(practiceView({ basis: true, values }));
+    const held = kindTwo(values);
+    expect(held.length).toBeGreaterThan(DRIVERS.length);
+    for (const [p, k, v] of held) expect(out.byProfile[p]?.[k], `${p} ${k}`).toEqual(v);
+  });
+
+  it('no level, never refined in a race either: a race with the basis practices and its own laps (every driver 2 % slower than learned) leaves every race mode and slope as the snapshot holds it', () => {
+    const values = merged(VALUES, Object.fromEntries(DRIVERS.map((d) => [d, { [MODE]: learned(0, 0.003) }])));
+    const race = driverSession({ ref: 'live-race', kind: 'race', rng: createRng(9), offsets: {}, human: HUMAN, laps: 12, fuel: (s) => 40 + s, dev: () => 0.02 });
+    const base = engineView({
+      history: race.projection as never,
+      session: { settings: { raceLength: 'full', aiDifficulty: 90 }, link: { season: 1, weekend: 7, session: 3 } },
+      situation: { weekendPhase: { kind: 'race', format: 'grandPrix' }, byMachine: {} } as unknown as EngineView['situation'],
+      profiles: known({ snapshot: 'S', association: race.association as Association, values }, 0),
+    });
+    const out = runUnit({ ...base, basis: basisOf(BASIS) });
+    for (const [p, k, v] of kindTwo(values)) expect(out.byProfile[p]?.[k], `${p} ${k}`).toEqual(v);
   });
 
   it('no profiles: the unknown passes through (C3)', () => {
