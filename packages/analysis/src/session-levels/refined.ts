@@ -23,11 +23,17 @@ export const SESSION_LEVELS_REFINED = 'session-levels-refined';
  */
 export const SESSION_LEVELS_LIVE: readonly ChangeTrigger[] = ['laps', 'stints', 'weather'];
 
+const estimator = (id: string): Estimator<unknown> => {
+  const e = SESSION_LEVELS_ESTIMATORS.find((x) => x.id === id);
+  if (e === undefined) throw new Error(`session-levels: no estimator ${id}`);
+  return e;
+};
+
+export const sessionLevelsTauSessionRoundCalculator = roundCalculator(estimator('session-levels.tau-session'));
+export const sessionLevelsTauSessionRefinedCalculator = refinedCalculator(estimator('session-levels.tau-session'), { live: SESSION_LEVELS_LIVE });
+
 /** Every round and refined calculator of the unit, in chain order: what its feature registers. */
-export const SESSION_LEVELS_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = SESSION_LEVELS_ESTIMATORS.flatMap((e: Estimator<unknown>) => [
-  roundCalculator(e) as QuickCalculator<unknown>,
-  refinedCalculator(e, { live: SESSION_LEVELS_LIVE }) as QuickCalculator<unknown>,
-]);
+export const SESSION_LEVELS_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [sessionLevelsTauSessionRoundCalculator, sessionLevelsTauSessionRefinedCalculator] as readonly QuickCalculator<unknown>[];
 
 const owned = unitRefinedCalculator<SessionLevelsRefined>(SESSION_LEVELS_REFINED, SESSION_LEVELS_ESTIMATORS);
 /**
