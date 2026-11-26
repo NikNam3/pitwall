@@ -24,55 +24,43 @@
 // A track the statistic names without a pair is its parent widened by the between spread (`noDataTauValue`, R61, R63);
 // with no pair anywhere the population holds its declared defaults (a root, C86). Kind 3: `observe` gives nothing, a
 // run never moves it (R24a, R30). Track values are unweighted (R16): `discount` is the identity.
-import {
-  ActualCompound,
-  actualCompoundFromCode,
-  currentLaps,
-  isPerRaceLength,
-  known,
-  type Association,
-  type EntryKey,
-  type LapRecord,
-  type ProfileId,
-  type ProfileValue,
-  type RaceLength,
-  type SessionKind,
-  type SessionRef,
-  type StintRecord,
-  type ValueRef,
-} from '@pitwall/domain';
+import { currentLaps, type EntryKey, type LapRecord, type ProfileId, type ProfileValue, type RaceLength, type SessionKind, type SessionRef, type StintRecord } from '@pitwall/domain';
 import { type DeepReadonly, type Estimator, type EstimatorCtx, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
-import { entryOf } from '../shared/entries/index.ts';
-import { noDataTauValue, pairLogLik, profileTau, storedTau, tauValue, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { noDataTauValue, pairLogLik, profileTau, storedTau, tauValue, type TauPosterior } from '../shared/estimation/index.ts';
 import { dropTail } from '../shared/estimation/matrix.ts';
-import { fullResidualMs, LOSS_CURVE_KNOTS_PCT, progressLapsIndexOfCurrent, warmupWindow, type LapState, type LapValues, type LossCurveMs } from '../shared/lap-formula/index.ts';
+import { fullResidualMs, progressLapsIndexOfCurrent, warmupWindow, type LapState, type LapValues, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
-
-const UNIT = 'session-levels';
-const VERSION = 1;
-const POPULATION: ProfileId = 'track:population';
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Keys
-
-const TAU_SESSION_ID ='session-levels.tau-session';
-const TAU_S = 'session-levels.base.tauSession';
-const TAU_S_BETWEEN = 'session-levels.base.tauSession.tauBetween';
-/** γ and evolution: one block (E4), the estimator it reads. */
-const FUEL_EVOLUTION_ID = 'track-evolution.fuel-evolution';
-
-const BASE = 'session-levels.base';
-const EVOLUTION = 'track-evolution.evolution';
-const FUEL_EFFECT = 'track-evolution.fuelEffect';
-const CAR_OFFSET = 'car-pace.offset';
-const DRIVER_OFFSET = 'driver-pace.offset';
-const DIFFICULTY_SLOPE = 'driver-pace.difficultySlope';
-const FRESH_OFFSET = 'tyre-pace.freshOffset';
-const LOSS_SCALE = 'tyre-pace.lossScale';
-const CURVE_KEYS: readonly EntryKey[] = LOSS_CURVE_KNOTS_PCT.map((knot) => `tyre-pace.lossCurve.${knot}`);
-const WARMUP_KEYS = ['tyre-warmup.lap1', 'tyre-warmup.lap2'] as const;
+import {
+  BASE,
+  CAR_OFFSET,
+  covers,
+  CURVE_KEYS,
+  declaredOf,
+  declaredValue,
+  DIFFICULTY_SLOPE,
+  DRIVER_OFFSET,
+  EVOLUTION,
+  FRESH_OFFSET,
+  FUEL_EFFECT,
+  FUEL_EVOLUTION_ID,
+  keyAt,
+  LOSS_SCALE,
+  numberOf,
+  POPULATION,
+  priorOf,
+  refOf,
+  TAU_S,
+  TAU_S_BETWEEN,
+  TAU_SESSION_ID,
+  tyreOf,
+  UNIT,
+  VERSION,
+  WARMUP_KEYS,
+  wearOf,
+} from './common.ts';
+import { levelsEstimator } from './levels.ts';
 
 /** The push kinds whose sessions pair within a round (math §3). */
 const PUSH: readonly SessionKind[] = ['practice', 'qualifying'];
@@ -107,29 +95,6 @@ const noLaps = (): TauLaps => ({ lapMs: [], slot: [], tyre: [], progress: [], fu
 
 /** The statistic: the sessions in the order combined (raw laps: exact under combine, subtract and the folds, math §8.2). */
 export type TauSessionStat = readonly SessionTau[];
-
-/** The game's code of each actual compound (`actualCompoundFromCode` inverted): the tyre role's key (C62c). */
-const CODE_OF: ReadonlyMap<string, number> = new Map(
-  Array.from({ length: 32 }, (_, code) => [actualCompoundFromCode(code), code] as const).filter(([compound]) => compound !== ActualCompound.unknown),
-);
-
-const tyreOf = (association: DeepReadonly<Association>, lap: DeepReadonly<LapRecord>): ProfileId | null => {
-  const code = CODE_OF.get(lap.actualCompound);
-  if (code === undefined) return null;
-  return (Object.hasOwn(association.tyre, code) ? association.tyre[code] : null) ?? null;
-};
-
-/** The mean of a lap's four corners' wear at its start; undefined where one is unknown (C8). */
-const wearOf = (lap: DeepReadonly<LapRecord>): number | undefined => {
-  const w = lap.wearAtStartPct;
-  if (!w.fl.known || !w.fr.known || !w.rl.known || !w.rr.known) return undefined;
-  return (w.fl.value + w.fr.value + w.rl.value + w.rr.value) / 4;
-};
-
-const covers = (ranges: DeepReadonly<SessionSlice>['roleFrames'][number]['ai'], frame: number): boolean => {
-  for (const r of ranges) if (r.from <= frame && (r.to === undefined || frame < r.to)) return true;
-  return false;
-};
 
 /** One session's statistic (see the header). */
 function measureTau(slice: DeepReadonly<SessionSlice>): TauSessionStat {
@@ -193,33 +158,6 @@ const discount = (s: TauSessionStat): TauSessionStat => s;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Values
-
-const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key}`;
-
-const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
-
-/** An entry's declared default (`value ± spread`). */
-const declaredOf = (key: EntryKey): { value: number; spread: number; note: string } => {
-  const d = entryOf(key)?.declared;
-  if (d === undefined || !('value' in d) || !d.value.known) throw new Error(`session-levels: ${key} has no declared default`);
-  return { value: d.value.value, spread: d.spread, note: d.from.note };
-};
-
-/** A root's declared default as a value (C86: no data → exactly it). */
-const declaredValue = (key: EntryKey): ProfileValue => {
-  const d = declaredOf(key);
-  return { value: known(d.value, 0), total: d.spread, own: d.spread, df: 0, spreadKind: 'parameter', sensitivities: {}, source: { kind: 'declared', from: d.note }, stale: false };
-};
-
-/** A τ posterior as a log-normal prior (its median and central 95 % interval). */
-const Z95 = 1.959963984540054;
-const priorOf = (p: TauPosterior): TauPrior => ({ logMean: Math.log(p.median), logSd: (Math.log(p.hi) - Math.log(p.lo)) / (2 * Z95) });
-
-/** The key a session at setting `rl` reads (R68): `<key>#<rl>` for a per-setting entry at a known setting. */
-const keyAt = (key: EntryKey, rl: RaceLength | 'unknown'): EntryKey => {
-  const e = entryOf(key);
-  return e !== undefined && rl !== 'unknown' && isPerRaceLength(e) ? `${key}#${rl}` : key;
-};
 
 /** A session's field level (a fraction of T) and its variance; undefined where no lap has every value it reads (C3). */
 type Level = { y: number; v: number };
@@ -413,6 +351,6 @@ const tauSession: Estimator<TauSessionStat> = {
   observe: () => ({ values: {}, blocks: [] }),
 };
 
-/** The unit's estimators, in chain order (C62a): E5's `tau-session`; E8's `levels` follows. */
-export const SESSION_LEVELS_ESTIMATORS: readonly Estimator<unknown>[] = [tauSession as Estimator<unknown>];
+/** The unit's estimators, in chain order (C62a): E5's `tau-session`, then E8's `levels` (`levels.ts`). */
+export const SESSION_LEVELS_ESTIMATORS: readonly Estimator<unknown>[] = [tauSession as Estimator<unknown>, levelsEstimator as Estimator<unknown>];
 
