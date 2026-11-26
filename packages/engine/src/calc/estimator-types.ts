@@ -28,7 +28,12 @@ export type SessionSlice = {
   round: string;
 };
 export type FrameRange = { from: FrameNumber; to?: FrameNumber };
-export type ReadValue = (profile: ProfileId, key: EntryKey) => ProfileValue | undefined;
+/**
+ * A read of a value an estimator declared: the learned value, or with `session` (learning's `estimate` only) that
+ * session's own value of a `levelReads` estimator's entry (R38, R40: warm-up against the session's E; E10 Q2 c), the
+ * learned value for every other key.
+ */
+export type ReadValue = (profile: ProfileId, key: EntryKey, session?: DeepReadonly<SessionRef>) => ProfileValue | undefined;
 /** Values by profile and entry: what `estimate` returns and `fromValue` takes. */
 export type ProfileValues = Record<ProfileId, Record<EntryKey, ProfileValue>>;
 /**
@@ -66,7 +71,9 @@ export type Estimator<S> = {
    * The estimators among `reads` whose session values (levels) this one's observation uses, in math §3.2's one-way
    * order (R40): `tyre-warmup`'s (`session-levels.levels`) and `driver-pace.difficulty-slope` / `.race-mode`'s
    * (`driver-pace.offset`, whose round levels they trend; review C9), and race mode's `session-levels.levels`, whose
-   * round level its push prediction holds (review F1, I5). Acyclic; checked by `chainOrder` (P1).
+   * round level its push prediction holds (review F1, I5). In learning, `observe`'s read gives their session values, and
+   * `estimate`'s read gives a read naming a session that session's value of them (E10 Q2 c). Acyclic; checked by
+   * `chainOrder` (P1).
    */
   levelReads?: readonly EstimatorId[];
   /**
