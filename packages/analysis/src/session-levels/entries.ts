@@ -1,6 +1,7 @@
 // `session-levels`' entries (race model, Plan 1 F8, Plan 2 P0; estimator tasks E5, E8): each track's base lap T, a
 // term with the field's levels (W, E; kind 1), the spreads of its session and round levels τ_S (E5) and τ_W, declared
-// by name (`session-levels.base.tauSession`, `.base.tauRound`: the global values, so the generator makes no τ of its
+// by name (`session-levels.base.tauSession`, `.base.tauRound`: each track's, toward the global value on
+// `track:population`, their spread of log τ between tracks declared by name too (R61); the generator makes no τ of its
 // own for T; review J6), and the global AI difficulty slope δ_diff; T, τ_W and δ_diff form the levels block (E8), which
 // no measurement isolates from each other (design §8). Keys:
 // `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`.
@@ -16,8 +17,7 @@ export const SESSION_LEVELS_ENTRIES: readonly EntryDeclaration[] = withTau([
     estimator: 'session-levels.tau-session',
     unit: 'pctLap',
     range: [0, 0.02],
-    scope: 'population',
-    holder: 'track:population',
+    scope: 'each',
     declared: {
       value: known(0.0044, 0),
       spread: 0.0025,
@@ -25,7 +25,7 @@ export const SESSION_LEVELS_ENTRIES: readonly EntryDeclaration[] = withTau([
     },
     expected: { value: 0.0044, spread: 0.0019, source: 'research 26 §5 (0.44 % [0.29, 0.66])' },
     kind: 3,
-    between: false,
+    between: true,
     teaches: ['practice', 'qualifying'],
     conditions: [],
   },
@@ -36,14 +36,51 @@ export const SESSION_LEVELS_ENTRIES: readonly EntryDeclaration[] = withTau([
     estimator: 'session-levels.levels',
     unit: 'pctLap',
     range: [0, 0.02],
-    scope: 'population',
-    holder: 'track:population',
+    scope: 'each',
     declared: {
       value: known(0.0021, 0),
       spread: 0.0025,
       from: { kind: 'research', note: 'research 26 §5: τ_W 0.21 % [0.06, 0.50] after the difficulty term; the spread covers the interval' },
     },
     expected: { value: 0.0021, spread: 0.0022, source: 'research 26 §5 (0.21 % [0.06, 0.50])' },
+    kind: 3,
+    between: true,
+    teaches: ['practice', 'qualifying'],
+    conditions: [],
+  },
+  {
+    key: 'session-levels.base.tauSession.tauBetween',
+    type: 'track',
+    owner: 'session-levels',
+    estimator: 'session-levels.tau-session',
+    unit: 'dimensionless',
+    range: [0, 2],
+    scope: 'population',
+    holder: 'track:population',
+    declared: {
+      value: known(0.5, 0),
+      spread: 0.5,
+      from: { kind: 'neutral', note: 'a wide prior of its own (math §4.3): the spread of log τ_S between tracks (R61); learned by session-levels.tau-session' },
+    },
+    kind: 3,
+    between: false,
+    teaches: ['practice', 'qualifying'],
+    conditions: [],
+  },
+  {
+    key: 'session-levels.base.tauRound.tauBetween',
+    type: 'track',
+    owner: 'session-levels',
+    estimator: 'session-levels.levels',
+    unit: 'dimensionless',
+    range: [0, 2],
+    scope: 'population',
+    holder: 'track:population',
+    declared: {
+      value: known(0.5, 0),
+      spread: 0.5,
+      from: { kind: 'neutral', note: 'a wide prior of its own (math §4.3): the spread of log τ_W between tracks (R61); learned by session-levels.levels' },
+    },
     kind: 3,
     between: false,
     teaches: ['practice', 'qualifying'],

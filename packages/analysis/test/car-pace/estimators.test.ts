@@ -1,0 +1,291 @@
+// `car-pace`'s estimator (race model Plan 2 E7; math §2.1, §5.2, §6.1, §6.2; design §4, §8; entry keys §3; R24a, R30,
+// R42, R46, R49, R58, R60, R63; C62a, C86): `car-pace.offset`, kind 2, the car block over every car profile: each team's
+// AI laps in push sessions only (practice, qualifying; R58) against the field reference (the other cars' laps in a
+// race-clock window, each against its full learned prediction, the other teams' cars at their prior: R42, R46, R49),
+// minus each of its AI drivers' declared default `β_guess · (rating.pace − r_ref)` as a fixed number (R60); Σ C_c = 0
+// over the ten teams exactly (`car-sum-0`), My Team's car outside the set. Through `checkEstimator` (its observe
+// properties included), then the row's own tests.
+import { describe, expect, it } from 'vitest';
+import type { ProfileId, ProfileValue } from '@pitwall/domain';
+import { createRng, defineEstimator, type DeepReadonly, type Estimator, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import { pv } from '../../../engine/test/support/profile-values.ts';
+import { checkEstimator, closeTo } from '../../../engine/test/support/estimator-properties.ts';
+import { ALL_ENTRIES, CAR_PACE_ESTIMATORS, ZERO_POINTS } from '../../src/index.ts';
+import {
+  AI_DRIVERS,
+  BETA,
+  CAR_POPULATION,
+  carValues,
+  CTX,
+  docParents,
+  FUEL_EVOLUTION_ID,
+  genSession,
+  ID,
+  KEY,
+  merged,
+  MY_TEAM,
+  noDataSlice,
+  num,
+  plantedOffsets,
+  pushSession,
+  R_REF,
+  ratingOf,
+  simulateCars,
+  statistics,
+  TAU_BETWEEN,
+  TEAMS,
+  TYRE_PACE_IDS,
+  defaultCode,
+  defaultFuel,
+} from './support.ts';
+import { CODE } from '../tyre-pace/support.ts';
+
+const SLOW = 300_000;
+
+type AnyEstimator = Estimator<unknown>;
+
+const E = (): AnyEstimator => {
+  const e = (CAR_PACE_ESTIMATORS as readonly AnyEstimator[]).find((x) => x.id === ID);
+  if (e === undefined) throw new Error(`no estimator ${ID} in CAR_PACE_ESTIMATORS`);
+  return e;
+};
+
+const lookup =
+  (values: ProfileValues): ReadValue =>
+  (profile, key) =>
+    values[profile]?.[key];
+
+const VALUES = carValues();
+
+/** The estimate over `slices` (measured, combined in order), reading `values` as prior and read values. */
+const estimateOf = (slices: readonly DeepReadonly<SessionSlice>[], values: ProfileValues = VALUES): ProfileValues => {
+  const e = E();
+  const s = slices.reduce((acc, slice) => e.combine(acc, e.measure(slice, CTX)), e.empty);
+  return e.estimate(s, lookup(values), lookup(values), CTX);
+};
+
+const offsetIn = (out: ProfileValues, car: ProfileId): number => num(out[car]?.[KEY]);
+const meanOverTeams = (out: ProfileValues): number => TEAMS.reduce((m, t) => m + offsetIn(out, t), 0) / TEAMS.length;
+
+/** A value's number and spreads (what learning moves). */
+const core = (v: DeepReadonly<ProfileValue> | undefined) => (v === undefined ? undefined : { value: v.value, total: v.total, own: v.own });
+
+/** Every car's value and spreads in `a` equal `b`'s (to `tol` relative, numbers near 0 absolute), both holding the same cars. */
+const sameCars = (a: ProfileValues, b: ProfileValues, tol = 1e-9): void => {
+  const cars = [...TEAMS, MY_TEAM].filter((c) => a[c]?.[KEY] !== undefined || b[c]?.[KEY] !== undefined);
+  expect(cars.length).toBeGreaterThan(0);
+  for (const c of cars) expect(closeTo(core(a[c]?.[KEY]), core(b[c]?.[KEY]), tol), `${c}: ${JSON.stringify(core(a[c]?.[KEY]))} vs ${JSON.stringify(core(b[c]?.[KEY]))}`).toBe(true);
+};
+
+/** Every car's value in `a` within `tol` (pctLap) of `b`'s. */
+const nearCars = (a: ProfileValues, b: ProfileValues, tol: number): void => {
+  for (const c of TEAMS) expect(Math.abs(offsetIn(a, c) - offsetIn(b, c)), c).toBeLessThanOrEqual(tol);
+};
+
+/** Two practices and a qualifying of two rounds at `offsets` (seed `seed`): a draw's push sessions with fixed offsets. */
+const pushes = (seed: number, offsets: Readonly<Record<ProfileId, number>>, o: Partial<Parameters<typeof pushSession>[0]> = {}): DeepReadonly<SessionSlice>[] => {
+  const rng = createRng(seed);
+  return [
+    pushSession({ ref: `p1-${seed}`, round: 'r1', kind: 'practice', index: 0, rng, offsets, level: 0.002, ...o }),
+    pushSession({ ref: `p2-${seed}`, round: 'r1', kind: 'practice', index: 1, rng, offsets, level: -0.001, ...o }),
+    pushSession({ ref: `q-${seed}`, round: 'r1', kind: 'qualifying', index: 2, rng, offsets, level: 0.003, ...o }),
+  ];
+};
+
+/** Team 0 at +0.6 %, team 1 at −0.6 %, the others 0 (mean 0). */
+const SPLIT: Record<ProfileId, number> = Object.fromEntries(TEAMS.map((t, i) => [t, i === 0 ? 0.006 : i === 1 ? -0.006 : 0]));
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('car-pace estimator: the declaration (P0 catalogue; entry keys §1, §3; design §8)', () => {
+  it('holds exactly one estimator, car-pace.offset: unit car-pace, version 1, isolatedBy stated, entries the catalogue’s (car-pace.offset among them)', () => {
+    expect((CAR_PACE_ESTIMATORS as readonly AnyEstimator[]).map((e) => e.id)).toEqual([ID]);
+    const e = E();
+    expect(e.unit).toBe('car-pace');
+    expect(e.version).toBe(1);
+    expect(e.isolatedBy.trim()).not.toBe('');
+    expect(e.entries).toContain(KEY);
+    const catalogue = ALL_ENTRIES.filter((d) => d.estimator === ID).map((d) => d.key);
+    for (const k of e.entries) expect(catalogue, k).toContain(k);
+    expect(ALL_ENTRIES.find((d) => d.key === KEY)?.estimator).toBe(ID);
+    expect(() => defineEstimator('car-pace', e)).not.toThrow();
+  });
+
+  it('parents exactly entry-keys §3: a car toward the zero point car-sum-0, the car population a root', () => {
+    const e = E();
+    expect(e.parents[KEY]).toEqual({ car: { zeroPoint: 'car-sum-0' }, carPopulation: null });
+    const doc = docParents(ID);
+    for (const k of e.entries) expect(e.parents[k], k).toEqual(doc[k]);
+  });
+
+  it('reads tyre-pace.* and track-evolution.fuel-evolution (the row); no levelReads (kind 2: no level)', () => {
+    const e = E();
+    expect([...e.reads].sort()).toEqual([...TYRE_PACE_IDS, FUEL_EVOLUTION_ID].sort());
+    expect(e.levelReads ?? []).toEqual([]);
+  });
+
+  it('kind 2, no level: observe gives no session value and no block, in a practice, a qualifying or a race (R24a, R30)', () => {
+    const e = E();
+    const rng = createRng(5);
+    const offsets = plantedOffsets(rng, { myTeam: true });
+    for (const kind of ['practice', 'qualifying', 'race'] as const) {
+      const slice = pushSession({ ref: `obs-${kind}`, kind, rng, offsets, myTeam: true });
+      const out = e.observe(e.measure(slice, CTX), lookup(VALUES), CTX);
+      expect(out.values, kind).toEqual({});
+      expect(out.blocks, kind).toEqual([]);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('car-pace estimator: checkEstimator (C86; M8 observe properties)', () => {
+  it(
+    'passes checkEstimator, recovering the planted offsets of the ten teams and My Team’s car; the mean over car:0…9 stays 0 (car-sum-0)',
+    () => {
+      const e = E();
+      checkEstimator(e, {
+        gen: statistics(e, genSession),
+        simulate: simulateCars,
+        noData: (profile) => e.measure(noDataSlice(profile), CTX),
+        values: VALUES,
+        entries: ALL_ENTRIES,
+        zeroPoints: ZERO_POINTS,
+        draws: 100,
+        runs: 30,
+      });
+    },
+    SLOW,
+  );
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('car-pace estimator: the zero point and My Team (car-sum-0; Review focus 3)', () => {
+  const offsets: Record<ProfileId, number> = { ...plantedOffsets(createRng(11)), [MY_TEAM]: -0.01 };
+  const sessions = pushes(12, offsets, { myTeam: true });
+
+  it('mean over car:0…9 stays 0 exactly, after one session and after all, with My Team’s car (41) 1 % faster', () => {
+    expect(Math.abs(meanOverTeams(estimateOf(sessions.slice(0, 1))))).toBeLessThan(1e-12);
+    expect(Math.abs(meanOverTeams(estimateOf(sessions)))).toBeLessThan(1e-12);
+  });
+
+  it('My Team (41) learns from its own laps without moving that mean: within 2 spreads of its planted −1 %, far from its parent 0', () => {
+    const out = estimateOf(sessions);
+    const v = out[MY_TEAM]?.[KEY];
+    expect(v).toBeDefined();
+    expect(Math.abs(num(v) - -0.01)).toBeLessThanOrEqual(2 * (v as ProfileValue).total);
+    expect(num(v)).toBeLessThan(-0.005);
+    expect(Math.abs(meanOverTeams(out))).toBeLessThan(1e-12);
+  });
+
+  it('My Team’s car with no laps of its own sits at its parent: the zero point’s 0 ± the car population’s between spread (R63; C86)', () => {
+    const out = estimateOf([...pushes(13, plantedOffsets(createRng(14))), noDataSlice(MY_TEAM)]);
+    const v = out[MY_TEAM]?.[KEY];
+    expect(v).toBeDefined();
+    expect(num(v)).toBe(0);
+    const tb = num(out[CAR_POPULATION]?.[TAU_BETWEEN] ?? VALUES[CAR_POPULATION]?.[TAU_BETWEEN]);
+    expect((v as ProfileValue).total).toBeCloseTo(tb, 12);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('car-pace estimator: which sessions teach (R58; design §4)', () => {
+  const offsets = plantedOffsets(createRng(21));
+  const base = pushes(22, offsets);
+  /** The ten teams' offsets reversed and five times larger: what a session that taught anything would pull toward. */
+  const wild: Record<ProfileId, number> = Object.fromEntries(TEAMS.map((t) => [t, -5 * (offsets[t] as number)]));
+
+  it('a practice alone and a qualifying alone each teach the car offsets (push sessions)', () => {
+    for (const kind of ['practice', 'qualifying'] as const) {
+      const out = estimateOf([pushSession({ ref: `alone-${kind}`, kind, rng: createRng(23), offsets: SPLIT })]);
+      expect(offsetIn(out, 'car:0'), kind).toBeGreaterThan(0.003);
+      expect(offsetIn(out, 'car:1'), kind).toBeLessThan(-0.003);
+    }
+  });
+
+  it('races never teach the car offset (R58): a race added leaves every car’s value as it was', () => {
+    const race = pushSession({ ref: 'race', kind: 'race', rng: createRng(24), offsets: wild });
+    sameCars(estimateOf([...base, race]), estimateOf(base));
+  });
+
+  it('equal-car sessions contribute nothing (design §4): an equal-car practice added leaves every car’s value as it was', () => {
+    const equal = pushSession({ ref: 'equal', kind: 'practice', rng: createRng(25), offsets: wild, equalCars: true });
+    sameCars(estimateOf([...base, equal]), estimateOf(base));
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('car-pace estimator: the AI drivers’ declared defaults (R60)', () => {
+  const offsets = plantedOffsets(createRng(31));
+
+  it('the estimate holds car values only: no driver profile, no rating, no β_guess, no driver-pace value is learned', () => {
+    const out = estimateOf(pushes(32, offsets, { myTeam: true }));
+    for (const [profile, byKey] of Object.entries(out)) {
+      expect(profile.startsWith('car:'), profile).toBe(true);
+      for (const k of Object.keys(byKey)) expect(k.startsWith('car-pace.'), `${profile} ${k}`).toBe(true);
+    }
+  });
+
+  it('the declared defaults are subtracted as fixed numbers: team 3’s drivers rated 10 above r_ref (laps faster by β_guess · 10) give their car the value drivers at r_ref give', () => {
+    const team3 = new Set([AI_DRIVERS[6], AI_DRIVERS[7]]);
+    const rated = (d: ProfileId): number => (team3.has(d) ? R_REF + 10 : ratingOf(d));
+    const atRef = (d: ProfileId): number => (team3.has(d) ? R_REF : ratingOf(d));
+    const high = estimateOf(pushes(33, offsets, { rating: rated }), carValues({ rating: rated }));
+    const ref = estimateOf(pushes(33, offsets, { rating: atRef }), carValues({ rating: atRef }));
+    // 1e-5: laps are whole ms and the lap scale is the session's median lap (E7 Q2 a); a learned default would move it far more
+    sameCars(high, ref, 1e-5);
+  });
+
+  it('the subtracted default is the declared one, never the learned push pace: snapshot values of team 3’s driver-pace.offset far from their defaults move no car', () => {
+    const sessions = pushes(34, offsets);
+    const learnedFar = merged(VALUES, Object.fromEntries([AI_DRIVERS[6]!, AI_DRIVERS[7]!].map((d) => [d, { 'driver-pace.offset': pv(0.004, 0.0005) }])));
+    sameCars(estimateOf(sessions, learnedFar), estimateOf(sessions));
+  });
+
+  it('β_guess is read from the snapshot, never fitted: a β_guess twice the declared one, in the laps and the snapshot alike, gives the same car values', () => {
+    const declared = estimateOf(pushes(35, offsets));
+    const doubled = estimateOf(pushes(35, offsets, { beta: 2 * BETA }), carValues({ beta: 2 * BETA }));
+    // 1e-5: laps are whole ms (E7 Q2 a)
+    sameCars(doubled, declared, 1e-5);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('car-pace estimator: against the field reference, net of every learned value (R42, R44, R46, R49)', () => {
+  const offsets = plantedOffsets(createRng(41));
+
+  it('a field level common to every car (E) moves no car value', () => {
+    const rng = (seed: number) => createRng(seed);
+    const flat = estimateOf([pushSession({ ref: 'e0', rng: rng(42), offsets, level: 0 })]);
+    const high = estimateOf([pushSession({ ref: 'e1', rng: rng(42), offsets, level: 0.01 })]);
+    for (const c of TEAMS) expect(Math.abs(offsetIn(high, c) - offsetIn(flat, c)), c).toBeLessThanOrEqual(0.02 * Math.abs(offsetIn(flat, c)) + 1e-6);
+  });
+
+  it('a team on a softer compound is not read as a faster car: its fresh offset and loss curve are subtracted (reads tyre-pace.*)', () => {
+    const soft = estimateOf(pushes(43, offsets, { code: (team) => (team === 4 ? CODE.C5 : defaultCode(team, 0)) }));
+    const same = estimateOf(pushes(43, offsets, { code: (team) => (team === 4 ? CODE.C3 : defaultCode(team, 0)) }));
+    nearCars(soft, same, 1e-6);
+  });
+
+  it('a team carrying 20 kg more fuel is not read as a slower car: γ × fuel is subtracted (reads track-evolution.fuel-evolution)', () => {
+    const heavy = estimateOf(pushes(44, offsets, { fuel: (slot) => defaultFuel(slot) + (Math.floor(slot / 2) === 5 ? 20 : 0) }));
+    const light = estimateOf(pushes(44, offsets));
+    nearCars(heavy, light, 1e-6);
+  });
+
+  it('a person’s laps teach no car value and enter no other car’s reference (each team’s AI laps only; the AI stage)', () => {
+    const slow = estimateOf(pushes(45, offsets, { human: [6], extraMs: (slot) => (slot === 6 ? 3000 : 0) }));
+    const usual = estimateOf(pushes(45, offsets, { human: [6] }));
+    sameCars(slow, usual);
+  });
+
+  it('the planted offsets come back from three push sessions (each within 2 spreads, ≥ 9 of 10 teams)', () => {
+    const out = estimateOf(pushes(46, offsets));
+    const hits = TEAMS.filter((c) => Math.abs(offsetIn(out, c) - (offsets[c] as number)) <= 2 * (out[c]?.[KEY] as ProfileValue).total).length;
+    expect(hits).toBeGreaterThanOrEqual(9);
+  });
+});
