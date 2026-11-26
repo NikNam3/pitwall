@@ -163,5 +163,19 @@ export { fullResidualMs, lapFormulaMs, progressLapsAt, progressLapsIndex, stateP
 export * from './shared/estimation/index.ts';
 // Refinement through the levels: session values, the round and refined calculators (race model Plan 2 M8, review B5).
 export * from './shared/refine/index.ts';
+// The closure check: per window, what happened minus the model's terms (race model Plan 2 X1; R36, R50, R56).
+export {
+  closure,
+  closureSummary,
+  WINDOW_KINDS,
+  windowsOf,
+  type ClosureRow,
+  type ClosureSettingCell,
+  type ClosureStat,
+  type ClosureSummary,
+  type ClosureTrackCell,
+  type Window,
+  type WindowKind,
+} from './shared/closure/index.ts';
 // The AI drivers' rating default β_guess · (pace − r_ref), its one owner (R60, R70; C43; B11FIX).
 export { aiRatingDefault } from './shared/rating-default.ts';
