@@ -189,7 +189,7 @@ describe('the human stage slice with toy estimators (B12FIX; the cut)', () => {
     const e = toy({ id: 'toy-pace', key: 'toy.pace', who: 'driver', log });
     // the key the cut before B12FIX cached the human stage's statistic under, holding a stale statistic without AI laps
     const before = JSON.stringify([e.id, e.version, sessionName(session.ref), session.slice.feedCar, 'rules-test', 'human', fingerprint(JSON.stringify(session.slice.association))]);
-    const stale: ToySession[] = [{ name: sessionName(session.ref), rl: 'full', w: 1, human: true, cells: { 'driver:person:p': { n: 6, sy: 6 * 9999, sx: 0, sxx: 0, sxy: 0 } } }];
+    const stale: ToySession[] = [{ name: sessionName(session.ref), ref: session.ref, rl: 'full', w: 1, human: true, cells: { 'driver:person:p': { n: 6, sy: 6 * 9999, sx: 0, sxx: 0, sxy: 0 } } }];
     stats.set(before, stale);
     const result = runChain(chainInput({ estimators: [e], sessions: [session], entries: [entry('toy.pace', 'driver', { estimator: 'toy-pace' })], stats }));
     // measured afresh in both stages
