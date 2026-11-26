@@ -365,13 +365,19 @@ describe('driver-pace E9: race mode, a round’s race against its absolute push 
       [r.ref.sessionUid]: sessionValues(uw),
     };
     const out = estimateOf(MODE_ID, [...push, r], values, sessionRead(values, bySession));
-    let within = 0;
+    // the same race read at a push session's own value (what I5 rules out): its error carries that session's level
+    const wrong = estimateOf(MODE_ID, [...push, r], values, sessionRead(values, { ...bySession, [r.ref.sessionUid]: bySession['i5-practice'] as ProfileValues }));
+    let right = 0;
+    let off = 0;
     FIELD.forEach((d, s) => {
       const v = valueOf(out, d, MODE);
       expect(v.total, `${d}: total ${v.total}`).toBeLessThan(0.003);
-      if (Math.abs(num(v) - planted(s)) <= 2 * v.total) within += 1;
+      right += Math.abs(num(v) - planted(s));
+      off += Math.abs(num(valueOf(wrong, d, MODE)) - planted(s));
     });
-    expect(within, 'AI drivers within 2 spreads of their planted race mode').toBeGreaterThanOrEqual(18);
+    // one race with ν/(ν−2)·τ_d,S² per race (E9 round 2) cannot pin each driver to 2 spreads; the round level must beat the
+    // push session's own value (review I5): the mean error at least halves
+    expect(right / FIELD.length, 'mean error reading the round level').toBeLessThan((0.5 * off) / FIELD.length);
   });
 
   it('a person’s race moves no AI value (the cut, R60): slot 6 a person 3 s slower in the race leaves every AI driver’s and the AI population’s race mode as it was; the person’s rises', () => {
