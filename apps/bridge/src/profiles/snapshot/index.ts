@@ -9,6 +9,7 @@
 // a profile and a snapshot lacks decodes to its declared default, marked "not in this recording" (C62a; supervisor ruling
 // on P1FIX: a `<key>#<rl>` too); a key no entry declares is ignored (design §14).
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { canonicalJson } from '@pitwall/contracts';
 import type { Association, EntryDeclaration, EntryKey, ProfileId, ProfileValue, RatingsFile, RunSnapshot, RunSnapshots, SessionUid } from '@pitwall/domain';
 import type { PacketHeader } from '@pitwall/protocol';
@@ -154,8 +155,24 @@ function decodeRunSnapshots(json: unknown): RunSnapshots | undefined {
  */
 export type RunSnapshotsFile = { ok: true; snapshots: RunSnapshots } | { ok: false; file: string; error: string };
 
-/** Reads a plain run-snapshots file (`RunSnapshotsFile`; type stub, M10b test phase). */
-export declare function readRunSnapshotsFile(path: string): RunSnapshotsFile;
+/** Reads a plain run-snapshots file (`RunSnapshotsFile`). */
+export function readRunSnapshotsFile(path: string): RunSnapshotsFile {
+  const failed = (why: string): RunSnapshotsFile => ({ ok: false, file: path, error: `${path}: ${why}` });
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    return failed(`cannot read: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch (error) {
+    return failed(`no JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const snapshots = decodeRunSnapshots(json);
+  return snapshots === undefined ? failed('not a run snapshots file ({ start, startAt, snapshots } naming its start snapshot)') : { ok: true, snapshots };
+}
 
 /** The recording's snapshot sidecar; `null` without one, or when it fails to read or decode (with a warning). */
 export function readSnapshotSidecar(recordingPath: string, log?: Logger): RunSnapshots | null {

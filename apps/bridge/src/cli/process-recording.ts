@@ -57,7 +57,7 @@ export function recordingPipeline(run: RecordingRun): FeedPipeline {
     recorded: recordingDecisions(path, log),
     recordedProfiles: recordingProfiles(path, log),
     recordedBasis: recordingBasis(path, log),
-    recordedSnapshot: recordedSnapshotOf(path, log),
+    recordedSnapshot: run.recordedSnapshot ?? recordedSnapshotOf(path, log),
     ...(run.storage && { storage: run.storage }),
   });
 }

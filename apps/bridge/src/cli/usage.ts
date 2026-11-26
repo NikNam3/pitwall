@@ -29,7 +29,8 @@ export const USAGE = `usage: pitwall <live|replay|tap|reprocess|import> …
                             the file's run snapshots in place of the recording's, from where its slots are known;
                             --defaults sets the named estimators' entries back to their declared defaults;
                             --leave-out-learn learns from every other round's stored sessions first and runs on that;
-                            the session's final association (its correction) applies; stores nothing
+                            the session's final association (its correction) applies; recorded association
+                            decisions still apply from their frame on; stores nothing
   strategy <file> --at-lap n [--car id] [--runs n] [--json <out.json>]
                             reprocess a recording up to the frame the car (default: the player car) completes lap n
                             and print per our car the strategy job's ranked plans with their metadata; --runs n runs

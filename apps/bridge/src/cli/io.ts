@@ -1,3 +1,5 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createLogger, type Logger } from '../log.ts';
 
 export type CliIo = {
@@ -8,8 +10,10 @@ export type CliIo = {
   signal: AbortSignal;
 };
 
-/** The data dir's root as `dataDir` resolves it, without creating anything (type stub, M10b test phase). */
-export declare function dataRoot(env: CliIo['env']): string;
+/** The data dir's root as `dataDir` resolves it, without creating anything (C58: paths from the environment). */
+export function dataRoot(env: CliIo['env']): string {
+  return env['PITWALL_DATA_DIR'] || join(env['HOME'] ?? homedir(), '.local', 'share', 'pitwall');
+}
 
 /** The exit code of a command stopped by `CliIo.signal` (128 + SIGINT, as a shell reports it). */
 export const EXIT_INTERRUPTED = 130;

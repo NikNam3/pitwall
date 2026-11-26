@@ -29,14 +29,6 @@ export type SlotsKnown = {
   gameVersion: string | null;
 };
 
-/**
- * A replay's snapshot inputs with `pitwall score`'s association hook (race model Plan 2 Task M10; design §16; C62c):
- * `association` gives the association every snapshot of the run starts with, from the start association of the
- * session's slots; a profile it names that a snapshot lacks takes its declared defaults (M5's no-sidecar rule). Unset:
- * each snapshot's own start, as recorded.
- */
-export type ScoredSnapshot = RecordedSnapshot & { association?: (fromSlots: Association) => Association };
-
 export type SnapshotRunOptions = {
   feedId: FeedId;
   sessionUid: SessionUid;
@@ -44,7 +36,7 @@ export type SnapshotRunOptions = {
   /** Live: the store, the ratings files and the session scope; unset in a replay. */
   live?: LiveSnapshot;
   /** A replay: the recording's decoded snapshots (`null`: none, declared defaults) and what builds the declared ones. */
-  recorded?: { snapshots: RunSnapshots | null; decode: ScoredSnapshot };
+  recorded?: { snapshots: RunSnapshots | null; decode: RecordedSnapshot };
   /** A continued recording's sidecar (C59): its start and `startAt` are kept. */
   continued?: RunSnapshots;
   /** Where a live run writes its sidecar; unset: nowhere. */
@@ -55,8 +47,9 @@ export type SnapshotRunOptions = {
 type Values = Record<ProfileId, Record<EntryKey, ProfileValue>>;
 
 /**
- * Every snapshot of `snapshots` starting with `start` (`ScoredSnapshot.association`), under its own fingerprint (the
- * recorded decisions name it); a profile `start` names that a snapshot lacks takes its declared defaults.
+ * Every snapshot of `snapshots` starting with `start` (`RecordedSnapshot.association`, `pitwall score`'s hook), under
+ * its own fingerprint (the recorded decisions name it); a profile `start` names that a snapshot lacks takes its declared
+ * defaults (M5's no-sidecar rule).
  */
 function startingWith(snapshots: RunSnapshots, start: Association, decode: RecordedSnapshot): RunSnapshots {
   const declared = declaredSnapshot(start, decode.entries, decode.declared).values;

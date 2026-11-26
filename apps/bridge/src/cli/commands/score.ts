@@ -1,11 +1,8 @@
-import { createReadStream, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { createReadStream, readFileSync, writeFileSync } from 'node:fs';
 import { createGunzip } from 'node:zlib';
 import { FORECAST_SCORE } from '@pitwall/analysis';
 import type { ServerMessage, TopicName } from '@pitwall/contracts';
 import {
-  LEARN_HYPER_DEFAULTS,
   sessionUidString,
   unknown,
   type Association,
@@ -14,7 +11,6 @@ import {
   type Known,
   type ProfileId,
   type ProfileValue,
-  type RunSnapshot,
   type RunSnapshots,
   type ScoreTable,
   type SessionRef,
@@ -23,28 +19,23 @@ import {
 import type { Estimator, EstimatorId } from '@pitwall/engine/readers';
 import { decode, PacketId, peekHeader } from '@pitwall/protocol';
 import { recordingDecisions } from '../../pipeline/decision-sidecars.ts';
+import type { FeedPipeline } from '../../pipeline/feed-pipeline.ts';
 import { finalAssociation } from '../../profiles/association/association.ts';
 import { readCorrection } from '../../profiles/association/corrections.ts';
 import { holds } from '../../profiles/defaults.ts';
 import { memoryStatsCache, runChain, type ChainInput } from '../../profiles/learn/chain.ts';
 import type { StoredSlice } from '../../profiles/slices.ts';
-import { buildSnapshot, decodeSnapshot, type RecordedSnapshot } from '../../profiles/snapshot/index.ts';
-import type { ScoredSnapshot } from '../../profiles/snapshot/run.ts';
+import { buildSnapshot, decodedSnapshots, readRunSnapshotsFile, type RecordedSnapshot } from '../../profiles/snapshot/index.ts';
+import { recordedSnapshotOf } from '../../profiles/snapshot/recorded.ts';
 import { PwrecParser } from '../../pwrec/parser.ts';
 import { loadFeatureConfig, recordingConfig } from '../../feature-config.ts';
 import { FEATURES } from '../../features/index.generated.ts';
-import type { Feature } from '../../features/feature.ts';
-import type { PacketSource } from '../../input/packet-source.ts';
-import { recordingBasis } from '../../pipeline/basis-sidecar.ts';
-import { FeedPipeline } from '../../pipeline/feed-pipeline.ts';
-import { recordingProfiles } from '../../pipeline/profile-sidecar.ts';
-import { recordedSnapshotOf } from '../../profiles/snapshot/recorded.ts';
-import { recordingTrack, TRACKS_DIR } from '../../track-files/load.ts';
 import { StartupError } from '../../startup-error.ts';
-import { cliLogger, EXIT_INTERRUPTED, type CliIo } from '../io.ts';
+import { cliLogger, dataRoot, EXIT_INTERRUPTED, type CliIo } from '../io.ts';
 import { GatedSource, gatedFeatures, JobGate } from '../job-gate.ts';
-import { RECORDING_FEED, recordingHub, runToEnd, type RecordingRun } from '../process-recording.ts';
+import { RECORDING_FEED, recordingHub, recordingPipeline, runToEnd } from '../process-recording.ts';
 import { UsageError } from '../usage.ts';
+import { cliStoredSlices, findEstimator, overStored } from './profiles.ts';
 
 const TOPIC: TopicName = 'forecastScore.report';
 const CLIENT = 'pitwall-score';
@@ -76,11 +67,6 @@ type ForecastTable = (typeof FORECAST_TABLES)[number];
 /** The horizons and bases of the report printed when the job delivered nothing (R33): the job's defaults. */
 const HORIZONS: readonly Forecast['horizon'][] = [1, 3, 5, 10];
 const BASES: readonly Forecast['basis'][] = ['wear', 'age'];
-
-/** The data dir's root as `dataDir` resolves it, without creating anything (the command stores nothing, C32). */
-export function dataRoot(env: CliIo['env']): string {
-  return env['PITWALL_DATA_DIR'] || join(env['HOME'] ?? homedir(), '.local', 'share', 'pitwall');
-}
 
 /** The report of a run that delivered no job result (R33): every count 0, every mean unknown. */
 function emptyReport(): Report {
@@ -264,13 +250,11 @@ export type ScoreSnapshotInput = {
  * profiles the flags choose, entering at the record the recording's slots are known, with the session's final
  * association. Writes nothing.
  */
-export async function scoreSnapshot(i: ScoreSnapshotInput): Promise<ScoredSnapshot> {
+export async function scoreSnapshot(i: ScoreSnapshotInput): Promise<RecordedSnapshot> {
   const { flags, recorded } = i;
   if (flags.profiles !== undefined && flags.leaveOutLearn === true) throw new UsageError('score takes --profiles or --leave-out-learn, not both');
   // every named estimator registered, before anything is read
-  const registered = new Set(i.estimators.map((e) => e.id));
-  const unknownIds = (flags.defaults ?? []).filter((id) => !registered.has(id));
-  if (unknownIds.length > 0) throw new UsageError(`--defaults names no registered estimator "${unknownIds.join('", "')}"; registered: ${[...registered].sort().join(', ') || 'none'}`);
+  for (const id of flags.defaults ?? []) findEstimator(id, i.estimators);
   const named = new Set<EstimatorId>(flags.defaults ?? []);
   const ref = await recordingSessionRef(i.path);
   const correction = ref === null ? null : readCorrection(i.dataDir, ref);
@@ -290,7 +274,7 @@ export async function scoreSnapshot(i: ScoreSnapshotInput): Promise<ScoredSnapsh
   // the replacing snapshots stay in force to the end: a recorded `snapshotChosen` names one of the replaced sidecar
   if (sidecar !== null && replaced) sidecar = inForceToTheEnd(sidecar, i.path);
 
-  const out: ScoredSnapshot = { ...recorded, sidecar };
+  const out: RecordedSnapshot = { ...recorded, sidecar };
   // the session's final association (C62c): its correction over the recording's own start, never a given file's
   if (replaced || correction !== null) out.association = (fromSlots) => finalAssociation(own ?? fromSlots, [], correction);
   return out;
@@ -319,32 +303,19 @@ async function recordingSessionRef(path: string): Promise<SessionRef | null> {
   return null;
 }
 
-const isRecord = (json: unknown): json is Record<string, unknown> => typeof json === 'object' && json !== null && !Array.isArray(json);
-
 /**
- * `--profiles <file>`: the file's `RunSnapshots`, each snapshot decoded against today's entries (a malformed one is a
- * startup error), entering where the recording's slots are known (`startAt` null, as M5 enters a snapshot), never at
- * the file's `startAt` (review G5).
+ * `--profiles <file>`: the file's `RunSnapshots` (`readRunSnapshotsFile`; a bad file is a startup error), each snapshot
+ * decoded against today's entries (a malformed one is a startup error), entering where the recording's slots are known
+ * (`startAt` null, as M5 enters a snapshot), never at the file's `startAt` (review G5).
  */
 function givenSnapshots(path: string, recorded: RecordedSnapshot): RunSnapshots {
-  let json: unknown;
+  const read = readRunSnapshotsFile(path);
+  if (!read.ok) throw new StartupError(read.error);
   try {
-    json = JSON.parse(readFileSync(path, 'utf8'));
+    return { ...decodedSnapshots(read.snapshots, recorded.entries, recorded.declared), startAt: null };
   } catch (error) {
-    throw new StartupError(`cannot read ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new StartupError(`${path}: ${error instanceof Error ? error.message : String(error)}`);
   }
-  if (!isRecord(json) || typeof json['start'] !== 'string' || !isRecord(json['snapshots']) || !Object.hasOwn(json['snapshots'], json['start'])) {
-    throw new StartupError(`${path}: not a run snapshots file ({ start, startAt, snapshots } naming its start snapshot)`);
-  }
-  const snapshots: Record<string, RunSnapshot> = {};
-  for (const [fingerprint, snapshot] of Object.entries(json['snapshots'])) {
-    try {
-      snapshots[fingerprint] = decodeSnapshot(snapshot, recorded.entries, recorded.declared);
-    } catch (error) {
-      throw new StartupError(`${path}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  return { start: json['start'], startAt: null, snapshots };
 }
 
 const sameRef = (a: SessionRef, b: SessionRef): boolean => a.sessionUid === b.sessionUid && a.weekendId === b.weekendId;
@@ -401,122 +372,17 @@ function inForceToTheEnd(sidecar: RunSnapshots, path: string): RunSnapshots {
 }
 
 /**
- * The pipeline `recordingPipeline` builds (C38: the recording's sidecars), with score's snapshot inputs in place of the
- * recording's (M10). Stores nothing.
+ * `--leave-out-learn`'s snapshot inputs (`scoreSnapshot`): the stored sessions and chain input as `profiles learn` reads
+ * them (`overStored`, `cliStoredSlices`; C61 "one rebuild service"); the database is closed after. Without a database:
+ * the exit code `overStored` gives.
  */
-function scorePipeline(run: RecordingRun & { features: readonly Feature[]; source: PacketSource }, recordedSnapshot: ScoredSnapshot): FeedPipeline {
-  const { path, log } = run;
-  return new FeedPipeline({
-    feedId: RECORDING_FEED,
-    source: run.source,
-    hub: run.hub,
-    features: run.features,
-    config: run.config,
-    log,
-    tracks: (trackId) => recordingTrack(path, trackId, TRACKS_DIR, log),
-    recorded: recordingDecisions(path, log),
-    recordedProfiles: recordingProfiles(path, log),
-    recordedBasis: recordingBasis(path, log),
-    recordedSnapshot,
+async function leaveOutLearnSnapshot(io: CliIo, input: ScoreSnapshotInput): Promise<RecordedSnapshot | number> {
+  const out: { snapshot?: RecordedSnapshot } = {};
+  const code = await overStored({ fromNeutral: false }, io, async ({ slices, chain: { estimators, ...chain } }) => {
+    out.snapshot = await scoreSnapshot({ ...input, estimators, learn: { sessions: async () => (await cliStoredSlices(slices)).sessions, chain } });
+    return 0;
   });
-}
-
-/**
- * `--leave-out-learn`'s stored sessions and chain input, as `profiles learn` reads them (M7): the complete stored
- * sessions of the data dir's database through `cliStoredSlices` (beside a bridge nothing rebuilt; else the CLI's own
- * rebuild of a stale one, C61), with their final association; every registered estimator's declared defaults as the
- * priors (C86), each profile file's excluded sessions. `use` gets them; the database is closed after.
- */
-async function withStoredSessions<T>(io: CliIo, use: (learn: NonNullable<ScoreSnapshotInput['learn']>) => Promise<T>): Promise<T> {
-  const [
-    { ALL_ENTRIES },
-    { openDatabase },
-    { rulesVersion, SOURCE_ROOT },
-    { WeekendRepository },
-    tracks,
-    { StaleSessions },
-    { committedTrackFiles, declaredValue },
-    { ratingsFor },
-    { readProfiles },
-    { bridgeHolds, bridgeLockPath, holdBridgeLock },
-    { readStoredSlices },
-  ] = await Promise.all([
-    import('@pitwall/analysis'),
-    import('../../storage/db.ts'),
-    import('../../storage/rules-version.ts'),
-    import('../../storage/weekend-repository.ts'),
-    import('../../track-files/load.ts'),
-    import('../rebuild-database.ts'),
-    import('../../profiles/defaults.ts'),
-    import('../../ratings-files/load.ts'),
-    import('../../profiles/check/resolved.ts'),
-    import('../../profiles/data-lock.ts'),
-    import('../../profiles/slices.ts'),
-  ]);
-  const root = dataRoot(io.env);
-  const dbPath = join(root, 'pitwall.db');
-  if (!existsSync(dbPath)) throw new StartupError(`no database at ${dbPath}: no stored sessions to learn from`);
-  const warn = (text: string): void => io.err(`pitwall: ${text}`);
-  const db = openDatabase(dbPath);
-  let stale: InstanceType<typeof StaleSessions> | undefined;
-  try {
-    const version = await rulesVersion(SOURCE_ROOT);
-    const config = loadFeatureConfig(root, FEATURES);
-    const repo = new WeekendRepository(db, { rulesVersion: version, log: cliLogger(io, 'warn') });
-    const rebuild = async (refs: SessionRef[]): Promise<void> => {
-      stale ??= new StaleSessions(db, config, io, version);
-      for (const ref of refs) {
-        for (const row of repo.sessionsOf(ref.weekendId)) {
-          if (row.sessionUid === ref.sessionUid && row.complete && row.rulesVersion !== version) await stale.rebuild(row);
-        }
-      }
-    };
-    const sources = { tracks: committedTrackFiles(tracks.TRACKS_DIR, (trackId, dir) => tracks.loadTrackFile(trackId, dir)), ratings: ratingsFor(null).file };
-    const byKey = new Map(ALL_ENTRIES.map((e) => [e.key, e]));
-    const declared = (profile: ProfileId, key: EntryKey): ProfileValue | undefined => {
-      const e = byKey.get(key);
-      return e === undefined || !holds(e, profile) ? undefined : declaredValue(e, profile, sources);
-    };
-    const profiles = readProfiles(root, ALL_ENTRIES, warn);
-    const excluded = (profile: ProfileId, ref: SessionRef): boolean => (profiles.get(profile)?.excluded ?? []).some((x) => sameRef(x, ref));
-    // as `cliStoredSlices` reads them (C61 "one rebuild service"): beside a bridge nothing rebuilt, each stale one listed;
-    // else its own rebuild, holding the data dir from the first stale session on
-    const sessions = async (): Promise<readonly StoredSlice[]> => {
-      const holder = bridgeHolds(root);
-      let release: (() => void) | undefined;
-      const heldRebuild = async (refs: SessionRef[]): Promise<void> => {
-        release ??= holdBridgeLock(root);
-        await rebuild(refs);
-      };
-      let set: Awaited<ReturnType<typeof readStoredSlices>>;
-      try {
-        set = await readStoredSlices({
-          repo,
-          weekendIds: repo.weekendIds(),
-          track: (row) => (row.pwrecPath === null ? tracks.loadTrackFile(row.trackId, tracks.TRACKS_DIR) : tracks.recordingTrack(row.pwrecPath, row.trackId, tracks.TRACKS_DIR)),
-          warn,
-          rulesVersion: version,
-          dataDir: root,
-          stale: holder === null ? { wait: heldRebuild } : 'skip',
-        });
-      } finally {
-        release?.();
-      }
-      const skipped = set.skipped.filter((s) => s.why === 'stale');
-      if (holder !== null && skipped.length > 0) {
-        io.err(`pitwall: a bridge holds the data dir (${bridgeLockPath(root)}, pid ${holder.pid}): nothing rebuilt beside it; ${skipped.length} stale stored sessions skipped:`);
-        for (const s of skipped) io.err(`  ${s.ref.sessionUid}/${s.ref.weekendId}`);
-      }
-      return set.sessions;
-    };
-    return await use({
-      sessions,
-      chain: { hyper: LEARN_HYPER_DEFAULTS, excluded, declared, ctx: { config, hyper: LEARN_HYPER_DEFAULTS }, entries: ALL_ENTRIES, rulesVersion: version },
-    });
-  } finally {
-    await stale?.close();
-    db.close();
-  }
+  return out.snapshot ?? code;
 }
 
 /** `pitwall score`'s profile flags as parsed: `--defaults` a comma-separated list of estimator ids. */
@@ -556,7 +422,8 @@ export async function run(
   const config = recordingConfig(path, FEATURES, loadFeatureConfig(root, FEATURES), log);
   const estimators = FEATURES.flatMap((f) => f.estimators ?? []);
   const input: ScoreSnapshotInput = { path, flags, recorded: recordedSnapshotOf(path, log), dataDir: root, estimators };
-  const recordedSnapshot = flags.leaveOutLearn === true ? await withStoredSessions(io, (learn) => scoreSnapshot({ ...input, learn })) : await scoreSnapshot(input);
+  const recordedSnapshot = flags.leaveOutLearn === true ? await leaveOutLearnSnapshot(io, input) : await scoreSnapshot(input);
+  if (typeof recordedSnapshot === 'number') return recordedSnapshot;
 
   const gate = new JobGate();
   let latest: { report: Report } | { failed: true } | undefined;
@@ -564,7 +431,7 @@ export async function run(
   // Every call is an hour after the one before: the hub never throttles this only subscriber, each result goes out at once.
   let clock = 0;
   const hub = recordingHub(() => pipeline, () => (clock += 3_600_000));
-  pipeline = scorePipeline({ path, hub, log, config, features: gatedFeatures(FEATURES, FORECAST_SCORE, gate), source: new GatedSource(path, gate) }, recordedSnapshot);
+  pipeline = recordingPipeline({ path, hub, log, config, features: gatedFeatures(FEATURES, FORECAST_SCORE, gate), source: new GatedSource(path, gate), recordedSnapshot });
   hub.addClient(CLIENT, {
     send: (message: ServerMessage) => {
       if (message.type === 'update' || (message.type === 'snapshot' && message.value !== undefined)) {
