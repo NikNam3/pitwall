@@ -27,6 +27,7 @@
 //    `β_guess · (ratings.pace − r_ref)` (R60, R70), a person's driver defaults' value; without data exactly its parent ±
 //    its between spread (C86, R63). An AI driver missing from the ratings file stands at its population's mean, widened by
 //    `ratings.paceSd` × |β_guess| (design §2, math §4; RATSD).
+import { aiRatingDefault } from '../shared/rating-default.ts';
 import {
   ActualCompound,
   actualCompoundFromCode,
@@ -687,10 +688,12 @@ function estimateStage(
   const own = new Map<ProfileId, { value: number; se: number }>();
   for (const id of withData) own.set(id, ownValue((data.get(id) as ProfileData).groups, taus.byProfile[id] ?? taus.population, nu));
   // a rated AI driver's rating default: its prior, the declared default bridge's `declaredValue` resolved (R70; learning's
-  // priors are the declared parents), else, for a profile the prior lacks, β_guess · (ratings.pace − r_ref) from the reads
+  // priors are the declared parents), else, for a profile the prior lacks, the shared `aiRatingDefault` over the reads
   const ratingDefault = (id: ProfileId): number | undefined => {
     const r = ratingOf(id);
-    return r === undefined ? undefined : (numberOf(prior(id, KEY)) ?? (beta as number) * (r - (rRef as number)));
+    if (r === undefined) return undefined;
+    const fromReads = aiRatingDefault(known(beta as number, 0), known(r, 0), known(rRef as number, 0)); // one owner (B11FIX, C43)
+    return numberOf(prior(id, KEY)) ?? (fromReads.known ? fromReads.value : undefined);
   };
   // an AI driver's deviation from its rating default, a person's own value (its parent, driver defaults' value, integrated out)
   const deviations = withData.flatMap((id) => {
@@ -844,7 +847,7 @@ function offsetEstimator(): Estimator<DriverStat> {
     isolatedBy:
       "every driver alike (R60): each driver role's dry clean laps of push sessions (practice, qualifying; R44), outside warm-up windows, against the leave-one-out field (fieldReference: the other car slots' laps in a race-clock window, each against its full learned prediction, the other drivers at their prior, R42, R46, R49), net of its car's learned offset (none in an equal-car session) and of every learned value the lap formula holds (R44), ÷ T (session-levels.base, through subtracts); AI drivers against AI-driven laps only, persons after the whole AI stage with its values fixed (the cut)",
     reads: [CAR_OFFSET, 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'],
-    subtracts: [BASE, RACE_MODE, DIFFICULTY_SLOPE],
+    subtracts: [BASE, RACE_MODE, DIFFICULTY_SLOPE, RATING_GUESS, PACE_REF, PACE_RATING, PACE_SD], // the rating parent's inputs (C62a; B11FIX)
     kind: 'quick',
     version: VERSION,
     parents: {
