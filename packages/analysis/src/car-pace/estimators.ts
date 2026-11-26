@@ -38,13 +38,14 @@ import {
 import type { DeepReadonly, Estimator, EstimatorCtx, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf, ALL_ENTRIES } from '../shared/entries/index.ts';
 import { F1_25_TEAMS } from '../shared/entries/zero-points.ts';
-import { tauPosterior, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { tauPosterior, tauValue, type TauPrior } from '../shared/estimation/index.ts';
 import { penalisedSolve } from '../shared/estimation/linear.ts';
 import { fieldReferences, type LapResidual } from '../shared/field-reference/index.ts';
 import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
+import { medianOf } from '../shared/slices/lap-scale.ts';
 import { CAR_PACE_CONFIG } from './config.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -85,7 +86,6 @@ const ENTRIES: readonly EntryKey[] = ALL_ENTRIES.filter((e) => e.estimator === I
 /** The tie's weight relative to the largest data precision: strong enough that the solve holds Σ C_c = 0 before the exact recentring. */
 const TIE_WEIGHT = 1e6;
 
-const Z95 = 1.959963984540054;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The statistic
@@ -128,11 +128,6 @@ const covers = (ranges: readonly { from: number; to?: number }[], frame: number)
   return false;
 };
 
-const median = (xs: readonly number[]): number => {
-  const s = [...xs].sort((a, b) => a - b);
-  const n = s.length;
-  return n % 2 === 1 ? (s[(n - 1) / 2] as number) : ((s[n / 2 - 1] as number) + (s[n / 2] as number)) / 2;
-};
 
 const meanCorner = (c: DeepReadonly<LapRecord>['wearAtStartPct']): number | null =>
   c.fl.known && c.fr.known && c.rl.known && c.rr.known ? (c.fl.value + c.fr.value + c.rl.value + c.rr.value) / 4 : null;
@@ -216,7 +211,7 @@ function measureCars(slice: DeepReadonly<SessionSlice>): CarStat {
     if (dry[i] === true) laps.push({ ...r, progress: progressAt(r.startAt) });
   });
   // the session's own median clean lap (Q1 a), over the laps the estimator counts (a person's laps teach nothing here)
-  return [{ ...session, medianMs: laps.length === 0 ? null : median(laps.map((l) => l.ms)), laps }];
+  return [{ ...session, medianMs: medianOf(laps.map((l) => l.ms)), laps }];
 }
 
 const combine = (a: CarStat, b: CarStat): CarStat => (b.length === 0 ? a : a.length === 0 ? b : [...a, ...b]);
@@ -289,11 +284,6 @@ const logPrior = (v: DeepReadonly<ProfileValue> | undefined, fallback: { value: 
   return { logMean: Math.log(value), logSd: Math.max(Math.sqrt(Math.log1p((spread / value) ** 2)), 1e-3) };
 };
 
-/** A spread's posterior as a value: its median, its spread from the 95 % interval on the log scale. */
-const tauValue = (t: TauPosterior, ctx: EstimatorCtx, sessions: readonly SessionRef[]): ProfileValue => {
-  const spread = (t.median * Math.log(t.hi / t.lo)) / (2 * Z95);
-  return learnedValue(t.median, spread, spread, { ctx, sessions });
-};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // One session's value of each team
@@ -514,7 +504,7 @@ function estimateCars(stat: CarStat, prior: ReadValue, read: ReadValue, ctx: Est
   else {
     const groups = cars.map((c) => ({ y: (pooled.get(c) as Pooled).y, v: (pooled.get(c) as Pooled).v }));
     const decl = declaredOf(TAU_BETWEEN);
-    tbValue = tauValue(tauPosterior(groups, logPrior(prior(CAR_POPULATION, TAU_BETWEEN), decl), 401, nu), ctx, allSessions);
+    tbValue = tauValue(tauPosterior(groups, logPrior(prior(CAR_POPULATION, TAU_BETWEEN), decl), 401, nu), ctx, { sessions: allSessions });
   }
   const tb = numberOf(tbValue) as number;
   // the car population holds the root's declared offset (its mean is fixed by Σ C_c = 0) and the between spread
