@@ -102,6 +102,12 @@ export type EstimatorCheck<S> = {
   zeroPoints: readonly ZeroPoint[];
   rating?: RatingParent;
   newProfiles?: Partial<Record<ProfileKind, readonly ProfileId[]>>;
+  /**
+   * Kinds whose value of the estimator's entries is never learned (a game input the kind lacks, design goal 2: the AI
+   * difficulty acts on AI-driven frames only; E9 Q1 c1): its parent is `null` (a root on the declared default), the
+   * fairness guard accepts that fourth shape, and the no-data check requires the estimate to hold **no** value of it.
+   */
+  notLearned?: Partial<Record<ProfileKind, true>>;
   equal?: (a: S, b: S) => boolean;
   ctx?: EstimatorCtx;
   draws?: number;
@@ -349,7 +355,8 @@ function checkParents(e: Estimator<unknown>, opts: EstimatorCheck<unknown>, fail
     const same = closeTo(ai, person);
     const populations = isRef(ai, 'driver:ai-population') && isRef(person, 'driver:defaults', ai.key);
     const gameInput = ai !== null && ('rating' in ai || 'zeroPoint' in ai) && isRef(person, 'driver:defaults', key);
-    if (!same && !populations && !gameInput) fail('fairness', `${key}: AI driver ${JSON.stringify(ai)} and person ${JSON.stringify(person)} take none of the three shapes`);
+    const notLearned = person === null && opts.notLearned?.person === true;
+    if (!same && !populations && !gameInput && !notLearned) fail('fairness', `${key}: AI driver ${JSON.stringify(ai)} and person ${JSON.stringify(person)} take none of the allowed shapes`);
   }
 }
 
@@ -475,6 +482,10 @@ export function checkEstimator<S>(e: Estimator<S>, opts: EstimatorCheck<S>): voi
         const stat = population ? opts.noData(profile) : e.combine(folded[0]!, opts.noData(profile));
         const out = e.estimate(stat, read, read, ctx);
         const v = out[profile]?.[key];
+        if (opts.notLearned?.[kind] === true) {
+          if (v !== undefined) fail('noDataParent', `${profile} (${kind}): ${key} is never learned for this kind, yet the estimate holds it`);
+          continue;
+        }
         if (v === undefined) fail('noDataParent', `${profile} (${kind}) without data: the estimate holds no ${key}`);
         const expected = parentExpectation(ref, { profile, key, kind }, lookupIn(out, values), parentCtx);
         if (typeof expected === 'string') fail('noDataParent', `${profile} (${kind}), ${key}: ${expected}`);
