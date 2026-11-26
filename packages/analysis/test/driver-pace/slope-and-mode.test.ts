@@ -172,8 +172,8 @@ describe('driver-pace E9: checkEstimator (C86)', () => {
         values,
         entries: ALL_ENTRIES,
         zeroPoints: ZERO_POINTS,
-        // a person's slope: see the report's open question (its between spread's holder)
-        newProfiles: { person: [] },
+        // a person's and driver defaults' slope is never learned (no difficulty input; E9 Q1 c1): no value held for them
+        notLearned: { person: true, driverDefaults: true },
         draws: 60,
         runs: 30,
       });
