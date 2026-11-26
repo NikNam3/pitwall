@@ -16,17 +16,24 @@
 // - An in-lap holds `inLapShare · laneMs` more, an out-lap `(1 − inLapShare) · laneMs + stationaryMs` more (C2,
 //   math §2.4; with fresh offset 0 and the out-lap on a fresh set, its tyre part outside the pit-exit stretch is its
 //   lap-1 warm-up, which the lap formula at set age 0 holds).
+// - A planted fresh offset (`freshOffset`, default 0) acts on every lap's T but the out-lap's, where it acts only from
+//   the out-lap's first mini-sector boundary after pit exit (C2's `outLapRemainderMs`; round 2 ruling Q1 b): the
+//   out-lap's crossings (every segment, evenly spaced, `frame = at`) and the car's pit-lane span (car-location, from
+//   pit-lane entry to exit) put pit exit between segment `EXIT_BOUNDARY − 1`'s boundary and `EXIT_BOUNDARY`'s.
 import {
   carActivityRaceSpans,
   carDriverSpans,
   carId,
+  carLocationSpans,
   known,
+  MINI_SECTORS,
   unknown,
   type Association,
   type CarId,
   type Corners,
   type Known,
   type LapRecord,
+  type MiniSectorCrossing,
   type PitStopRecord,
   type RaceLength,
   type SessionUid,
@@ -37,7 +44,7 @@ import {
   weekendPhaseSpans,
 } from '@pitwall/domain';
 import type { DeepReadonly, SessionSlice } from '@pitwall/engine/readers';
-import { history, lap, neutralisation } from '../../../../../test-support/builders/index.ts';
+import { crossings as lapCrossings, history, lap, neutralisation } from '../../../../../test-support/builders/index.ts';
 import { zandvoortTrack } from '../../../../../test-support/track.ts';
 import { createRng } from '../../../../engine/src/util/rng.ts';
 import { lapFormulaMs, type LapState, type LapValues } from '../../../src/shared/lap-formula/index.ts';
@@ -58,6 +65,8 @@ export const VSC_EXTRA = 0.25;
 /** The set age at race lap 1 (a used qualifying set). */
 export const START_AGE = 3;
 export const WEAR_PER_LAP_PCT = 1.5;
+/** The out-lap's first mini-sector boundary after pit exit (every stop's). */
+export const EXIT_BOUNDARY = 8;
 /** Slot c's in-lap. */
 export const inLapOf = (slot: number): number => 10 + slot;
 
@@ -97,6 +106,10 @@ export type RaceOptions = {
   seed?: number;
   raceLength?: RaceLength | 'unknown';
   track?: string;
+  /** The planted fresh offset of the compound (a fraction of T; default 0). */
+  freshOffset?: number;
+  /** Whether the out-laps' crossings are in the projection (default true); without them no crossing locates pit exit. */
+  exitCrossings?: boolean;
 };
 
 /** The completion time (and frame) of slot `slot`'s lap `n`. */
@@ -137,16 +150,22 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
   const pitStops: PitStopRecord[] = [];
   const stints: StintRecord[] = [];
   const boxes: Span[] = [];
+  const lanes: Span[] = [];
+  const miniSectors: MiniSectorCrossing[] = [];
+  const fresh = o.freshOffset ?? 0;
   for (let slot = 0; slot < CARS; slot++) {
     const s = inLapOf(slot);
-    const v = trueValues(slot);
+    const v = { ...trueValues(slot), freshOffset: fresh };
     for (let n = 1; n <= LAPS; n++) {
       const at = completedAtOf(n, slot);
       const sc = (SC_LAPS as readonly number[]).includes(n);
       const vsc = (VSC_LAPS as readonly number[]).includes(n);
       const stopMs = n === s ? TRUE_STOP.inLapShare * TRUE_STOP.laneMs : n === s + 1 ? (1 - TRUE_STOP.inLapShare) * TRUE_STOP.laneMs + TRUE_STOP.stationaryMs : 0;
       const neutralMs = (sc ? SC_EXTRA : vsc ? VSC_EXTRA : 0) * T_MS;
-      const lapMs = lapFormulaMs(v, stateOf(n, slot)) + shift * T_MS + stopMs + neutralMs + noise * gauss(rng.next);
+      // the out-lap: the fresh offset only after the pit-exit boundary (C2's out-lap remainder)
+      const formulaMs =
+        n === s + 1 ? lapFormulaMs({ ...v, freshOffset: 0 }, stateOf(n, slot)) + (1 - EXIT_BOUNDARY / MINI_SECTORS) * T_MS * fresh : lapFormulaMs(v, stateOf(n, slot));
+      const lapMs = formulaMs + shift * T_MS + stopMs + neutralMs + noise * gauss(rng.next);
       const fuel = fuelOf(n);
       laps.push({
         ...lap({ carId: carId(slot), lapNumber: n, lapTimeMs: lapMs, completedAt: at, frame: at as LapRecord['frame'] }),
@@ -164,13 +183,18 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
         tyreSets: unknown('realism'),
       } as LapRecord);
     }
-    // the out-lap starts at its completion minus its time; the box 2 s into it, the lane's exit 12 s into it
+    // the out-lap starts at its completion minus its time; the box 2 s into it, the lane's exit between the out-lap's
+    // crossings of segments EXIT_BOUNDARY − 1 and EXIT_BOUNDARY
     const lineAt = completedAtOf(s, slot);
     const outLap = laps[laps.length - LAPS + s] as LapRecord;
     const outStart = Math.round(outLap.completedAt - outLap.lapTimeMs);
     const boxFrom = outStart + 2_000;
     const boxTo = boxFrom + TRUE_STOP.stationaryMs;
-    const exit = outStart + 12_000;
+    const exit = outStart + Math.round(((EXIT_BOUNDARY - 0.5) * outLap.lapTimeMs) / MINI_SECTORS);
+    if (o.exitCrossings ?? true)
+      miniSectors.push(...lapCrossings(carId(slot), s + 1, outLap.lapTimeMs, outStart).map((c) => ({ ...c, frame: c.at as MiniSectorCrossing['frame'] })));
+    const entry = lineAt - 5_000;
+    lanes.push({ machine: carLocationSpans.machine, id: 0, carId: carId(slot), kind: 'pitLane', start: entry, end: exit, confirmed: true, detail: null, startFrame: entry, endFrame: exit } as Span);
     pitStops.push({ carId: carId(slot), lap: s, pitLaneEntry: lineAt - 5_000, pitLaneExit: exit, pitLaneTimeMs: TRUE_STOP.laneMs + TRUE_STOP.stationaryMs, stationaryTimeMs: TRUE_STOP.stationaryMs, flag: 'green', penaltyServed: false, frame: exit } as PitStopRecord);
     boxes.push({ machine: carActivityRaceSpans.machine, id: 0, carId: carId(slot), kind: 'boxStop', start: boxFrom, end: boxTo, confirmed: true, detail: null, startFrame: boxFrom, endFrame: boxTo } as Span);
     stints.push(
@@ -216,7 +240,8 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
       pitStops,
       stints,
       weather,
-      spans: { [weekendPhaseSpans.machine]: [phase], [carActivityRaceSpans.machine]: boxes, [carDriverSpans.machine]: drivers, [phases[0]?.machine as string]: phases },
+      crossings: miniSectors.sort((a, b) => a.at - b.at),
+      spans: { [weekendPhaseSpans.machine]: [phase], [carActivityRaceSpans.machine]: boxes, [carLocationSpans.machine]: lanes, [carDriverSpans.machine]: drivers, [phases[0]?.machine as string]: phases },
     }),
     settings: { aiDifficulty: known(90, 0), equalCars: known(false, 0), totalLaps: known(LAPS, 0), raceLength: o.raceLength ?? 'full' },
     track: known(zandvoortTrack(), 0),

@@ -2,7 +2,7 @@
 // C3, C25, C26): per window, what happened minus the model's terms (C1's lap formula, C2's stop cost), also against the
 // field's same laps. Every test plants values in a simulated race (`support.ts`) and runs the closure with the planted
 // values (a perfect model) or with one term wrong; a wrong term shows in the window kinds it acts on and in no other.
-import { carId, known, unknown, type CarId, type EntryKey, type Known, type LapRecord, type StopCost } from '@pitwall/domain';
+import { carId, known, MINI_SECTORS, unknown, type CarId, type EntryKey, type Known, type LapRecord, type StopCost } from '@pitwall/domain';
 import type { DeepReadonly, SessionSlice } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { ALL_ENTRIES } from '../../../src/shared/entries/index.ts';
@@ -11,6 +11,7 @@ import type { LapValues } from '../../../src/shared/lap-formula/index.ts';
 import type { DriverRole } from '../../../src/shared/slices/driven.ts';
 import {
   CARS,
+  EXIT_BOUNDARY,
   HUMAN_SLOT,
   inLapOf,
   LAPS,
@@ -222,6 +223,39 @@ describe('closure', () => {
     expect(d.get('stop')).toHaveLength(CARS);
     for (const { diff } of d.get('stop') ?? []) expect(diff).toBeCloseTo(-TRUE_STOP.laneMs, 6);
     for (const kind of ['stintStart', 'stint', 'neutralised', 'start'] as const) for (const { diff } of d.get(kind) ?? []) expect(diff, kind).toBeCloseTo(0, 6);
+  });
+
+  describe("a fresh offset counts on the out-lap only from its first mini-sector boundary after pit exit (round 2 ruling Q1 b)", () => {
+    const fresh = 0.02;
+    const freshValues = valuesBy((slot) => ({ ...trueValues(slot), freshOffset: fresh }));
+
+    it('the planted fresh offset closes every stop window; the whole out-lap counted would leave −f · T · freshOffset', () => {
+      const rows = ofKind(rowsOf(raceSlice({ freshOffset: fresh, noiseMs: 0 }), freshValues), 'stop');
+      expect(rows).toHaveLength(CARS);
+      // counted over the whole out-lap, each stop window would be off by the stretch's share of the fresh offset
+      const wholeLapMs = -(EXIT_BOUNDARY / MINI_SECTORS) * T_MS * fresh;
+      expect(Math.abs(wholeLapMs)).toBeGreaterThan(100);
+      for (const r of rows) expect(r.residualMs, `stop window of car ${r.car}`).toBeCloseTo(0, 3);
+    });
+
+    it('also within noise, also against the field', () => {
+      const rows = rowsOf(raceSlice({ freshOffset: fresh }), freshValues);
+      for (const kind of CLOSED_KINDS) {
+        const r = ofKind(rows, kind).map((x) => x.residualMs);
+        expect(Math.abs(mean(r)), `${kind} residual`).toBeLessThan(4 * se(r) + 1);
+      }
+      const f = ofKind(rows, 'stop').map((x) => x.fieldResidualMs);
+      expect(f.every((x) => x.known)).toBe(true);
+      const fv = f.map((x) => (x as { value: number }).value);
+      expect(Math.abs(mean(fv)), 'stop field residual').toBeLessThan(4 * se(fv) + 1);
+    });
+
+    it('a stop whose pit exit no crossing locates has no row, never a stand-in (C3); every other window keeps its row', () => {
+      const all = rowsOf(raceSlice({ freshOffset: fresh }), freshValues);
+      const rows = rowsOf(raceSlice({ freshOffset: fresh, exitCrossings: false }), freshValues);
+      expect(ofKind(rows, 'stop')).toHaveLength(0);
+      expect(rows.length).toBe(all.filter((r) => r.window.kind !== 'stop').length);
+    });
   });
 
   describe('a wrong loss scale (or curve) shows as a trend against wear in stint windows (item 23 on the learned model, R80)', () => {
