@@ -32,19 +32,16 @@ export const LOSS_CURVE_KNOTS_PCT = [3, 6, 9, 12, 15, 20, 30] as const;
  * between knots, above the last knot its last segment's slope (20 → 30 %; user Q7 A).
  */
 export function lossCurveAtMs(curve: LossCurveMs, wearPct: number): number {
-  const [x3, x6, x9, x12, x15, x20, x30] = LOSS_CURVE_KNOTS_PCT;
-  const [y3, y6, y9, y12, y15, y20, y30] = curve;
-  const knots: readonly (readonly [number, number])[] = [[x3, y3], [x6, y6], [x9, y9], [x12, y12], [x15, y15], [x20, y20], [x30, y30]];
   // The segment holding `wearPct`: from the knot before it (0 at 0 %) to the first knot at or above it; past the
-  // last knot the loop ends on the last segment, which extends.
-  let a: readonly [number, number] = [0, 0];
-  let b = a;
-  for (const knot of knots) {
-    a = b;
-    b = knot;
-    if (wearPct <= knot[0]) break;
-  }
-  return a[1] + ((b[1] - a[1]) * (wearPct - a[0])) / (b[0] - a[0]);
+  // last knot the last segment, which extends. Indexed reads only: no arrays per call (a refined pass calls it ~40k times).
+  const last = LOSS_CURVE_KNOTS_PCT.length - 1;
+  let i = 0;
+  while (i < last && !(wearPct <= (LOSS_CURVE_KNOTS_PCT[i] as number))) i++;
+  const x0 = i === 0 ? 0 : (LOSS_CURVE_KNOTS_PCT[i - 1] as number);
+  const y0 = i === 0 ? 0 : (curve[i - 1] as number);
+  const x1 = (LOSS_CURVE_KNOTS_PCT[i] as number);
+  const y1 = (curve[i] as number);
+  return y0 + ((y1 - y0) * (wearPct - x0)) / (x1 - x0);
 }
 
 /** A lap's state. `difficulty`: the lobby's AI difficulty D on AI frames only, else null. */
@@ -111,9 +108,16 @@ export function progressLapsIndex(laps: readonly DeepReadonly<LapRecord>[]): (at
  * without the `currentLaps` pass (F6SUM).
  */
 export function progressLapsIndexOfCurrent(current: readonly DeepReadonly<LapRecord>[]): (at: Ms) => number {
-  const field = new Set(current.map((l) => l.carId)).size;
+  const cars = new Set<number>();
+  const times = new Float64Array(current.length);
+  for (let i = 0; i < current.length; i++) {
+    const l = current[i] as DeepReadonly<LapRecord>;
+    cars.add(l.carId);
+    times[i] = l.completedAt;
+  }
+  const field = cars.size;
   if (field === 0) return () => 0;
-  const times = current.map((l) => l.completedAt).sort((a, b) => a - b);
+  times.sort();
   return (at) => {
     let lo = 0;
     let hi = times.length;
