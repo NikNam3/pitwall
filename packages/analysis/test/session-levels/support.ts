@@ -52,8 +52,10 @@ import { sliceOf } from '../../src/shared/slices/index.ts';
 
 /** The estimator id (entry keys §1, last column). */
 export const TAU_SESSION_ID = 'session-levels.tau-session';
-/** τ_S, the field's session level spread (math §3), a fraction of the lap (`pctLap`). */
+/** τ_S, the field's session level spread (math §3), a fraction of the lap (`pctLap`): each track's, toward the global value on the track population (R61). */
 export const TAU_S = 'session-levels.base.tauSession';
+/** The spread of log τ_S between tracks (R61), on the track population, `dimensionless`. */
+export const TAU_S_BETWEEN = 'session-levels.base.tauSession.tauBetween';
 /** The estimator it reads (the plan's row): γ and evolution, one block (E4). */
 export const FUEL_EVOLUTION_ID = 'track-evolution.fuel-evolution';
 
@@ -318,8 +320,12 @@ export const pushSlice = (s: PushSession): DeepReadonly<SessionSlice> =>
 // ---------------------------------------------------------------------------------------------------------------------
 // The field and its learned values
 
-/** The tracks of the tests and draws, with their base lap T (ms). */
-export const TRACK_T: Readonly<Record<ProfileId, number>> = { 'track:3': 90_000, 'track:5': 100_000 };
+/** The tracks of the tests and draws, with their base lap T (ms): tracks 3 and 5, and tracks 10 … 25 (80 s + 1 s per id). */
+export const TRACK_T: Readonly<Record<ProfileId, number>> = {
+  'track:3': 90_000,
+  'track:5': 100_000,
+  ...Object.fromEntries(Array.from({ length: 16 }, (_, k) => [`track:${10 + k}`, 80_000 + 1000 * (10 + k)])),
+};
 export const TRACKS: readonly ProfileId[] = Object.keys(TRACK_T);
 
 /** Eight AI cars, two per team: car offsets −0.6 … +0.6 %, driver offsets −0.3 … +0.4 %. */
@@ -337,7 +343,8 @@ export const person = (driverOffset = 0.002, noiseMs?: (n: number) => number): P
 /**
  * The learned values the observation subtracts (R44), at the values the simulation plants: each track's T, evolution
  * and fuel effect; each car's offset; each driver's push pace, difficulty slope and race mode; each compound's fresh
- * offset, loss curve (any: wear stays 0), loss scale and warm-up (0); the track population's τ_S as declared.
+ * offset, loss curve (any: wear stays 0), loss scale and warm-up (0); the track population's τ_S and its between
+ * spread as declared (the priors of each track's τ_S, R61).
  */
 export const fieldValues = (cars: readonly PushCar[] = AI_FIELD, o: { evolution?: number; fuelEffect?: number; base?: (track: ProfileId) => number } = {}): ProfileValues => {
   const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
@@ -358,7 +365,7 @@ export const fieldValues = (cars: readonly PushCar[] = AI_FIELD, o: { evolution?
     for (const k of WARMUP_KEYS) byKey[k] = learnedPv(0, 50);
     out[tyreOf(code)] = byKey;
   }
-  out[TRACK_POPULATION] = { [TAU_S]: declaredPv(TAU_S) };
+  out[TRACK_POPULATION] = { [TAU_S]: declaredPv(TAU_S), [TAU_S_BETWEEN]: declaredPv(TAU_S_BETWEEN) };
   return out;
 };
 
@@ -372,23 +379,51 @@ export const pushRound = (o: { round: string; track?: ProfileId; practice: numbe
   ];
 };
 
-// ---------------------------------------------------------------------------------------------------------------------
-// The simulated draws (`checkEstimator`'s `simulate`): the planted τ_S is recovered (entry keys §2's expected value
-// appears only as the centre the draws scatter around).
-
-/** Rounds per track in a draw. */
-const ROUNDS = 8;
+/** `n` normals scaled to mean 0 and mean square exactly 1 (a planted spread comes back from its sample exactly). */
+export const standardised = (n: number, rng: Rng): number[] => {
+  const z = Array.from({ length: n }, () => normal(rng));
+  const mean = z.reduce((a, b) => a + b, 0) / n;
+  const c = z.map((x) => x - mean);
+  const rms = Math.sqrt(c.reduce((a, b) => a + b * b, 0) / n);
+  return c.map((x) => (n === 1 || rms === 0 ? 0 : x / rms));
+};
 
 /**
- * τ_S: the global τ_S drawn around 0.44 % of a lap (log sd 0.3); per round on each track a round level W (sd 0.2 %) and
- * a lobby difficulty (80, 90 or 100, the same for the round's two sessions); per session its level E (sd τ_S); a
- * practice (C3, 60 kg, 10 laps) and a qualifying (C5, 10 kg, 4 laps) per round, the eight AI cars, every lap with lap
- * noise of sd 0.2 % of T. Every learned value the observation subtracts is at its planted value.
+ * `rounds` rounds on `track` whose two sessions' levels differ by a planted τ_S exactly: per round a round level W (sd
+ * 0.2 %) and a difference d = √2 · τ_S · u (u `standardised`), the practice at W + d / 2, the qualifying at W − d / 2,
+ * so E_p − E_q has mean square exactly 2 τ_S² (the session levels' spread τ_S).
+ */
+export const plantedRounds = (track: ProfileId, tau: number, rounds: number, rng: Rng): PushSession[] =>
+  standardised(rounds, rng).flatMap((u, r) => {
+    const w = 0.002 * normal(rng);
+    const d = Math.SQRT2 * tau * u;
+    return pushRound({ round: `${track}-r${r}`, track, practice: w + d / 2, qualifying: w - d / 2 });
+  });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The simulated draws (`checkEstimator`'s `simulate`): each track's planted τ_S, the global one and the spread of log
+// τ_S between tracks are recovered (R61; entry keys §2's expected value appears only as the centre the draws scatter
+// around).
+
+/** The tracks of a draw and its rounds per track. */
+const SIM_TRACKS: readonly ProfileId[] = ['track:3', 'track:5', 'track:10', 'track:11'];
+const ROUNDS = 6;
+
+/**
+ * τ_S per track (R61): the global τ_S drawn around 0.44 % of a lap (log sd 0.3), the spread of log τ_S between tracks
+ * drawn in [0.15, 0.6], each track's τ_S = global · exp(spread · z); per round on each track a round level W (sd 0.2 %)
+ * and a lobby difficulty (80, 90 or 100, the same for the round's two sessions); per session its level E (sd the
+ * track's τ_S); a practice (C3, 60 kg, 10 laps) and a qualifying (C5, 10 kg, 4 laps) per round, the eight AI cars, every
+ * lap with lap noise of sd 0.2 % of T. Every learned value the observation subtracts is at its planted value.
  */
 export const simulateTauSession = (rng: Rng): Simulated => {
-  const tau = 0.0044 * Math.exp(0.3 * normal(rng));
+  const global = 0.0044 * Math.exp(0.3 * normal(rng));
+  const between = 0.15 + 0.45 * rng.next();
   const sessions: DeepReadonly<SessionSlice>[] = [];
-  for (const track of TRACKS) {
+  const truth: Record<ProfileId, Record<EntryKey, number>> = { [TRACK_POPULATION]: { [TAU_S]: global, [TAU_S_BETWEEN]: between } };
+  for (const track of SIM_TRACKS) {
+    const tau = global * Math.exp(between * normal(rng));
+    truth[track] = { [TAU_S]: tau };
     const tMs = TRACK_T[track] as number;
     for (let r = 0; r < ROUNDS; r++) {
       const w = 0.002 * normal(rng);
@@ -400,7 +435,7 @@ export const simulateTauSession = (rng: Rng): Simulated => {
       }
     }
   }
-  return { truth: { [TRACK_POPULATION]: { [TAU_S]: tau } }, sessions };
+  return { truth, sessions };
 };
 
 /** Statistics as `measure` makes them: one random session of a draw, measured (fast-check, by seed). */
@@ -411,8 +446,15 @@ export const measuredGen = <S>(e: Estimator<S>): fc.Arbitrary<S> =>
     return e.measure(sim.sessions[rng.int(0, sim.sessions.length - 1)] as DeepReadonly<SessionSlice>, CTX);
   });
 
-/** A statistic with no data: a practice on an unused track that drove no lap (the population's estimate is its parent). */
+/**
+ * A statistic with no data of `profile`: a practice that drove no lap on `profile` when it is a track (so the estimate
+ * names it; its τ_S is then its parent's, the global one ± the between spread), else on an unused track (the
+ * population's estimate alone: its declared defaults).
+ */
 export const noDataOf =
   <S>(e: Estimator<S>) =>
   (profile: ProfileId): S =>
-    e.measure(pushSlice({ uid: `no-data-${profile}`, round: 'no-data', kind: 'practice', track: 'track:9998', tMs: 90_000, level: 0, cars: [], laps: 0 }), CTX);
+    e.measure(
+      pushSlice({ uid: `no-data-${profile}`, round: `no-data-${profile}`, kind: 'practice', track: profile.startsWith('track:') && profile !== TRACK_POPULATION ? profile : 'track:9998', tMs: 90_000, level: 0, cars: [], laps: 0 }),
+      CTX,
+    );

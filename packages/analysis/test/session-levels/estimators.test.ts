@@ -1,11 +1,14 @@
 // `session-levels`' estimators (race model Plan 2 E5; design §6, §8 (the τ_S row); math §3 "Learning τ_S and τ_W",
-// §3.2; entry keys §1–§3; R44, R60, R61, R64; C8, C29, C31, C62a, C86): `session-levels.tau-session` learns τ_S
+// §3.2, §4.3; entry keys §1–§3; R44, R60, R61, R64; C8, C29, C31, C62a, C86): `session-levels.tau-session` learns τ_S
 // (`session-levels.base.tauSession`, kind 3), the spread of the field's level between the push sessions (practice,
-// qualifying) of one round: one track, one difficulty, one round level, so `T`, `δ_diff` and `W` cancel. Data rule:
-// driven sessions only (no minimum of laps or drivers, R64), one session per kind per round (the one with most laps),
-// pairs whose difficulties differ skipped. The field's level of a session is observed outside warm-up windows, each lap
-// against its car's full learned prediction (R44: every learned value the lap formula holds subtracted; it reads γ and
-// evolution, E4's block). Kind 3: no session level, so `observe` gives none and a run never moves it (R24a, R30).
+// qualifying) of one round: one track, one difficulty, one round level, so `T`, `δ_diff` and `W` cancel. Each track's
+// τ_S is its own, pulled toward the global value on `track:population` on the log scale, and the spread of log τ_S
+// between tracks (`session-levels.base.tauSession.tauBetween`) is learned with them (R61; supervisor ruling Q1 A). Data
+// rule: driven sessions only (no minimum of laps or drivers, R64), one session per kind per round (the one with most
+// laps that count: dry, clean, outside warm-up windows; ruling Q3 B), pairs whose difficulties differ skipped. The
+// field's level of a session is observed outside warm-up windows, each lap against its car's full learned prediction
+// (R44: every learned value the lap formula holds subtracted; it reads γ and evolution, E4's block). Kind 3: no session
+// level, so `observe` gives none and a run never moves it (R24a, R30).
 //
 // E8 (`session-levels.levels`, the same unit) follows: the registry is one list, `SESSION_LEVELS_ESTIMATORS`.
 import { describe, expect, it } from 'vitest';
@@ -32,10 +35,12 @@ import {
   noDataOf,
   num,
   person,
+  plantedRounds,
   pushRound,
   pushSlice,
   simulateTauSession,
   TAU_S,
+  TAU_S_BETWEEN,
   TAU_SESSION_ID,
   TRACK_POPULATION,
   type PushCar,
@@ -62,14 +67,26 @@ const estimateOf = (sessions: readonly PushSession[], values: ProfileValues = fi
   return e.estimate(s, lookup(values), lookup(values), CTX);
 };
 
-/** The learned τ_S (the track population's). */
-const tauOf = (out: ProfileValues): DeepReadonly<ProfileValue> | undefined => out[TRACK_POPULATION]?.[TAU_S];
+/** The learned τ_S of `track` (default track 3, where the tests' rounds run). */
+const tauOf = (out: ProfileValues, track: ProfileId = 'track:3'): DeepReadonly<ProfileValue> | undefined => out[track]?.[TAU_S];
+/** The learned global τ_S (the track population's) and the spread of log τ_S between tracks. */
+const globalOf = (out: ProfileValues): DeepReadonly<ProfileValue> | undefined => out[TRACK_POPULATION]?.[TAU_S];
+const betweenOf = (out: ProfileValues): DeepReadonly<ProfileValue> | undefined => out[TRACK_POPULATION]?.[TAU_S_BETWEEN];
 
 /** A value's number and spreads (what learning moves; provenance and sensitivities left out). */
 const core = (v: DeepReadonly<ProfileValue> | undefined) => (v === undefined ? undefined : { value: v.value, total: v.total, own: v.own });
 
-/** Two estimates with the same τ_S, number and spreads (to `tol` relative); both must hold one. */
-const sameTau = (a: ProfileValues, b: ProfileValues, tol = 1e-9): boolean => tauOf(a) !== undefined && tauOf(b) !== undefined && closeTo(core(tauOf(a)), core(tauOf(b)), tol);
+/** Every value of an estimate by its number and spreads. */
+const coreOf = (out: ProfileValues) => Object.fromEntries(Object.entries(out).map(([p, byKey]) => [p, Object.fromEntries(Object.entries(byKey).map(([k, v]) => [k, core(v)]))]));
+
+/**
+ * Two estimates that learned the same: every value (track 3's τ_S, the global τ_S, their between spread, any other
+ * track's), number and spreads, to `tol` relative; both must hold track 3's τ_S.
+ */
+const sameTau = (a: ProfileValues, b: ProfileValues, tol = 1e-9): boolean => tauOf(a) !== undefined && tauOf(b) !== undefined && closeTo(coreOf(a), coreOf(b), tol);
+
+/** Within `k` of its total spreads of `truth`. */
+const within = (v: DeepReadonly<ProfileValue> | undefined, truth: number, k = 2): boolean => v !== undefined && Math.abs(num(v) - truth) <= k * v.total;
 
 /**
  * Twelve rounds on track 3 whose practice and qualifying levels differ by a planted, fixed pattern (± 0.6 % around
@@ -83,20 +100,21 @@ const ROUNDS: readonly PushSession[] = Array.from({ length: 12 }, (_, r) => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-describe('the declarations (C62a; entry keys §1, §3; the plan row E5)', () => {
-  it('one estimator, session-levels.tau-session, learning session-levels.base.tauSession alone (no block); the unit keeps its registry a list for E8', () => {
+describe('the declarations (C62a; entry keys §1, §3; the plan row E5; R61)', () => {
+  it('one estimator, session-levels.tau-session, learning each track\'s τ_S and the spread of log τ_S between tracks; the unit keeps its registry a list for E8', () => {
     expect(Array.isArray(SESSION_LEVELS_ESTIMATORS)).toBe(true);
     const e = tauSession();
     expect(e.unit).toBe('session-levels');
-    expect(e.entries).toEqual([TAU_S]);
+    expect([...e.entries].sort()).toEqual([TAU_S, TAU_S_BETWEEN].sort());
     expect(e.blockBecause).toBeUndefined();
     expect(e.version).toBe(1);
     expect(e.isolatedBy.trim()).not.toBe('');
     expect(() => defineEstimator('session-levels', e)).not.toThrow();
   });
 
-  it('the catalogue names it as the estimator of session-levels.base.tauSession', () => {
+  it('the catalogue names it as the estimator of session-levels.base.tauSession and of its between spread', () => {
     expect(ALL_ENTRIES.find((d) => d.key === TAU_S)?.estimator).toBe(TAU_SESSION_ID);
+    expect(ALL_ENTRIES.find((d) => d.key === TAU_S_BETWEEN)?.estimator).toBe(TAU_SESSION_ID);
   });
 
   it("reads γ and evolution (track-evolution.fuel-evolution, E4's block), nothing else; no level reads", () => {
@@ -111,8 +129,12 @@ describe('the declarations (C62a; entry keys §1, §3; the plan row E5)', () => 
     expect(e.estimateGroup).toBeUndefined();
   });
 
-  it('parents exactly as entry keys §3', () => {
-    expect(tauSession().parents).toEqual(docParents(TAU_SESSION_ID));
+  it('parents exactly as entry keys §3: a track\'s τ_S its population\'s, the global τ_S and the between spread roots', () => {
+    const parents = tauSession().parents;
+    expect(parents).toEqual(docParents(TAU_SESSION_ID));
+    expect(parents[TAU_S]?.track).toEqual({ profile: TRACK_POPULATION, key: TAU_S });
+    expect(parents[TAU_S]?.trackPopulation).toBeNull();
+    expect(parents[TAU_S_BETWEEN]?.trackPopulation).toBeNull();
   });
 
   it('its observation subtracts every learned value the lap formula holds beyond its reads (R44): T, the car offset, the push pace, the fresh offset', () => {
@@ -128,7 +150,7 @@ describe('the declarations (C62a; entry keys §1, §3; the plan row E5)', () => 
 
 describe('checkEstimator (C86; M8 observe properties)', () => {
   it(
-    'recovers the planted τ_S from rounds of a practice and a qualifying (T, W and δ_diff cancel); no data → its declared default',
+    "recovers each track's planted τ_S, the global one and their between spread from rounds of a practice and a qualifying (T, W and δ_diff cancel); no data → its parent ± its between spread (a track) or its declared default (the population)",
     () => {
       const e = tauSession();
       expect(
@@ -139,6 +161,70 @@ describe('checkEstimator (C86; M8 observe properties)', () => {
     },
     SLOW,
   );
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe("session-levels.tau-session: each track's τ_S, toward the global one (R61)", () => {
+  it(
+    'two tracks with planted τ_S 0.3 % and 0.6 % come back, each within its reported spread; a track with one round sits near the global value',
+    () => {
+      const rng = createRng(11);
+      const calm = plantedRounds('track:10', 0.003, 40, rng);
+      const lively = plantedRounds('track:11', 0.006, 40, rng);
+      // one round on track 12, its sessions ± 0.6 % apart: on its own a τ_S of 1.2 % / √2 ≈ 0.85 %
+      const lone = pushRound({ round: 'track:12-r0', track: 'track:12', practice: 0.006, qualifying: -0.006 });
+      const out = estimateOf([...calm, ...lively, ...lone]);
+      const a = tauOf(out, 'track:10');
+      const b = tauOf(out, 'track:11');
+      expect(within(a, 0.003), `track 10: ${JSON.stringify(core(a))}`).toBe(true);
+      expect(within(b, 0.006), `track 11: ${JSON.stringify(core(b))}`).toBe(true);
+      expect(num(a)).toBeLessThan(num(b));
+      // the lone track: pulled more than half way (on the log scale) from its own pair's 0.85 % toward the global τ_S
+      const g = num(globalOf(out));
+      const c = num(tauOf(out, 'track:12'));
+      const raw = 0.012 / Math.SQRT2;
+      expect(Math.abs(Math.log(c) - Math.log(g))).toBeLessThan(0.5 * Math.abs(Math.log(raw) - Math.log(g)));
+      // and less sure than the tracks with a season of rounds
+      expect(tauOf(out, 'track:12')!.total).toBeGreaterThan(Math.max(a!.total, b!.total));
+    },
+    SLOW,
+  );
+
+  it(
+    'the spread of log τ_S between tracks is recovered from many tracks: 0.2 and 0.8 come back, each within its reported spread',
+    () => {
+      const tracks = Array.from({ length: 12 }, (_, k) => `track:${10 + k}`);
+      const learned = (spread: number, seed: number) => {
+        const rng = createRng(seed);
+        // each track's log τ_S planted at log 0.44 % + spread · u_k, u standardised (its sample spread exactly `spread`)
+        const u = Array.from({ length: tracks.length }, (_, k) => (k - (tracks.length - 1) / 2) / Math.sqrt((tracks.length ** 2 - 1) / 12));
+        const sessions = tracks.flatMap((t, k) => plantedRounds(t, 0.0044 * Math.exp(spread * (u[k] as number)), 20, rng));
+        return betweenOf(estimateOf(sessions));
+      };
+      const narrow = learned(0.2, 21);
+      const wide = learned(0.8, 22);
+      expect(within(narrow, 0.2), `narrow: ${JSON.stringify(core(narrow))}`).toBe(true);
+      expect(within(wide, 0.8), `wide: ${JSON.stringify(core(wide))}`).toBe(true);
+      expect(num(narrow)).toBeLessThan(num(wide));
+    },
+    SLOW,
+  );
+
+  it("each draw's learned τ_S lies on each track of the draw and on the track population, the between spread on the population only, nothing on a car, driver or tyre (entry keys §1)", () => {
+    const sim = simulateTauSession(createRng(5));
+    const e = tauSession();
+    const s = sim.sessions.reduce((acc, slice) => e.combine(acc, e.measure(slice as DeepReadonly<SessionSlice>, CTX)), e.empty);
+    const out = e.estimate(s, lookup(fieldValues()), lookup(fieldValues()), CTX);
+    const tracks = Object.keys(sim.truth).filter((p) => p !== TRACK_POPULATION);
+    expect(tracks.length).toBeGreaterThan(1);
+    for (const t of [...tracks, TRACK_POPULATION]) expect(num(out[t]?.[TAU_S]), t).toBeGreaterThan(0);
+    expect(num(betweenOf(out))).toBeGreaterThan(0);
+    for (const [p, byKey] of Object.entries(out) as [ProfileId, Record<string, unknown>][]) {
+      if (!p.startsWith('track:')) expect(Object.keys(byKey), p).toEqual([]);
+      if (p !== TRACK_POPULATION) expect(byKey[TAU_S_BETWEEN], p).toBeUndefined();
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -188,6 +274,20 @@ describe('session-levels.tau-session: the field level between push sessions of o
     const shortCalm: PushSession = { ...practice, uid: 'x-p-short', laps: 5, level: 0 };
     expect(sameTau(estimateOf([...ROUNDS, shortCalm, longWild, qualifying]), estimateOf([...ROUNDS, longWild, qualifying]))).toBe(true);
     expect(sameTau(estimateOf([...ROUNDS, longWild, qualifying]), without)).toBe(false);
+  });
+
+  it('"most laps" counts the laps that count (ruling Q3 B: dry, clean, outside warm-up windows), not the laps driven', () => {
+    // round y: practice A drives 12 laps a car, but laps 3 … 10 are in-laps: 2 that count (11, 12); practice B drives 8
+    // clean laps a car: 6 that count (3 … 8). Driven laps pick A, laps that count pick B.
+    const [b, qualifying] = pushRound({ round: 'y', practice: 0, qualifying: 0, practiceLaps: 8 }) as [PushSession, PushSession];
+    const a: PushSession = { ...b, uid: 'y-p-a', laps: 12, inLaps: [3, 4, 5, 6, 7, 8, 9, 10], level: 0.02 };
+    const both = estimateOf([...ROUNDS, a, b, qualifying]);
+    expect(sameTau(both, estimateOf([...ROUNDS, b, qualifying]))).toBe(true);
+    expect(sameTau(both, estimateOf([...ROUNDS, a, qualifying]))).toBe(false);
+    // the same with laps 1 and 2 (the set's warm-up window): a 3-lap practice counts 1 lap a car, a 2-lap one none
+    const short: PushSession = { ...b, uid: 'y-p-short', laps: 3, level: 0 };
+    const warmOnly: PushSession = { ...b, uid: 'y-p-warm', laps: 2, level: 0.02, warmupExtra: 0.02 };
+    expect(sameTau(estimateOf([...ROUNDS, warmOnly, short, qualifying]), estimateOf([...ROUNDS, short, qualifying]))).toBe(true);
   });
 
   it('different difficulties: skipped (a practice at 90 and a qualifying at 70 teach nothing, however far apart their levels)', () => {
@@ -247,15 +347,6 @@ describe('session-levels.tau-session: the field level between push sessions of o
     const withExtra = ROUNDS.map((s) => (s.kind === 'practice' ? { ...s, cars: [...AI_FIELD, { driver: 'driver:ai:9', role: 'ai' as const, car: 'car:5', carOffset: 0.02, driverOffset: 0.005 }] } : s));
     const values = mergeValues(fieldValues(), fieldValues([{ driver: 'driver:ai:9', role: 'ai', car: 'car:5', carOffset: 0.02, driverOffset: 0.005 }]));
     expect(sameTau(estimateOf(withExtra, values), estimateOf(ROUNDS, values), 1e-6)).toBe(true);
-  });
-
-  it("each draw's learned τ_S lies on the track population and nowhere else (kind 3, one global value; entry keys §1)", () => {
-    const sim = simulateTauSession(createRng(5));
-    const e = tauSession();
-    const s = sim.sessions.reduce((acc, slice) => e.combine(acc, e.measure(slice as DeepReadonly<SessionSlice>, CTX)), e.empty);
-    const out = e.estimate(s, lookup(fieldValues()), lookup(fieldValues()), CTX);
-    expect(num(out[TRACK_POPULATION]?.[TAU_S])).toBeGreaterThan(0);
-    for (const [p, byKey] of Object.entries(out) as [ProfileId, Record<string, unknown>][]) if (p !== TRACK_POPULATION) expect(byKey[TAU_S], p).toBeUndefined();
   });
 
   it('kind 3: observe gives no session value (no level; a run never moves it, R24a, R30)', () => {

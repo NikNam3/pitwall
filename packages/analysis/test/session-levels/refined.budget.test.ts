@@ -12,7 +12,7 @@ import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/re
 import { SESSION_LEVELS_ESTIMATORS } from '../../src/session-levels/estimators.ts';
 import { SESSION_LEVELS_LIVE } from '../../src/session-levels/refined.ts';
 import { basisOf, openDriverSpan, seatOf } from '../shared/refine/support.ts';
-import { BASE, CAR_OFFSET, CURVE_KEYS, declaredPv, DIFFICULTY_SLOPE, DRIVER_OFFSET, EVOLUTION, FRESH_OFFSET, FUEL_EFFECT, learnedPv, LOSS_SCALE, RACE_MODE, TAU_S, TRACK_POPULATION, WARMUP_KEYS } from './support.ts';
+import { BASE, CAR_OFFSET, CURVE_KEYS, declaredPv, DIFFICULTY_SLOPE, DRIVER_OFFSET, EVOLUTION, FRESH_OFFSET, FUEL_EFFECT, learnedPv, LOSS_SCALE, RACE_MODE, TAU_S, TAU_S_BETWEEN, TRACK_POPULATION, WARMUP_KEYS } from './support.ts';
 
 const PASSES = 5;
 /** At most 2 ms per pass of a refined calculator (Global constraints). */
@@ -28,11 +28,11 @@ const TYRES: Record<number, ProfileId> = Object.fromEntries(Array.from({ length:
 const DRIVERS: readonly ProfileId[] = cars.map((c) => `driver:ai:${c}`);
 const assoc: Association = { track: TRACK, car: cars.map((c) => `car:${c % 10}`), tyre: TYRES, aiDriver: [...DRIVERS], humanDriver: cars.map(() => null) };
 
-/** Every learned value the observation subtracts (R44), learned; the track population's τ_S as declared. */
+/** Every learned value the observation subtracts (R44), learned; the track's and the global τ_S and their between spread as declared (R61). */
 const VALUES = (() => {
   const own: Record<ProfileId, Record<EntryKey, ProfileValue>> = {
-    [TRACK]: { [BASE]: learnedPv(90_000, 80), [EVOLUTION]: learnedPv(-0.0002, 0.00005), [FUEL_EFFECT]: learnedPv(30, 3) },
-    [TRACK_POPULATION]: { [TAU_S]: declaredPv(TAU_S) },
+    [TRACK]: { [BASE]: learnedPv(90_000, 80), [EVOLUTION]: learnedPv(-0.0002, 0.00005), [FUEL_EFFECT]: learnedPv(30, 3), [TAU_S]: declaredPv(TAU_S) },
+    [TRACK_POPULATION]: { [TAU_S]: declaredPv(TAU_S), [TAU_S_BETWEEN]: declaredPv(TAU_S_BETWEEN) },
   };
   for (let c = 0; c < 10; c++) own[`car:${c}`] = { [CAR_OFFSET]: learnedPv(0.001 * (c - 5), 0.001) };
   for (const d of DRIVERS) own[d] = { [DRIVER_OFFSET]: learnedPv(0, 0.002), [DIFFICULTY_SLOPE]: learnedPv(-0.0008, 0.0002), [RACE_MODE]: learnedPv(0, 0.003) };
