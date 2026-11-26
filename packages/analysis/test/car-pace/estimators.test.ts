@@ -235,7 +235,8 @@ describe('car-pace estimator: the AI drivers’ declared defaults (R60)', () => 
     const atRef = (d: ProfileId): number => (team3.has(d) ? R_REF : ratingOf(d));
     const high = estimateOf(pushes(33, offsets, { rating: rated }), carValues({ rating: rated }));
     const ref = estimateOf(pushes(33, offsets, { rating: atRef }), carValues({ rating: atRef }));
-    sameCars(high, ref, 1e-7);
+    // 1e-5: laps are whole ms and the lap scale is the session's median lap (E7 Q2 a); a learned default would move it far more
+    sameCars(high, ref, 1e-5);
   });
 
   it('the subtracted default is the declared one, never the learned push pace: snapshot values of team 3’s driver-pace.offset far from their defaults move no car', () => {
@@ -247,7 +248,8 @@ describe('car-pace estimator: the AI drivers’ declared defaults (R60)', () => 
   it('β_guess is read from the snapshot, never fitted: a β_guess twice the declared one, in the laps and the snapshot alike, gives the same car values', () => {
     const declared = estimateOf(pushes(35, offsets));
     const doubled = estimateOf(pushes(35, offsets, { beta: 2 * BETA }), carValues({ beta: 2 * BETA }));
-    sameCars(doubled, declared, 1e-7);
+    // 1e-5: laps are whole ms (E7 Q2 a)
+    sameCars(doubled, declared, 1e-5);
   });
 });
 

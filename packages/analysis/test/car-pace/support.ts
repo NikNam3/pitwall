@@ -290,7 +290,8 @@ export const carValues = (o: { rating?: (driver: ProfileId) => number; beta?: nu
     declaredValues('car-pace', 'car', [...TEAMS, MY_TEAM]),
     offsetValues(),
     curveValues(),
-    scaleValues(LOSS_SCALE),
+    // every compound the sessions drive at the simulated scale (pushSession plants LOSS_SCALE on each; E7 Q1 a)
+    Object.fromEntries(TYRES.map((t) => [t, Object.values(scaleValues(LOSS_SCALE))[0] ?? {}])),
     lapNoiseValues(LAP_NOISE_MS, undefined, AI_DRIVERS),
     trackValue('session-levels.base', (tMs) => tMs, 50),
     trackValue('track-evolution.evolution', () => EVOLUTION, 1e-6),
