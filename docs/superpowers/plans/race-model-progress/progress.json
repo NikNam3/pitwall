@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-26T02:04+01:00",
+ "updated": "2026-11-26T08:34+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -253,44 +253,44 @@
     {
      "id": "E4",
      "name": "track-evolution",
-     "state": "implement",
-     "updated": "2026-11-26T02:04+01:00"
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
     },
     {
      "id": "E5",
      "name": "session-levels τ_S",
-     "state": "test",
-     "updated": "2026-11-26T00:29+01:00"
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
     },
     {
      "id": "E7",
      "name": "car-pace",
-     "state": "review",
-     "updated": "2026-11-26T02:04+01:00"
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
     },
     {
      "id": "E11",
      "name": "driver-pace offset",
-     "state": "test",
-     "updated": "2026-11-26T02:04+01:00"
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
     },
     {
      "id": "E8",
      "name": "session-levels levels",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
     },
     {
      "id": "E9",
      "name": "driver-pace slope, race mode",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
     },
     {
      "id": "E10",
      "name": "tyre-warmup",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
     },
     {
      "id": "E12",
@@ -391,8 +391,8 @@
     {
      "id": "X1",
      "name": "Closure check",
-     "state": "todo",
-     "updated": "2026-11-24T01:01+01:00"
+     "state": "test",
+     "updated": "2026-11-26T08:34+01:00"
     },
     {
      "id": "H3",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "Batch 10 merged (integ 1fad1085), review clean. Pace chain: E7 done, E4 implement, E5 waits on TAUFIX (no-data τ fix across 7 units), E11 test; then E8, E9, E10. Left after: X1, H3, H4"
+ "eta": "Every Plan 2 estimator merged (integ 4ad805c3, batches 1–14; fix rounds TAUFIX, RATSD, B11FIX, B12FIX). Now: C89 review of batches 13–14, X1 closure check (test phase). Left: X1, H3 (check-data rebuild + learn-all), H4"
 }
