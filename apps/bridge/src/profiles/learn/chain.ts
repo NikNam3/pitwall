@@ -13,6 +13,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  aiRatingDefault,
   ageWeight,
   levelScale,
   profileTaus,
@@ -24,6 +25,7 @@ import {
   settingPoolRate,
   termMembers,
   termVariance,
+  ZERO_POINTS,
   type LapState,
   type RoundObservation,
   type TermSlot,
@@ -129,6 +131,59 @@ const rootOf = (key: EntryKey): EntryKey => {
   const hash = k.indexOf('#');
   return hash < 0 ? k : k.slice(0, hash);
 };
+
+/** Where the rating parent's inputs live (R60, R70; math §4): β_guess, r_ref and the ratings' spread, on the AI driver population. */
+const RATING_PARENT = { holder: 'driver:ai-population', slope: 'driver-pace.ratingGuess', ref: 'ratings.paceRef', sd: 'ratings.paceSd', pace: 'ratings.pace' } as const;
+
+/**
+ * The prior a per-setting pool shrinks `profile`'s `key` toward: its declared parent with no data of its own (math §4.2,
+ * §4.3; entry keys §3; CHAINZP), τ_b the entry's between spread (`<key>.tauBetween` in `tauHolder`, when it has one):
+ * - `null`, a root: its declared default and spread, unwidened;
+ * - a key in a profile: its value ± √(τ_b² + total²);
+ * - `{ zeroPoint }`: the zero point's exact value ± τ_b;
+ * - `{ rating }` (an AI driver): the shared `aiRatingDefault` β · (r − r_ref) ± √(τ_b² + ((r − r_ref) · β.total)²); unrated,
+ *   the AI driver population's value of the key ± √(τ_b² + (sd · β)² + its total²).
+ * A string says what is missing (a bug, C3).
+ */
+function parentPrior(e: Estimator<unknown>, d: EntryDeclaration, profile: ProfileId, key: EntryKey, tauHolder: ProfileId, read: ReadValue): { mean: number; sd: number } | string {
+  const ref = e.parents[key]?.[profileKindOf(profile)];
+  const num = (v: ProfileValue | undefined): number | undefined => (v?.value.known === true ? v.value.value : undefined);
+  if (ref === undefined || ref === null) {
+    const own = read(profile, key);
+    const value = num(own);
+    return value === undefined || own === undefined ? 'has no declared default' : { mean: value, sd: own.total };
+  }
+  const tb = d.between ? num(read(tauHolder, `${key}.tauBetween`)) : undefined;
+  if ('zeroPoint' in ref) {
+    const zp = ZERO_POINTS.find((z) => z.id === ref.zeroPoint);
+    if (zp === undefined) return `names an unknown zero point ${ref.zeroPoint}`;
+    if (tb === undefined) return `has a zero-point parent ${ref.zeroPoint} but no between spread ${key}.tauBetween in ${tauHolder}`;
+    return { mean: zp.value, sd: tb };
+  }
+  if ('rating' in ref) {
+    if (tb === undefined) return `has a rating parent but no between spread ${key}.tauBetween in ${tauHolder}`;
+    const beta = read(RATING_PARENT.holder, RATING_PARENT.slope);
+    const b = num(beta);
+    if (beta === undefined || b === undefined) return `has a rating parent but no ${RATING_PARENT.slope} in ${RATING_PARENT.holder}`;
+    const r = num(read(profile, RATING_PARENT.pace));
+    if (r !== undefined) {
+      const rRef = num(read(RATING_PARENT.holder, RATING_PARENT.ref));
+      if (rRef === undefined) return `has a rating parent but no ${RATING_PARENT.ref} in ${RATING_PARENT.holder}`;
+      const value = aiRatingDefault(known(b, 0), known(r, 0), known(rRef, 0));
+      if (!value.known) return 'has an unknown rating default';
+      return { mean: value.value, sd: Math.hypot(tb, (r - rRef) * beta.total) };
+    }
+    const pop = read(RATING_PARENT.holder, key);
+    const a = num(pop);
+    const sd = num(read(RATING_PARENT.holder, RATING_PARENT.sd));
+    if (pop === undefined || a === undefined || sd === undefined) return `is unrated, and ${RATING_PARENT.holder} has no ${key} or ${RATING_PARENT.sd}`;
+    return { mean: a, sd: Math.hypot(tb, sd * b, pop.total) };
+  }
+  const parent = read(ref.profile === 'self' ? profile : ref.profile, ref.key);
+  const p = num(parent);
+  if (parent === undefined || p === undefined) return `has no declared parent ${ref.key}`;
+  return { mean: p, sd: Math.hypot(parent.total, tb ?? 0) };
+}
 
 /** The population that holds a per-setting entry's `raceLengthBetween` and τ spreads in this stage (review N3). */
 const populationOf = (e: EntryDeclaration, stage: Stage): ProfileId => {
@@ -586,21 +641,14 @@ function perSettingFitter(
     }
     const priorOf = (profile: ProfileId, key: EntryKey): { mean: number; sd: number } => {
       const d = run.byKey.get(key) as EntryDeclaration;
-      const parent = parentOf(e, key, profile, key, (p, k) => {
+      const read: ReadValue = (p, k) => {
         const v = run.i.declared(p, k);
         if (v !== undefined) used.add(refOf(p, k));
         return v;
-      });
-      if (parent === undefined || !parent.value.known) throw new Error(`settingPool: ${refOf(profile, key)} has no declared parent`);
-      let sd = parent.total;
-      if (d.between) {
-        const tb = run.i.declared(populationOf(d, stage), `${key}.tauBetween`);
-        if (tb?.value.known === true) {
-          used.add(refOf(populationOf(d, stage), `${key}.tauBetween`));
-          sd = Math.hypot(sd, tb.value.value);
-        }
-      }
-      return { mean: parent.value.value, sd };
+      };
+      const prior = parentPrior(e, d, profile, key, populationOf(d, stage), read);
+      if (typeof prior === 'string') throw new Error(`settingPool: ${refOf(profile, key)} ${prior}`);
+      return prior;
     };
     const write = (profile: ProfileId, key: EntryKey, pooled: { value: number; sd: number }, settings: Partial<Record<RaceLength, { value: number; sd: number }>>): void => {
       const own = (values[profile] ??= {});
