@@ -149,6 +149,35 @@ describe('the declarations (C62a; entry keys §1, §3; the plan row E8)', () => 
     const subtracts = levels().subtracts ?? [];
     for (const key of [RACE_MODE, DIFFICULTY_SLOPE]) expect(subtracts, key).toContain(key);
   });
+
+  it('levels declares every key it reads (warm-up included; C41, C62a, R44): each read key is its own, of an estimator in its reads, or under subtracts', () => {
+    const e = levels();
+    const values = levelsValues();
+    const read = new Set<string>();
+    const spy: ReadValue = (profile, key, ...rest) => {
+      read.add(key);
+      return lookup(values)(profile, key, ...rest);
+    };
+    const sessions = SPREAD_ROUNDS(-0.0008);
+    const stat = statOf(sessions);
+    e.estimate(stat, spy, spy, CTX);
+    const one = sessions[0] as PushSession;
+    const out = e.observe(e.measure(pushSlice(one), CTX), spy, CTX);
+    // the sensitivities name read values too
+    for (const obs of Object.values(out.values)) for (const ref of Object.keys((obs as { sensitivities?: Record<string, number> }).sensitivities ?? {})) read.add(ref.split('|')[1] as string);
+    const own = new Set(ALL_ENTRIES.filter((d) => d.estimator === LEVELS_ID).map((d) => d.key as string));
+    const readIds = new Set<string>(e.reads as readonly string[]);
+    const subtracts = new Set<string>((e.subtracts ?? []) as readonly string[]);
+    const undeclared = [...read].filter((key) => {
+      const root = key.split('#')[0] as string;
+      if (own.has(root) || subtracts.has(root)) return false;
+      const by = ALL_ENTRIES.find((d) => d.key === root)?.estimator;
+      return by === undefined || !readIds.has(by);
+    });
+    expect(read.size).toBeGreaterThan(0);
+    expect(undeclared).toEqual([]);
+    expect(e.subtracts ?? []).toEqual(expect.arrayContaining(['tyre-warmup.lap1', 'tyre-warmup.lap2']));
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

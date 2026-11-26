@@ -253,13 +253,20 @@ const levelRead = (run: Run, e: Estimator<unknown>, stage: Stage, base: ReadValu
     if (session !== undefined) {
       const name = sessionName(session);
       for (const id of levelReads) {
-        const v = run.bySession[stage].get(id)?.get(name)?.[profile]?.[key];
+        const v = sessionValueOf(run, stage, id, name, profile, key);
         if (v !== undefined) return v;
       }
     }
     return base(profile, key);
   };
 };
+
+/**
+ * A `levelReads` estimator's session value in `stage` (R40): the stage's own; in the human stage else the AI stage's,
+ * the AI values the cut keeps fixed (spec §2), so a person's race mode reads T's round level as in a run (B13FIX).
+ */
+const sessionValueOf = (run: Run, stage: Stage, id: string, name: string, profile: ProfileId, key: EntryKey): ProfileValue | undefined =>
+  run.bySession[stage].get(id)?.get(name)?.[profile]?.[key] ?? (stage === 'human' ? run.bySession.ai.get(id)?.get(name)?.[profile]?.[key] : undefined);
 
 /** Whether session `s` may teach entry `d` (design §9; R6, R58; C62a): of a kind it teaches, a closed round, equal cars only for driver values. */
 const teaches = (d: EntryDeclaration, s: ChainSession): boolean => {
@@ -860,10 +867,9 @@ function sessionValues(run: Run, e: Estimator<unknown>, stage: Stage, roots: rea
   const kind1 = roots.filter((d) => d.kind === 1);
   if (kind1.length === 0) return;
   const levelReads = e.levelReads ?? [];
-  const ups = levelReads.map((id) => run.bySession[stage].get(id));
   const readIn = (name: string): ReadValue => (profile, key) => {
-    for (const up of ups) {
-      const v = up?.get(name)?.[profile]?.[key];
+    for (const id of levelReads) {
+      const v = sessionValueOf(run, stage, id, name, profile, key);
       if (v !== undefined) return v;
     }
     return read(profile, key);
