@@ -22,7 +22,7 @@ import { currentLaps, type EntryKey, type LapRecord, type ProfileId, type Profil
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { perSessionPooled } from '../shared/estimation/index.ts';
 import type { LossCurveMs } from '../shared/lap-formula/index.ts';
-import { cleanLap } from '../shared/slices/index.ts';
+import { medianCleanLapMs } from '../shared/slices/index.ts';
 import { isNewSet } from '../shared/tyre-prior.ts';
 import {
   AI_POPULATION,
@@ -44,7 +44,6 @@ import {
   learned,
   logPrior,
   LOSS_SCALE,
-  median,
   namedTyres,
   numberOf,
   ownSpread,
@@ -111,10 +110,9 @@ function measureFresh(slice: DeepReadonly<SessionSlice>): readonly FreshSession[
   if (!teaches(slice, FRESH_OFFSET)) return [];
   const tyres = namedTyres(slice);
   const laps = currentLaps(slice.projection.laps as readonly LapRecord[]);
-  const clean = laps.filter((l) => cleanLap(l) && l.lapTimeMs > 0).map((l) => l.lapTimeMs);
   const empty = [{ ref: refOfSlice(slice), tyres, y: {} }];
-  if (clean.length === 0) return empty;
-  const t = median(clean);
+  const t = medianCleanLapMs(laps);
+  if (t === null) return empty;
   // per lap the new sets' deltas by compound (several sets of one compound: their mean)
   const rows: Map<ProfileId, number>[] = [];
   for (const l of laps) {

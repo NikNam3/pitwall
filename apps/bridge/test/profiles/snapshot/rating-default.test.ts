@@ -3,9 +3,11 @@
 // ratings.paceRef)`, from the ratings file, source "ratings file"; `ratings.paceRef` (r_ref) is the grid's mean pace
 // rating of the file. It follows the file; a learned value does not. The store on a temporary data dir with the
 // catalogue's four entries and the synthetic ratings file (`../support.ts`; C84).
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ALL_ENTRIES } from '@pitwall/analysis';
-import { type ProfileValue, type RatingsFile } from '@pitwall/domain';
+import { aiRatingDefault, ALL_ENTRIES } from '@pitwall/analysis';
+import { known, type ProfileValue, type RatingsFile } from '@pitwall/domain';
 import { learned, opener, RATINGS, tempDataDir } from '../support.ts';
 
 const KEYS = ['driver-pace.offset', 'driver-pace.ratingGuess', 'ratings.pace', 'ratings.paceRef'];
@@ -44,6 +46,28 @@ describe('the AI drivers\' rating default (R70)', () => {
     // a person has no rating: the entry's own declared value (an offset: 0)
     expect(store.apply({ kind: 'profiles.person.create', name: 'Anna' })).toEqual({ ok: true });
     expect(store.resolved('driver:person:anna')['driver-pace.offset']!.value).toEqual({ known: true, value: 0, at: 0 });
+  });
+
+  it('the declared default is the one owner\'s (C43; B11FIX): equal to analysis\' aiRatingDefault for the file\'s numbers', () => {
+    const store = stores.open(tempDataDir(), { entries: ENTRIES });
+    const pop = store.resolved('driver:ai-population');
+    const beta = pop['driver-pace.ratingGuess']!.value;
+    const ref = pop['ratings.paceRef']!.value;
+    for (const id of ['0', '3'] as const) {
+      const pace = known(RATINGS.drivers[id]!.pace as number, 0);
+      const owner = aiRatingDefault(beta, pace, ref);
+      expect(owner.known, id).toBe(true);
+      expect(num(store.resolved(`driver:ai:${id}`)['driver-pace.offset'])).toBe(owner.known ? owner.value : Number.NaN);
+    }
+  });
+
+  it('defaults.ts holds no copy of the formula (C43; B11FIX): it calls aiRatingDefault from @pitwall/analysis', () => {
+    const file = fileURLToPath(new URL('../../../src/profiles/defaults.ts', import.meta.url));
+    const code = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+    expect(code).toMatch(/import\s*\{[^}]*\baiRatingDefault\b[^}]*\}\s*from\s*'@pitwall\/analysis'/);
+    expect(code).toMatch(/\baiRatingDefault\s*\(/);
+    // something times a difference against a reference (`beta * (pace - ref)`)
+    expect(code).not.toMatch(/\*\s*\(\s*[\w.]+\s*-\s*[\w.]*[Rr]ef\b/);
   });
 
   it('a changed ratings file changes the default, not a learned value', () => {

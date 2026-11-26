@@ -1,13 +1,17 @@
-import { DRIVER_PACE_ENTRIES, driverPaceRefinedCalculator } from '@pitwall/analysis';
+import { DRIVER_PACE_CONFIG, DRIVER_PACE_ENTRIES, DRIVER_PACE_ESTIMATORS, DRIVER_PACE_LEVEL_CALCULATORS, driverPaceRefinedCalculator } from '@pitwall/analysis';
 import { defineFeature } from '../feature.ts';
 
 /**
- * `driver-pace` (race model, Plan 1 F8): every driver's pace offset, own AI difficulty slope and race mode. Its entries (C62a) and the skeleton of their refined output, a calculator
- * no unit reads yet; no topic. Its estimators come with Plan 2.
+ * `driver-pace` (race model, Plan 1 F8, Plan 2 E11): every driver's push pace offset, own AI difficulty slope and race
+ * mode. Its entries and estimator `driver-pace.offset` (C62a); M8's round and refined calculator (live tags `laps`, with
+ * the stints and weather its statistic reads); the unit's `driver-pace-refined`, a calculator no unit reads yet; its
+ * config (`fieldWindowMs`, C47); no topic.
  */
 export default defineFeature({
   name: 'driver-pace',
-  calculators: [driverPaceRefinedCalculator],
+  calculators: [...DRIVER_PACE_LEVEL_CALCULATORS, driverPaceRefinedCalculator],
   topics: [],
+  config: [DRIVER_PACE_CONFIG],
   entries: DRIVER_PACE_ENTRIES,
+  estimators: DRIVER_PACE_ESTIMATORS,
 });

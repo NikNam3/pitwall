@@ -26,6 +26,9 @@ const CATALOGUE_FILE = join(ROOT, 'catalogue.generated.json');
 type UnitDecl = { unit: string; folder: string | undefined; reads: readonly string[]; imports: readonly string[] };
 
 /** One owner of a judgement: `source` says whether a unit reads the judgement's raw source; only `owner` and `allowed` may. */
+/** A rating difference multiplied in code: `β * (pace - paceRef)` or `(r - rRef)` against a reference rating (B11FIX). */
+const RATING_DEFAULT_FORMULA = /\*\s*\(\s*[\w.]+\s*-\s*[\w.()]*[Rr]ef\b/;
+
 type OwnerRow = { judgement: string; owner: string; source: (unit: UnitDecl) => boolean; allowed: readonly string[] };
 
 /** `text` without its comments (line and block), so a doc comment that names a field is no read of it. */
@@ -278,6 +281,10 @@ const OWNERS: OwnerRow[] = [
   { judgement: 'the time-loss exclusion', owner: 'shared/neutralised.ts', source: (u) => codeMatches(u, TIME_LOSS_EXCLUSION), allowed: [] },
   // SP4.3c Task 7 (O11, B4): whether a car owes a second dry compound is `shared/compound-rule.ts`'
   // (`owesSecondDryCompound`); `pit-window` and `rival-stops` call it.
+  // B11FIX (batch 11 review, C43/C62a): the AI drivers' rating default `driver-pace.ratingGuess · (ratings.pace −
+  // ratings.paceRef)` (R60, R70) is `shared/rating-default.ts`' `aiRatingDefault`; car-pace, driver-pace and the bridge's
+  // declared default call it, none multiplies a rating difference itself.
+  { judgement: "the AI drivers' rating default", owner: 'shared/rating-default.ts', source: (u) => codeMatches(u, RATING_DEFAULT_FORMULA), allowed: [] },
   { judgement: 'owes a second dry compound', owner: 'shared/compound-rule.ts', source: (u) => codeMatches(u, SECOND_DRY_COMPOUND), allowed: [] },
   // SP4.3c Task 7 (O12, B11): the reference pace before an event (its window of pace laps) is `pace-delta`'s
   // (`referencePaceMs`, `paceDeltaAround`); `pit-loss/loss.ts`' own median reference is deleted, it calls `referencePaceMs`.
