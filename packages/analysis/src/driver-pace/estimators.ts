@@ -46,6 +46,7 @@ import {
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { ALL_ENTRIES, entryOf } from '../shared/entries/index.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { predictiveFactor } from '../shared/estimation/pooled.ts';
 import { fieldReferences, type LapResidual } from '../shared/field-reference/index.ts';
 import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/conditions.ts';
@@ -1164,7 +1165,7 @@ function subtractSessions<T>(a: readonly T[], b: readonly T[]): readonly T[] {
 // in a run the snapshot's), and every other learned value the formula holds (R44), ÷ T. Never against the field
 // reference (review F1), and the race's shared E ignored: each driver's race observation independent (R55). A driver
 // role's race value is the mean over its laps, its variance its lap noise over them ÷ T² (`observe`); `estimate` pools
-// a driver's races by precision (age weights multiplying it), each race taught only when its round has a push session
+// a driver's races by precision, each race's variance widened by the role's race-session level (ν / (ν − 2) · τ_d,S²) (age weights multiplying it), each race taught only when its round has a push session
 // in the statistic, the read values' spreads carried by their sensitivities (a race's own reads, its session values,
 // independent between races; the learned ones shared). The cut (R60): the AI stage on AI-driven laps, persons after
 // on human-driven ones; no value of one stage reads the other's. Each driver pulled toward its population's race mode;
@@ -1222,14 +1223,22 @@ const prepareRace = (s: ModeSession, read: ReadValue): Prepared | null => (s.lap
 /** One profile's race: its value, variance (with its race session level), age weight, derivatives and the totals read, and which reads are the race's own. */
 type ModeGroup = { y: number; v: number; a: number; dy: Readonly<Record<ValueRef, number>>; totals: Readonly<Record<ValueRef, number>>; local: ReadonlySet<ValueRef>; ref: SessionRef };
 
-/** Per driver role of `role`, its races that teach (their round has a push session; weight > 0). */
-function modeData(s: ModeStat, role: Role, read: ReadValue): Map<ProfileId, ModeGroup[]> {
+/**
+ * Per driver role of `role`, its races that teach (their round has a push session; weight > 0). Each race's variance
+ * holds the role's race-session level besides its lap noise (E9 round 2 Q2 b; R55: each race independent, so the spread
+ * counts races, not laps): the offset's τ_d,S of the role (its own where learned, else its population's, R61), a
+ * Student-t level entering the normal approximation as ν / (ν − 2) · τ² (the chain's one rule).
+ */
+function modeData(s: ModeStat, role: Role, population: ProfileId, read: ReadValue, nu: number): Map<ProfileId, ModeGroup[]> {
+  const levelFactor = predictiveFactor(nu);
   const pushRounds = new Set(s.filter((x) => x.weight > 0 && PUSH_KINDS.includes(x.kind)).map((x) => x.round));
   const data = new Map<ProfileId, ModeGroup[]>();
   for (const session of s) {
     if (!(session.weight > 0) || session.kind !== 'race' || !pushRounds.has(session.round)) continue;
     for (const [d, o] of raceDrivers(prepareRace(session, read), role)) {
       if (!(o.v > 0) || !Number.isFinite(o.v)) continue;
+      const tauS = offsetTau(read, d, population, TAU_SESSION);
+      const v = o.v + levelFactor * tauS * tauS;
       // the reads that are this race's own (a session value of a levelReads entry), not the learned value every race shares
       const local = new Set<ValueRef>();
       for (const r of Object.keys(o.dy) as ValueRef[]) {
@@ -1238,7 +1247,7 @@ function modeData(s: ModeStat, role: Role, read: ReadValue): Map<ProfileId, Mode
         const learned = read(p, k);
         if (here !== learned && (numberOf(here) !== numberOf(learned) || here?.total !== learned?.total)) local.add(r);
       }
-      data.set(d, [...(data.get(d) ?? []), { y: o.y, v: o.v, a: session.weight, dy: o.dy, totals: o.totals, local, ref: session.ref }]);
+      data.set(d, [...(data.get(d) ?? []), { y: o.y, v, a: session.weight, dy: o.dy, totals: o.totals, local, ref: session.ref }]);
     }
   }
   return data;
@@ -1284,7 +1293,7 @@ function estimateModes(s: ModeStat, prior: ReadValue, read: ReadValue, ctx: Esti
   for (const { role, population } of STAGES) {
     const named = new Set<ProfileId>();
     for (const session of s) for (const p of session.named[role]) named.add(p);
-    const data = modeData(s, role, read);
+    const data = modeData(s, role, population, read, ctx.hyper.nu);
     for (const d of data.keys()) named.add(d);
     named.delete(AI_POPULATION);
     named.delete(DRIVER_DEFAULTS);
@@ -1355,10 +1364,10 @@ function modeEstimator(): Estimator<ModeStat> {
       return { values, blocks: [] };
     },
     // R68: one setting group's data-only race mode per driver role (flat prior, no parent, no pull; kind 2: no τs)
-    estimateGroup: (s, read) => {
+    estimateGroup: (s, read, _taus, ctx) => {
       const values: Record<ValueRef, { value: number; se: number }> = {};
-      for (const { role } of STAGES) {
-        for (const [d, gs] of modeData(s, role, read)) {
+      for (const { role, population } of STAGES) {
+        for (const [d, gs] of modeData(s, role, population, read, ctx.hyper.nu)) {
           const o = modeOwn(gs);
           values[refOf(d, RACE_MODE)] = { value: o.value, se: o.se };
         }
