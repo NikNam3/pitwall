@@ -151,8 +151,9 @@ describe('closure', () => {
       expect(Math.abs(mean(r)), `${kind} residual`).toBeLessThan(4 * se(r) + 1);
     }
     for (const kind of FIELD_KINDS) {
-      const f = ofKind(rows, kind).map((x) => x.fieldResidualMs);
-      expect(f.every(Number.isFinite), `${kind} field residuals`).toBe(true);
+      const known_ = ofKind(rows, kind).map((x) => x.fieldResidualMs);
+      expect(known_.every((x) => x.known), `${kind} field residuals known`).toBe(true);
+      const f = known_.map((x) => (x as { value: number }).value);
       expect(Math.abs(mean(f)), `${kind} field residual`).toBeLessThan(4 * se(f) + 1);
     }
   });
@@ -164,8 +165,9 @@ describe('closure', () => {
       for (const row of ofKind(rows, kind)) expect(row.residualMs, kind).toBeGreaterThan(0.5 * shift * T_MS * row.window.laps.length);
     }
     for (const kind of FIELD_KINDS) {
-      const f = ofKind(rows, kind).map((x) => x.fieldResidualMs);
-      expect(f.every(Number.isFinite), `${kind} field residuals`).toBe(true);
+      const known_ = ofKind(rows, kind).map((x) => x.fieldResidualMs);
+      expect(known_.every((x) => x.known), `${kind} field residuals known`).toBe(true);
+      const f = known_.map((x) => (x as { value: number }).value);
       expect(Math.abs(mean(f)), `${kind} field residual`).toBeLessThan(4 * se(f) + 1);
     }
   });
@@ -279,7 +281,7 @@ describe('closure', () => {
 describe('closureSummary', () => {
   /** Rows of one kind with the given residuals (field residuals half of them). */
   const rowsWith = (kind: WindowKind, residuals: readonly number[]): ClosureRow[] =>
-    residuals.map((r, i) => ({ window: { kind, car: carId(i), laps: [5] }, car: carId(i), residualMs: r, fieldResidualMs: r / 2, entries: [] }));
+    residuals.map((r, i) => ({ window: { kind, car: carId(i), laps: [5] }, car: carId(i), residualMs: r, fieldResidualMs: known(r / 2, 0), entries: [] }));
 
   it('rows split by race-length setting, pooled across tracks, and by track, pooled across settings', () => {
     const sessions = [
@@ -295,7 +297,7 @@ describe('closureSummary', () => {
     expect(short?.n).toBe(4);
     expect(short?.meanMs).toBeCloseTo(100, 9);
     expect(short?.seMs).toBeCloseTo(Math.sqrt(1000 / 3 / 4), 9); // sample sd of 90, 110, 80, 120 over √4
-    expect(short?.fieldMeanMs).toBeCloseTo(50, 9);
+    expect(short?.fieldMeanMs).toEqual(known(expect.closeTo(50, 9) as number, 0));
     expect(full?.n).toBe(4);
     expect(full?.meanMs).toBeCloseTo(-50, 9);
     expect(s.bySetting.find((c) => c.kind === 'stop' && c.raceLength === 'full')?.meanMs).toBeCloseTo(400, 9);
