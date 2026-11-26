@@ -35,7 +35,26 @@ export const driverPaceOffsetRefinedCalculator: QuickCalculator<Known<DeepReadon
   live: [...DRIVER_PACE_LIVE, ...MEASURE_LISTS],
 });
 
+// E9: the difficulty slope and race mode, kind 2 (no level, never refined: their refined values are the snapshot's,
+// R24a, R30); their calculators read what the chain hands on (race mode, taught by races only, its levelReads' round
+// outputs: review I5) and measure the same lists as the offset.
+export const driverPaceDifficultySlopeRoundCalculator: QuickCalculator<Known<DeepReadonly<RoundOutput>>> = roundCalculator(estimator('driver-pace.difficulty-slope'));
+export const driverPaceDifficultySlopeRefinedCalculator: QuickCalculator<Known<DeepReadonly<LiveOutput>>> = refinedCalculator(estimator('driver-pace.difficulty-slope'), {
+  live: [...DRIVER_PACE_LIVE, ...MEASURE_LISTS],
+});
+export const driverPaceRaceModeRoundCalculator: QuickCalculator<Known<DeepReadonly<RoundOutput>>> = roundCalculator(estimator('driver-pace.race-mode'));
+export const driverPaceRaceModeRefinedCalculator: QuickCalculator<Known<DeepReadonly<LiveOutput>>> = refinedCalculator(estimator('driver-pace.race-mode'), {
+  live: [...DRIVER_PACE_LIVE, ...MEASURE_LISTS],
+});
+
 /** Every round and refined calculator of the unit, in chain order: what its feature registers. */
-export const DRIVER_PACE_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [driverPaceOffsetRoundCalculator, driverPaceOffsetRefinedCalculator];
+export const DRIVER_PACE_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [
+  driverPaceOffsetRoundCalculator,
+  driverPaceOffsetRefinedCalculator,
+  driverPaceDifficultySlopeRoundCalculator,
+  driverPaceDifficultySlopeRefinedCalculator,
+  driverPaceRaceModeRoundCalculator,
+  driverPaceRaceModeRefinedCalculator,
+];
 
 export const driverPaceRefinedCalculator: QuickCalculator<Known<DeepReadonly<DriverPaceRefined>>> = unitRefinedCalculator<DriverPaceRefined>(DRIVER_PACE_REFINED, DRIVER_PACE_ESTIMATORS);

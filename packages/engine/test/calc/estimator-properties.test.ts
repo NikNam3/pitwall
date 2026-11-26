@@ -70,6 +70,15 @@ describe('parentExpectation: no data → parent (C86, math §4.3)', () => {
     expect(typeof e === 'object' && e.total).toBeLessThan(0.01);
   });
 
+  it('the between spread where the catalogue holds it: a person whose entry\'s tauBetween lies only in the AI driver population reads it there (E9 Q1 a)', () => {
+    const KEY = 'driver-pace.difficultySlope';
+    const entries = [{ key: `${KEY}.tauBetween`, holder: 'driver:ai-population' }] as unknown as ParentContext['entries'];
+    const read = reading({ 'driver:ai-population': { 'session-levels.difficultySlope': pv(-0.0008, 0.0002), [`${KEY}.tauBetween`]: pv(0.0003, 0) } });
+    const e = parentExpectation({ profile: 'driver:ai-population', key: 'session-levels.difficultySlope' }, { profile: 'driver:person:x', key: KEY, kind: 'person' }, read, ctx({ entries }));
+    expect(e).toMatchObject({ value: -0.0008, own: 0.0003 });
+    expect(typeof e === 'object' && e.total).toBeCloseTo(Math.hypot(0.0003, 0.0002), 12);
+  });
+
   it('a person\'s parent in driver defaults takes driver defaults\' between spread, not the AI driver population\'s (R61)', () => {
     const read = reading({ 'driver:defaults': { [STOP]: pv(2.5, 0.3), [`${STOP}.tauBetween`]: pv(0.4, 0) }, 'driver:ai-population': { [`${STOP}.tauBetween`]: pv(0.01, 0) } });
     const e = parentExpectation(POPULATION_PARENTS.person, { profile: 'driver:person:x', key: STOP, kind: 'person' }, read, ctx());

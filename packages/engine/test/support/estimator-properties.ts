@@ -241,7 +241,12 @@ export function parentExpectation(ref: ParentRef, at: { profile: ProfileId; key:
     const file = 'file' in decl.declared ? decl.declared.file : 'ratings';
     return value === undefined || v === undefined ? `${at.profile} has no ${at.key} from its ${file} file` : { value, total: v.total };
   }
-  const tau = tauBetweenOf(at.key, at.kind);
+  const kindTau = tauBetweenOf(at.key, at.kind);
+  // where the catalogue declares the between spread, when that is not the kind's own population (e.g. a person's
+  // difficulty slope, whose parent and spread lie in the AI driver population; E9 Q1 a)
+  const declaredTb = ctx.entries.find((d) => d.key === kindTau.key);
+  const holders = declaredTb === undefined ? [] : (declaredTb.holders ?? (declaredTb.holder === undefined ? [] : [declaredTb.holder]));
+  const tau = holders.length > 0 && !holders.includes(kindTau.holder) ? { ...kindTau, holder: holders[0] as ProfileId } : kindTau;
   const tb = numberOf(read(tau.holder, tau.key));
   if (tb === undefined) return `no between spread ${tau.key} in ${tau.holder}`;
   if ('zeroPoint' in ref) {

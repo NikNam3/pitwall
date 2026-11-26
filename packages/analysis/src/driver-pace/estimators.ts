@@ -47,6 +47,7 @@ import {
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { ALL_ENTRIES, entryOf } from '../shared/entries/index.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { predictiveFactor } from '../shared/estimation/pooled.ts';
 import { fieldReferences, type LapResidual } from '../shared/field-reference/index.ts';
 import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/conditions.ts';
@@ -163,8 +164,11 @@ const namedIn = (xs: readonly (ProfileId | null | undefined)[]): ProfileId[] => 
 /** The entry's teaching kinds: practice and qualifying (R44). */
 const TEACHES: readonly string[] = entryOf(KEY)?.teaches ?? [];
 
-/** One session's laps (see the header): every session names its drivers; only a push session counts laps. */
-function measureDrivers(slice: DeepReadonly<SessionSlice>): DriverStat {
+/**
+ * One session's laps (see the header): every session names its drivers; only a session of a kind in `teaches` (the
+ * offset's: practice and qualifying) counts laps; `equalCars` false: an equal-car session counts none (race mode, Q2 a).
+ */
+function measureDrivers(slice: DeepReadonly<SessionSlice>, teaches: readonly string[] = TEACHES, o: { equalCars?: false } = {}): DriverStat {
   const d = slice.settings.aiDifficulty;
   const session: Omit<DriverSession, 'laps'> = {
     ref: refOfSlice(slice),
@@ -176,7 +180,7 @@ function measureDrivers(slice: DeepReadonly<SessionSlice>): DriverStat {
     named: { ai: namedIn(slice.association.aiDriver), human: namedIn(slice.association.humanDriver) },
   };
   const equal = slice.settings.equalCars;
-  if (slice.kind === 'none' || !TEACHES.includes(slice.kind) || !equal.known) return [{ ...session, laps: [] }];
+  if (slice.kind === 'none' || !teaches.includes(slice.kind) || !equal.known || (o.equalCars === false && equal.value)) return [{ ...session, laps: [] }];
   const projection = slice.projection;
   const current = currentLaps(projection.laps as readonly LapRecord[]);
   const progressAt = progressLapsIndexOfCurrent(current);
@@ -291,12 +295,12 @@ const value = (x: number, total: number, own: number, o: { ctx: EstimatorCtx; df
 // ---------------------------------------------------------------------------------------------------------------------
 // One session's value of each driver role
 
-/** A read value and how a sensitivity names it. */
-type Got = { x: number; ref: ValueRef };
+/** A read value, how a sensitivity names it, and its total spread. */
+type Got = { x: number; ref: ValueRef; t: number };
 /** A compound's values the formula holds. */
 type TyreValues = { fresh: Got; scale: Got; knots: Got[]; curve: LossCurveMs };
-/** A driver's lap noise and difficulty slope (null: none read). */
-type DriverValues = { sigma: Got | null; slope: Got | null };
+/** A driver's lap noise, difficulty slope and push pace (null: none read). */
+type DriverValues = { sigma: Got | null; slope: Got | null; pace: Got | null };
 
 /** The unit curve of each knot: `lossCurveAtMs` of it is that knot's weight at a wear. */
 const UNIT_CURVES: readonly LossCurveMs[] = LOSS_CURVE_KNOTS_PCT.map((_, m) => LOSS_CURVE_KNOTS_PCT.map((__, i) => (i === m ? 1 : 0)) as unknown as LossCurveMs);
@@ -307,16 +311,21 @@ const UNIT_CURVES: readonly LossCurveMs[] = LOSS_CURVE_KNOTS_PCT.map((_, m) => L
  * matrix `D` (laps × `refs`) of `∂ prediction / ∂ read value`; `refs[0]` is T, whose derivative the driver's prior adds
  * to in a full residual.
  */
-type Prepared = { laps: DriverLap[]; predMs: Float64Array; sigma: Float64Array; baseMs: number; refs: ValueRef[]; D: Float64Array };
+type Prepared = { laps: DriverLap[]; predMs: Float64Array; sigma: Float64Array; baseMs: number; refs: ValueRef[]; totals: number[]; D: Float64Array };
 
-/** `s`'s laps the lap formula can predict at the reads (a lap missing a read value is skipped, C3); null without the track's. */
-function prepare(s: DriverSession, read: ReadValue): Prepared | null {
+/**
+ * `s`'s laps the lap formula can predict at the reads (a lap missing a read value is skipped, C3); null without the
+ * track's. `withDriver`: the prediction holds the driver's push pace too (`driver-pace.offset` as `read` gives it: race
+ * mode's absolute push prediction), else none (the offset's own residual).
+ */
+function prepare(s: DriverSession, read: ReadValue, withDriver = false): Prepared | null {
   if (s.track === null || s.laps.length === 0) return null;
   const rl = s.raceLength;
   const get = (profile: ProfileId, key: EntryKey): Got | null => {
     const k = atSetting(key, rl);
-    const x = numberOf(read(profile, k));
-    return x === undefined ? null : { x, ref: `${profile}|${k}` as ValueRef };
+    const v = read(profile, k);
+    const x = numberOf(v);
+    return v === undefined || x === undefined ? null : { x, ref: `${profile}|${k}` as ValueRef, t: v.total };
   };
   const base = get(s.track, BASE);
   const evolution = get(s.track, EVOLUTION);
@@ -336,7 +345,7 @@ function prepare(s: DriverSession, read: ReadValue): Prepared | null {
   const driverOf = (p: ProfileId): DriverValues => {
     let d = drivers.get(p);
     if (d === undefined) {
-      d = { sigma: get(p, LAP_NOISE), slope: get(p, DIFFICULTY_SLOPE) };
+      d = { sigma: get(p, LAP_NOISE), slope: get(p, DIFFICULTY_SLOPE), pace: withDriver ? get(p, KEY) : null };
       drivers.set(p, d);
     }
     return d;
@@ -348,12 +357,14 @@ function prepare(s: DriverSession, read: ReadValue): Prepared | null {
   };
   const index = new Map<ValueRef, number>([[base.ref, 0]]);
   const refs: ValueRef[] = [base.ref];
-  const at = (ref: ValueRef): number => {
-    let i = index.get(ref);
+  const totals: number[] = [base.t];
+  const at = (g: Got): number => {
+    let i = index.get(g.ref);
     if (i === undefined) {
       i = refs.length;
-      index.set(ref, i);
-      refs.push(ref);
+      index.set(g.ref, i);
+      refs.push(g.ref);
+      totals.push(g.t);
     }
     return i;
   };
@@ -368,12 +379,13 @@ function prepare(s: DriverSession, read: ReadValue): Prepared | null {
   for (const l of ordered) {
     const tyre = tyreOf(l.tyre);
     const driver = driverOf(l.driver);
-    const car = l.car === null ? { x: 0, ref: null } : carOf(l.car);
+    const car = l.car === null ? { x: 0, ref: null, t: 0 } : carOf(l.car);
     // the difficulty term on AI frames only (L1's formula)
     const ai = l.role === 'ai' && difficulty !== null;
     const off = ai ? difficulty - DIFFICULTY_CENTRE : 0;
-    const slope = off === 0 ? { x: 0, ref: null } : driver.slope;
-    if (tyre === null || driver.sigma === null || car === null || slope === null) continue;
+    const slope = off === 0 ? { x: 0, ref: null, t: 0 } : driver.slope;
+    const pace = withDriver ? driver.pace : { x: 0, ref: null, t: 0 };
+    if (tyre === null || driver.sigma === null || car === null || slope === null || pace === null) continue;
     laps.push(l);
     sig.push(driver.sigma.x);
     pred.push(
@@ -383,7 +395,7 @@ function prepare(s: DriverSession, read: ReadValue): Prepared | null {
           fieldLevel: 0,
           evolution: evolution.x,
           car: car.x,
-          driver: 0,
+          driver: pace.x,
           difficulty: slope.x,
           raceMode: 0,
           freshOffset: tyre.fresh.x,
@@ -396,21 +408,25 @@ function prepare(s: DriverSession, read: ReadValue): Prepared | null {
       ),
     );
     // ∂ prediction / ∂ each learned value it subtracts
-    const row = { i: [0, at(evolution.ref), at(gamma.ref), at(tyre.fresh.ref), at(tyre.scale.ref)], v: [1 + evolution.x * l.progress + tyre.fresh.x + car.x + slope.x * off, T * l.progress, l.fuelKg, T, lossCurveAtMs(tyre.curve, l.wearMid)] };
+    const row = { i: [0, at(evolution), at(gamma), at(tyre.fresh), at(tyre.scale)], v: [1 + evolution.x * l.progress + tyre.fresh.x + car.x + pace.x + slope.x * off, T * l.progress, l.fuelKg, T, lossCurveAtMs(tyre.curve, l.wearMid)] };
     tyre.knots.forEach((k, m) => {
       const w = lossCurveAtMs(UNIT_CURVES[m] as LossCurveMs, l.wearMid);
       if (w !== 0) {
-        row.i.push(at(k.ref));
+        row.i.push(at(k));
         row.v.push(tyre.scale.x * w);
       }
     });
     if (car.ref !== null) {
-      row.i.push(at(car.ref));
+      row.i.push(at(car as Got));
       row.v.push(T);
     }
     if (slope.ref !== null) {
-      row.i.push(at(slope.ref));
+      row.i.push(at(slope as Got));
       row.v.push(T * off);
+    }
+    if (pace.ref !== null) {
+      row.i.push(at(pace as Got));
+      row.v.push(T);
     }
     rows.push(row);
   }
@@ -422,7 +438,7 @@ function prepare(s: DriverSession, read: ReadValue): Prepared | null {
       D[k * nr + j] = (D[k * nr + j] as number) + (row.v[m] as number);
     });
   });
-  return { laps, predMs: Float64Array.from(pred), sigma: Float64Array.from(sig), baseMs: T, refs, D };
+  return { laps, predMs: Float64Array.from(pred), sigma: Float64Array.from(sig), baseMs: T, refs, totals, D };
 }
 
 /** One driver role's value in one session (pctLap), its variance, its laps and its sensitivities. */
@@ -869,5 +885,500 @@ function offsetEstimator(): Estimator<DriverStat> {
   };
 }
 
-/** Every estimator of `driver-pace`, in chain order (E9 adds `difficulty-slope` and `race-mode` to this one list). */
-export const DRIVER_PACE_ESTIMATORS: readonly Estimator<unknown>[] = [offsetEstimator() as Estimator<unknown>];
+// =====================================================================================================================
+// E9: `driver-pace.difficulty-slope` and `driver-pace.race-mode` (race model Plan 2 E9; math §2.1, §3.1, §3.2, §4.3,
+// §5.4; design §2, §8; entry keys §3; R8, R44, R55, R60, R61, R63, R65, R68; review C9, F1, I5; rulings Q1 a, Q2 a;
+// C31, C62a, C86): two kind-2 values inside the driver role's pace term, every driver alike (R60). Neither learns a
+// level τ (kind 2); both are pulled toward their parent through `tShrink` (R65), the between spread learned from the
+// profiles' own values (`tauPosterior`, μ integrated out), without data exactly the parent ± that spread (C86, R63).
+
+const SLOPE_ID = 'driver-pace.difficulty-slope';
+const MODE_ID = 'driver-pace.race-mode';
+const LEVELS_ID = 'session-levels.levels';
+const SLOPE_TAU_BETWEEN = `${DIFFICULTY_SLOPE}.tauBetween`;
+const MODE_TAU_BETWEEN = `${RACE_MODE}.tauBetween`;
+const MODE_RL_BETWEEN = `${RACE_MODE}.raceLengthBetween`;
+/** δ_diff, the global AI difficulty slope (on the AI driver population): every driver's difficulty slope's parent. */
+const GLOBAL_SLOPE = 'session-levels.difficultySlope';
+const PUSH_KINDS: readonly string[] = ['practice', 'qualifying'];
+
+const entriesOfEstimator = (id: string): readonly EntryKey[] => ALL_ENTRIES.filter((e) => e.estimator === id && !e.key.includes('#')).map((e) => e.key);
+
+/** A root's value: `prior`'s where it holds one, else its declared default (flagged no data). */
+const rootValue = (prior: ReadValue, profile: ProfileId, key: EntryKey, ctx: EstimatorCtx): ProfileValue => {
+  const v = prior(profile, key);
+  if (v !== undefined && numberOf(v) !== undefined) return v as ProfileValue;
+  const d = declaredOf(key);
+  return value(d.value, d.spread, d.spread, { ctx, noData: true });
+};
+
+/** A read value as a number and spread; `fallback` (a declared key) where `read` holds none. */
+const readNumber = (read: ReadValue, profile: ProfileId, key: EntryKey, fallback: EntryKey = key): { value: number; total: number } => {
+  const v = read(profile, key);
+  const x = numberOf(v);
+  if (v !== undefined && x !== undefined) return { value: x, total: v.total };
+  const d = declaredOf(fallback);
+  return { value: d.value, total: d.spread };
+};
+
+/**
+ * A driver role's offset τ (round or session): its own where learned; a profile never learned has its population's
+ * (R61: with no data of its own a profile's τ is its population's, as `noDataTaus` checks); else the declared one.
+ */
+const offsetTau = (read: ReadValue, profile: ProfileId, population: ProfileId, key: EntryKey): number => {
+  const own = read(profile, key);
+  if (own !== undefined && own.source.kind === 'learned' && numberOf(own) !== undefined) return numberOf(own) as number;
+  return numberOf(read(population, key)) ?? numberOf(own) ?? declaredOf(key).value;
+};
+
+/** The between spread of `key` over `deviations` (μ integrated out), else its root as it stands. */
+const betweenSpread = (deviations: readonly { y: number; v: number }[], prior: ReadValue, holder: ProfileId, key: EntryKey, ctx: EstimatorCtx): ProfileValue =>
+  deviations.length === 0 ? rootValue(prior, holder, key, ctx) : tauValue(tauPosterior(deviations, logPrior(prior(holder, key), declaredOf(key)), 401, ctx.hyper.nu), ctx);
+
+/** A population's value from its profiles' own values (weights `1 / (se² + τ_b²)`), toward its root. */
+const populationValue = (own: readonly { value: number; se: number }[], tb: number, root: ProfileValue): { value: number; sd: number } => {
+  const r = { value: numberOf(root) as number, spread: root.total };
+  if (own.length === 0) return { value: r.value, sd: r.spread };
+  let sw = 0;
+  let swy = 0;
+  for (const o of own) {
+    const w = 1 / (o.se * o.se + tb * tb);
+    sw += w;
+    swy += w * o.value;
+  }
+  const s = shrink(swy / sw, 1 / Math.sqrt(sw), r.value, r.spread);
+  return { value: s.value, sd: s.spread };
+};
+
+/**
+ * A profile's own value `o` pulled toward `parent` (R65) with between spread `tb`, its total spread with the parent's
+ * (through the pull's secant) and `extra` (the read values' part); its sensitivities the parent's (× `coeff`) and `dOwn`
+ * (each read value's derivative of the own value) through the pull.
+ */
+const pulledValue = (
+  o: { value: number; se: number },
+  parent: { value: number; total: number; ref: ValueRef },
+  tb: number,
+  dOwn: Readonly<Record<ValueRef, number>>,
+  extra: (k: number) => number,
+  ctx: EstimatorCtx,
+  sessions: readonly SessionRef[],
+  df: number,
+): ProfileValue => {
+  const nu = ctx.hyper.nu;
+  const pulled = (x: { value: number; se: number }, mean: number) => tShrink(x, { mean, tauBetween: tb }, nu);
+  const p = pulled(o, parent.value);
+  const hp = parent.total > 0 ? parent.total : 1e-6 * Math.max(1, Math.abs(parent.value));
+  const dMean = (pulled(o, parent.value + hp).value - pulled(o, parent.value - hp).value) / (2 * hp);
+  const ho = o.se > 0 ? o.se : 1e-6 * Math.max(1, Math.abs(o.value));
+  const k = (pulled({ ...o, value: o.value + ho }, parent.value).value - pulled({ ...o, value: o.value - ho }, parent.value).value) / (2 * ho);
+  const sensitivities: Record<ValueRef, number> = { [parent.ref]: dMean };
+  for (const [r, d] of Object.entries(dOwn) as [ValueRef, number][]) if (d !== 0 && r !== parent.ref) sensitivities[r] = k * d;
+  const variance = p.sd * p.sd + (dMean * parent.total) ** 2 + extra(k);
+  return value(p.value, Math.sqrt(variance), p.sd, { ctx, sensitivities, sessions, df });
+};
+
+/** A profile without data of its own: exactly its parent ± √(τ_b² + the parent's total), own τ_b (C86, R63). */
+const parentValue = (parent: { value: number; total: number; ref: ValueRef }, tb: number, ctx: EstimatorCtx): ProfileValue =>
+  value(parent.value, Math.hypot(tb, parent.total), tb, { ctx, sensitivities: { [parent.ref]: 1 }, noData: true });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The difficulty slope (math §5.4, R8; review C9; ruling Q1 a)
+//
+// One session's statistic (quick, raw values only, C31): its ref, round, age weight, lobby difficulty and the AI drivers
+// that drove counted AI laps in it (the offset's own lap rule, `measureDrivers`: push sessions only), with the drivers
+// its association names. `estimate` reads each such driver's session value of `driver-pace.offset` (its `levelReads`,
+// R38, R40): θ_s = p_d + u_d,w + u_d,s + (δ_d − δ_read) · (D − 90), the offset having subtracted the slope `read` gives
+// (δ_read, `read(d, difficultySlope)`). The trend of θ_s against D − 90 across rounds (GLS, the intercept flat and
+// integrated out; each round's sessions sharing its round level τ_d,W, each its session level τ_d,S, the offset's τs of
+// the profile, else its population's; age weights multiplying each session's precision) is δ_d − δ_read, so the
+// driver's own slope is δ_read + the trend ± its spread. One difficulty across every round: no trend, no data. Each AI
+// driver pulled toward the global slope δ_diff (`session-levels.difficultySlope`, the AI driver population's); a person,
+// whose frames carry no difficulty term, stands at it ± the AI population's between spread (Q1 a). The populations'
+// own values are roots: the AI population's from its drivers' slopes toward its declared default, driver defaults' its
+// root as it stands. A session's own slope does not exist (one difficulty per session): `observe` gives none.
+
+type SlopeSession = {
+  ref: SessionRef;
+  round: string;
+  weight: number;
+  difficulty: number | null;
+  /** The AI drivers with counted AI laps (the offset's rule): whose session value of the offset exists. */
+  drove: readonly ProfileId[];
+  named: { ai: readonly ProfileId[]; human: readonly ProfileId[] };
+};
+type SlopeStat = readonly SlopeSession[];
+
+function measureSlope(slice: DeepReadonly<SessionSlice>): SlopeStat {
+  const s = measureDrivers(slice)[0] as DriverSession;
+  const drove = [...new Set(s.laps.filter((l) => l.role === 'ai').map((l) => l.driver))].sort();
+  return [{ ref: s.ref, round: s.round, weight: 1, difficulty: s.difficulty, drove, named: s.named }];
+}
+
+/** One session's value of the trend: `y ± √v` at `x` = D − 90, its round, age weight and the session value's sensitivities. */
+type TrendPoint = { y: number; v: number; x: number; a: number; round: string; dy: Readonly<Record<ValueRef, number>>; ref: SessionRef };
+
+/**
+ * The GLS slope of `y` on `x` with a flat intercept: each round's points sharing a round level (τ_R², ÷ the round's mean
+ * age weight), each point its own (τ_S²) and its spread (÷ its age weight). Its value, spread and each point's
+ * coefficient (b = Σ c_i y_i); null where the points hold no trend (one difficulty).
+ */
+function trend(points: readonly TrendPoint[], tauR: number, tauS: number): { b: number; se: number; c: number[] } | null {
+  const rounds = new Map<string, number[]>();
+  points.forEach((p, i) => rounds.set(p.round, [...(rounds.get(p.round) ?? []), i]));
+  const q1 = new Float64Array(points.length);
+  const qx = new Float64Array(points.length);
+  for (const idx of rounds.values()) {
+    const meanA = idx.reduce((s, i) => s + (points[i] as TrendPoint).a, 0) / idx.length;
+    const w = (tauR * tauR) / meanA;
+    let su = 0;
+    let sux = 0;
+    const u = idx.map((i) => {
+      const p = points[i] as TrendPoint;
+      const ui = p.a / (p.v + tauS * tauS);
+      su += ui;
+      sux += ui * p.x;
+      return ui;
+    });
+    const k = 1 + w * su;
+    idx.forEach((i, j) => {
+      const ui = u[j] as number;
+      q1[i] = ui - (w * ui * su) / k;
+      qx[i] = ui * (points[i] as TrendPoint).x - (w * ui * sux) / k;
+    });
+  }
+  let a00 = 0;
+  let a01 = 0;
+  let a11 = 0;
+  points.forEach((p, i) => {
+    a00 += q1[i] as number;
+    a01 += (q1[i] as number) * p.x;
+    a11 += (qx[i] as number) * p.x;
+  });
+  const det = a00 * a11 - a01 * a01;
+  if (!(a00 > 0) || !(det > 1e-9 * a00 * a11)) return null;
+  const c = points.map((_, i) => (a00 * (qx[i] as number) - a01 * (q1[i] as number)) / det);
+  const b = points.reduce((s, p, i) => s + (c[i] as number) * p.y, 0);
+  return { b, se: Math.sqrt(a00 / det), c };
+}
+
+function estimateSlopes(s: SlopeStat, prior: ReadValue, read: ReadValue, ctx: EstimatorCtx): ProfileValues {
+  const out: ProfileValues = {};
+  const named = { ai: new Set<ProfileId>(), human: new Set<ProfileId>() };
+  const points = new Map<ProfileId, TrendPoint[]>();
+  for (const session of s) {
+    for (const p of session.named.ai) named.ai.add(p);
+    for (const p of session.named.human) named.human.add(p);
+    if (!(session.weight > 0) || session.difficulty === null) continue;
+    for (const d of session.drove) {
+      const v = read(d, KEY, session.ref);
+      const y = numberOf(v);
+      if (v === undefined || y === undefined) continue;
+      points.set(d, [...(points.get(d) ?? []), { y, v: v.total * v.total, x: session.difficulty - DIFFICULTY_CENTRE, a: session.weight, round: session.round, dy: v.sensitivities, ref: session.ref }]);
+    }
+  }
+  for (const p of [AI_POPULATION, DRIVER_DEFAULTS]) {
+    named.ai.delete(p);
+    named.human.delete(p);
+  }
+
+  // each AI driver's data-only slope: the slope the offset subtracted plus the trend of its session values
+  const own = new Map<ProfileId, { value: number; se: number; dOwn: Record<ValueRef, number>; sessions: SessionRef[]; n: number }>();
+  for (const [d, ps] of [...points].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const subtracted = numberOf(read(d, DIFFICULTY_SLOPE));
+    if (subtracted === undefined) continue;
+    const t = trend(ps, offsetTau(read, d, AI_POPULATION, TAU_ROUND), offsetTau(read, d, AI_POPULATION, TAU_SESSION));
+    if (t === null) continue;
+    const dOwn: Record<ValueRef, number> = {};
+    ps.forEach((p, i) => {
+      for (const [r, x] of Object.entries(p.dy) as [ValueRef, number][]) {
+        // the slope the session values subtracted cancels against the one added back (Σ c_i x_i = 1)
+        if (splitRef(r)[1] === DIFFICULTY_SLOPE) continue;
+        dOwn[r] = (dOwn[r] ?? 0) + (t.c[i] as number) * x;
+      }
+    });
+    own.set(d, { value: subtracted + t.b, se: t.se, dOwn, sessions: [...new Set(ps.map((p) => p.ref))], n: ps.length });
+  }
+
+  const parent = { ...readNumber(read, AI_POPULATION, GLOBAL_SLOPE), ref: refOf(AI_POPULATION, GLOBAL_SLOPE) };
+  const deviations = [...own.values()].map((o) => ({ y: o.value - parent.value, v: o.se * o.se }));
+  const tbValue = betweenSpread(deviations, prior, AI_POPULATION, SLOPE_TAU_BETWEEN, ctx);
+  const tb = numberOf(tbValue) as number;
+  const aiRoot = rootValue(prior, AI_POPULATION, DIFFICULTY_SLOPE, ctx);
+  const pop = populationValue([...own.values()], tb, aiRoot);
+  out[AI_POPULATION] = {
+    [DIFFICULTY_SLOPE]: own.size === 0 ? aiRoot : value(pop.value, pop.sd, pop.sd, { ctx, sessions: [...new Set([...own.values()].flatMap((o) => o.sessions))] }),
+    [SLOPE_TAU_BETWEEN]: tbValue,
+  };
+  out[DRIVER_DEFAULTS] = { [DIFFICULTY_SLOPE]: rootValue(prior, DRIVER_DEFAULTS, DIFFICULTY_SLOPE, ctx) };
+  for (const d of [...new Set([...named.ai, ...own.keys()])].sort()) {
+    const o = own.get(d);
+    out[d] = { [DIFFICULTY_SLOPE]: o === undefined ? parentValue(parent, tb, ctx) : pulledValue(o, parent, tb, o.dOwn, () => 0, ctx, o.sessions, Math.max(0, o.n - 2)) };
+  }
+  // a person: the global slope ± the AI population's between spread (Q1 a); its frames carry no difficulty term
+  for (const d of [...named.human].sort()) if (out[d] === undefined) out[d] = { [DIFFICULTY_SLOPE]: parentValue(parent, tb, ctx) };
+  return out;
+}
+
+function slopeEstimator(): Estimator<SlopeStat> {
+  return {
+    id: SLOPE_ID,
+    unit: UNIT,
+    entries: entriesOfEstimator(SLOPE_ID),
+    blockBecause: "a driver's own difficulty slope and the AI population's between spread around the global slope rest on the same drivers' trends (math §4.3): the spread is learned from the slopes it pulls",
+    isolatedBy:
+      "the trend of an AI driver's round levels against lobby difficulty across rounds (math §5.4, R8): its push sessions' own values of driver-pace.offset (levelReads, review C9), each net of the slope the offset subtracted, regressed on D − 90 with the round level τ_d,W as the scatter around the trend; one difficulty gives no trend",
+    reads: [LEVELS_ID, ID],
+    levelReads: [ID],
+    kind: 'quick',
+    version: VERSION,
+    parents: {
+      [DIFFICULTY_SLOPE]: { aiDriver: { profile: AI_POPULATION, key: GLOBAL_SLOPE }, person: { profile: AI_POPULATION, key: GLOBAL_SLOPE }, aiPopulation: null, driverDefaults: null },
+      [SLOPE_TAU_BETWEEN]: { aiPopulation: null },
+    },
+    measure: (slice) => measureSlope(slice),
+    empty: [],
+    combine: (a, b) => (b.length === 0 ? a : a.length === 0 ? b : [...a, ...b]),
+    subtract: (a, b) => subtractSessions(a, b),
+    discount: (s, factor) => (factor === 1 ? s : s.map((x) => ({ ...x, weight: x.weight * factor }))),
+    estimate: (s, prior, read, ctx) => estimateSlopes(s, prior, read, ctx),
+    fromValue: () => [],
+    observe: () => ({ values: {}, blocks: [] }),
+  };
+}
+
+/** `a` less its last sessions `b` (a list statistic's subtract). */
+function subtractSessions<T>(a: readonly T[], b: readonly T[]): readonly T[] {
+  if (b.length === 0) return a;
+  if (b.length > a.length) throw new Error('driver-pace: subtracting more sessions than the statistic holds');
+  a.slice(a.length - b.length).forEach((s, i) => {
+    if (JSON.stringify(s) !== JSON.stringify(b[i])) throw new Error('driver-pace: subtracting a session that is not the last ones combined');
+  });
+  return a.slice(0, a.length - b.length);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Race mode (math §2.1, §5.3; review F1, I5; R44, R55, R60, R68; ruling Q2 a)
+//
+// One session's statistic (quick, raw values only, C31): every session its ref, round, kind and named drivers; a race
+// (not equal-car: the equalised car's pace is unknown, Q2 a) its counted laps by the offset's lap rule (clean, outside
+// warm-up windows, a named dry slick, fuel and wear known). A race lap's own value is its time less its absolute push
+// prediction by the one lap formula (`lapFormulaMs`, race mode at 0): T and the driver's push pace as `read` gives them
+// for that race (in learning their session values there: the round levels given the round's push sessions, review I5;
+// in a run the snapshot's), and every other learned value the formula holds (R44), ÷ T. Never against the field
+// reference (review F1), and the race's shared E ignored: each driver's race observation independent (R55). A driver
+// role's race value is the mean over its laps, its variance its lap noise over them ÷ T² (`observe`); `estimate` pools
+// a driver's races by precision, each race's variance widened by the role's race-session level (ν / (ν − 2) · τ_d,S²) (age weights multiplying it), each race taught only when its round has a push session
+// in the statistic, the read values' spreads carried by their sensitivities (a race's own reads, its session values,
+// independent between races; the learned ones shared). The cut (R60): the AI stage on AI-driven laps, persons after
+// on human-driven ones; no value of one stage reads the other's. Each driver pulled toward its population's race mode;
+// the populations' values from their drivers' toward their roots.
+
+type ModeSession = DriverSession & { kind: SessionSlice['kind'] };
+type ModeStat = readonly ModeSession[];
+
+function measureMode(slice: DeepReadonly<SessionSlice>): ModeStat {
+  const s = measureDrivers(slice, ['race'], { equalCars: false })[0] as DriverSession;
+  return [{ ...s, kind: slice.kind }];
+}
+
+/** One race's value of one driver role: `y ± √v` (pctLap), its laps, each read value's derivative and the totals read. */
+type RaceObs = { y: number; v: number; n: number; dy: Record<ValueRef, number>; totals: Record<ValueRef, number> };
+
+/** Each driver role of `role` in race `s`: the mean of its laps' own values, from `prep` (the absolute push prediction). */
+function raceDrivers(prep: Prepared | null, role: Role): Map<ProfileId, RaceObs> {
+  const out = new Map<ProfileId, RaceObs>();
+  if (prep === null) return out;
+  const nr = prep.refs.length;
+  const T = prep.baseMs;
+  const acc = new Map<ProfileId, { n: number; sum: number; noise: number; dy: Float64Array }>();
+  prep.laps.forEach((l, k) => {
+    if (l.role !== role) return;
+    let a = acc.get(l.driver);
+    if (a === undefined) {
+      a = { n: 0, sum: 0, noise: 0, dy: new Float64Array(nr) };
+      acc.set(l.driver, a);
+    }
+    const sigma = prep.sigma[k] as number;
+    a.sum += l.ms - (prep.predMs[k] as number);
+    a.n += 1;
+    a.noise += sigma * sigma;
+    for (let j = 0; j < nr; j++) a.dy[j] = (a.dy[j] as number) - (prep.D[k * nr + j] as number);
+  });
+  for (const [driver, a] of acc) {
+    const y = a.sum / a.n / T;
+    const dy: Record<ValueRef, number> = {};
+    const totals: Record<ValueRef, number> = {};
+    for (let j = 0; j < nr; j++) {
+      const x = (a.dy[j] as number) / a.n / T - (j === 0 ? y / T : 0);
+      if (x === 0) continue;
+      dy[prep.refs[j] as ValueRef] = x;
+      totals[prep.refs[j] as ValueRef] = prep.totals[j] as number;
+    }
+    out.set(driver, { y, v: a.noise / (a.n * a.n) / (T * T), n: a.n, dy, totals });
+  }
+  return out;
+}
+
+/** The race's laps with their absolute push predictions at `read` for that race. */
+const prepareRace = (s: ModeSession, read: ReadValue): Prepared | null => (s.laps.length === 0 ? null : prepare(s, (p, k) => read(p, k, s.ref), true));
+
+/** One profile's race: its value, variance (with its race session level), age weight, derivatives and the totals read, and which reads are the race's own. */
+type ModeGroup = { y: number; v: number; a: number; dy: Readonly<Record<ValueRef, number>>; totals: Readonly<Record<ValueRef, number>>; local: ReadonlySet<ValueRef>; ref: SessionRef };
+
+/**
+ * Per driver role of `role`, its races that teach (their round has a push session; weight > 0). Each race's variance
+ * holds the role's race-session level besides its lap noise (E9 round 2 Q2 b; R55: each race independent, so the spread
+ * counts races, not laps): the offset's τ_d,S of the role (its own where learned, else its population's, R61), a
+ * Student-t level entering the normal approximation as ν / (ν − 2) · τ² (the chain's one rule).
+ */
+function modeData(s: ModeStat, role: Role, population: ProfileId, read: ReadValue, nu: number): Map<ProfileId, ModeGroup[]> {
+  const levelFactor = predictiveFactor(nu);
+  const pushRounds = new Set(s.filter((x) => x.weight > 0 && PUSH_KINDS.includes(x.kind)).map((x) => x.round));
+  const data = new Map<ProfileId, ModeGroup[]>();
+  for (const session of s) {
+    if (!(session.weight > 0) || session.kind !== 'race' || !pushRounds.has(session.round)) continue;
+    for (const [d, o] of raceDrivers(prepareRace(session, read), role)) {
+      if (!(o.v > 0) || !Number.isFinite(o.v)) continue;
+      const tauS = offsetTau(read, d, population, TAU_SESSION);
+      const v = o.v + levelFactor * tauS * tauS;
+      // the reads that are this race's own (a session value of a levelReads entry), not the learned value every race shares
+      const local = new Set<ValueRef>();
+      for (const r of Object.keys(o.dy) as ValueRef[]) {
+        const [p, k] = splitRef(r);
+        const here = read(p, k, session.ref);
+        const learned = read(p, k);
+        if (here !== learned && (numberOf(here) !== numberOf(learned) || here?.total !== learned?.total)) local.add(r);
+      }
+      data.set(d, [...(data.get(d) ?? []), { y: o.y, v, a: session.weight, dy: o.dy, totals: o.totals, local, ref: session.ref }]);
+    }
+  }
+  return data;
+}
+
+/** One profile's data-only race mode (flat prior): the precision-weighted mean of its races, each read value's derivative, the races' coefficients. */
+function modeOwn(groups: readonly ModeGroup[]): { value: number; se: number; dOwn: Record<ValueRef, number>; c: number[] } {
+  let prec = 0;
+  let sum = 0;
+  for (const g of groups) {
+    prec += g.a / g.v;
+    sum += (g.a / g.v) * g.y;
+  }
+  const c = groups.map((g) => g.a / g.v / prec);
+  const dOwn: Record<ValueRef, number> = {};
+  groups.forEach((g, i) => {
+    for (const [r, x] of Object.entries(g.dy) as [ValueRef, number][]) dOwn[r] = (dOwn[r] ?? 0) + (c[i] as number) * x;
+  });
+  return { value: sum / prec, se: 1 / Math.sqrt(prec), dOwn, c };
+}
+
+/** The read values' part of a pulled race mode's variance at pull factor `k`: a race's own reads independent, the shared ones together. */
+const modeReadVariance = (groups: readonly ModeGroup[], c: readonly number[], k: number): number => {
+  let variance = 0;
+  const shared = new Map<ValueRef, { d: number; t: number }>();
+  groups.forEach((g, i) => {
+    for (const [r, x] of Object.entries(g.dy) as [ValueRef, number][]) {
+      const t = g.totals[r] ?? 0;
+      if (g.local.has(r)) variance += (k * (c[i] as number) * x * t) ** 2;
+      else {
+        const e = shared.get(r) ?? { d: 0, t };
+        e.d += (c[i] as number) * x;
+        shared.set(r, e);
+      }
+    }
+  });
+  for (const { d, t } of shared.values()) variance += (k * d * t) ** 2;
+  return variance;
+};
+
+function estimateModes(s: ModeStat, prior: ReadValue, read: ReadValue, ctx: EstimatorCtx): ProfileValues {
+  const out: ProfileValues = {};
+  for (const { role, population } of STAGES) {
+    const named = new Set<ProfileId>();
+    for (const session of s) for (const p of session.named[role]) named.add(p);
+    const data = modeData(s, role, population, read, ctx.hyper.nu);
+    for (const d of data.keys()) named.add(d);
+    named.delete(AI_POPULATION);
+    named.delete(DRIVER_DEFAULTS);
+    const own = new Map([...data].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([d, gs]) => [d, modeOwn(gs)] as const));
+    const tbValue = betweenSpread([...own.values()].map((o) => ({ y: o.value, v: o.se * o.se })), prior, population, MODE_TAU_BETWEEN, ctx);
+    const tb = numberOf(tbValue) as number;
+    const root = rootValue(prior, population, RACE_MODE, ctx);
+    const pop = populationValue([...own.values()], tb, root);
+    const sessions = [...new Set([...data.values()].flatMap((gs) => gs.map((g) => g.ref)))];
+    out[population] = {
+      [RACE_MODE]: own.size === 0 ? root : value(pop.value, pop.sd, pop.sd, { ctx, sessions }),
+      [MODE_TAU_BETWEEN]: tbValue,
+      // the settings' spread about the pooled race mode: a root, learned by M7a's setting pool (R68), never here
+      [MODE_RL_BETWEEN]: rootValue(prior, population, MODE_RL_BETWEEN, ctx),
+    };
+    const parent = { value: pop.value, total: pop.sd, ref: refOf(population, RACE_MODE) };
+    for (const d of [...named].sort()) {
+      const o = own.get(d);
+      const gs = data.get(d) ?? [];
+      out[d] = {
+        [RACE_MODE]:
+          o === undefined
+            ? parentValue(parent, tb, ctx)
+            : pulledValue(o, parent, tb, o.dOwn, (k) => modeReadVariance(gs, o.c, k), ctx, [...new Set(gs.map((g) => g.ref))], Math.max(0, gs.length - 1)),
+      };
+    }
+  }
+  return out;
+}
+
+function modeEstimator(): Estimator<ModeStat> {
+  return {
+    id: MODE_ID,
+    unit: UNIT,
+    entries: entriesOfEstimator(MODE_ID),
+    blockBecause: "a driver's race mode, its population's between spread and the race-length spread rest on the same drivers' races (math §4.3; R68): the spreads are learned from the values they pull",
+    isolatedBy:
+      "a round's race laps outside warm-up windows against the round's absolute push prediction: every learned value the lap formula holds plus the round levels given the round's push sessions (T and the driver's push pace through levelReads, review I5), never against the field reference (review F1); each driver's race observation independent, the race's shared E ignored (R55); only rounds with a push session and a race; equal-car races none (Q2 a); AI-driven laps for AI drivers, persons after on human-driven laps (the cut)",
+    reads: [CAR_OFFSET, 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution', LEVELS_ID, ID, SLOPE_ID],
+    levelReads: [ID, LEVELS_ID],
+    kind: 'quick',
+    version: VERSION,
+    parents: {
+      [RACE_MODE]: { aiDriver: { profile: AI_POPULATION, key: RACE_MODE }, person: { profile: DRIVER_DEFAULTS, key: RACE_MODE }, aiPopulation: null, driverDefaults: null },
+      [MODE_TAU_BETWEEN]: { aiPopulation: null, driverDefaults: null },
+      [MODE_RL_BETWEEN]: { aiPopulation: null, driverDefaults: null },
+    },
+    measure: (slice) => measureMode(slice),
+    empty: [],
+    combine: (a, b) => (b.length === 0 ? a : a.length === 0 ? b : [...a, ...b]),
+    subtract: (a, b) => subtractSessions(a, b),
+    discount: (s, factor) => (factor === 1 ? s : s.map((x) => ({ ...x, weight: x.weight * factor }))),
+    estimate: (s, prior, read, ctx) => estimateModes(s, prior, read, ctx),
+    fromValue: () => [],
+    // one race's own value of each driver role it observes (pctLap), the reads as `read` gives them
+    observe: (s, read) => {
+      const values: Record<ValueRef, Observation> = {};
+      for (const session of s) {
+        if (session.kind !== 'race') continue;
+        const prep = prepareRace(session, read);
+        for (const { role } of STAGES) {
+          for (const [d, o] of raceDrivers(prep, role)) {
+            if (!(o.v > 0) || !Number.isFinite(o.v)) continue;
+            values[refOf(d, RACE_MODE)] = { kind: 'normal', value: o.y, variance: o.v, df: Math.max(0, o.n - 1), sensitivities: o.dy };
+          }
+        }
+      }
+      return { values, blocks: [] };
+    },
+    // R68: one setting group's data-only race mode per driver role (flat prior, no parent, no pull; kind 2: no τs)
+    estimateGroup: (s, read, _taus, ctx) => {
+      const values: Record<ValueRef, { value: number; se: number }> = {};
+      for (const { role, population } of STAGES) {
+        for (const [d, gs] of modeData(s, role, population, read, ctx.hyper.nu)) {
+          const o = modeOwn(gs);
+          values[refOf(d, RACE_MODE)] = { value: o.value, se: o.se };
+        }
+      }
+      return { values, blocks: [], rates: {} };
+    },
+  };
+}
+
+/** Every estimator of `driver-pace`, in chain order: the offset, then the difficulty slope and race mode, each after its reads. */
+export const DRIVER_PACE_ESTIMATORS: readonly Estimator<unknown>[] = [offsetEstimator() as Estimator<unknown>, slopeEstimator() as Estimator<unknown>, modeEstimator() as Estimator<unknown>];

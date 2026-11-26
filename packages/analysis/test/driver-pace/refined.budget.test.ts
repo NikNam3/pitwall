@@ -7,9 +7,9 @@ import { carDriverSpans, known, type Association, type ProfileId } from '@pitwal
 import { createRng, type EngineView, type Estimator } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
-import { DRIVER_PACE_ESTIMATORS, refinedCalculator, roundCalculator, roundId } from '../../src/index.ts';
+import { DRIVER_PACE_ESTIMATORS, refinedCalculator, refinedId, roundCalculator, roundId } from '../../src/index.ts';
 import { learned, openDriverSpan } from '../shared/refine/support.ts';
-import { AI_DRIVERS, aiDriverOf, basisOf, carOfSlot, driverSession, driverValues, KEY, LIVE, merged, storedOf, TAU_ROUND, TAU_SESSION } from './support.ts';
+import { AI_DRIVERS, aiDriverOf, basisOf, carOfSlot, driverSession, driverValues, KEY, levelsStubOutputs, LIVE, merged, MODE_ID, SLOPE_ID, storedOf, TAU_ROUND, TAU_SESSION } from './support.ts';
 
 const PASSES = 5;
 /** At most 2 ms per pass of a refined calculator (Global constraints). */
@@ -48,10 +48,25 @@ const best = (run: () => void): number => {
   return min;
 };
 
+/**
+ * The outputs every estimator before `e` in the unit's chain hands on at `frame` (their round and refined outputs), with
+ * `session-levels.levels`' (E8, not built yet: planted, no level of its own): what `e`'s calculators read. Untimed.
+ */
+const upstreamAt = (e: Estimator<unknown>, frame: number): Map<string, unknown> => {
+  const outputs = levelsStubOutputs(roundId, refinedId);
+  for (const u of DRIVER_PACE_ESTIMATORS as readonly Estimator<unknown>[]) {
+    if (u.id === e.id) break;
+    outputs.set(roundId(u.id), roundCalculator(u).compute(viewAt(frame, outputs)));
+    outputs.set(refinedId(u.id), refinedCalculator(u, { live: LIVE }).compute(viewAt(frame, outputs)));
+  }
+  return outputs;
+};
+
 describe('driver-pace refinement budgets', () => {
   for (const e of DRIVER_PACE_ESTIMATORS as readonly Estimator<unknown>[]) {
     it(`budget: round:${e.id}, three full basis practices, at most ${ROUND_MS} ms per run`, () => {
-      const view = viewAt(race.framesOfLap(70)[0]!);
+      const frame = race.framesOfLap(70)[0]!;
+      const view = viewAt(frame, upstreamAt(e, frame));
       const calc = roundCalculator(e);
       expect(calc.compute(view).known).toBe(true);
       const ms = best(() => calc.compute(view));
@@ -61,7 +76,8 @@ describe('driver-pace refinement budgets', () => {
 
     it(`budget: refined:${e.id} over lap 70 of the long race, at most ${REFINED_MS} ms per pass`, () => {
       const frames = race.framesOfLap(70);
-      const outputs = new Map<string, unknown>([[roundId(e.id), roundCalculator(e).compute(viewAt(frames[0]!))]]);
+      const outputs = upstreamAt(e, frames[0]!);
+      outputs.set(roundId(e.id), roundCalculator(e).compute(viewAt(frames[0]!, outputs)));
       const views = frames.map((f) => viewAt(f, outputs));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(e, { live: LIVE });
@@ -75,7 +91,7 @@ describe('driver-pace refinement budgets', () => {
     }, 120_000);
   }
 
-  it('the budgets run for the row’s estimator driver-pace.offset', () => {
-    expect((DRIVER_PACE_ESTIMATORS as readonly Estimator<unknown>[]).map((e) => e.id)).toContain('driver-pace.offset');
+  it('the budgets run for the rows’ estimators driver-pace.offset (E11), driver-pace.difficulty-slope and driver-pace.race-mode (E9)', () => {
+    expect((DRIVER_PACE_ESTIMATORS as readonly Estimator<unknown>[]).map((e) => e.id)).toEqual(expect.arrayContaining(['driver-pace.offset', SLOPE_ID, MODE_ID]));
   });
 });

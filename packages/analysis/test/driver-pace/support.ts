@@ -11,9 +11,9 @@ import { carDriverSpans, carId, known, type EntryKey, type ProfileId, type Profi
 import type { DeepReadonly, ProfileValues, Rng, SessionSlice } from '@pitwall/engine/readers';
 import type { RatingParent, Simulated } from '../../../engine/test/support/estimator-properties.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
-import { sliceOf } from '../../src/index.ts';
+import { ALL_ENTRIES, sliceOf } from '../../src/index.ts';
 import { AI_DRIVERS, aiDriverOf, BETA, carOfSlot, carValues, defaultOf, LAP_NOISE_MS, plantedOffsets, pushSession, R_REF, ratingOf, TEAMS } from '../car-pace/support.ts';
-import { declaredValues, lapNoiseValues, merged, normal, TRACKS } from '../tyre-pace/support.ts';
+import { CTX, declaredValues, lapNoiseValues, merged, normal, TRACKS } from '../tyre-pace/support.ts';
 
 export { CTX, docParents, merged, normal, statistics } from '../tyre-pace/support.ts';
 export { AI_DRIVERS, aiDriverOf, basisOf, BETA, carOfSlot, defaultOf, LAP_NOISE_MS, MY_TEAM, plantedOffsets, pushSession, R_REF, ratingOf, storedOf, TEAMS } from '../car-pace/support.ts';
@@ -221,3 +221,188 @@ export const driverValues = (
 
 /** Each slot's car (E7's seats: the ten teams two slots each). */
 export const carsOf = (n = 20): ProfileId[] => Array.from({ length: n }, (_, s) => carOfSlot(s));
+
+// =====================================================================================================================
+// E9: `driver-pace.difficulty-slope` and `driver-pace.race-mode` (race model Plan 2 E9; math §2.1, §5.2–§5.4; design
+// §2, §8; R44, R55, R60, R68; review C9, F1, I5). Planted numbers are this file's own; the global slope's declared
+// default is read from the catalogue and only used as an input (what the laps carry and the snapshot holds).
+
+export const SLOPE_ID = 'driver-pace.difficulty-slope';
+export const MODE_ID = 'driver-pace.race-mode';
+export const OFFSET_ID = 'driver-pace.offset';
+export const LEVELS_ID = 'session-levels.levels';
+export const SLOPE = 'driver-pace.difficultySlope';
+export const SLOPE_TAU_BETWEEN = 'driver-pace.difficultySlope.tauBetween';
+export const MODE = 'driver-pace.raceMode';
+export const MODE_TAU_BETWEEN = 'driver-pace.raceMode.tauBetween';
+export const MODE_RL_BETWEEN = 'driver-pace.raceMode.raceLengthBetween';
+/** δ_diff, the global AI difficulty slope (`session-levels.levels`'s, held by the AI driver population): the driver slope's parent. */
+export const GLOBAL_SLOPE = 'session-levels.difficultySlope';
+export const BASE = 'session-levels.base';
+
+/** The global slope's declared default (an input: what the laps carry and the snapshot holds unless a test plants another). */
+export const G: number = (() => {
+  const d = ALL_ENTRIES.find((e) => e.key === GLOBAL_SLOPE);
+  if (d === undefined || !('value' in d.declared) || !d.declared.value.known) throw new Error(`${GLOBAL_SLOPE} has no declared number`);
+  return d.declared.value.value;
+})();
+
+/** The planted spread of the AI drivers' own slopes about the global one (perPoint). */
+export const SLOPE_SPREAD = 0.0002;
+/** The planted field race mode (pctLap): +2 % (review F1's test). */
+export const FIELD_MODE = 0.02;
+/** The planted spread of the drivers' race modes about the field's (pctLap). */
+export const MODE_SPREAD = 0.002;
+/** The spread of a learned push pace (or round level) the snapshot holds for the race-mode tests: tight, as after a full round of push sessions. */
+export const PACE_TOTAL = 0.0003;
+
+/** Each slot's fuel at a race's start (kg): enough for `RACE_LAPS` laps at 1.5 kg per lap, different per team. */
+export const raceFuel = (slot: number): number => 40 + 2 * Math.floor(slot / 2) + (slot % 2);
+export const RACE_LAPS = 15;
+
+/** `slice` at lobby difficulty `d` (its settings' `aiDifficulty`). */
+export const atDifficulty = (slice: DeepReadonly<SessionSlice>, d: number): DeepReadonly<SessionSlice> =>
+  ({ ...slice, settings: { ...slice.settings, aiDifficulty: known(d, 0) } }) as DeepReadonly<SessionSlice>;
+
+/**
+ * One session (`driverSession`) at lobby difficulty `difficulty` (default 90) whose laps also carry, as `T · x` on every
+ * lap (the lap formula is linear in its %-terms): on AI-driven slots the difficulty term `slope(s) · (D − 90)` (default
+ * every slot at the global slope `G`), and in a race each slot's race mode `mode(s)` (default 0). A race runs
+ * `RACE_LAPS` laps on `raceFuel` unless told otherwise.
+ */
+export const paceSession = (
+  o: Parameters<typeof driverSession>[0] & { difficulty?: number; slope?: (slot: number) => number; mode?: (slot: number) => number },
+): DeepReadonly<SessionSlice> => {
+  const { difficulty, slope, mode, dev, ...rest } = o;
+  const d = difficulty ?? 90;
+  const race = (o.kind ?? 'practice') === 'race';
+  const human = o.human ?? [];
+  const extra = (s: number): number => (dev?.(s) ?? 0) + (human.includes(s) ? 0 : (slope?.(s) ?? G) * (d - 90)) + (race ? (mode?.(s) ?? 0) : 0);
+  const slice = driverSession({ ...rest, ...(race && { laps: o.laps ?? RACE_LAPS, fuel: o.fuel ?? raceFuel }), dev: extra });
+  return atDifficulty(slice, d);
+};
+
+/**
+ * The values a run snapshot (or learning's stage before) holds for the E9 tests: `driverValues`, and each driver's
+ * learned push pace `pace(driver)` (default its parent: an AI driver's rating default, a person's 0) at ± `PACE_TOTAL`;
+ * each AI driver's `driver-pace.difficultySlope` at `slope(driver)` (default `G`), the global slope `G` on the AI driver
+ * population; both populations' race-mode between spreads (`MODE_SPREAD`) and race-length spreads, the AI population's
+ * slope between spread (`SLOPE_SPREAD`).
+ */
+export const modeValues = (
+  o: { cars?: Readonly<Record<ProfileId, number>>; persons?: readonly ProfileId[]; pace?: (driver: ProfileId) => number; slope?: (driver: ProfileId) => number } = {},
+): ProfileValues => {
+  const persons = o.persons ?? PERSONS;
+  const parentPace = (d: ProfileId): number => (d.startsWith('driver:person:') ? 0 : defaultOf(ratingOf(d)));
+  const drivers = [...AI_DRIVERS, ...persons];
+  return merged(
+    driverValues({ ...(o.cars !== undefined && { cars: o.cars }), persons }),
+    Object.fromEntries(drivers.map((d) => [d, { [KEY]: pv(o.pace?.(d) ?? parentPace(d), PACE_TOTAL), ...(d.startsWith('driver:ai:') && { [SLOPE]: pv(o.slope?.(d) ?? G, 0.0004) }) }])),
+    {
+      [AI_POPULATION]: { [GLOBAL_SLOPE]: pv(G, 0.0002), [SLOPE_TAU_BETWEEN]: pv(SLOPE_SPREAD, 0.0002), [MODE_TAU_BETWEEN]: pv(MODE_SPREAD, 0.002), [MODE_RL_BETWEEN]: pv(0.005, 0.005) },
+      [DRIVER_DEFAULTS]: { [MODE_TAU_BETWEEN]: pv(MODE_SPREAD, 0.002), [MODE_RL_BETWEEN]: pv(0.005, 0.005) },
+    },
+  );
+};
+
+/** The run's ν (`LEARN_HYPER_DEFAULTS.nu`, the pipeline hyperparameter levels are Student-t at; R25). */
+export const NU: number = CTX.hyper.nu;
+
+/** A Student-t deviate at integer ν and scale 1: z / √(χ²_ν / ν), χ²_ν as ν squared standard normals. */
+export const tDeviate = (rng: Rng, nu: number = NU): number => {
+  let chi2 = 0;
+  for (let i = 0; i < nu; i++) chi2 += normal(rng) ** 2;
+  return normal(rng) / Math.sqrt(chi2 / nu);
+};
+
+/**
+ * The driver role's session τ τ_d,S (`driver-pace.offset.tauSession`) a run reads in `values`: the driver's own where it
+ * is learned, else its population's (the AI driver population's for an AI driver, driver defaults' for a person; E9
+ * round 2 Q1 a, R61).
+ */
+export const tauSessionOf = (values: ProfileValues, driver: ProfileId): number => {
+  const own = values[driver]?.[TAU_SESSION];
+  if (own !== undefined && own.source.kind === 'learned') return num(own);
+  return num(values[driver.startsWith('driver:person:') ? DRIVER_DEFAULTS : AI_POPULATION]?.[TAU_SESSION]);
+};
+
+/** Track `track`'s T as `values` holds it (`session-levels.base`): what a draw's laps run at, so the snapshot plants no bias. */
+export const baseOf = (values: ProfileValues, track: ProfileId): number => num(values[track]?.[BASE]);
+
+/**
+ * A race-mode draw: two rounds, each on its own track (its laps at the T the snapshot holds for it: track 3's at 90 s,
+ * as the snapshot plants), a practice, a qualifying and a race each; twenty slots, the persons in `HUMAN_SLOTS`; the
+ * teams at planted car offsets. Each driver's push pace p_d = its parent + its own deviation (the snapshot holds it,
+ * tight: the round's push sessions taught it), no round or push-session levels (so the learned value is the round level
+ * a session-blind read gives); each driver's race mode m_d = `FIELD_MODE` + its own deviation (sd `MODE_SPREAD`,
+ * recentred), in the races' laps only; each race adds each driver's race-session level, Student-t at the run's ν with
+ * scale the role's τ_d,S as the snapshot holds it (`tauSessionOf`; E9 round 2 Q2 b: each race independent, R55).
+ * Plants each driver's `driver-pace.raceMode` and the AI driver population's (the AI drivers' mean).
+ */
+export const simulateRaceMode = (rng: Rng): Simulated => {
+  const offsets = plantedOffsets(rng);
+  const own = centred(rng, 20, DRIVER_SPREAD);
+  const modes = centred(rng, 20, MODE_SPREAD).map((x) => FIELD_MODE + x);
+  const parentPace = (slot: number): number => (HUMAN_SLOTS.includes(slot) ? 0 : defaultOf(ratingOf(aiDriverOf(slot))));
+  const pace = (slot: number): number => parentPace(slot) + (own[slot] as number);
+  const slots = Array.from({ length: 20 }, (_, s) => s);
+  const bySlot = new Map(slots.map((s) => [driverOfSlot(s, HUMAN_SLOTS), s]));
+  const values = modeValues({ cars: offsets, pace: (d) => (bySlot.has(d) ? pace(bySlot.get(d) as number) : d.startsWith('driver:person:') ? 0 : defaultOf(ratingOf(d))) });
+  const tauS = slots.map((s) => tauSessionOf(values, driverOfSlot(s, HUMAN_SLOTS)));
+  const sessions: DeepReadonly<SessionSlice>[] = [];
+  for (let r = 0; r < 2; r++) {
+    const { track } = TRACKS[rng.int(0, TRACKS.length - 1)]!;
+    const tMs = baseOf(values, track);
+    for (const kind of ['practice', 'qualifying', 'race'] as const) {
+      const level = kind === 'race' ? slots.map((s) => (tauS[s] as number) * tDeviate(rng)) : slots.map(() => 0);
+      sessions.push(
+        paceSession({
+          ref: `modes-${r}-${kind}`,
+          round: `round-${r}`,
+          kind,
+          track,
+          tMs,
+          index: sessions.length,
+          rng,
+          offsets,
+          human: HUMAN_SLOTS,
+          dev: (s) => (own[s] as number) + (level[s] as number),
+          mode: (s) => modes[s] as number,
+        }),
+      );
+    }
+  }
+  const aiSlots = slots.filter((s) => !HUMAN_SLOTS.includes(s));
+  const truth: Record<ProfileId, Record<EntryKey, number>> = Object.fromEntries(slots.map((s) => [driverOfSlot(s, HUMAN_SLOTS), { [MODE]: modes[s] as number }]));
+  truth[AI_POPULATION] = { [MODE]: aiSlots.reduce((a, s) => a + (modes[s] as number), 0) / aiSlots.length };
+  return { truth, sessions, values };
+};
+
+/** The difficulties of a slope draw's four rounds. */
+export const DIFFICULTIES: readonly number[] = [70, 80, 90, 100];
+
+/**
+ * A slope draw: four rounds on track 3, at the difficulties `DIFFICULTIES`, a practice and a qualifying each; the twenty
+ * AI slots' own slopes δ_d = `G` + a deviation (sd `SLOPE_SPREAD`, recentred), in the laps. The snapshot holds each AI
+ * driver's slope at its truth (learning's stage before: the laps then show no trend against it, which is what a
+ * session-blind read, the learned push pace in every session, says). Plants each AI driver's `driver-pace.difficultySlope`.
+ */
+export const simulateSlope = (rng: Rng): Simulated => {
+  const devs = centred(rng, 20, SLOPE_SPREAD);
+  const slope = (slot: number): number => G + (devs[slot] as number);
+  const sessions: DeepReadonly<SessionSlice>[] = [];
+  DIFFICULTIES.forEach((difficulty, r) => {
+    for (const kind of ['practice', 'qualifying'] as const) {
+      sessions.push(paceSession({ ref: `slopes-${r}-${kind}`, round: `round-${r}`, kind, index: sessions.length, rng, offsets: {}, difficulty, slope }));
+    }
+  });
+  const truth = Object.fromEntries(Array.from({ length: 20 }, (_, s) => [aiDriverOf(s), { [SLOPE]: slope(s) }]));
+  return { truth, sessions, values: modeValues({ slope: (d) => (AI_DRIVERS.slice(0, 20).includes(d) ? slope(Number(d.slice('driver:ai:'.length)) - 1) : G) }) };
+};
+
+/** The outputs `session-levels.levels` (E8, not built yet) hands the refinement: no round or session level of its own, so every read falls back to the snapshot. */
+export const levelsStubOutputs = (roundOf: (id: string) => string, refinedOf: (id: string) => string): Map<string, unknown> =>
+  new Map<string, unknown>([
+    [roundOf(LEVELS_ID), known({ round: {}, bySession: {}, observations: {} }, 0)],
+    [refinedOf(LEVELS_ID), known({ live: {}, next: {}, levels: [], nextLevels: [] }, 0)],
+  ]);
