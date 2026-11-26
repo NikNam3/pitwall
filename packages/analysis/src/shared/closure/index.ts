@@ -15,7 +15,9 @@
 // The closure (`closure`): per window the sum over its laps of the lap time less the lap formula (`lapFormulaMs`) at
 // the lap's state, with the values `values(car, role, compound)` gives for the lap's driver role (`driverRoleAt`, C39)
 // and compound; a stop window's laps less C2's stop cost over its in- and out-lap (`stopCostOverLaps`, ruling Q4 a; C43:
-// the out-lap's warm-up and its fresh offset outside the stretch are C2's, so the out-lap's lap formula holds neither).
+// the out-lap's warm-up and its fresh offset outside the stretch are C2's, so the out-lap's lap formula holds neither;
+// the stretch ends at the out-lap's first mini-sector boundary after pit exit, `pitExitBoundaryOf`, and a stop whose
+// boundary is unknown has no row).
 // Against the field: each lap's residual with the levels at 0 less the field reference of its same laps
 // (`fieldReference`, R42: the other cars' clean laps outside warm-up windows that started in a race-clock window around
 // it, each against its car's full learned prediction, R46); a window with a lap without a reference has none
@@ -47,6 +49,7 @@ import { neutralisationsOverlapping } from '../neutralised.ts';
 import { cleanLap, stopCondition, type StopCondition } from '../slices/conditions.ts';
 import type { DriverRole } from '../slices/driven.ts';
 import { dryLaps } from '../slices/dry.ts';
+import { pitExitBoundaryOf } from '../pit-stretch/exit-boundary.ts';
 import { membershipSourceOf } from '../slices/membership.ts';
 import { stopClasses } from '../slices/stops.ts';
 
@@ -70,9 +73,6 @@ const STINT_START_LAPS = 3;
 
 /** The race's laps a start window holds (the plan: "race laps 1–2"). */
 const START_LAPS = 2;
-
-/** The stopping car's stretch end, as a fraction of the out-lap from the timing line (see `stretchEndOf`). */
-const STRETCH_END_AT_LINE = 0;
 
 const LOSS_CURVE_KEYS: readonly EntryKey[] = [3, 6, 9, 12, 15, 20, 30].map((k) => `tyre-pace.lossCurve.${k}`);
 
@@ -169,13 +169,6 @@ const meanCorner = (c: DeepReadonly<LapRecord>['wearAtStartPct']): number | null
 
 /** A lap the model predicts: its record, values, state and start on the race clock. */
 type Predicted = { lap: DeepReadonly<LapRecord>; role: DriverRole; v: LapValues; s: LapState; startAt: Ms };
-
-/**
- * The stretch's end as a fraction of the out-lap from the timing line, for C2's out-lap remainder. The track file holds
- * no pit-exit position (TrackData), so the stretch is taken to end at the line: the new set's fresh offset counts over
- * the whole out-lap (Open question of the X1 report).
- */
-const stretchEndOf = (_slice: DeepReadonly<SessionSlice>): Known<number> => known(STRETCH_END_AT_LINE, 0);
 
 /**
  * Per window the closure row: what happened minus the model's terms. `values` gives a car's learned lap values for a
@@ -288,7 +281,8 @@ export function closure(
       const wait = s.wait(cost.value);
       if (!wait.known) continue;
       const lapV = (outLap ?? inLap ?? first).v;
-      const over = stopCostOverLaps(cost.value, lapV, inLap?.v ?? lapV, outLap?.v ?? lapV, wait.value, stretchEndOf(slice));
+      // the stretch ends at the out-lap's first mini-sector boundary after pit exit (round 2 ruling Q1 b; design §8)
+      const over = stopCostOverLaps(cost.value, lapV, inLap?.v ?? lapV, outLap?.v ?? lapV, wait.value, pitExitBoundaryOf(source, s.stop));
       if (!over.known) continue;
       own.forEach((p, i) => {
         if (p === inLap) modelledMs[i] = (modelledMs[i] as number) + over.value.inLapMs;
