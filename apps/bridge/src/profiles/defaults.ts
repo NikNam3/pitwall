@@ -131,13 +131,28 @@ function fileValue(declared: { file: 'track' | 'ratings'; field: string }, id: P
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-/** The grid's mean of a ratings-file field over every driver the file rates in it (r_ref, R70; review L9); `undefined` with none. */
-function ratingsMean(field: 'pace', ratings: RatingsFile): number | undefined {
-  const rated = Object.values(ratings.drivers as Record<string, unknown>).flatMap((d) => {
+/** Every finite value of a ratings-file field over the drivers the file rates in it. */
+function ratedValues(field: 'pace', ratings: RatingsFile): number[] {
+  return Object.values(ratings.drivers as Record<string, unknown>).flatMap((d) => {
     const v = isRec(d) ? d[field] : undefined;
     return typeof v === 'number' && Number.isFinite(v) ? [v] : [];
   });
+}
+
+/** The grid's mean of a ratings-file field over every driver the file rates in it (r_ref, R70; review L9); `undefined` with none. */
+function ratingsMean(field: 'pace', ratings: RatingsFile): number | undefined {
+  const rated = ratedValues(field, ratings);
   return rated.length === 0 ? undefined : rated.reduce((a, b) => a + b, 0) / rated.length;
+}
+
+/**
+ * The grid's standard deviation of a ratings-file field over every driver the file rates in it, the population sd (n
+ * denominator: the grid is the population; the ratings' spread, math §4); `undefined` with none.
+ */
+function ratingsSd(field: 'pace', ratings: RatingsFile): number | undefined {
+  const rated = ratedValues(field, ratings);
+  const mean = ratingsMean(field, ratings);
+  return mean === undefined ? undefined : Math.sqrt(rated.reduce((a, v) => a + (v - mean) ** 2, 0) / rated.length);
 }
 
 /**
@@ -172,7 +187,9 @@ export function declaredValue(entry: EntryDeclaration, id: ProfileId, sources: D
         ? orUnknown(fileValue(declared, id, sources))
         : 'value' in declared
           ? declared.value
-          : orUnknown(ratingsMean(declared.ratingsMean, sources.ratings));
+          : 'ratingsMean' in declared
+            ? orUnknown(ratingsMean(declared.ratingsMean, sources.ratings))
+            : orUnknown(ratingsSd(declared.ratingsSd, sources.ratings));
   const spread = value.known ? declared.spread : 0;
   const from = rating !== undefined
     ? `ratings file: ${RATING_DEFAULT.guess} × (ratings.pace − ratings.paceRef) of ${sources.ratings.version} (R70)`
