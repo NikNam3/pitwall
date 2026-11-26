@@ -13,13 +13,14 @@
 // the tyre part `statePartMs`'s (`T · freshOffset_k + lossScale_k × lossCurveAtMs(curve_k, wear %)`, R80; wear at the
 // lap's middle, the mean of the four corners at (start + end) / 2, Q3 a), progress L1's (`progressLapsIndexOfCurrent`,
 // R48: the field's mean completed laps at the lap's start), the fuel at the lap's start, σ_d the driver role's learned
-// `tyre-pace.lapNoiseMs` (Q1 a), T the median of the laps the fit takes through the shared `medianCleanLapMs` (Q2 b; the
-// laps taken, so a lap the fit does not take moves no value, not even through T).
+// `tyre-pace.lapNoiseMs` (Q1 a), T the track's learned `session-levels.base` in every lap-formula term (the tyre part's
+// `T · freshOffset` and the evolution column `T · progress`; read through `subtracts`, R44: from the snapshot in a run,
+// from the stage before in learning; round 2 ruling, the pace chain's one rule of E7 Q3 a).
 // θ_s = evolution + u_round + u_session: the one level of the evolution term, a random slope on `T · progress` (math §3).
 // Qualifying teaches no γ (`teaches`): its rows enter with the fuel column dropped, γ held at its read value (Q4 a).
 //
 // The statistic is the within-car sufficient sums of those laps (no read value, C31): per car and AI driver the centred
-// cross-products of fuel and `T · progress`, with the lap times and with the tyre part's basis (each compound's laps'
+// cross-products of fuel and progress (T, a read value, scales them in `observe` and `estimate`), with the lap times and with the tyre part's basis (each compound's laps'
 // sum, and their sum weighted by each knot's share of the curve at the lap's wear), so the reads enter only in `observe`
 // and `estimate`. Track values are unweighted (R16: `discount` is the identity).
 //
@@ -65,7 +66,7 @@ import { linearTau, profileTaus, shrink, tauPosterior, type LinearGroup, type Li
 import { linearMarginal, roundIndex } from '../shared/estimation/linear.ts';
 import { LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
-import { cleanLap, medianCleanLapMs, membershipSourceOf } from '../shared/slices/index.ts';
+import { cleanLap, membershipSourceOf } from '../shared/slices/index.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys and ids
@@ -83,6 +84,8 @@ const TYRE_PACE = { freshOffset: 'tyre-pace.fresh-offset', lossCurve: 'tyre-pace
 const FRESH_OFFSET = 'tyre-pace.freshOffset';
 const LOSS_SCALE = 'tyre-pace.lossScale';
 const LAP_NOISE = 'tyre-pace.lapNoiseMs';
+/** T: the track's learned base lap, every lap-formula term's lap scale (R44: `subtracts`; round 2 ruling). */
+const BASE = 'session-levels.base';
 const CURVE_KEYS: readonly EntryKey[] = LOSS_CURVE_KNOTS_PCT.map((k) => `tyre-pace.lossCurve.${k}`);
 const K = CURVE_KEYS.length;
 
@@ -201,13 +204,13 @@ const teaches = (kind: SessionSlice['kind'], key: EntryKey): boolean => {
 // ---------------------------------------------------------------------------------------------------------------------
 // The statistic (C31: the laps' within-car sums, no read value)
 
-/** One compound's laps of a car and driver: Σ x_c (fuel, T · progress, centred) and Σ x_c · basis_j(wear) per knot j. */
+/** One compound's laps of a car and driver: Σ x_c (fuel, progress, centred) and Σ x_c · basis_j(wear) per knot j. */
 type TyreSums = { tyre: ProfileId; f1: number; p1: number; fB: number[]; pB: number[] };
 
-/** One car and AI driver's laps (x = (fuel, T · progress), centred on their own mean): Σ x xᵀ, Σ x · y and per compound the tyre sums. */
+/** One car and AI driver's laps (x = (fuel, progress), centred on their own mean): Σ x xᵀ, Σ x · y and per compound the tyre sums. */
 type CarGroup = { car: number; driver: ProfileId; n: number; ff: number; fp: number; pp: number; fy: number; py: number; tyres: TyreSums[] };
 
-/** One session: its ref, round, track, race-length setting, whether it teaches γ, its lap scale T and its groups. */
+/** One session: its ref, round, track, race-length setting, whether it teaches γ and its groups. */
 type EvoSession = {
   ref: SessionRef;
   round: string;
@@ -215,8 +218,6 @@ type EvoSession = {
   raceLength: RaceLength | 'unknown';
   /** Whether the session teaches γ (practice, race); a qualifying's rows drop the fuel column (Q4 a). */
   fuel: boolean;
-  /** T (ms): the median of the laps the fit takes (`medianCleanLapMs`, Q2 b); 0 without any. */
-  tMs: number;
   laps: number;
   groups: CarGroup[];
 };
@@ -249,7 +250,7 @@ const covers = (ranges: readonly DeepReadonly<FrameRange>[] | undefined, frame: 
   return false;
 };
 
-type Taken = { car: number; driver: ProfileId; ms: number; fuel: number; progress: number; wear: number; tyre: ProfileId; lap: DeepReadonly<LapRecord> };
+type Taken = { car: number; driver: ProfileId; ms: number; fuel: number; progress: number; wear: number; tyre: ProfileId };
 
 /** One session's statistic (see the file's head); a session that teaches nothing, or has no lap to take, keeps its names only. */
 function measure(slice: DeepReadonly<SessionSlice>): EvoStat {
@@ -259,7 +260,6 @@ function measure(slice: DeepReadonly<SessionSlice>): EvoStat {
     track: slice.association.track,
     raceLength: slice.settings.raceLength,
     fuel: teaches(slice.kind, FUEL_EFFECT),
-    tMs: 0,
     laps: 0,
     groups: [],
   };
@@ -301,11 +301,10 @@ function measure(slice: DeepReadonly<SessionSlice>): EvoStat {
     const end = meanCorner(l.wearAtEndPct);
     if (start === null || end === null) continue;
     if (!cleanLap(l) || warmupWindow(l, stintsOf.get(l.carId) ?? [])) continue;
-    taken.push({ car: l.carId, driver, ms: l.lapTimeMs, fuel: l.fuelAtStartKg.value, progress: progressAt(l.completedAt - l.lapTimeMs), wear: (start + end) / 2, tyre, lap: l });
+    taken.push({ car: l.carId, driver, ms: l.lapTimeMs, fuel: l.fuelAtStartKg.value, progress: progressAt(l.completedAt - l.lapTimeMs), wear: (start + end) / 2, tyre });
   }
-  const tMs = medianCleanLapMs(taken.map((t) => t.lap));
-  if (tMs === null) return [head];
-  // per car and AI driver: centre fuel and T · progress on their own mean (the contrast), then the sums
+  if (taken.length === 0) return [head];
+  // per car and AI driver: centre fuel and progress on their own mean (the contrast), then the sums
   const byGroup = new Map<string, Taken[]>();
   for (const t of taken) {
     const k = `${t.car}|${t.driver}`;
@@ -322,7 +321,7 @@ function measure(slice: DeepReadonly<SessionSlice>): EvoStat {
     let mp = 0;
     for (const t of laps) {
       mf += t.fuel;
-      mp += tMs * t.progress;
+      mp += t.progress;
     }
     mf /= n;
     mp /= n;
@@ -330,7 +329,7 @@ function measure(slice: DeepReadonly<SessionSlice>): EvoStat {
     const byTyre = new Map<ProfileId, TyreSums>();
     for (const t of laps) {
       const f = t.fuel - mf;
-      const p = tMs * t.progress - mp;
+      const p = t.progress - mp;
       g.ff += f * f;
       g.fp += f * p;
       g.pp += p * p;
@@ -359,7 +358,7 @@ function measure(slice: DeepReadonly<SessionSlice>): EvoStat {
     groups.push(g);
   }
   groups.sort((a, b) => a.car - b.car || (a.driver < b.driver ? -1 : a.driver > b.driver ? 1 : 0));
-  return [{ ...head, tMs, laps: taken.length, groups }];
+  return [{ ...head, laps: taken.length, groups }];
 }
 
 /** Concatenation; `subtract` removes the last sessions combined; track values are unweighted (R16): `discount` the identity. */
@@ -395,18 +394,18 @@ const logging = (read: ReadValue, used: Map<ValueRef, Used>): ReadValue => (prof
 type Row = { w: number; sigma: number; driver: ProfileId; ff: number; fp: number; pp: number; rf: number; rp: number; n: number };
 
 /**
- * The tyre part's sums of a group (2-vector Σ x_c · tyre part): `T · freshOffset_k · Σ x_c + lossScale_k · Σ_j knot_kj ·
- * Σ x_c basis_j(wear)` over its compounds (R80); null where a value it needs is missing.
+ * The tyre part's sums of a group (2-vector Σ x_c · tyre part, x = (fuel, progress)): `T · freshOffset_k · Σ x_c +
+ * lossScale_k · Σ_j knot_kj · Σ x_c basis_j(wear)` over its compounds (R80); null where a value it needs is missing.
  */
-const tyrePart = (g: CarGroup, s: EvoSession, read: ReadValue): [number, number] | null => {
+const tyrePart = (g: CarGroup, s: EvoSession, tMs: number, read: ReadValue): [number, number] | null => {
   let f = 0;
   let p = 0;
   for (const t of g.tyres) {
     const fresh = numberOf(read(t.tyre, FRESH_OFFSET));
     const scale = numberOf(read(t.tyre, keyAt(LOSS_SCALE, s.raceLength)));
     if (fresh === undefined || scale === undefined) return null;
-    f += s.tMs * fresh * t.f1;
-    p += s.tMs * fresh * t.p1;
+    f += tMs * fresh * t.f1;
+    p += tMs * fresh * t.p1;
     for (let j = 0; j < K; j++) {
       const fb = t.fB[j] as number;
       const pb = t.pB[j] as number;
@@ -420,15 +419,29 @@ const tyrePart = (g: CarGroup, s: EvoSession, read: ReadValue): [number, number]
   return [f, p];
 };
 
-/** Each group of `s` with its weight and its residual sums; a group whose noise or tyre values are missing is skipped. */
+/** T of `s`: its track's learned base lap (ms), or undefined. */
+const tOf = (s: EvoSession, read: ReadValue): number | undefined => {
+  const t = numberOf(read(s.track, BASE));
+  return t !== undefined && t > 0 ? t : undefined;
+};
+
+/** One group's row (x = (fuel, T · progress)) at `tMs`, or null where its noise or tyre values are missing. */
+const rowOf = (g: CarGroup, s: EvoSession, tMs: number, read: ReadValue): Row | null => {
+  const sigma = numberOf(read(g.driver, LAP_NOISE));
+  if (sigma === undefined || !(sigma > 0)) return null;
+  const tp = tyrePart(g, s, tMs, read);
+  if (tp === null) return null;
+  return { w: 1 / (sigma * sigma), sigma, driver: g.driver, ff: g.ff, fp: tMs * g.fp, pp: tMs * tMs * g.pp, rf: g.fy - tp[0], rp: tMs * (g.py - tp[1]), n: g.n };
+};
+
+/** Each group of `s` with its weight and its residual sums; a group whose noise or tyre values are missing is skipped; none without T. */
 const rowsOf = (s: EvoSession, read: ReadValue): Row[] => {
+  const tMs = tOf(s, read);
+  if (tMs === undefined) return [];
   const rows: Row[] = [];
   for (const g of s.groups) {
-    const sigma = numberOf(read(g.driver, LAP_NOISE));
-    if (sigma === undefined || !(sigma > 0)) continue;
-    const tp = tyrePart(g, s, read);
-    if (tp === null) continue;
-    rows.push({ w: 1 / (sigma * sigma), sigma, driver: g.driver, ff: g.ff, fp: g.fp, pp: g.pp, rf: g.fy - tp[0], rp: g.py - tp[1], n: g.n });
+    const r = rowOf(g, s, tMs, read);
+    if (r !== null) rows.push(r);
   }
   return rows;
 };
@@ -717,14 +730,13 @@ function estimate(s: EvoStat, prior: ReadValue, read: ReadValue, ctx: EstimatorC
  * to γ's value, to every tyre value the tyre part reads (`T · freshOffset`, `lossScale`, each knot) and to each driver's
  * lap noise (the weights), each exact.
  */
-function observeSession(s: EvoSession, read: ReadValue): Observation | null {
+function observeSession(s: EvoSession, read: ReadValue, withSensitivities = true): Extract<Observation, { kind: 'normal' }> | null {
+  const tMs = tOf(s, read);
+  if (tMs === undefined) return null;
   const rows: (Row & { g: CarGroup })[] = [];
   for (const g of s.groups) {
-    const sigma = numberOf(read(g.driver, LAP_NOISE));
-    if (sigma === undefined || !(sigma > 0)) continue;
-    const tp = tyrePart(g, s, read);
-    if (tp === null) continue;
-    rows.push({ w: 1 / (sigma * sigma), sigma, driver: g.driver, ff: g.ff, fp: g.fp, pp: g.pp, rf: g.fy - tp[0], rp: g.py - tp[1], n: g.n, g });
+    const r = rowOf(g, s, tMs, read);
+    if (r !== null) rows.push({ ...r, g });
   }
   if (rows.length === 0) return null;
   const gamma = gammaRead(s, read);
@@ -764,6 +776,8 @@ function observeSession(s: EvoSession, read: ReadValue): Observation | null {
     variance = i11;
     row = [i01, i11];
   }
+  const df = Math.max(1, laps - rows.length - (held ? 1 : 2));
+  if (!withSensitivities) return { kind: 'normal', value: theta, variance, df, sensitivities: {} };
   const gHat = held ? g0 : ((m11 * b0 - m01 * b1) / (m00 * m11 - m01 * m01));
   const sensitivities: Record<ValueRef, number> = {};
   const add = (ref: ValueRef, x: number): void => {
@@ -781,7 +795,7 @@ function observeSession(s: EvoSession, read: ReadValue): Observation | null {
       const scaleKey = keyAt(LOSS_SCALE, s.raceLength);
       const scale = numberOf(read(t.tyre, scaleKey)) as number;
       const fresh = (d0: number, d1: number): number => -r.w * (row[0] * (held ? 0 : d0) + row[1] * d1);
-      add(refOf(t.tyre, FRESH_OFFSET), fresh(s.tMs * t.f1, s.tMs * t.p1));
+      add(refOf(t.tyre, FRESH_OFFSET), fresh(tMs * t.f1, tMs * tMs * t.p1));
       let cf = 0;
       let cp = 0;
       for (let j = 0; j < K; j++) {
@@ -791,9 +805,9 @@ function observeSession(s: EvoSession, read: ReadValue): Observation | null {
         const knot = numberOf(read(t.tyre, CURVE_KEYS[j] as EntryKey)) as number;
         cf += knot * fb;
         cp += knot * pb;
-        add(refOf(t.tyre, CURVE_KEYS[j] as EntryKey), fresh(scale * fb, scale * pb));
+        add(refOf(t.tyre, CURVE_KEYS[j] as EntryKey), fresh(scale * fb, tMs * scale * pb));
       }
-      add(refOf(t.tyre, scaleKey), fresh(cf, cp));
+      add(refOf(t.tyre, scaleKey), fresh(cf, tMs * cp));
     }
   }
   // each driver's lap noise: w = σ⁻², ∂w/∂σ = −2w/σ; ∂β = M⁻¹ (∂b − ∂M β)
@@ -813,7 +827,12 @@ function observeSession(s: EvoSession, read: ReadValue): Observation | null {
     const d1 = x.dw * (x.rp - (held ? 0 : x.fp * gHat) - x.pp * theta);
     add(refOf(driver, LAP_NOISE), row[0] * d0 + row[1] * d1);
   }
-  const df = Math.max(1, laps - rows.length - (held ? 1 : 2));
+  // T (the base lap, R44 `subtracts`): it scales both columns and the tyre part's fresh offsets; a central secant
+  const baseRef = refOf(s.track, BASE);
+  const h = stepOf(tMs, (read(s.track, BASE) as DeepReadonly<ProfileValue>).total);
+  const up = observeSession(s, moved(read, baseRef, h), false);
+  const down = observeSession(s, moved(read, baseRef, -h), false);
+  if (up !== null && down !== null) add(baseRef, (up.value - down.value) / (2 * h));
   return { kind: 'normal', value: theta, variance, df, sensitivities };
 }
 
@@ -865,9 +884,10 @@ function fuelEvolutionEstimator(): Estimator<EvoStat> {
     entries: ENTRIES.map((e) => e.key),
     blockBecause: 'in a race fuel and evolution both run with the lap number (R36): no measurement isolates them; practice programmes at different fuel loads separate them by themselves',
     isolatedBy:
-      "a session's dry clean AI-driven laps outside warm-up windows, wear and fuel known, as within-car contrasts (each car and AI driver's laps against their own session mean, so car and driver offsets cancel; never fieldReference, review F5): the lap time less statePartMs's tyre part (T · freshOffset + lossScale × lossCurveAtMs at the lap's middle wear, R80) against the fuel at the lap's start and T · session progress (R48), each lap weighted by its driver's learned lap noise; T the median of the laps taken; a qualifying's fuel column dropped, γ held (Q4 a)",
+      "a session's dry clean AI-driven laps outside warm-up windows, wear and fuel known, as within-car contrasts (each car and AI driver's laps against their own session mean, so car and driver offsets cancel; never fieldReference, review F5): the lap time less statePartMs's tyre part (T · freshOffset + lossScale × lossCurveAtMs at the lap's middle wear, R80) against the fuel at the lap's start and T · session progress (R48), each lap weighted by its driver's learned lap noise; T the track's learned session-levels.base (subtracts, R44); a qualifying's fuel column dropped, γ held (Q4 a)",
     reads: [TYRE_PACE.freshOffset, TYRE_PACE.lossCurve, TYRE_PACE.lapNoise, TYRE_PACE.lossScale],
     levelReads: [],
+    subtracts: [BASE],
     kind: 'quick',
     version: VERSION,
     parents: PARENTS,
