@@ -5,6 +5,9 @@
 // minus each of its AI drivers' declared default `β_guess · (rating.pace − r_ref)` as a fixed number (R60); Σ C_c = 0
 // over the ten teams exactly (`car-sum-0`), My Team's car outside the set. Through `checkEstimator` (its observe
 // properties included), then the row's own tests.
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { ProfileId, ProfileValue } from '@pitwall/domain';
 import { createRng, defineEstimator, type DeepReadonly, type Estimator, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
@@ -90,6 +93,21 @@ const pushes = (seed: number, offsets: Readonly<Record<ProfileId, number>>, o: P
     pushSession({ ref: `p2-${seed}`, round: 'r1', kind: 'practice', index: 1, rng, offsets, level: -0.001, ...o }),
     pushSession({ ref: `q-${seed}`, round: 'r1', kind: 'qualifying', index: 2, rng, offsets, level: 0.003, ...o }),
   ];
+};
+
+/** The entries the AI drivers' rating default rests on (R60, R70): β_guess, r_ref and the driver's pace rating. */
+const RATING_INPUTS = ['driver-pace.ratingGuess', 'ratings.paceRef', 'ratings.pace'] as const;
+
+/** A copy of the rating default's formula: something times a difference against a reference (`β * (r - rRef)`). */
+const RATING_FORMULA = /\*\s*\(\s*[\w.]+\s*-\s*[\w.]*[Rr]ef\b/;
+
+/** The code (comments left out) of car-pace's source files, joined. */
+const CAR_PACE_CODE = (): string => {
+  const dir = fileURLToPath(new URL('../../src/car-pace/', import.meta.url));
+  return readdirSync(dir)
+    .filter((f) => f.endsWith('.ts'))
+    .map((f) => readFileSync(join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1'))
+    .join('\n');
 };
 
 /** Team 0 at +0.6 %, team 1 at −0.6 %, the others 0 (mean 0). */
@@ -243,6 +261,29 @@ describe('car-pace estimator: the AI drivers’ declared defaults (R60)', () => 
     const sessions = pushes(34, offsets);
     const learnedFar = merged(VALUES, Object.fromEntries([AI_DRIVERS[6]!, AI_DRIVERS[7]!].map((d) => [d, { 'driver-pace.offset': pv(0.004, 0.0005) }])));
     sameCars(estimateOf(sessions, learnedFar), estimateOf(sessions));
+  });
+
+  it('declares what the default rests on under subtracts (C62a; B11FIX): driver-pace.ratingGuess, ratings.paceRef, ratings.pace, besides the lap formula\'s T and difficulty slope; none of them an ordering edge in reads (R44)', () => {
+    const e = E();
+    expect([...(e.subtracts ?? [])].sort()).toEqual(['driver-pace.difficultySlope', 'driver-pace.ratingGuess', 'ratings.pace', 'ratings.paceRef', 'session-levels.base'].sort());
+    for (const k of RATING_INPUTS) expect(e.reads, k).not.toContain(k);
+  });
+
+  it('its sensitivities to the rating default\'s inputs stay 0 (fixed numbers, R60): no learned car value names driver-pace.ratingGuess, ratings.paceRef or ratings.pace', () => {
+    const out = estimateOf(pushes(36, offsets, { myTeam: true }));
+    for (const [profile, byKey] of Object.entries(out)) {
+      for (const [k, v] of Object.entries(byKey)) {
+        const named = Object.entries(v.sensitivities ?? {}).filter(([ref, s]) => RATING_INPUTS.some((r) => ref.endsWith(`|${r}`)) && s !== 0);
+        expect(named, `${profile} ${k}`).toEqual([]);
+      }
+    }
+  });
+
+  it('the subtracted default is the one owner\'s (C43; B11FIX): car-pace calls shared/rating-default\'s aiRatingDefault and holds no copy of β · (pace − r_ref)', () => {
+    const code = CAR_PACE_CODE();
+    expect(code).toMatch(/from\s+'\.\.\/shared\/rating-default\.ts'/);
+    expect(code).toMatch(/\baiRatingDefault\s*\(/);
+    expect(code, 'a product with a difference against a reference').not.toMatch(RATING_FORMULA);
   });
 
   it('β_guess is read from the snapshot, never fitted: a β_guess twice the declared one, in the laps and the snapshot alike, gives the same car values', () => {
