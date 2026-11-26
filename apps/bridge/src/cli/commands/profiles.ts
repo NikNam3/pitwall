@@ -11,7 +11,7 @@ import type { Estimator } from '@pitwall/engine/readers';
 import type { CheckReport, CheckReportValue, Expected, TodaysNumbers } from '../../profiles/check/report.ts';
 import type { ChainInput } from '../../profiles/learn/chain.ts';
 import type { ReadStoredSlicesOptions, SliceDataError, StoredSliceSet } from '../../profiles/slices.ts';
-import { cliLogger, type CliIo } from '../io.ts';
+import { cliLogger, dataRoot, type CliIo } from '../io.ts';
 import { UsageError } from '../usage.ts';
 
 /**
@@ -220,7 +220,7 @@ export async function cliStoredSlices(
  * bridge it refuses (the store is the bridge's, review B4: learn through the running bridge).
  */
 async function learn(o: LearnOptions, io: CliIo): Promise<number> {
-  const [{ bridgeHolds, bridgeLockPath }, { dataRoot }] = await Promise.all([import('../../profiles/data-lock.ts'), import('./score.ts')]);
+  const { bridgeHolds, bridgeLockPath } = await import('../../profiles/data-lock.ts');
   const root = dataRoot(io.env);
   const holder = bridgeHolds(root);
   if (holder !== null) {
@@ -259,9 +259,9 @@ async function runAll(o: Extract<CheckOptions, { all: true }>, io: CliIo): Promi
  * The chain's input over the complete stored sessions as the diagnostic CLIs read them (`check --all`, `learn`): every
  * registered estimator, its priors every value's declared default (C86; `fromNeutral`: each entry's neutral start, a
  * game-stated one kept), its exclusions the profile files'; the CLI's own rebuild for a stale session (never beside a
- * bridge, C61). `use` gets it; the database and the rebuild are closed after.
+ * bridge, C61). `use` gets it; the database and the rebuild are closed after. Without a database: a line on `io.err`, 1.
  */
-async function overStored(o: { fromNeutral: boolean; track?: number }, io: CliIo, use: (input: Omit<CheckAllOptions, 'leave'>) => Promise<number>): Promise<number> {
+export async function overStored(o: { fromNeutral: boolean; track?: number }, io: CliIo, use: (input: Omit<CheckAllOptions, 'leave'>) => Promise<number>): Promise<number> {
   const [
     { ALL_ENTRIES, entryOf, neutralOf },
     { FEATURES },
@@ -273,7 +273,6 @@ async function overStored(o: { fromNeutral: boolean; track?: number }, io: CliIo
     { StaleSessions },
     { committedTrackFiles, declaredValue, holds },
     { ratingsFor },
-    { dataRoot },
     { readProfiles },
     { known: knownOf },
   ] = await Promise.all([
@@ -287,7 +286,6 @@ async function overStored(o: { fromNeutral: boolean; track?: number }, io: CliIo
     import('../rebuild-database.ts'),
     import('../../profiles/defaults.ts'),
     import('../../ratings-files/load.ts'),
-    import('./score.ts'),
     import('../../profiles/check/resolved.ts'),
     import('@pitwall/domain'),
   ]);
@@ -377,7 +375,6 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
     { StaleSessions },
     { committedTrackFiles, POPULATION_IDS },
     { ratingsFor },
-    { dataRoot },
     { heldOut, startValues },
     { checkReport, reportText },
     { readProfiles, resolvedOf },
@@ -392,7 +389,6 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
     import('../rebuild-database.ts'),
     import('../../profiles/defaults.ts'),
     import('../../ratings-files/load.ts'),
-    import('./score.ts'),
     import('../../profiles/check/held-out.ts'),
     import('../../profiles/check/report.ts'),
     import('../../profiles/check/resolved.ts'),

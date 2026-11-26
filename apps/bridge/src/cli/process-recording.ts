@@ -11,6 +11,7 @@ import { recordingBasis } from '../pipeline/basis-sidecar.ts';
 import { recordingDecisions } from '../pipeline/decision-sidecars.ts';
 import { FeedPipeline, type FeedPipelineOptions } from '../pipeline/feed-pipeline.ts';
 import { recordingProfiles } from '../pipeline/profile-sidecar.ts';
+import type { RecordedSnapshot } from '../profiles/snapshot/index.ts';
 import { recordedSnapshotOf } from '../profiles/snapshot/recorded.ts';
 import { StartupError } from '../startup-error.ts';
 import { recordingTrack, TRACKS_DIR } from '../track-files/load.ts';
@@ -32,6 +33,8 @@ export type RecordingRun = {
   features?: readonly Feature[];
   /** Without it nothing is stored. */
   storage?: FeedPipelineOptions['storage'];
+  /** The snapshot inputs it runs on; default: the recording's own (`recordedSnapshotOf(path, log)`). */
+  recordedSnapshot?: RecordedSnapshot;
 };
 
 /**
@@ -54,7 +57,7 @@ export function recordingPipeline(run: RecordingRun): FeedPipeline {
     recorded: recordingDecisions(path, log),
     recordedProfiles: recordingProfiles(path, log),
     recordedBasis: recordingBasis(path, log),
-    recordedSnapshot: recordedSnapshotOf(path, log),
+    recordedSnapshot: run.recordedSnapshot ?? recordedSnapshotOf(path, log),
     ...(run.storage && { storage: run.storage }),
   });
 }

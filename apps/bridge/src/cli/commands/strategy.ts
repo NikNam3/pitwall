@@ -8,11 +8,10 @@ import type { Feature } from '../../features/feature.ts';
 import { FEATURES } from '../../features/index.generated.ts';
 import type { FeedPipeline } from '../../pipeline/feed-pipeline.ts';
 import { StartupError } from '../../startup-error.ts';
-import { cliLogger, EXIT_INTERRUPTED, type CliIo } from '../io.ts';
+import { cliLogger, dataRoot, EXIT_INTERRUPTED, type CliIo } from '../io.ts';
 import { GatedSource, gatedFeatures, JobGate } from '../job-gate.ts';
 import { RECORDING_FEED, recordingHub, recordingPipeline, runToEnd } from '../process-recording.ts';
 import { UsageError } from '../usage.ts';
-import { dataRoot } from './score.ts';
 
 const TOPIC: TopicName = 'strategy.plans';
 const CLIENT = 'pitwall-strategy';
