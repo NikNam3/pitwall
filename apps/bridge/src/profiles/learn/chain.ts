@@ -707,6 +707,60 @@ function secants(run: Run, fit: Fit, refit: (read: ReadValue) => ProfileValues, 
 }
 
 /**
+ * The profiles session `s`'s roles name in `stage` (the cut, R44; C62c): its track, its compounds, and each car slot's
+ * car and driver where the slot has frames of that stage's role.
+ */
+function rolesIn(s: ChainSession, stage: Stage): Set<ProfileId> {
+  const a = s.slice.association;
+  const out = new Set<ProfileId>([a.track, ...Object.values(a.tyre)]);
+  for (const r of s.slice.roleFrames) {
+    if ((stage === 'ai' ? r.ai : r.human).length === 0) continue;
+    const slot = r.car as number;
+    const car = a.car[slot];
+    const driver = stage === 'ai' ? a.aiDriver[slot] : a.humanDriver[slot];
+    if (car !== null && car !== undefined) out.add(car);
+    if (driver !== null && driver !== undefined) out.add(driver);
+  }
+  return out;
+}
+
+/** Every profile session `s`'s association names, whatever the role. */
+function namedIn(s: ChainSession): Set<ProfileId> {
+  const a = s.slice.association;
+  const slots = [...a.car, ...a.aiDriver, ...a.humanDriver].filter((p): p is ProfileId => p !== null);
+  return new Set<ProfileId>([a.track, ...Object.values(a.tyre), ...slots]);
+}
+
+/**
+ * Whether session `s` holds `profile`'s own data in `stage` (C62a provenance): a role of that stage names it; a
+ * population learns from every session of the profiles below it.
+ */
+const holdsData = (s: ChainSession, profile: ProfileId, stage: Stage): boolean => isPopulation(profile) || rolesIn(s, stage).has(profile);
+
+/**
+ * The values `profile`'s own estimate read among a fit's reads (C62a provenance): its own profile's, its declared
+ * parent, every population's (shared by every profile), and those of profiles its own sessions name; never those of a
+ * profile only another profile's sessions name.
+ */
+function ownUses(e: Estimator<unknown>, root: EntryKey, profile: ProfileId, key: EntryKey, fitUsed: ReadonlySet<ValueRef>, sessions: readonly ChainSession[]): Set<ValueRef> {
+  const named = new Set<ProfileId>([profile]);
+  for (const s of sessions) for (const p of namedIn(s)) named.add(p);
+  let parent: ValueRef | null = null;
+  try {
+    const p = e.parents[root]?.[profileKindOf(profile)];
+    if (p !== undefined && p !== null && 'profile' in p) parent = refOf(p.profile === 'self' ? profile : p.profile, key === root ? p.key : key);
+  } catch {
+    parent = null;
+  }
+  const out = new Set<ValueRef>();
+  for (const r of fitUsed) {
+    const q = splitRef(r)[0];
+    if (r === parent || named.has(q) || isPopulation(q)) out.add(r);
+  }
+  return out;
+}
+
+/**
  * Keeps a fit's values: its own entries' only (`owned`, with their generated keys), never a deferred one (R31, R57;
  * review F3), each in its stage (persons and driver defaults in the human stage only: the cut); an estimate equal to its
  * parent (value and spread) saved as the parent, flagged noData (R63; ruling Q1 a).
@@ -730,9 +784,9 @@ function keep(run: Run, e: Estimator<unknown>, stage: Stage, fit: Fit, sensitivi
           v = { ...v, value: parent.value, total: parent.total, own: parent.total, sensitivities: {} };
         }
       }
-      const used = new Set(fit.used);
+      const sessions = noData ? [] : fit.sessionsOf(profile).filter((s) => holdsData(s, profile, stage));
+      const used = ownUses(e, root, profile, key, fit.used, sessions);
       for (const r of Object.keys(before?.used ?? {}) as ValueRef[]) used.add(r);
-      const sessions = noData ? [] : fit.sessionsOf(profile);
       v = { ...v, source: { ...learnedSource(), ...(noData && { noData: true as const }) } };
       put(run.learned[stage], profile, key, v);
       run.provenance.set(refOf(profile, key), { sessions, used, estimator: e, stage });
