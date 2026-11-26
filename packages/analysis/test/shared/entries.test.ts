@@ -171,12 +171,15 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
       if ('value' in d) {
         if (d.value.known) expect(d.value.value >= lo && d.value.value <= hi, `${e.key}: ${d.value.value} in [${lo}, ${hi}]`).toBe(true);
         else expect(d.value.reason.length > 0, e.key).toBe(true);
-      } else if (!('file' in d)) {
-        // the grid's mean of a ratings-file field (R70)
+      } else if ('ratingsMean' in d || 'ratingsSd' in d) {
+        // the grid's mean (R70) or standard deviation (math §4) of a ratings-file field
         for (const file of RATINGS_FILES) {
-          const values = Object.values(file.drivers).map((driver) => driver[d.ratingsMean]).filter((v): v is number => typeof v === 'number');
+          const field = 'ratingsMean' in d ? d.ratingsMean : d.ratingsSd;
+          const values = Object.values(file.drivers).map((driver) => driver[field]).filter((v): v is number => typeof v === 'number');
           const mean = values.reduce((a, b) => a + b, 0) / values.length;
-          expect(values.length > 0 && mean >= lo && mean <= hi, `${e.key}: mean ${mean} in [${lo}, ${hi}]`).toBe(true);
+          const sd = Math.sqrt(values.reduce((a, v) => a + (v - mean) ** 2, 0) / values.length);
+          const stat = 'ratingsMean' in d ? mean : sd;
+          expect(values.length > 0 && stat >= lo && stat <= hi, `${e.key}: ${stat} in [${lo}, ${hi}]`).toBe(true);
         }
       } else if (d.file === 'track') {
         for (const file of TRACK_FILES) {
@@ -192,6 +195,20 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
         }
       }
     }
+  });
+
+  it("the ratings' spread `ratings.paceSd` (RATSD; math §4): the grid's sd of `pace` on the AI population, game-stated, spread 0", () => {
+    const e = entryOf('ratings.paceSd');
+    expect(e, 'ratings.paceSd is declared').toBeDefined();
+    if (e === undefined) return;
+    expect([e.owner, e.type, e.scope, e.holder, e.frames, e.unit, e.kind, e.between]).toEqual(['ratings', 'driver', 'population', 'driver:ai-population', 'ai', 'points', 3, false]);
+    expect(e.range).toEqual([0, 100]);
+    // a sibling of `ratings.pace-ref`, of the same game-stated kind (the entry-keys document's §1 row)
+    expect(e.estimator).toBe('ratings.pace-sd');
+    expect(e.declared).toMatchObject({ ratingsSd: 'pace', spread: 0, from: { kind: 'ratingsSd', field: 'pace' } });
+    expect([e.teaches, e.conditions]).toEqual([[], []]);
+    // never learned: kept at the game's statement as its neutral start
+    expect(neutralOf('ratings.paceSd')).toMatchObject({ gameStated: true });
   });
 
   it("every entry's estimator id is owned by its owner unit", () => {
@@ -288,7 +305,7 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
   it("every declared default's from is file, game, literature, research or neutral, with its reference", () => {
     for (const e of ALL_ENTRIES) {
       const d = e.declared;
-      expect(['file', 'ratingsMean', 'game', 'literature', 'research', 'neutral'], e.key).toContain(d.from.kind);
+      expect(['file', 'ratingsMean', 'ratingsSd', 'game', 'literature', 'research', 'neutral'], e.key).toContain(d.from.kind);
       expect(d.from.note.trim().length > 10, `${e.key}: a reference`).toBe(true);
       if (d.from.kind === 'research') expect(d.from.note, e.key).toMatch(/research \d+/);
       if (d.from.kind === 'literature') expect(d.from.note, e.key).toMatch(/\d{4}|F1/);
@@ -298,7 +315,11 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
       } else if ('ratingsMean' in d) {
         expect(d.from.kind, e.key).toBe('ratingsMean');
         expect(d.from.note.includes(d.ratingsMean), `${e.key}: the note names its field`).toBe(true);
-      } else expect(['file', 'ratingsMean'], e.key).not.toContain(d.from.kind);
+      } else if ('ratingsSd' in d) {
+        expect(d.from.kind, e.key).toBe('ratingsSd');
+        expect(d.from.field, e.key).toBe(d.ratingsSd);
+        expect(d.from.note.includes(d.ratingsSd), `${e.key}: the note names its field`).toBe(true);
+      } else expect(['file', 'ratingsMean', 'ratingsSd'], e.key).not.toContain(d.from.kind);
     }
   });
 
@@ -324,7 +345,7 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
       expect(n, e.key).toBeDefined();
       if (n === undefined) continue;
       if ('gameStated' in n) {
-        expect(('file' in e.declared && e.declared.file === 'ratings') || 'ratingsMean' in e.declared, `${e.key}: only the ratings stay game-stated`).toBe(true);
+        expect(('file' in e.declared && e.declared.file === 'ratings') || 'ratingsMean' in e.declared || 'ratingsSd' in e.declared, `${e.key}: only the ratings stay game-stated`).toBe(true);
         continue;
       }
       const [lo, hi] = e.range;
@@ -337,9 +358,9 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     for (const { neutral } of UNIT_ENTRIES) for (const key of Object.keys(neutral)) expect(keys.has(key), `${key}: a neutral start of no entry`).toBe(true);
   });
 
-  it('a spread of 0 only on ratings-file defaults (the ratings and their grid mean)', () => {
+  it('a spread of 0 only on ratings-file defaults (the ratings, their grid mean and standard deviation)', () => {
     for (const e of ALL_ENTRIES) {
-      const ratings = ('file' in e.declared && e.declared.file === 'ratings') || 'ratingsMean' in e.declared;
+      const ratings = ('file' in e.declared && e.declared.file === 'ratings') || 'ratingsMean' in e.declared || 'ratingsSd' in e.declared;
       if (ratings) expect(e.declared.spread, e.key).toBe(0);
       else expect(e.declared.spread > 0, e.key).toBe(true);
     }
