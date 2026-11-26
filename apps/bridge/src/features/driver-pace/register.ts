@@ -2,9 +2,10 @@ import { DRIVER_PACE_CONFIG, DRIVER_PACE_ENTRIES, DRIVER_PACE_ESTIMATORS, DRIVER
 import { defineFeature } from '../feature.ts';
 
 /**
- * `driver-pace` (race model, Plan 1 F8, Plan 2 E11): every driver's push pace offset, own AI difficulty slope and race
- * mode. Its entries and estimator `driver-pace.offset` (C62a); M8's round and refined calculator (live tags `laps`, with
- * the stints and weather its statistic reads); the unit's `driver-pace-refined`, a calculator no unit reads yet; its
+ * `driver-pace` (race model, Plan 1 F8, Plan 2 E11, E9): every driver's push pace offset, own AI difficulty slope and race
+ * mode. Its entries and estimators `driver-pace.offset`, `.difficulty-slope`, `.race-mode` (C62a); per estimator M8's
+ * round and refined calculator (live tags `laps`, with the stints and weather its statistic reads); the unit's
+ * `driver-pace-refined`, a calculator no unit reads yet; its
  * config (`fieldWindowMs`, C47); no topic.
  */
 export default defineFeature({
