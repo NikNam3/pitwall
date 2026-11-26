@@ -83,7 +83,12 @@ export type EntryDeclaration = {
     | { value: Known<number>; spread: number; from: { kind: 'game' | 'literature' | 'research' | 'neutral'; note: string } }
     | { file: 'track' | 'ratings'; field: string; spread: number; from: { kind: 'file'; note: string } }
     /** The grid's mean of a ratings-file field (`ratings.paceRef`, r_ref: R70; review L9). */
-    | { ratingsMean: 'pace'; spread: number; from: { kind: 'ratingsMean'; field: 'pace'; note: string } };
+    | { ratingsMean: 'pace'; spread: number; from: { kind: 'ratingsMean'; field: 'pace'; note: string } }
+    /**
+     * The grid's standard deviation of a ratings-file field over the drivers it rates, the population sd (n denominator:
+     * the grid is the population; `ratings.paceSd`, the ratings' spread: math §4, an AI driver the ratings file lacks).
+     */
+    | { ratingsSd: 'pace'; spread: number; from: { kind: 'ratingsSd'; field: 'pace'; note: string } };
   /** What our own research found (math §15, research 19–26): never used by the model, only by the checks that learning rediscovers it. */
   expected?: { value: number; spread?: number; source: string };
   /**

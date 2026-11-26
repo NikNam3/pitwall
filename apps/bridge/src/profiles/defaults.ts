@@ -172,7 +172,9 @@ export function declaredValue(entry: EntryDeclaration, id: ProfileId, sources: D
         ? orUnknown(fileValue(declared, id, sources))
         : 'value' in declared
           ? declared.value
-          : orUnknown(ratingsMean(declared.ratingsMean, sources.ratings));
+          : 'ratingsMean' in declared
+            ? orUnknown(ratingsMean(declared.ratingsMean, sources.ratings))
+            : unknown('notApplicable'); // `ratingsSd`: RATSD's implement phase (test-phase stub so the types check)
   const spread = value.known ? declared.spread : 0;
   const from = rating !== undefined
     ? `ratings file: ${RATING_DEFAULT.guess} × (ratings.pace − ratings.paceRef) of ${sources.ratings.version} (R70)`
