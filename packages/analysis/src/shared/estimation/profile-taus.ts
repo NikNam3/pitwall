@@ -350,6 +350,22 @@ export const profileTaus = (
   return { population: { round: posteriorOf(0), session: posteriorOf(1) }, spread: posteriorOf(2), byProfile };
 };
 
+/** A named τ that stands alone (one axis): the population's, the spread of log τ between profiles, each profile's. */
+export type ProfileTau = { population: TauPosterior; spread: TauPosterior; byProfile: Record<ProfileId, TauPosterior> };
+
+/**
+ * The one-axis `profileTaus` (R61), for a named τ that stands alone (τ_S, τ_W): per profile a grid in log τ of its
+ * likelihood `logLik`; the population's τ and the spread of log τ between profiles by the same search; each profile's
+ * posterior given them. A profile with no sessions (`logLik` ≡ 0) has the population's. Test-phase stub (TAUFIX).
+ */
+export const profileTau = (
+  _profiles: readonly { id: ProfileId; logLik: (logTau: number) => number }[],
+  _parent: TauPrior,
+  _spread: TauPrior,
+): ProfileTau => {
+  throw new Error('profileTau: not implemented (TAUFIX test phase)');
+};
+
 /** An axis's posterior from its nodes' marginal masses; one node (the population outside the grid): the population's. */
 const axisPosterior = (nodes: Nodes, mass: Float64Array, mean: number, sd: number): TauPosterior => {
   if (mass.length < 2) return { median: Math.exp(mean), lo: Math.exp(mean - 1.959963984540054 * sd), hi: Math.exp(mean + 1.959963984540054 * sd) };
