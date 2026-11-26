@@ -268,8 +268,21 @@ export function parentExpectation(ref: ParentRef, at: { profile: ProfileId; key:
   const parent = read(profile, ref.key);
   const p = numberOf(parent);
   if (parent === undefined || p === undefined) return `no parent value ${ref.key} in ${profile}`;
-  return { value: p, total: Math.hypot(tb, parent.total), own: tb, sensitivities: { [refOf(profile, ref.key)]: 1 }, spreadKind: 'parameter' };
+  const sensitivities = { [refOf(profile, ref.key)]: 1 };
+  if (IS_LEVEL_TAU.test(at.key) && p > 0) {
+    // A level's τ shrinks toward its parent's on the log scale (R61, math §4.3), τ_b the spread of log τ: the parent's
+    // value as a log-normal (its median ± half its 95 % interval in sds, as every τ is stored), widened by τ_b in logs.
+    const sP = Math.asinh((Z95 * parent.total) / p) / Z95;
+    const s = Math.hypot(tb, sP);
+    return { value: p, total: (p * Math.sinh(Z95 * s)) / Z95, own: (p * Math.sinh(Z95 * tb)) / Z95, sensitivities, spreadKind: 'parameter' };
+  }
+  return { value: p, total: Math.hypot(tb, parent.total), own: tb, sensitivities, spreadKind: 'parameter' };
 }
+
+/** A level's round or session τ (generated or declared by name, R61): its `.tauBetween` is a spread of log τ. */
+const IS_LEVEL_TAU = /\.(tauRound|tauSession)$/;
+/** The 95 % normal quantile: a τ is stored as its median ± half its 95 % interval in sds. */
+const Z95 = 1.959963984540054;
 
 /** What differs between `v` and `e`, or `undefined` when nothing does (to 1e-9 relative). */
 const differs = (v: DeepReadonly<ProfileValue>, e: Expected): string | undefined => {

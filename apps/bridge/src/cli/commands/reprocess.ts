@@ -6,9 +6,8 @@ import { openDatabase, type Db } from '../../storage/db.ts';
 import { rulesVersion, SOURCE_ROOT } from '../../storage/rules-version.ts';
 import { WeekendRepository } from '../../storage/weekend-repository.ts';
 import type { Logger } from '../../log.ts';
-import { cliLogger, EXIT_INTERRUPTED, type CliIo } from '../io.ts';
+import { cliLogger, dataRoot, EXIT_INTERRUPTED, type CliIo } from '../io.ts';
 import { processRecordings, recordingJobs, reprocessAll, type RecordingJob } from '../rebuild-database.ts';
-import { dataRoot } from './score.ts';
 
 /**
  * The recordings the stored sessions of one weekend came from, with their configs. Nothing is deleted: each run replaces

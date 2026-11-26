@@ -46,6 +46,22 @@ export type SnapshotRunOptions = {
 
 type Values = Record<ProfileId, Record<EntryKey, ProfileValue>>;
 
+/**
+ * Every snapshot of `snapshots` starting with `start` (`RecordedSnapshot.association`, `pitwall score`'s hook), under
+ * its own fingerprint (the recorded decisions name it); a profile `start` names that a snapshot lacks takes its declared
+ * defaults (M5's no-sidecar rule).
+ */
+function startingWith(snapshots: RunSnapshots, start: Association, decode: RecordedSnapshot): RunSnapshots {
+  const declared = declaredSnapshot(start, decode.entries, decode.declared).values;
+  const out: Record<string, RunSnapshot> = {};
+  for (const [fp, snapshot] of Object.entries(snapshots.snapshots)) {
+    const values: Values = { ...snapshot.values };
+    for (const [id, byKey] of Object.entries(declared)) values[id] ??= byKey;
+    out[fp] = { fingerprint: snapshot.fingerprint, start: structuredClone(start), values };
+  }
+  return { ...snapshots, snapshots: out };
+}
+
 export class SnapshotRun {
   readonly #o: SnapshotRunOptions;
   /** The snapshots as the run holds them (and a live sidecar, once written); `null` before the slots are known. */
@@ -73,7 +89,9 @@ export class SnapshotRun {
   atSlots(known: SlotsKnown, placed: RunSnapshots | null): RunSnapshots | null {
     const { recorded, continued, live } = this.#o;
     if (recorded !== undefined) {
-      this.#snapshots = placed ?? recorded.snapshots ?? this.#declared(known.association, recorded.decode);
+      const snapshots = placed ?? recorded.snapshots ?? this.#declared(known.association, recorded.decode);
+      const hook = recorded.decode.association;
+      this.#snapshots = hook === undefined ? snapshots : startingWith(snapshots, hook(known.association), recorded.decode);
       return this.#snapshots;
     }
     if (live === undefined) return null;

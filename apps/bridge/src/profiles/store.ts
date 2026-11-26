@@ -4,13 +4,14 @@
 // `ensure`; resolves each value and spread (override, else learned, else declared default); saves a learned value in
 // the one profile that holds its entry; flags values stale without dropping them; and loads around a broken file
 // without touching it (it resolves to declared defaults and rejects every change until the user fixes it).
-import { mkdirSync } from 'node:fs';
-import type { ProfileAction } from '@pitwall/contracts';
-import { profileKindOf, type EntryDeclaration, type EntryKey, type Profile, type ProfileId, type ProfileValue, type RatingsFile, type SessionRef, type ZeroPoint } from '@pitwall/domain';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import type { ProfileAction, ProfilesPreviewRun } from '@pitwall/contracts';
+import { profileKindOf, type EntryDeclaration, type EntryKey, type LearnHyper, type Profile, type ProfileId, type ProfileValue, type RatingsFile, type SessionRef, type ValueRef, type ZeroPoint } from '@pitwall/domain';
 import type { Logger } from '../log.ts';
 import type { AssociationAction } from './association/routing.ts';
-import { ACTUAL_COMPOUNDS, declaredValue, defaultName, F1_TEAM_IDS, POPULATION_IDS, type TrackFiles } from './defaults.ts';
-import { findProfileFiles, profilesDir, typeOfId, writeProfileFile } from './files.ts';
+import { ACTUAL_COMPOUNDS, declaredValue, defaultName, F1_TEAM_IDS, holds, POPULATION_IDS, type TrackFiles } from './defaults.ts';
+import { findProfileFiles, profilePath, profilesDir, typeOfId, writeProfileFile } from './files.ts';
 import { isStaleValue, resolveProfile, type ResolvedValue } from './resolve.ts';
 import { SqliteStatsCache, type StatsCache } from './stats-cache.ts';
 import { actionProblem, overrideKeys, slugOf, validateProfileFile } from './validate.ts';
@@ -27,14 +28,52 @@ export type ProfileStoreDeps = {
   zeroPoints?: readonly ZeroPoint[];
   /** Where a broken profile file is reported, once. */
   log?: Logger;
+  /**
+   * A test's crash point in `saveRun`'s roll-forward journal (M7; review C6, G4): called after each step; a throw from it
+   * stops the save there as a crash would (the save catches nothing, cleans nothing up), and the next `open` recovers.
+   */
+  saveSteps?: (step: SaveStep) => void;
 };
+
+/**
+ * `saveRun`'s steps (M7; review C6, G4): the run's profile files staged in `profiles/.run-<fingerprint>/`; the journal
+ * `profiles/.commit-<fingerprint>.json` listing them written and fsynced; each file renamed into `profiles/` (`renamed`:
+ * how many so far); the journal and the staging folder deleted.
+ */
+export type SaveStep = { step: 'staged' } | { step: 'journaled' } | { step: 'renamed'; count: number } | { step: 'done' };
+
+/** The newest saved run (M7): its fingerprint, hyperparameters and game version, what staleness compares with (math §9.3; R22, R25a). */
+export type LastRun = { fingerprint: string; hyper: LearnHyper; gameVersion: string | null; sessions: SessionRef[]; savedAt: string };
+
+/** The learning route (M7's `LearnService`): `apply` hands it every valid `profiles.learn.preview`; without one it answers `notYet`. */
+export type LearnRoute = (action: Extract<ProfileAction, { kind: 'profiles.learn.preview' }>) => { ok: true } | { ok: false; reason: string };
 
 /** A session's slots as its start names them: the profiles `ensureFor` makes sure exist. */
 export type SessionProfiles = { trackId: number; teamIds: readonly number[]; aiDriverIds: readonly number[]; compounds: readonly number[] };
 
 const OK = { ok: true } as const;
 const NOT_YET = { ok: false, reason: 'notYet' } as const;
-const PLAN_2 = new Set<ProfileAction['kind']>(['profiles.learn.preview', 'profiles.learn.save']);
+
+/** The newest saved run's file (M7): beside `profiles/`, never inside it (only profile folders live there). */
+const lastRunPath = (dataDir: string): string => join(dataDir, 'profiles-last-run.json');
+const stagingDir = (dataDir: string, fingerprint: string): string => join(profilesDir(dataDir), `.run-${fingerprint}`);
+const journalPath = (dataDir: string, fingerprint: string): string => join(profilesDir(dataDir), `.commit-${fingerprint}.json`);
+
+/** `saveRun`'s journal: the staged files (relative to the staging folder and to `profiles/`) and the run it records. */
+type Journal = { fingerprint: string; files: string[]; lastRun: LastRun };
+
+/** Writes `text` to `path` whole: a temporary file, fsynced, then renamed. */
+function writeDurable(path: string, text: string): void {
+  const temporary = `${path}.tmp`;
+  const fd = openSync(temporary, 'w');
+  try {
+    writeSync(fd, text);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temporary, path);
+}
 
 type LearnedSource = Extract<ProfileValue['source'], { kind: 'learned' }>;
 
@@ -56,6 +95,13 @@ export class ProfileStore {
   readonly #listeners = new Set<(ids: ProfileId[]) => void>();
   /** The association actions' route (`routeAssociations`); none: they answer `notYet`. */
   #associationRoute: ((action: AssociationAction) => { ok: true } | { ok: false; reason: string }) | undefined;
+  /** The learning route (`routeLearning`); none: both learning actions answer `notYet`. */
+  #learnRoute: LearnRoute | undefined;
+  /** Counts every change of the store (any profile written): a held preview of an older count is stale. */
+  #generation = 0;
+  /** The held preview (`holdPreview`) and the store's change count when it was held. */
+  #held: { run: ProfilesPreviewRun; generation: number } | undefined;
+  #lastRun: LastRun | null = null;
   #closed = false;
 
   readonly stats: StatsCache;
@@ -76,7 +122,9 @@ export class ProfileStore {
   static open(dataDir: string, deps: ProfileStoreDeps): ProfileStore {
     const store = new ProfileStore(dataDir, deps);
     try {
+      store.#recover();
       store.#load();
+      store.#lastRun = store.#readLastRun();
       const stored = deps.stored();
       store.#ensure([
         ...[...deps.tracks.ids(), ...stored.trackIds].map((id) => `track:${id}`),
@@ -108,6 +156,12 @@ export class ProfileStore {
     return resolveProfile(id, { entries: this.#deps.entries, zeroPoints: this.#deps.zeroPoints, declared: (entry, of) => declaredValue(entry, of, this.#deps), profile: (of) => this.#profile(of) });
   }
 
+  /** Entry `key`'s declared default in profile `id` (C62a, C62b); undefined where no entry of that key is held there. */
+  declared(id: ProfileId, key: EntryKey): ProfileValue | undefined {
+    const entry = this.#deps.entries.find((e) => e.key === key);
+    return entry === undefined || !holds(entry, id) ? undefined : declaredValue(entry, id, this.#deps);
+  }
+
   /** Every profile's resolved values, without what they came from: what a run snapshot is built from. */
   resolvedAll(): Record<ProfileId, Record<EntryKey, ProfileValue>> {
     const all: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
@@ -129,8 +183,18 @@ export class ProfileStore {
   apply(action: ProfileAction): { ok: true } | { ok: false; reason: string } {
     const problem = actionProblem(action, { entries: this.#deps.entries, exists: (id) => this.#profiles.has(id), broken: (id) => this.#broken.has(id) });
     if (problem !== undefined) return { ok: false, reason: problem };
-    if (PLAN_2.has(action.kind)) return NOT_YET;
     switch (action.kind) {
+      case 'profiles.learn.preview':
+        return this.#learnRoute?.(action) ?? NOT_YET;
+      case 'profiles.learn.save': {
+        if (this.#learnRoute === undefined) return NOT_YET;
+        try {
+          this.saveRun(action.preview);
+          return OK;
+        } catch (error) {
+          return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+        }
+      }
       case 'profiles.association.set':
       case 'profiles.association.correct':
         return this.#associationRoute?.(action) ?? NOT_YET;
@@ -209,6 +273,157 @@ export class ProfileStore {
    */
   routeAssociations(route: (action: AssociationAction) => { ok: true } | { ok: false; reason: string }): void {
     this.#associationRoute = route;
+  }
+
+  /**
+   * The learning route (M7): `apply` hands it every valid `profiles.learn.preview` and answers with its answer; without
+   * one the action answers `notYet`.
+   */
+  routeLearning(route: LearnRoute): void {
+    this.#learnRoute = route;
+  }
+
+  /**
+   * Holds a learning preview (M7; R37) that a `saveRun` may name by its fingerprint: its `profiles[*].next` values. It
+   * stays saveable until the next change of the store (any profile written, a stale flag included); then a save of it is
+   * refused as stale. A newer preview replaces it.
+   */
+  holdPreview(run: ProfilesPreviewRun): void {
+    this.#held = { run: structuredClone(run), generation: this.#generation };
+  }
+
+  /**
+   * Saves every profile of the held preview `preview` all or none (R33, R37), by a roll-forward journal (review C6, G4):
+   * stage the run's profile files in `profiles/.run-<fingerprint>/`; write `profiles/.commit-<fingerprint>.json` listing
+   * them, fsync; rename file by file into `profiles/`; delete the journal and the staging folder. Only the run's profile
+   * files are touched. Records the run as the newest (`lastRun`). Throws, saving nothing, when no held preview has that
+   * fingerprint, when it is stale (a store change since), or when any of its values is invalid or its profile's file broken.
+   */
+  saveRun(preview: string): void {
+    const held = this.#held;
+    if (held === undefined || held.run.fingerprint !== preview) throw new Error(`no learning preview ${preview} held: nothing saved`);
+    if (held.generation !== this.#generation) throw new Error(`the learning preview ${preview} is stale (the profiles changed since): nothing saved; learn again`);
+    const run = held.run;
+    // every profile of the run checked first: one that cannot take its values saves nothing (R33)
+    const next: Profile[] = [];
+    for (const [id, p] of Object.entries(run.profiles)) {
+      if (Object.keys(p.next).length === 0) continue;
+      if (this.#broken.has(id)) throw new Error(`the file of ${id} is broken: nothing saved`);
+      const base = this.#profiles.get(id) ?? emptyProfile(id, defaultName(id, this.#deps), 'pitwall');
+      const profile: Profile = { ...base, values: { ...base.values, ...p.next } };
+      const checked = validateProfileFile(profile, id, this.#deps.entries);
+      if (!checked.ok) throw new Error(`learned values of ${id} not valid: ${checked.errors.join('; ')}; nothing saved`);
+      next.push(profile);
+    }
+    const sessions = run.sessions.used.map((s) => ({ sessionUid: s.sessionUid, weekendId: s.weekendId }));
+    const lastRun: LastRun = { fingerprint: run.fingerprint, hyper: run.hyper, gameVersion: gameVersionOf(run), sessions, savedAt: new Date().toISOString() };
+
+    // 1. stage the run's profile files
+    const staging = stagingDir(this.#dataDir, run.fingerprint);
+    rmSync(staging, { recursive: true, force: true });
+    const files: string[] = [];
+    for (const profile of next) {
+      const rel = relative(profilesDir(this.#dataDir), profilePath(this.#dataDir, profile.id));
+      mkdirSync(dirname(join(staging, rel)), { recursive: true });
+      writeFileSync(join(staging, rel), `${JSON.stringify(profile, null, 2)}\n`);
+      files.push(rel);
+    }
+    this.#deps.saveSteps?.({ step: 'staged' });
+    // 2. the journal, fsynced: from here on the save rolls forward
+    const journal: Journal = { fingerprint: run.fingerprint, files, lastRun };
+    writeDurable(journalPath(this.#dataDir, run.fingerprint), JSON.stringify(journal));
+    this.#deps.saveSteps?.({ step: 'journaled' });
+    // 3., 4. file by file into `profiles/`, then the journal and the staging folder deleted
+    this.#rollForward(journal);
+    for (const profile of next) this.#profiles.set(profile.id, profile);
+    this.#lastRun = lastRun;
+    this.#held = undefined;
+    this.#generation++;
+    this.#notify(next.map((p) => p.id));
+  }
+
+  /** The newest saved run (M7), kept across restarts; null before the first save. */
+  lastRun(): LastRun | null {
+    return this.#lastRun === null ? null : structuredClone(this.#lastRun);
+  }
+
+  /**
+   * Flags each learned value of `refs` not stale yet (M7: what the learning's staleness found, math §9.3); never drops
+   * one. Returns how many it flagged.
+   */
+  markStaleValues(refs: ReadonlySet<ValueRef>): number {
+    if (refs.size === 0) return 0;
+    let flagged = 0;
+    const changed: ProfileId[] = [];
+    for (const profile of this.#profiles.values()) {
+      if (this.#broken.has(profile.id)) continue;
+      const values = { ...profile.values };
+      let any = false;
+      for (const [key, value] of Object.entries(values)) {
+        if (value.stale || value.source.kind !== 'learned' || !refs.has(`${profile.id}|${key}`)) continue;
+        values[key] = { ...value, stale: true };
+        any = true;
+        flagged++;
+      }
+      if (any) {
+        this.#write({ ...profile, values }, false);
+        changed.push(profile.id);
+      }
+    }
+    if (changed.length > 0) this.#notify(changed);
+    return flagged;
+  }
+
+  /** Steps 3 and 4 of a save (also the recovery of a journal found at open): each staged file still there renamed in, then the run recorded, the journal and the staging folder deleted. */
+  #rollForward(journal: Journal): void {
+    const staging = stagingDir(this.#dataDir, journal.fingerprint);
+    let count = 0;
+    for (const rel of journal.files) {
+      const from = join(staging, rel);
+      if (existsSync(from)) {
+        const to = join(profilesDir(this.#dataDir), rel);
+        mkdirSync(dirname(to), { recursive: true });
+        renameSync(from, to);
+      }
+      this.#deps.saveSteps?.({ step: 'renamed', count: ++count });
+    }
+    writeDurable(lastRunPath(this.#dataDir), `${JSON.stringify(journal.lastRun, null, 2)}\n`);
+    rmSync(journalPath(this.#dataDir, journal.fingerprint), { force: true });
+    rmSync(staging, { recursive: true, force: true });
+    this.#deps.saveSteps?.({ step: 'done' });
+  }
+
+  /** At open (review C6, G4): a save whose journal is present is finished; a staging folder without one, and a half-written journal, discarded. */
+  #recover(): void {
+    const dir = profilesDir(this.#dataDir);
+    const names = readdirSync(dir);
+    for (const name of names) {
+      const match = /^\.commit-(.+)\.json$/.exec(name);
+      if (match === null) continue;
+      let journal: Journal;
+      try {
+        journal = JSON.parse(readFileSync(join(dir, name), 'utf8')) as Journal;
+      } catch (error) {
+        this.#deps.log?.warn({ path: join(dir, name), err: error }, 'an unreadable learning journal: discarded');
+        rmSync(join(dir, name), { force: true });
+        continue;
+      }
+      this.#rollForward(journal);
+    }
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith('.run-') || (name.startsWith('.commit-') && name.endsWith('.tmp'))) rmSync(join(dir, name), { recursive: true, force: true });
+    }
+  }
+
+  #readLastRun(): LastRun | null {
+    const path = lastRunPath(this.#dataDir);
+    if (!existsSync(path)) return null;
+    try {
+      return JSON.parse(readFileSync(path, 'utf8')) as LastRun;
+    } catch (error) {
+      this.#deps.log?.warn({ path, err: error }, 'the newest learning run\'s record is unreadable: none kept');
+      return null;
+    }
   }
 
   /** Flags every learned value not stale yet whose source `rests` says so; never drops one. Returns how many it flagged. */
@@ -306,12 +521,21 @@ export class ProfileStore {
     if (this.#broken.has(profile.id)) throw new Error(`the file of ${profile.id} is broken: not written`);
     writeProfileFile(this.#dataDir, profile);
     this.#profiles.set(profile.id, profile);
+    this.#generation++;
     if (notify) this.#notify([profile.id]);
   }
 
   #notify(ids: ProfileId[]): void {
     for (const listener of [...this.#listeners]) listener(ids);
   }
+}
+
+/** A learning run's game version: what its learned values record (the run's newest session's, R22); null without one. */
+function gameVersionOf(run: ProfilesPreviewRun): string | null {
+  for (const p of Object.values(run.profiles)) {
+    for (const v of Object.values(p.next)) if (v.source.kind === 'learned') return v.source.gameVersion;
+  }
+  return null;
 }
 
 /** Whether `id` is of a profile form (`profileKindOf` throws for any other). */

@@ -13,7 +13,7 @@
 import { known, type EntryDeclaration, type EntryKey, type ParentRef, type ProfileId, type ProfileKind, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { ALL_ENTRIES, entryOf } from '../shared/entries/index.ts';
-import { profileTaus, robust, tauPosterior, tShrink, tUpdate, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { noDataTauValue, profileTaus, robust, storedTau, tauPosterior, tauValue, tShrink, tUpdate, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { dropTail } from '../shared/estimation/matrix.ts';
 import { logStudent } from '../shared/estimation/quadrature.ts';
 import { levelState, moments, nestedLaplace, thetaLogLik, type LevelObs, type LevelRounds, type LevelState } from './levels.ts';
@@ -29,7 +29,6 @@ const GRID = 801;
 const GRID_REACH = 4;
 /** `tauPosterior`'s grid points. */
 const TAU_GRID = 1201;
-const Z95 = 1.959963984540054;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The statistics
@@ -101,11 +100,12 @@ const learned = (value: number, total: number, own: number, o: { ctx: EstimatorC
   stale: false,
 });
 
-/** A τ's posterior as a value: its median, its spread from the 95 % interval on the log scale. */
-const tauValue = (t: TauPosterior, ctx: EstimatorCtx, sessions: readonly SessionRef[]): ProfileValue => {
-  const spread = (t.median * Math.log(t.hi / t.lo)) / (2 * Z95);
-  return learned(t.median, spread, spread, { ctx, sessions });
-};
+/** A τ's posterior as a value (the one stored form, `tauValue`), learned from `sessions`. */
+const tauOf = (t: TauPosterior, ctx: EstimatorCtx, sessions: readonly SessionRef[]): ProfileValue => tauValue(t, ctx, { sessions, df: sessions.length });
+
+/** R61: a level τ with no data of its own: its parent (the population's same key) widened by the spread of log τ. */
+const noDataTauOf = (parent: ProfileValue, between: ProfileValue, key: EntryKey, ctx: EstimatorCtx): ProfileValue =>
+  noDataTauValue(storedTau({ value: numberOf(parent) as number, total: parent.total }), storedTau({ value: numberOf(between) as number, total: between.total }), ctx, refOf(POPULATION, key));
 
 /** R63: a value with no data of its own: its parent (the population's same key) ± its between spread. */
 const noDataValue = (parent: ProfileValue, between: number, key: EntryKey, ctx: EstimatorCtx): ProfileValue => {
@@ -196,16 +196,16 @@ const assemble = (
     const f = fit();
     population[k.value] = f.population;
     population[k.between] = f.between;
-    population[k.tauRound] = tauValue(f.taus.population.round, ctx, all);
-    population[k.tauSession] = tauValue(f.taus.population.session, ctx, all);
-    population[k.tauRoundBetween] = tauValue(f.taus.spread, ctx, all);
-    population[k.tauSessionBetween] = tauValue(f.taus.spread, ctx, all);
+    population[k.tauRound] = tauOf(f.taus.population.round, ctx, all);
+    population[k.tauSession] = tauOf(f.taus.population.session, ctx, all);
+    population[k.tauRoundBetween] = tauOf(f.taus.spread, ctx, all);
+    population[k.tauSessionBetween] = tauOf(f.taus.spread, ctx, all);
     for (const t of tracks) {
       const taus = f.taus.byProfile[t.profile] as { round: TauPosterior; session: TauPosterior };
       out[t.profile] = {
         [k.value]: f.values[t.profile] as ProfileValue,
-        [k.tauRound]: tauValue(taus.round, ctx, t.sessions),
-        [k.tauSession]: tauValue(taus.session, ctx, t.sessions),
+        [k.tauRound]: tauOf(taus.round, ctx, t.sessions),
+        [k.tauSession]: tauOf(taus.session, ctx, t.sessions),
       };
     }
   }
@@ -214,8 +214,8 @@ const assemble = (
     if (withData.has(p)) continue;
     out[p] = {
       [k.value]: noDataValue(population[k.value] as ProfileValue, numberOf(population[k.between]) as number, k.value, ctx),
-      [k.tauRound]: noDataValue(population[k.tauRound] as ProfileValue, numberOf(population[k.tauRoundBetween]) as number, k.tauRound, ctx),
-      [k.tauSession]: noDataValue(population[k.tauSession] as ProfileValue, numberOf(population[k.tauSessionBetween]) as number, k.tauSession, ctx),
+      [k.tauRound]: noDataTauOf(population[k.tauRound] as ProfileValue, population[k.tauRoundBetween] as ProfileValue, k.tauRound, ctx),
+      [k.tauSession]: noDataTauOf(population[k.tauSession] as ProfileValue, population[k.tauSessionBetween] as ProfileValue, k.tauSession, ctx),
     };
   }
   return out;
@@ -273,7 +273,7 @@ const gridFit =
       };
       values[t.profile] = pulled(pull, population, key, ctx, t.sessions);
     });
-    return { population, between: tauValue(between, ctx, all), taus, values };
+    return { population, between: tauOf(between, ctx, all), taus, values };
   };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -427,7 +427,7 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC', noise:
               const sens = (at(t.scale + h) - at(t.scale - h)) / (2 * h);
               values[t.profile] = { ...v, total: Math.hypot(v.total, sens * scatter.total), sensitivities: { ...v.sensitivities, [refOf(t.profile, noise.key)]: sens } };
             });
-            return { population, between: tauValue(between, ctx, all), taus, values };
+            return { population, between: tauOf(between, ctx, all), taus, values };
           };
     return assemble(k, profiles, tracks, ctx, fit);
   };

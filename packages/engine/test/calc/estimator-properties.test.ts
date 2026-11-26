@@ -57,6 +57,19 @@ describe('parentExpectation: no data → parent (C86, math §4.3)', () => {
     expect(typeof e === 'object' && e.total).toBeCloseTo(0.25, 12);
   });
 
+  it('no data → parent for a level τ (R61): shrunk on the log scale, τ_b a spread of log τ', () => {
+    const TAU = 'session-levels.base.tauSession';
+    const read = reading({ 'track:population': { [TAU]: pv(0.0044, 0.001), [`${TAU}.tauBetween`]: pv(0.5, 0) } });
+    const e = parentExpectation({ profile: 'track:population', key: TAU }, { profile: 'track:9999', key: TAU, kind: 'track' }, read, ctx());
+    const Z = 1.959963984540054;
+    const s = Math.hypot(0.5, Math.asinh((Z * 0.001) / 0.0044) / Z);
+    expect(e).toMatchObject({ value: 0.0044, sensitivities: { [`track:population|${TAU}`]: 1 }, spreadKind: 'parameter' });
+    expect(typeof e === 'object' && e.total).toBeCloseTo((0.0044 * Math.sinh(Z * s)) / Z, 12);
+    expect(typeof e === 'object' && e.own).toBeCloseTo((0.0044 * Math.sinh(Z * 0.5)) / Z, 12);
+    // in τ's own unit, never τ_b added to it (≈ 0.5 of a lap)
+    expect(typeof e === 'object' && e.total).toBeLessThan(0.01);
+  });
+
   it('a person\'s parent in driver defaults takes driver defaults\' between spread, not the AI driver population\'s (R61)', () => {
     const read = reading({ 'driver:defaults': { [STOP]: pv(2.5, 0.3), [`${STOP}.tauBetween`]: pv(0.4, 0) }, 'driver:ai-population': { [`${STOP}.tauBetween`]: pv(0.01, 0) } });
     const e = parentExpectation(POPULATION_PARENTS.person, { profile: 'driver:person:x', key: STOP, kind: 'person' }, read, ctx());

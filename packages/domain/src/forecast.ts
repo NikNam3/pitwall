@@ -104,6 +104,13 @@ export type LevelDraw = {
   nu: number;
   rate: boolean;
   observations: { session: string; value: number; variance: number; events?: number; exposure?: number; sensitivities: Record<ValueRef, number> }[];
+  /**
+   * The term's members (R45; math §12 as amended, R81): its level's own value first at `c` 1, then every kind-2 value
+   * inside it at its coefficient relative to that value's; absent: the level's value alone. The term's deviation is drawn
+   * from R35's posterior, its prior the members' chain covariance widened by τ_round and τ_session; the level is that
+   * deviation minus the members' drawn deviations.
+   */
+  members?: { ref: ValueRef; c: number }[];
 };
 
 /** One drawn start option of a rival on the grid: its compound, its chance and its stop laps on it (SP4.3d spec §7.2). */
