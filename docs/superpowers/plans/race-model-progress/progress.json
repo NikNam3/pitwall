@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-26T08:34+01:00",
+ "updated": "2026-11-26T20:42+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -391,8 +391,8 @@
     {
      "id": "X1",
      "name": "Closure check",
-     "state": "test",
-     "updated": "2026-11-26T08:34+01:00"
+     "state": "merged",
+     "updated": "2026-11-26T20:42+01:00"
     },
     {
      "id": "H3",
@@ -433,5 +433,5 @@
    ]
   }
  ],
- "eta": "Every Plan 2 estimator merged (integ 4ad805c3, batches 1–14; fix rounds TAUFIX, RATSD, B11FIX, B12FIX). Now: C89 review of batches 13–14, X1 closure check (test phase). Left: X1, H3 (check-data rebuild + learn-all), H4"
+ "eta": "Stopped 26 Nov 20:50 for an overnight agent. integ b0a9e6fc: every estimator, X1, review fixes. batch17 (B16FIX, CHAINCOV, CHAINZP) built. H3 blocked: the learning chain's first real-data run crashes (5 found and fixed so far); task CHECKRUN fixes the rest. Left: CHECKRUN, H3 runs + handoff, H4"
 }
