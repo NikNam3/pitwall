@@ -37,7 +37,7 @@ import {
 } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import { perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { HUBER_PROPOSAL_2, huberSpread, perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { stopStretches } from '../shared/pit-stretch/index.ts';
 import { stopClasses, stopCondition, type StopCondition } from '../shared/slices/index.ts';
 import { PIT_LOSS_BEHAVIOUR } from './behaviour.ts';
@@ -332,71 +332,6 @@ const shareOwn = (s: SessionStops, read: ReadValue): Own | null => {
 };
 
 /**
- * Huber's proposal 2 at the normal, χ(z) = min(z², k²) − β: `beta` = E[min(Z², k²)] (its consistency factor) and
- * `variance` = E[χ²] / E[Z χ′(Z)]², the asymptotic variance of σ̂ / σ times n (as `pit-stop`'s σ_stop).
- */
-const HUBER_SCALE = (() => {
-  const k = HUBER_K;
-  const phi = Math.exp(-0.5 * k * k) / Math.sqrt(2 * Math.PI);
-  const cdf = 0.5 * (1 + erf(k / Math.SQRT2));
-  const inside = 2 * cdf - 1;
-  const tail = 2 * (1 - cdf);
-  const m2 = inside - 2 * k * phi;
-  const m4 = 3 * inside - 2 * phi * (k ** 3 + 3 * k);
-  const beta = m2 + k * k * tail;
-  const chi2 = m4 + k ** 4 * tail - beta * beta;
-  return { beta, variance: chi2 / (2 * m2) ** 2 };
-})();
-
-function erf(x: number): number {
-  let sum = x;
-  let term = x;
-  for (let n = 1; n < 200; n++) {
-    term *= (-x * x) / n;
-    const add = term / (2 * n + 1);
-    sum += add;
-    if (Math.abs(add) < 1e-17) break;
-  }
-  return (2 / Math.sqrt(Math.PI)) * sum;
-}
-
-/** MAD → σ at the normal. */
-const MAD_SD = 1.482602218505602;
-
-/**
- * The spread of `xs` around their own robust centre: Huber's proposal 2 (location and scale together, ψ clipped at k),
- * started from the median and the MAD; 0 when they show no spread (fewer than two, or all equal).
- */
-function spreadOf(xs: readonly number[]): number {
-  const n = xs.length;
-  if (n < 2) return 0;
-  let centre = median(xs);
-  let scale = MAD_SD * median(xs.map((x) => Math.abs(x - centre)));
-  if (!(scale > 0)) return 0;
-  for (let it = 0; it < MAX_ITERATIONS; it++) {
-    const c = HUBER_K * scale;
-    let sw = 0;
-    let swx = 0;
-    let ss = 0;
-    for (const x of xs) {
-      const r = x - centre;
-      const a = Math.abs(r);
-      const w = a <= c ? 1 : c / a;
-      sw += w;
-      swx += w * x;
-      ss += Math.min(r * r, c * c);
-    }
-    const nextCentre = swx / sw;
-    const nextScale = Math.sqrt(ss / ((n - 1) * HUBER_SCALE.beta));
-    const moved = Math.abs(nextCentre - centre) + Math.abs(nextScale - scale);
-    centre = nextCentre;
-    scale = nextScale;
-    if (moved <= 1e-12 * (1 + Math.abs(centre))) break;
-  }
-  return scale;
-}
-
-/**
  * The share noise's session observation (ruling Q1 A): the spread of the session's shares around their own robust centre
  * (so around the session's own share, never another's); a session with one stop gives none. Its variance proposal 2's
  * sampling variance, n − 1 for the centre it is taken around; its sensitivity to each lane loss a central secant (the
@@ -405,15 +340,15 @@ function spreadOf(xs: readonly number[]): number {
 const shareNoiseOwn = (s: SessionStops, read: ReadValue): Own | null => {
   const { stops, lanes, shares } = sharesOf(s, read);
   const n = shares.length;
-  const spread = spreadOf(shares);
+  const spread = huberSpread(shares);
   if (!(spread > 0)) return null;
   const sensitivities: Record<ValueRef, number> = {};
   for (const [c, lane] of lanes) {
     const h = 1e-6 * lane;
-    const at = (by: number): number => spreadOf(stops.map((x, i) => (x.condition === c ? ((x.inLapMs as number) / (lane + by)) : (shares[i] as number))));
+    const at = (by: number): number => huberSpread(stops.map((x, i) => (x.condition === c ? ((x.inLapMs as number) / (lane + by)) : (shares[i] as number))));
     sensitivities[refOf(s.track, laneKey(c))] = (at(h) - at(-h)) / (2 * h);
   }
-  return { value: spread, variance: (HUBER_SCALE.variance * spread * spread) / (n - 1), df: n - 1, sensitivities };
+  return { value: spread, variance: (HUBER_PROPOSAL_2.variance * spread * spread) / (n - 1), df: n - 1, sensitivities };
 };
 
 const SPECS: readonly Spec[] = [

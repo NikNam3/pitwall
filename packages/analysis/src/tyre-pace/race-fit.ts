@@ -12,6 +12,7 @@
 // pass costs O(laps) plus the small dense block of cars, compounds and scales.
 import { ActualCompound, currentLaps, type EntryKey, type LapRecord, type ProfileId, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, SessionSlice } from '@pitwall/engine/readers';
+import { erf } from '../shared/estimation/index.ts';
 import { lossCurveAtMs, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap, dryLap, membershipSourceOf } from '../shared/slices/index.ts';
 import { CURVE_KEYS, deferred, LAP_NOISE, namedDrivers, namedTyres, refOf, refOfSlice, roleAt, teaches, tyreProfileOf, type Role } from './common.ts';
@@ -104,18 +105,6 @@ export const raceFamily = {
 // Huber's constants at the normal
 
 export const HUBER_K = 1.345;
-
-function erf(x: number): number {
-  let sum = x;
-  let term = x;
-  for (let n = 1; n < 200; n++) {
-    term *= (-x * x) / n;
-    const add = term / (2 * n + 1);
-    sum += add;
-    if (Math.abs(add) < 1e-17) break;
-  }
-  return (2 / Math.sqrt(Math.PI)) * sum;
-}
 
 /** At the normal: `locVar` = E[ψ²] / E[ψ′]², the M-estimate's variance over the mean's. */
 export const HUBER = (() => {

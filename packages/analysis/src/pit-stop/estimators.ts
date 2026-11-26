@@ -31,7 +31,7 @@ import {
 } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import { perSessionPooled, profileTaus, robust, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { HUBER_PROPOSAL_2, huberSpread, perSessionPooled, profileTaus, robust, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { stopClasses } from '../shared/slices/index.ts';
 import { PIT_STOP_BEHAVIOUR } from './behaviour.ts';
 
@@ -155,53 +155,8 @@ const discount = (s: PitStopStat, factor: number): PitStopStat => (factor === 1 
 
 /** A flat prior: the data alone. */
 const FLAT = { mean: 0, sd: Number.POSITIVE_INFINITY };
-/** MAD → σ at the normal. */
-const MAD_SD = 1.482602218505602;
-/** Huber's tuning constant (95 % efficiency at the normal), as `robust`. */
-const HUBER_K = 1.345;
-/**
- * Huber's proposal 2 at the normal, χ(z) = min(z², k²) − β: `beta` = E[min(Z², k²)] (its consistency factor) and
- * `variance` = E[χ²] / E[Z χ′(Z)]², the asymptotic variance of σ̂ / σ times n.
- */
-const HUBER_SCALE = (() => {
-  const k = HUBER_K;
-  const phi = Math.exp(-0.5 * k * k) / Math.sqrt(2 * Math.PI);
-  const cdf = 0.5 * (1 + erf(k / Math.SQRT2));
-  const inside = 2 * cdf - 1; // P(|Z| < k)
-  const tail = 2 * (1 - cdf);
-  const m2 = inside - 2 * k * phi; // E[Z²; |Z| < k]
-  const m4 = 3 * inside - 2 * phi * (k ** 3 + 3 * k); // E[Z⁴; |Z| < k]
-  const beta = m2 + k * k * tail;
-  const chi2 = m4 + k ** 4 * tail - beta * beta;
-  return { beta, variance: chi2 / (2 * m2) ** 2 };
-})();
-const HUBER_BETA = HUBER_SCALE.beta;
-
-function erf(x: number): number {
-  // Abramowitz–Stegun 7.1.26 is too coarse for a constant; a series to convergence
-  let sum = x;
-  let term = x;
-  for (let n = 1; n < 200; n++) {
-    term *= (-x * x) / n;
-    const add = term / (2 * n + 1);
-    sum += add;
-    if (Math.abs(add) < 1e-17) break;
-  }
-  return (2 / Math.sqrt(Math.PI)) * sum;
-}
-
-const median = (xs: readonly number[]): number => {
-  const s = [...xs].sort((a, b) => a - b);
-  const n = s.length;
-  return n % 2 === 1 ? (s[(n - 1) / 2] as number) : ((s[n / 2 - 1] as number) + (s[n / 2] as number)) / 2;
-};
-
-/** The MAD scale of `xs` (σ_stop's starting scale), 0 with fewer than two values. */
-const madScale = (xs: readonly number[]): number => {
-  if (xs.length < 2) return 0;
-  const m = median(xs);
-  return MAD_SD * median(xs.map((x) => Math.abs(x - m)));
-};
+/** Huber's tuning constant (95 % efficiency at the normal), as `robust` and proposal 2. */
+const HUBER_K = HUBER_PROPOSAL_2.k;
 
 /**
  * The robust centre of one role's routine stops (ruling change 2026-11-24): the Huber centre with its cutoff k · σ_stop
@@ -219,40 +174,6 @@ const centreOf = (xs: readonly number[], sigma: number): { value: number; varian
     else outside += Math.sign(d);
   }
   return { value: r.centre, variance: (sigma * sigma) / r.nEff, dSigma: inside > 0 ? (HUBER_K * outside) / inside : 0 };
-};
-
-/**
- * The spread of one role's routine stops around their own robust centre (σ_stop): Huber's proposal 2 (location and scale
- * together, ψ clipped at k, so an outlier's influence is bounded), started from the median and the MAD; 0 when the stops
- * show no spread (fewer than two, or all equal).
- */
-const spreadOf = (xs: readonly number[]): number => {
-  const n = xs.length;
-  if (n < 2) return 0;
-  let centre = median(xs);
-  let scale = madScale(xs);
-  if (!(scale > 0)) return 0;
-  for (let it = 0; it < 200; it++) {
-    const c = HUBER_K * scale;
-    let sw = 0;
-    let swx = 0;
-    let ss = 0;
-    for (const x of xs) {
-      const r = x - centre;
-      const a = Math.abs(r);
-      const w = a <= c ? 1 : c / a;
-      sw += w;
-      swx += w * x;
-      ss += Math.min(r * r, c * c);
-    }
-    const nextCentre = swx / sw;
-    const nextScale = Math.sqrt(ss / ((n - 1) * HUBER_BETA));
-    const moved = Math.abs(nextCentre - centre) + Math.abs(nextScale - scale);
-    centre = nextCentre;
-    scale = nextScale;
-    if (moved <= 1e-12 * (1 + Math.abs(centre))) break;
-  }
-  return scale;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -305,9 +226,9 @@ const SPECS: readonly Spec[] = [
     isolatedBy: "the spread of a session's routine stops around their own robust centre (Huber's proposal 2), per driver role; a session with one stop gives none",
     reads: [],
     own: (r) => {
-      const s = spreadOf(r.routine);
+      const s = huberSpread(r.routine);
       // proposal 2's sampling variance at the normal, n − 1 for the centre it is taken around
-      return s > 0 ? { value: s, variance: (HUBER_SCALE.variance * s * s) / (r.routine.length - 1), df: r.routine.length - 1, sensitivities: {} } : null;
+      return s > 0 ? { value: s, variance: (HUBER_PROPOSAL_2.variance * s * s) / (r.routine.length - 1), df: r.routine.length - 1, sensitivities: {} } : null;
     },
   },
   {
