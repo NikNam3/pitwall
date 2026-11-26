@@ -17,7 +17,7 @@ import { robust } from '../shared/estimation/robust.ts';
 import { tMarginal, tShrink } from '../shared/estimation/student.ts';
 import { tauLogLik } from '../shared/estimation/tau.ts';
 import type { SessionSizes } from './counts.ts';
-import { combineSessions, discountSessions, dropSessions, fromPosterior, gridOf, groupsOf, keysOf, logSumExpOf, momentsOf, refOf, resolvedOf, tauPriorOf, writeGroup, type GroupFit, type MemberFit } from './pooling.ts';
+import { combineSessions, discountSessions, dropSessions, gridOf, groupsOf, keysOf, logSumExpOf, momentsOf, refOf, resolvedOf, tauPriorOf, writeGroup, type GroupFit, type MemberFit } from './pooling.ts';
 
 /** The statistic: one entry per session, in the order combined. */
 export type SizeStat = readonly SessionSizes[];
@@ -115,10 +115,9 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
     const o = owns[n] as Centre;
     const at = tShrink(o, { mean: mu.mean, tauBetween: tb.mean }, nu);
     const sensitivity = (tShrink(o, { mean: mu.mean + step, tauBetween: tb.mean }, nu).value - tShrink(o, { mean: mu.mean - step, tauBetween: tb.mean }, nu).value) / (2 * step);
-    const t = taus.byProfile[m.id] as { round: Parameters<typeof fromPosterior>[0]; session: Parameters<typeof fromPosterior>[0] };
     fits.set(m.id, {
       value: { value: at.value, own: at.sd, total: Math.hypot(at.sd, sensitivity * mu.sd), sensitivity },
-      tau: { round: fromPosterior(t.round), session: fromPosterior(t.session) },
+      tau: taus.byProfile[m.id] as MemberFit['tau'],
       sessions: m.sessions.map((x) => x.ref),
     });
   });
@@ -127,8 +126,8 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
     population: {
       value: { value: mu.mean, total: mu.sd },
       tauBetween: { value: tb.mean, total: tb.sd },
-      tau: { round: fromPosterior(taus.population.round), session: fromPosterior(taus.population.session) },
-      spread: fromPosterior(taus.spread),
+      tau: taus.population,
+      spread: taus.spread,
       sessions,
     },
     members: fits,

@@ -21,7 +21,7 @@
 import { isDeferred, known, type EntryDeclaration, type EntryKey, type ParentRef, type ProfileId, type ProfileKind, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import { perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { noDataTauValue, perSessionPooled, profileTaus, shrink, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { compoundObs, driverObs, noiseObs, overallObs, refOf, tyreObs, type SessionObs, type Stage } from './observations.ts';
 import { combineWear, compoundKey, discountWear, DRIVER_KEY, measureWear, NOISE_KEY, OVERALL_KEY, SLICK_CODES, subtractWear, TYRE_KEY, type SessionWear, type WearStat } from './wear.ts';
 
@@ -195,12 +195,6 @@ const value = (x: number, total: number, own: number, o: { ctx: EstimatorCtx; df
   },
   stale: false,
 });
-
-/** A τ posterior as a stored value: its median ± half its 95 % interval in sds. */
-const tauValue = (p: TauPosterior, ctx: EstimatorCtx): ProfileValue => {
-  const sd = (p.hi - p.lo) / (2 * Z95);
-  return value(p.median, sd, sd, { ctx });
-};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // One profile's sessions on the level's scale
@@ -401,7 +395,16 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
       continue;
     }
     const t = tausOf(id);
-    const levelTaus = t === null ? {} : { [`${key}.tauRound`]: tauValue(t.round, ctx), [`${key}.tauSession`]: tauValue(t.session, ctx) };
+    // a profile without data: its population's τs widened by the spread of log τ between profiles (R61, C86)
+    const levelTaus =
+      taus === null || t === null
+        ? {}
+        : taus.byProfile[id] === undefined
+          ? {
+              [`${key}.tauRound`]: noDataTauValue(taus.population.round, taus.spread, ctx, refOf(pop, `${key}.tauRound`)),
+              [`${key}.tauSession`]: noDataTauValue(taus.population.session, taus.spread, ctx, refOf(pop, `${key}.tauSession`)),
+            }
+          : { [`${key}.tauRound`]: tauValue(t.round, ctx), [`${key}.tauSession`]: tauValue(t.session, ctx) };
     const parent = parentOf(id, population);
     const o = own.get(id);
     if (o === undefined) {

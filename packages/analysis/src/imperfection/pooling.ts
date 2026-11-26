@@ -6,7 +6,7 @@
 // shape as `incident-rates`' sizes (E16), on the log.
 import type { EntryKey, ProfileId, SessionRef } from '@pitwall/domain';
 import type { ReadValue } from '@pitwall/engine/readers';
-import { fromPosterior, gridOf, keysOf, logSumExpOf, momentsOf, resolvedOf, tauPriorOf, type GroupFit, type MemberFit } from '../incident-rates/pooling.ts';
+import { gridOf, keysOf, logSumExpOf, momentsOf, resolvedOf, tauPriorOf, type GroupFit, type MemberFit } from '../incident-rates/pooling.ts';
 import { perSessionPooled } from '../shared/estimation/per-session.ts';
 import { profileTaus } from '../shared/estimation/profile-taus.ts';
 import { logNormal } from '../shared/estimation/quadrature.ts';
@@ -87,10 +87,9 @@ export function fitGroup(key: EntryKey, population: ProfileId, members: readonly
     const o = owns[n] as Centre;
     const at = tShrink(o, { mean: mu.mean, tauBetween: tb.mean }, nu);
     const sensitivity = (tShrink(o, { mean: mu.mean + step, tauBetween: tb.mean }, nu).value - tShrink(o, { mean: mu.mean - step, tauBetween: tb.mean }, nu).value) / (2 * step);
-    const t = taus.byProfile[m.id] as { round: Parameters<typeof fromPosterior>[0]; session: Parameters<typeof fromPosterior>[0] };
     fits.set(m.id, {
       value: { value: at.value, own: at.sd, total: Math.hypot(at.sd, sensitivity * mu.sd), sensitivity },
-      tau: { round: fromPosterior(t.round), session: fromPosterior(t.session) },
+      tau: taus.byProfile[m.id] as MemberFit['tau'],
       sessions: m.sessions.map((x) => x.ref),
     });
   });
@@ -99,8 +98,8 @@ export function fitGroup(key: EntryKey, population: ProfileId, members: readonly
     population: {
       value: { value: mu.mean, total: mu.sd },
       tauBetween: { value: tb.mean, total: tb.sd },
-      tau: { round: fromPosterior(taus.population.round), session: fromPosterior(taus.population.session) },
-      spread: fromPosterior(taus.spread),
+      tau: taus.population,
+      spread: taus.spread,
       sessions,
     },
     members: fits,

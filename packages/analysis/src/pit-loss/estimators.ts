@@ -37,7 +37,20 @@ import {
 } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import { HUBER_PROPOSAL_2, huberSpread, perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import {
+  HUBER_PROPOSAL_2,
+  huberSpread,
+  noDataTauValue,
+  perSessionPooled,
+  profileTaus,
+  shrink,
+  storedTau,
+  tauPosterior,
+  tauValue,
+  tShrink,
+  type TauPosterior,
+  type TauPrior,
+} from '../shared/estimation/index.ts';
 import { stopStretches } from '../shared/pit-stretch/index.ts';
 import { stopClasses, stopCondition, type StopCondition } from '../shared/slices/index.ts';
 import { PIT_LOSS_BEHAVIOUR } from './behaviour.ts';
@@ -473,12 +486,6 @@ const value = (x: number, total: number, own: number, o: ValueOptions): ProfileV
   stale: false,
 });
 
-/** A τ posterior as a stored value: its median ± half its 95 % interval in sds. */
-const tauValue = (p: TauPosterior, ctx: EstimatorCtx): ProfileValue => {
-  const sd = (p.hi - p.lo) / (2 * 1.959963984540054);
-  return value(p.median, sd, sd, { ctx });
-};
-
 /** A flat prior: the data alone. */
 const FLAT = { mean: 0, sd: Number.POSITIVE_INFINITY };
 
@@ -604,6 +611,12 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
     const t = numberOf(popValues[tbKey]) as number;
     return value(numberOf(p) as number, Math.hypot(t, p.total), t, { ctx, sensitivities: { [refOf(pop, k)]: 1 }, noData: true });
   };
+  // a level τ of the population as a track without data has it (R61, C86): widened by the spread of log τ
+  const asParentTau = (k: EntryKey, tbKey: EntryKey): ProfileValue => {
+    const p = popValues[k] as ProfileValue;
+    const t = popValues[tbKey] as ProfileValue;
+    return noDataTauValue(storedTau({ value: numberOf(p) as number, total: p.total }), storedTau({ value: numberOf(t) as number, total: t.total }), ctx, refOf(pop, k));
+  };
 
   // 3. each track pulled toward the population (R65); without data exactly its parent ± its between spread (C86)
   const pulled = (o: { value: number; se: number }, mean: number) => tShrink(o, { mean, tauBetween: tb }, nu);
@@ -611,7 +624,7 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
   for (const id of named) {
     const o = own.get(id);
     if (o === undefined) {
-      out[id] = { [key]: asParent(key, between.key), [tauKeys.round]: asParent(tauKeys.round, between.round), [tauKeys.session]: asParent(tauKeys.session, between.session) };
+      out[id] = { [key]: asParent(key, between.key), [tauKeys.round]: asParentTau(tauKeys.round, between.round), [tauKeys.session]: asParentTau(tauKeys.session, between.session) };
       continue;
     }
     const t = tausOf(id);

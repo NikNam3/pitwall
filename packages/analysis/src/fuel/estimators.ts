@@ -47,7 +47,7 @@ import {
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { isNeutralisedLap, LAP_CLASSES_CONFIG, neutralisedMsByKind, type LapClassOptions } from '../lap-classes/index.ts';
 import { entryOf } from '../shared/entries/index.ts';
-import { perSessionPooled, profileTaus, shrink, tauPosterior, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { noDataTauValue, perSessionPooled, profileTaus, shrink, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { fieldReferences, type LapResidual } from '../shared/field-reference/index.ts';
 // the batch form (one pass per session); `dryLap` is one lap of it
 import { dryLaps } from '../shared/slices/dry.ts';
@@ -771,12 +771,6 @@ const value = (x: number, total: number, own: number, o: { df?: number; sensitiv
   stale: false,
 });
 
-/** A τ posterior as a stored value: its median ± half its 95 % interval in sds. */
-const tauValue = (p: TauPosterior, ctx: EstimatorCtx): ProfileValue => {
-  const sd = (p.hi - p.lo) / (2 * Z95);
-  return value(p.median, sd, sd, { ctx });
-};
-
 // ---------------------------------------------------------------------------------------------------------------------
 // The estimate
 
@@ -899,8 +893,15 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
   // 3. each profile pulled toward the population (R65); without data exactly its parent ± its between spread (C86)
   const pulled = (o: { value: number; se: number }, mean: number) => tShrink(o, { mean, tauBetween: tb }, nu);
   for (const id of named) {
-    const t = tausOf(id);
-    const levelTaus = { [`${key}.tauRound`]: tauValue(t.round, ctx), [`${key}.tauSession`]: tauValue(t.session, ctx) };
+    const t = taus.byProfile[id];
+    // a profile without data: its population's τs widened by the spread of log τ between profiles (R61, C86)
+    const levelTaus =
+      t === undefined
+        ? {
+            [`${key}.tauRound`]: noDataTauValue(taus.population.round, taus.spread, ctx, refOf(pop, `${key}.tauRound`)),
+            [`${key}.tauSession`]: noDataTauValue(taus.population.session, taus.spread, ctx, refOf(pop, `${key}.tauSession`)),
+          }
+        : { [`${key}.tauRound`]: tauValue(t.round, ctx), [`${key}.tauSession`]: tauValue(t.session, ctx) };
     const o = own.get(id);
     if (o === undefined) {
       out[id] = { ...out[id], [key]: value(population.value, Math.hypot(tb, population.sd), tb, { ctx, sensitivities: { [popRef]: 1 }, noData: true }), ...levelTaus };
@@ -923,7 +924,7 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
         const moved: ReadValue = (pp, kk) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : read(pp, kk));
         const again = stageData(spec, s, stage, moved, field, ctx, id).get(id);
         if (again === undefined) return p.value;
-        return pulled(ownValue(again.groups, tauPriors(t), nu), population.value).value;
+        return pulled(ownValue(again.groups, tauPriors(tausOf(id)), nu), population.value).value;
       };
       const sens = (at(step) - at(-step)) / (2 * step);
       if (sens === 0) continue;
