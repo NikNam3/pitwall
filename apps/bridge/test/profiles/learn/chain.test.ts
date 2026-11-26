@@ -439,6 +439,52 @@ describe('runChain: reads along the chain (R40, R44; review I5; math §8.1)', ()
     expect(seen.has(learnedU)).toBe(false);
   });
 
+  it('an estimator with levelReads gets each session\'s session value of them in estimate, the learned value of its other reads (E10 Q2 c; R38, R40; C62a)', () => {
+    const log: ToyLog = [];
+    const estimators = [
+      toy({ id: 'toy-u', key: 'toy.u', who: 'track', log }),
+      toy({ id: 'toy-o', key: 'toy.o', who: 'car', log }),
+      toy({
+        id: 'toy-d',
+        key: 'toy.d',
+        who: 'driver',
+        log,
+        reads: ['toy-u', 'toy-o'],
+        levelReads: ['toy-u'],
+        // each session's statistic reduced by the values read for that session
+        minus: (read, _p, _rl, session) => num(read(TRACK, 'toy.u', session)) + num(read('car:0', 'toy.o', session)),
+      }),
+    ];
+    const entries = [
+      entry('toy.u', 'track', { estimator: 'toy-u', kind: 1 }),
+      entry('toy.o', 'car', { estimator: 'toy-o' }),
+      entry('toy.d', 'driver', { estimator: 'toy-d', kind: 1 }),
+    ];
+    const uids = [1, 2, 3];
+    const sessions = uids.map((uid) => toySession({ uid, slots: field({ base: 1000 + 30 * uid, wobble: 1 }) }));
+    const result = run({ estimators, sessions, entries });
+    const learnedU = num(result.values[TRACK]?.['toy.u']);
+    const learnedO = num(result.values['car:0']?.['toy.o']);
+    const names = uids.map((uid) => nameOf(uid));
+    const own = (name: string): number => num(result.bySession[name]?.[TRACK]?.['toy.u']);
+    // the sessions' own values differ from each other and from the learned value: the test tells them apart
+    expect(new Set(names.map(own)).size).toBe(3);
+    for (const name of names) expect(own(name)).not.toBe(learnedU);
+    const estimates = callsOf(log, 'toy-d', 'estimate').filter((c) => !c.human && c.sessions.length === uids.length);
+    expect(estimates.length).toBeGreaterThan(0);
+    // one estimate at the values themselves (others may be a secant's, moved by a read's own spread): each session's
+    // statistic read the level's session value of that session, and the other read's learned value
+    const atValues = estimates.filter(
+      (c) =>
+        names.every((name) => readsOf(c.read, TRACK, 'toy.u').some((r) => r.session === name && num(r.value) === own(name))) &&
+        readsOf(c.read, 'car:0', 'toy.o').length > 0 &&
+        readsOf(c.read, 'car:0', 'toy.o').every((r) => num(r.value) === learnedO),
+    );
+    expect(atValues.length).toBeGreaterThan(0);
+    // a read naming a session never gets the level read's learned value in place of the session's
+    for (const c of estimates) for (const r of readsOf(c.read, TRACK, 'toy.u')) if (r.session !== undefined) expect(num(r.value), r.session).not.toBe(learnedU);
+  });
+
   it('race mode\'s observation reads the round level given the push sessions, never one push session\'s value (review I5)', () => {
     const log: ToyLog = [];
     const estimators = [

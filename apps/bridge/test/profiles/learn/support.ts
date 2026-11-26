@@ -211,12 +211,19 @@ export function declaredOf(entries: readonly EntryDeclaration[], override: Reado
 /** One profile's moments in one session: n, Σy, Σx, Σx², Σxy. */
 export type Cell = { n: number; sy: number; sx: number; sxx: number; sxy: number };
 /** One session's statistic: its name (`heldName`), its setting, its age weight (1 until `discount`), whether its slice held human frames, its cells by profile. */
-export type ToySession = { name: string; rl: RaceLength | 'unknown'; w: number; human: boolean; cells: Readonly<Record<ProfileId, Cell>> };
+export type ToySession = { name: string; ref: SessionRef; rl:RaceLength | 'unknown'; w: number; human: boolean; cells: Readonly<Record<ProfileId, Cell>> };
 /** The toys' statistic: one entry per session (a pooled-sessions family: combine concatenates, subtract drops, discount scales each weight). */
 export type ToyStat = readonly ToySession[];
 
-/** A value read through `prior` or `read`, as the runner's function returned it. */
-export type Read = { profile: ProfileId; key: EntryKey; value: ProfileValue | undefined };
+/** A value read through `prior` or `read`, as the runner's function returned it; `session`: the session the read named (its `heldName`), if any. */
+export type Read = { profile: ProfileId; key: EntryKey; value: ProfileValue | undefined; session?: string };
+
+/**
+ * A read that may name a session (E10 Q2 c; requested change to `ReadValue`): in learning, the read the chain hands
+ * `estimate` gives, for a value of one of the estimator's `levelReads`, that session's session value when the call names
+ * a session, else the learned value; every other read's learned value either way.
+ */
+export type SessionReadValue = (profile: ProfileId, key: EntryKey, session?: DeepReadonly<SessionRef>) => ProfileValue | undefined;
 export type ToyCall =
   | { est: EstimatorId; fn: 'measure'; session: string; human: boolean }
   | { est: EstimatorId; fn: 'discount'; session: string; human: boolean; factor: number }
@@ -239,8 +246,8 @@ export type ToyOptions = {
   version?: number;
   /** The per-lap noise σ of the samples (known). */
   sigma?: number;
-  /** What each profile's samples are reduced by, from the values `read` gives (logged); per session, its setting given. */
-  minus?: (read: ReadValue, profile: ProfileId, rl: RaceLength | 'unknown') => number;
+  /** What each profile's samples are reduced by, from the values `read` gives (logged); per session, its setting and the session itself given. */
+  minus?: (read: SessionReadValue, profile: ProfileId, rl: RaceLength | 'unknown', session: DeepReadonly<SessionRef>) => number;
   /** The parent of `profile`'s value (default: AI drivers the AI driver population, persons driver defaults, every other profile its own declared default, a root). */
   parentOf?: (profile: ProfileId) => { profile: ProfileId; key: EntryKey };
   /** `identity`: an unweighted value's estimator (R16: track, car and tyre values). */
@@ -257,12 +264,14 @@ export type ToyOptions = {
 
 const PARENT_OF_KIND: Partial<Record<ProfileKind, ProfileId>> = { aiDriver: AI_POP, person: 'driver:defaults' };
 
-/** Wraps `read` so every value it gives is logged. */
-const logged = (read: ReadValue, into: Read[]): ReadValue => (profile, key) => {
-  const value = read(profile, key);
-  into.push({ profile, key, value });
-  return value;
-};
+/** Wraps `read` so every value it gives is logged, with the session a read named. */
+const logged =
+  (read: ReadValue, into: Read[]): SessionReadValue =>
+  (profile, key, session) => {
+    const value = session === undefined ? read(profile, key) : (read as SessionReadValue)(profile, key, session);
+    into.push({ profile, key, value, ...(session !== undefined && { session: heldName(session) }) });
+    return value;
+  };
 
 const isIn = (frame: number, ranges: readonly { from: number; to?: number }[]): boolean => ranges.some((r) => frame >= r.from && (r.to === undefined || frame < r.to));
 
@@ -299,7 +308,7 @@ export function toy(o: ToyOptions): Estimator<ToyStat> {
   const profilesOf = (s: ToyStat): ProfileId[] => [...new Set(s.flatMap((x) => Object.keys(x.cells)))].sort();
 
   /** Per profile, weighted: N, the mean of (y − minus) and, for a slope, the centred x moments. */
-  const pooledOf = (s: ToyStat, p: ProfileId, read: ReadValue) => {
+  const pooledOf = (s: ToyStat, p: ProfileId, read: SessionReadValue) => {
     let N = 0;
     let Y = 0;
     let X = 0;
@@ -308,7 +317,7 @@ export function toy(o: ToyOptions): Estimator<ToyStat> {
     for (const x of s) {
       const c = x.cells[p];
       if (c === undefined || c.n === 0) continue;
-      const m = o.minus?.(read, p, x.rl) ?? 0;
+      const m = o.minus?.(read, p, x.rl, x.ref) ?? 0;
       N += x.w * c.n;
       Y += x.w * (c.sy - m * c.n);
       X += x.w * c.sx;
@@ -318,7 +327,7 @@ export function toy(o: ToyOptions): Estimator<ToyStat> {
     return { N, Y, X, XX, XY };
   };
 
-  const estimateOne = (s: ToyStat, p: ProfileId, prior: ReadValue, read: ReadValue): ProfileValue | undefined => {
+  const estimateOne = (s: ToyStat, p: ProfileId, prior: ReadValue, read: SessionReadValue): ProfileValue | undefined => {
     const { N, Y, X, XX, XY } = pooledOf(s, p, read);
     if (!(N > 0)) return undefined;
     const parent = parentOf(p);
@@ -367,7 +376,7 @@ export function toy(o: ToyOptions): Estimator<ToyStat> {
       const human = slice.roleFrames.some((r) => r.human.length > 0);
       const name = heldName(slice.ref);
       o.log.push({ est: o.id, fn: 'measure', session: name, human });
-      return [{ name, rl: slice.settings.raceLength, w: 1, human, cells }];
+      return [{ name, ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, rl: slice.settings.raceLength, w: 1, human, cells }];
     },
     empty: [],
     combine: (a, b) => [...a, ...b],
