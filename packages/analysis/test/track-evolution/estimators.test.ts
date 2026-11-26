@@ -283,7 +283,13 @@ describe('fuel-evolution: which laps it takes (cleanLap, warmupWindow, dryLap, t
     const prior = num(valuesFor()[TRACK]?.[EVOLUTION]);
     for (const kind of ['practice', 'qualifying', 'race'] as const) {
       const out = estimateOver(sessions(49, 6, kind, { noiseMs: 40 }));
-      expect(num(out[TRACK]?.[EVOLUTION]) - prior, kind).toBeLessThan(-0.00006);
+      const v = out[TRACK]?.[EVOLUTION];
+      if (kind === 'race') {
+        // races alone barely separate γ from evolution (fuel and lap run together, R36): they move it toward the planted
+        // value and recover it within 2 reported spreads, never a fixed shift (E4 round 2 Q1 a)
+        expect(num(v) - prior, kind).toBeLessThan(0);
+        expect(Math.abs(num(v) - -0.00012), kind).toBeLessThanOrEqual(2 * (v?.total ?? 0));
+      } else expect(num(v) - prior, kind).toBeLessThan(-0.00006);
     }
   });
 });
