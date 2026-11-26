@@ -27,6 +27,7 @@
 import {
   carActivityRaceSpans,
   known,
+  unknown,
   type CarId,
   type EntryDeclaration,
   type EntryKey,
@@ -413,14 +414,17 @@ const declaredOf = (key: EntryKey): { value: number; spread: number } => {
   return { value: d.declared.value.value, spread: d.declared.spread };
 };
 
-/** The root's prior of `key` on the track population: its declared default, a file's as the snapshot resolved it (`prior`). */
-const rootOf = (key: EntryKey, prior: ReadValue): { value: number; spread: number } => {
+/**
+ * The root's prior of `key` on the track population: its declared default, a file's as the snapshot resolved it (`prior`:
+ * the mean over the committed track files); `null` where that is unknown (no committed file holds the field, C3): then the
+ * population is the tracks' data alone, or, without data, unknown.
+ */
+const rootOf = (key: EntryKey, prior: ReadValue): { value: number; spread: number } | null => {
   const d = entryOf(key);
   if (d !== undefined && 'value' in d.declared) return declaredOf(key);
   const v = prior(TRACK_POPULATION, key);
   const x = numberOf(v);
-  if (v === undefined || x === undefined) throw new Error(`pit-loss: no ${key} of ${TRACK_POPULATION} from its track file`);
-  return { value: x, spread: v.total };
+  return v === undefined || x === undefined ? null : { value: x, spread: v.total };
 };
 
 /** One session of one track: `y ± √v`, its age weight and its round. */
@@ -485,6 +489,9 @@ const value = (x: number, total: number, own: number, o: ValueOptions): ProfileV
   },
   stale: false,
 });
+
+/** A value no data and no known parent or root gives: unknown, spreads 0 (C3, C86). */
+const noValue = (ctx: EstimatorCtx): ProfileValue => ({ ...value(0, 0, 0, { ctx, noData: true }), value: unknown('notApplicable') });
 
 /** A flat prior: the data alone. */
 const FLAT = { mean: 0, sd: Number.POSITIVE_INFINITY };
@@ -573,13 +580,13 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
   const groups = withData.map((id) => ({ y: (own.get(id) as { value: number }).value, v: (own.get(id) as { se: number }).se ** 2 }));
   const root = rootOf(key, prior);
   const popValues: Record<EntryKey, ProfileValue> = {};
-  let population: { value: number; sd: number };
+  let population: { value: number; sd: number } | null;
   let tb: number;
   if (groups.length === 0) {
-    // no track's data: every population value its root's declared default (C86)
-    population = { value: root.value, sd: root.spread };
+    // no track's data: every population value its root's declared default (C86); an unknown root stays unknown (C3)
+    population = root === null ? null : { value: root.value, sd: root.spread };
     tb = declaredOf(between.key).value;
-    popValues[key] = value(root.value, root.spread, root.spread, { ctx, noData: true });
+    popValues[key] = root === null ? noValue(ctx) : value(root.value, root.spread, root.spread, { ctx, noData: true });
     for (const k of [tauKeys.round, tauKeys.session, between.key, between.round, between.session]) {
       const d = declaredOf(k);
       popValues[k] = value(d.value, d.spread, d.spread, { ctx, noData: true });
@@ -594,7 +601,8 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
       sw += w;
       swy += w * g.y;
     }
-    const r = shrink(swy / sw, 1 / Math.sqrt(sw), root.value, root.spread);
+    // an unknown root (ruling Q1 a): a flat one, the tracks' data alone
+    const r = root === null ? shrink(swy / sw, 1 / Math.sqrt(sw), 0, Number.POSITIVE_INFINITY) : shrink(swy / sw, 1 / Math.sqrt(sw), root.value, root.spread);
     population = { value: r.value, sd: r.spread };
     popValues[key] = value(population.value, population.sd, population.sd, { ctx, sessions: withData.flatMap((id) => (data.get(id) as TrackData).sessions) });
     popValues[tauKeys.round] = tauValue(taus.population.round, ctx);
@@ -608,8 +616,11 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
   // a value of the population as a track without data has it (C86): its value ± its between spread
   const asParent = (k: EntryKey, tbKey: EntryKey): ProfileValue => {
     const p = popValues[k] as ProfileValue;
+    const x = numberOf(p);
+    // an unknown parent: unknown too (C3, C86)
+    if (x === undefined) return noValue(ctx);
     const t = numberOf(popValues[tbKey]) as number;
-    return value(numberOf(p) as number, Math.hypot(t, p.total), t, { ctx, sensitivities: { [refOf(pop, k)]: 1 }, noData: true });
+    return value(x, Math.hypot(t, p.total), t, { ctx, sensitivities: { [refOf(pop, k)]: 1 }, noData: true });
   };
   // a level τ of the population as a track without data has it (R61, C86): widened by the spread of log τ
   const asParentTau = (k: EntryKey, tbKey: EntryKey): ProfileValue => {
@@ -623,7 +634,8 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
   const popRef = refOf(pop, key);
   for (const id of named) {
     const o = own.get(id);
-    if (o === undefined) {
+    // (population null = an unknown root without any track's data, so no track has data either)
+    if (o === undefined || population === null) {
       out[id] = { [key]: asParent(key, between.key), [tauKeys.round]: asParentTau(tauKeys.round, between.round), [tauKeys.session]: asParentTau(tauKeys.session, between.session) };
       continue;
     }
