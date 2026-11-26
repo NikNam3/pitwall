@@ -465,7 +465,8 @@ export type RateToyCall =
  * `race-hazard` records a race that teaches nothing). `estimateGroup` returns each session's counts (`rates`), the
  * rate form `settingPoolRate` pools; `observe` the session's counts.
  */
-export function rateToy(o: { id: EstimatorId; key: EntryKey; log: RateToyCall[] }): Estimator<RateToyStat> {
+export function rateToy(o: { id: EstimatorId; key: EntryKey; log: RateToyCall[]; who?: Who }): Estimator<RateToyStat> {
+  const who = o.who ?? 'track';
   const profilesOf = (s: RateToyStat): ProfileId[] => [...new Set(s.map((x) => x.profile))].sort();
   return {
     id: o.id,
@@ -477,16 +478,20 @@ export function rateToy(o: { id: EstimatorId; key: EntryKey; log: RateToyCall[] 
     version: 1,
     parents: { [o.key]: {} },
     measure: (slice) => {
-      let events = 0;
-      let exposure = 0;
+      // per profile the lap's role names (`who`); a track's session recorded even with no lap
+      const counts = new Map<ProfileId, { events: number; exposure: number }>();
+      if (who === 'track') counts.set(slice.association.track, { events: 0, exposure: 0 });
       for (const l of slice.projection.laps) {
-        if (profileOfLap(slice, 'track', l.carId as number, l.frame as number, l.actualCompound) === null) continue;
-        exposure += 1;
-        if ((l.lapTimeMs as number) === 1) events += 1;
+        const p = profileOfLap(slice, who, l.carId as number, l.frame as number, l.actualCompound);
+        if (p === null) continue;
+        const c = counts.get(p) ?? { events: 0, exposure: 0 };
+        c.exposure += 1;
+        if ((l.lapTimeMs as number) === 1) c.events += 1;
+        counts.set(p, c);
       }
       const name = heldName(slice.ref);
       o.log.push({ fn: 'measure', session: name });
-      return [{ name, rl: slice.settings.raceLength, w: 1, profile: slice.association.track, events, exposure }];
+      return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([profile, c]) => ({ name, rl: slice.settings.raceLength, w: 1, profile, ...c }));
     },
     empty: [],
     combine: (a, b) => [...a, ...b],
