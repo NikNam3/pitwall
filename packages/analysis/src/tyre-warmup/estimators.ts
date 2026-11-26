@@ -7,11 +7,10 @@
 // valid, not neutralised and no in-lap, fuel and wear known (realism-hidden: skipped, C8), inside its set's warm-up
 // window (`warmupWindow`): a set's first lap (an out-lap, or the session's or a stint's first lap) teaches `lap1`, its
 // second `lap2`. A race's lap 1 teaches nothing (a standing start, Q3 b). On an out-lap, after a stop or from the garage
-// (Q5 a), only its part from the first mini-sector boundary after pit exit counts (design §8): the first of the lap's
-// current crossings (C25) after one a pit-lane or garage span of the car covers (the car-location spans, through the
-// projection's `coverageOf`, C26); an out-lap whose pit exit no crossing locates teaches nothing. That part's share of
-// the lap (Q4 b) is the field's median, over the session's current clean laps, of the time from the same boundary to
-// the line over the lap's time from its line crossing.
+// (Q5 a), only its part from the first mini-sector boundary after pit exit counts (design §8). The boundary and its
+// share are `shared/pit-stretch`'s, their one owner (C43): the segment `pitExitSegmentOf` locates for its stop, and
+// that part's share of the lap (Q4 b) is `1 −` `lapSharesBefore`'s share before the boundary; an out-lap whose pit
+// exit no crossing locates, or whose boundary no clean lap measures, teaches nothing.
 //
 // A lap's observation is its time (an out-lap's part) less that share of its full prediction by the one lap formula
 // (`lapFormulaMs`, warm-up at 0; Q1 a): T at E's session value (`session-levels.base`, `levelReads`: R38, R40), evolution
@@ -24,11 +23,9 @@
 // `perSessionPooled`; the pull toward the population through `tShrink`, R65; no data: the parent ± its between spread,
 // R63). Tyre values are unweighted (R16): `discount` is the identity. Human laps teach no shared value (the cut, R60).
 import {
-  currentCrossingPositions,
   currentCrossingTimes,
   currentLaps,
   isPerRaceLength,
-  type CarId,
   type EntryKey,
   type LapRecord,
   type MiniSectorCrossing,
@@ -38,14 +35,13 @@ import {
   type StintRecord,
   type ValueRef,
 } from '@pitwall/domain';
-import { type Coverage, type DeepReadonly, type Estimator, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
-import { pitAwayCoverage } from '../shared/neutralised.ts';
+import { type DeepReadonly, type Estimator, type MembershipSource, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import { lapSharesBefore, pitExitSegmentOf } from '../shared/pit-stretch/exit-boundary.ts';
 import { entryOf } from '../shared/entries/index.ts';
 import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
-import { median } from '../shared/stats.ts';
 import { deferred, entriesOf, kind1Stage, namedTyres, parentsOf, refOf, refOfSlice, tyreProfileOf, TYRE_POPULATION, type Group } from '../tyre-pace/common.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -144,83 +140,43 @@ function setLapOf(l: DeepReadonly<LapRecord>, stints: readonly DeepReadonly<Stin
 /** A car's lap as one number (speed only). */
 const lapKey = (car: number, lap: number): number => car * 4096 + lap;
 
-/** The index of the first crossing of `list` (sorted by `at`) with `at >= t` (`strict`: `> t`). */
-function boundAt(list: readonly DeepReadonly<MiniSectorCrossing>[], t: number, strict: boolean): number {
-  let lo = 0;
-  let hi = list.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    const at = (list[mid] as DeepReadonly<MiniSectorCrossing>).at;
-    if (at < t || (strict && at === t)) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/** An out-lap whose boundary is sought: its car, lap, the positions of its crossings' window, its car's lane coverage; `inLane` and `found` as the search goes. */
-type ExitSearch = { car: number; lap: number; lo: number; hi: number; lane: Coverage; inLane: boolean; found: DeepReadonly<MiniSectorCrossing> | null; done: boolean };
+/** An out-lap's counted part: its time from the pit-exit boundary to the line, and that part's share of the lap. */
+type OutLapPart = { ms: number; share: number };
 
 /**
- * Each out-lap's first mini-sector boundary after pit exit (design §8; Q5 a): of the lap's current crossings (C25) in
- * time order (so by segment), the first after one the car's pit-lane or garage span covers (`lane`, C26); null when no
- * crossing of the lap lies in the lane, or none after it. The out-laps' windows are read together where they overlap
- * or touch (one `currentCrossingPositions` per run of windows: speed only).
+ * Each out-lap's counted part (design §8; Q4 b, Q5 a), from `shared/pit-stretch`, the rule's one owner (C43): the
+ * boundary is the segment `pitExitSegmentOf` locates for its stop (the lap before it; a garage out-lap's lap 0), the
+ * part runs from that segment's current crossing (C25) to the line, and its share is `1 −` `lapSharesBefore`'s share
+ * before that boundary. None for an out-lap whose boundary no crossing locates or no clean lap measures.
  */
-function exitBoundaries(crossings: readonly DeepReadonly<MiniSectorCrossing>[], searches: readonly ExitSearch[]): void {
-  const byLap = new Map<number, ExitSearch>(searches.map((s) => [lapKey(s.car, s.lap), s]));
-  const sorted = [...searches].sort((a, b) => a.lo - b.lo);
-  for (let i = 0; i < sorted.length; ) {
-    let hi = (sorted[i] as ExitSearch).hi;
-    let j = i + 1;
-    while (j < sorted.length && (sorted[j] as ExitSearch).lo <= hi) hi = Math.max(hi, (sorted[j++] as ExitSearch).hi);
-    for (const p of currentCrossingPositions(crossings as readonly MiniSectorCrossing[], (sorted[i] as ExitSearch).lo, hi)) {
-      const c = crossings[p] as DeepReadonly<MiniSectorCrossing>;
-      const s = byLap.get(lapKey(c.carId, c.lap));
-      if (s === undefined || s.done || p < s.lo || p >= s.hi) continue;
-      if (s.lane(c.frame, c.frame + 1)) s.inLane = true;
-      else if (s.inLane) {
-        s.found = c;
-        s.done = true;
-      }
-    }
-    i = j;
-  }
-}
-
-/**
- * Per boundary segment `k`, the field's median share of the lap from `k` to the line (Q4 b): over the session's current
- * clean laps (C25) with a current crossing of `k`, (completion − crossing k) ÷ (completion − the lap's start, the line).
- */
-function sharesOf(
-  crossings: readonly DeepReadonly<MiniSectorCrossing>[],
-  current: readonly DeepReadonly<LapRecord>[],
-  starts: Float64Array,
-  segments: ReadonlySet<number>,
-): Map<number, number> {
-  const out = new Map<number, number>();
-  if (segments.size === 0) return out;
-  const clean: { l: DeepReadonly<LapRecord>; start: number }[] = [];
+function outLapParts(
+  source: MembershipSource,
+  projection: DeepReadonly<SessionSlice>['projection'],
+  outLaps: readonly DeepReadonly<LapRecord>[],
+): Map<DeepReadonly<LapRecord>, OutLapPart> {
+  const out = new Map<DeepReadonly<LapRecord>, OutLapPart>();
+  const segmentOf = new Map<DeepReadonly<LapRecord>, number>();
   let cars = 0;
   let laps = 0;
-  current.forEach((l, k) => {
-    if (!cleanLap(l) || !(l.lapTimeMs > 0)) return;
-    clean.push({ l, start: starts[k] as number });
+  for (const l of outLaps) {
+    const segment = pitExitSegmentOf(source, { carId: l.carId, lap: l.lapNumber - 1 });
+    if (segment === undefined) continue;
+    segmentOf.set(l, segment);
     cars = Math.max(cars, l.carId + 1);
     laps = Math.max(laps, l.lapNumber);
-  });
+  }
+  if (segmentOf.size === 0) return out;
+  const segments = new Set(segmentOf.values());
+  const before = lapSharesBefore(projection.crossings, projection.laps, segments);
   const ks = [...segments];
   // the current crossings' times of the boundary segments (C25: the domain's one rule), by car, lap and segment
-  const times = currentCrossingTimes(crossings as readonly MiniSectorCrossing[], cars, laps, ks);
-  ks.forEach((k, j) => {
-    const ratios: number[] = [];
-    for (const { l, start } of clean) {
-      const ak = times[(l.carId * (laps + 1) + l.lapNumber) * ks.length + j] as number;
-      if (Number.isNaN(ak) || !(l.completedAt > start) || !(ak >= start)) continue;
-      ratios.push((l.completedAt - ak) / (l.completedAt - start));
-    }
-    const m = median(ratios);
-    if (m !== undefined && m > 0) out.set(k, m);
-  });
+  const times = currentCrossingTimes(projection.crossings as readonly MiniSectorCrossing[], cars, laps, ks);
+  for (const [l, segment] of segmentOf) {
+    const share = before.get(segment);
+    const at = times[(l.carId * (laps + 1) + l.lapNumber) * ks.length + ks.indexOf(segment)] as number;
+    if (share === undefined || Number.isNaN(at)) continue;
+    out.set(l, { ms: l.completedAt - at, share: 1 - share });
+  }
   return out;
 }
 
@@ -248,17 +204,7 @@ function measureWarm(slice: DeepReadonly<SessionSlice>): WarmStat {
   const roles = new Map(slice.roleFrames.map((r) => [r.car as number, r]));
   const starts = lapStarts(current);
   const source = membershipSourceOf(slice);
-  const lanes = new Map<number, Coverage>();
-  const laneOf = (car: CarId): Coverage => {
-    let c = lanes.get(car);
-    if (c === undefined) {
-      c = pitAwayCoverage(source, car);
-      lanes.set(car, c);
-    }
-    return c;
-  };
-  const crossings = projection.crossings;
-  type Row = Omit<WarmLap, 'share' | 'progress' | 'ms'> & { lap: DeepReadonly<LapRecord>; startAt: number; exit: ExitSearch | null };
+  type Row = Omit<WarmLap, 'share' | 'progress' | 'ms'> & { lap: DeepReadonly<LapRecord>; startAt: number };
   const candidates: DeepReadonly<LapRecord>[] = [];
   const rows: Row[] = [];
   for (let k = 0; k < current.length; k++) {
@@ -279,29 +225,20 @@ function measureWarm(slice: DeepReadonly<SessionSlice>): WarmStat {
     const we = meanCorner(l.wearAtEndPct);
     if (ws === null || we === null) continue;
     const startAt = starts[k] as number;
-    const exit: ExitSearch | null = l.outLap
-      ? { car: l.carId, lap: l.lapNumber, lo: boundAt(crossings, startAt, false), hi: boundAt(crossings, l.completedAt, true), lane: laneOf(l.carId), inLane: false, found: null, done: false }
-      : null;
     candidates.push(l);
-    rows.push({ setLap, tyre, car, driver, lap: l, startAt, exit, fuelKg: (l.fuelAtStartKg.value + l.fuelAtEndKg.value) / 2, wearMid: (ws + we) / 2 });
+    rows.push({ setLap, tyre, car, driver, lap: l, startAt, fuelKg: (l.fuelAtStartKg.value + l.fuelAtEndKg.value) / 2, wearMid: (ws + we) / 2 });
   }
   if (rows.length === 0) return [{ ...session, laps: [] }];
   const dry = dryLaps(candidates, projection.weather, source);
   const kept = rows.filter((_, i) => dry[i] === true);
-  exitBoundaries(
-    crossings,
-    kept.flatMap((r) => (r.exit === null ? [] : [r.exit])),
-  );
-  const boundaryOf = (r: Row): number | null => (r.exit === null ? 0 : (r.exit.found?.segment ?? null));
-  const shares = sharesOf(crossings, current, starts, new Set(kept.flatMap((r) => { const b = boundaryOf(r); return b === null || b === 0 ? [] : [b]; })));
+  const parts = outLapParts(source, projection, kept.flatMap((r) => (r.lap.outLap ? [r.lap] : [])));
   const progressAt = progressLapsIndexOfCurrent(current);
   const laps: WarmLap[] = [];
   for (const r of kept) {
-    const boundary = boundaryOf(r);
-    if (boundary === null) continue;
-    const share = boundary === 0 ? 1 : shares.get(boundary);
-    const ms = r.exit?.found === null || r.exit?.found === undefined ? r.lap.lapTimeMs : r.lap.completedAt - r.exit.found.at;
-    if (share === undefined || !(ms > 0)) continue;
+    const part: OutLapPart | undefined = r.lap.outLap ? parts.get(r.lap) : { ms: r.lap.lapTimeMs, share: 1 };
+    if (part === undefined) continue;
+    const { ms, share } = part;
+    if (!(ms > 0)) continue;
     laps.push({ setLap: r.setLap, tyre: r.tyre, car: r.car, driver: r.driver, ms, share, progress: progressAt(r.startAt as never), fuelKg: r.fuelKg, wearMid: r.wearMid });
   }
   return [{ ...session, laps }];
