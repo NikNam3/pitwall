@@ -38,6 +38,7 @@ import {
   OFFSET_ID,
   paceSession,
   personOf,
+  raceFuel,
   refOf,
   SLOPE,
   SLOPE_ID,
@@ -46,6 +47,8 @@ import {
   simulateRaceMode,
   simulateSlope,
   statistics,
+  TAU_SESSION,
+  tauSessionOf,
 } from './support.ts';
 
 const SLOW = 300_000;
@@ -399,6 +402,56 @@ describe('driver-pace E9: race mode, a round’s race against its absolute push 
     expect(a!.se).toBeGreaterThan(0);
     expect(Math.abs(a!.value - (b?.value ?? Number.NaN))).toBeLessThanOrEqual(1e-9);
     expect(Math.abs(a!.value - planted(0))).toBeLessThanOrEqual(3 * a!.se + 1e-4);
+  });
+
+  it(
+    'race mode’s reported spread covers the planted value with a race-session level of τ_d,S (E9 round 2 Q2 b; R55): over 30 draws ≥ 90 % within 2 spreads, median z² in [0.25, 0.8]',
+    () => {
+      // each race adds each driver's race-session level, Student-t at the run's ν, scale the role's τ_d,S (simulateRaceMode);
+      // a spread of lap noise alone would hold z² far above 1. The median, not the mean: at ν = 4 a few tail draws carry
+      // the mean z²; a calibrated normal spread gives a median z² of about 0.45.
+      const e = byId(MODE_ID);
+      const z2: number[] = [];
+      let within = 0;
+      for (let d = 0; d < 30; d++) {
+        const sim = simulateRaceMode(createRng(100 + d));
+        const values = sim.values as ProfileValues;
+        const s = sim.sessions.reduce((acc, slice) => e.combine(acc, e.measure(slice, CTX)), e.empty);
+        const out = e.estimate(s, lookup(values), lookup(values), CTX);
+        for (const [profile, byKey] of Object.entries(sim.truth)) {
+          if (profile === AI_POPULATION) continue;
+          const v = valueOf(out, profile, MODE);
+          const z = (num(v) - (byKey[MODE] as number)) / v.total;
+          z2.push(z * z);
+          if (Math.abs(z) <= 2) within += 1;
+        }
+      }
+      const sorted = [...z2].sort((a, b) => a - b);
+      const median = sorted[sorted.length >> 1] as number;
+      expect(within / z2.length, 'drivers within 2 spreads of their planted race mode').toBeGreaterThanOrEqual(0.9);
+      expect(median, 'median z²').toBeGreaterThanOrEqual(0.25);
+      expect(median, 'median z²').toBeLessThanOrEqual(0.8);
+    },
+    SLOW,
+  );
+
+  it('the spread counts races, not laps (R55; E9 round 2 Q2 b): the data alone (estimateGroup) of one round whose race runs 60 laps holds each driver’s race mode to no better than 0.9 × τ_d,S, and a four times wider τ_d,S in the snapshot widens it at least twofold', () => {
+    const e = byId(MODE_ID);
+    const values = modeValues();
+    const long = paceSession({ ref: 'long-race', round: 'r1', kind: 'race', index: 2, rng: createRng(90), offsets: {}, mode: planted, laps: 60, fuel: (s) => raceFuel(s) + 1.5 * 45 });
+    const s = [...pushes(91, 'r1'), long].reduce((acc, slice) => e.combine(acc, e.measure(slice, CTX)), e.empty);
+    const wide = merged(values, {
+      [AI_POPULATION]: { [TAU_SESSION]: { ...valueOf(values, AI_POPULATION, TAU_SESSION), value: { known: true as const, value: 4 * tauSessionOf(values, aiDriverOf(0)), at: 0 } } },
+    });
+    const usual = e.estimateGroup!(s, lookup(values), {}, CTX).values;
+    const wider = e.estimateGroup!(s, lookup(wide), {}, CTX).values;
+    for (const d of FIELD) {
+      const a = usual[refOf(d, MODE)];
+      const b = wider[refOf(d, MODE)];
+      expect(a, d).toBeDefined();
+      expect(a!.se, `${d}: one race of 60 laps`).toBeGreaterThanOrEqual(0.9 * tauSessionOf(values, d));
+      expect(b!.se / a!.se, `${d}: τ_d,S × 4`).toBeGreaterThanOrEqual(2);
+    }
   });
 
   it('every learned value of the race’s lap formula is subtracted (R44): T read at the round level, the cars’ offsets and the drivers’ push paces as held, the same race modes as a field at 0', () => {

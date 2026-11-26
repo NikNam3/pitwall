@@ -13,7 +13,7 @@ import type { RatingParent, Simulated } from '../../../engine/test/support/estim
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { ALL_ENTRIES, sliceOf } from '../../src/index.ts';
 import { AI_DRIVERS, aiDriverOf, BETA, carOfSlot, carValues, defaultOf, LAP_NOISE_MS, plantedOffsets, pushSession, R_REF, ratingOf, TEAMS } from '../car-pace/support.ts';
-import { declaredValues, lapNoiseValues, merged, normal, TRACKS } from '../tyre-pace/support.ts';
+import { CTX, declaredValues, lapNoiseValues, merged, normal, TRACKS } from '../tyre-pace/support.ts';
 
 export { CTX, docParents, merged, normal, statistics } from '../tyre-pace/support.ts';
 export { AI_DRIVERS, aiDriverOf, basisOf, BETA, carOfSlot, defaultOf, LAP_NOISE_MS, MY_TEAM, plantedOffsets, pushSession, R_REF, ratingOf, storedOf, TEAMS } from '../car-pace/support.ts';
@@ -305,13 +305,39 @@ export const modeValues = (
   );
 };
 
+/** The run's ν (`LEARN_HYPER_DEFAULTS.nu`, the pipeline hyperparameter levels are Student-t at; R25). */
+export const NU: number = CTX.hyper.nu;
+
+/** A Student-t deviate at integer ν and scale 1: z / √(χ²_ν / ν), χ²_ν as ν squared standard normals. */
+export const tDeviate = (rng: Rng, nu: number = NU): number => {
+  let chi2 = 0;
+  for (let i = 0; i < nu; i++) chi2 += normal(rng) ** 2;
+  return normal(rng) / Math.sqrt(chi2 / nu);
+};
+
 /**
- * A race-mode draw: two rounds, each on its own track, a practice, a qualifying and a race each; twenty slots, the
- * persons in `HUMAN_SLOTS`; the teams at planted car offsets. Each driver's push pace p_d = its parent + its own
- * deviation (the snapshot holds it, tight: the round's push sessions taught it), no round or session levels (so the
- * learned value is the round level a session-blind read gives); each driver's race mode m_d = `FIELD_MODE` + its own
- * deviation (sd `MODE_SPREAD`, recentred), in the races' laps only. Plants each driver's `driver-pace.raceMode` and the
- * AI driver population's (the AI drivers' mean).
+ * The driver role's session τ τ_d,S (`driver-pace.offset.tauSession`) a run reads in `values`: the driver's own where it
+ * is learned, else its population's (the AI driver population's for an AI driver, driver defaults' for a person; E9
+ * round 2 Q1 a, R61).
+ */
+export const tauSessionOf = (values: ProfileValues, driver: ProfileId): number => {
+  const own = values[driver]?.[TAU_SESSION];
+  if (own !== undefined && own.source.kind === 'learned') return num(own);
+  return num(values[driver.startsWith('driver:person:') ? DRIVER_DEFAULTS : AI_POPULATION]?.[TAU_SESSION]);
+};
+
+/** Track `track`'s T as `values` holds it (`session-levels.base`): what a draw's laps run at, so the snapshot plants no bias. */
+export const baseOf = (values: ProfileValues, track: ProfileId): number => num(values[track]?.[BASE]);
+
+/**
+ * A race-mode draw: two rounds, each on its own track (its laps at the T the snapshot holds for it: track 3's at 90 s,
+ * as the snapshot plants), a practice, a qualifying and a race each; twenty slots, the persons in `HUMAN_SLOTS`; the
+ * teams at planted car offsets. Each driver's push pace p_d = its parent + its own deviation (the snapshot holds it,
+ * tight: the round's push sessions taught it), no round or push-session levels (so the learned value is the round level
+ * a session-blind read gives); each driver's race mode m_d = `FIELD_MODE` + its own deviation (sd `MODE_SPREAD`,
+ * recentred), in the races' laps only; each race adds each driver's race-session level, Student-t at the run's ν with
+ * scale the role's τ_d,S as the snapshot holds it (`tauSessionOf`; E9 round 2 Q2 b: each race independent, R55).
+ * Plants each driver's `driver-pace.raceMode` and the AI driver population's (the AI drivers' mean).
  */
 export const simulateRaceMode = (rng: Rng): Simulated => {
   const offsets = plantedOffsets(rng);
@@ -319,21 +345,37 @@ export const simulateRaceMode = (rng: Rng): Simulated => {
   const modes = centred(rng, 20, MODE_SPREAD).map((x) => FIELD_MODE + x);
   const parentPace = (slot: number): number => (HUMAN_SLOTS.includes(slot) ? 0 : defaultOf(ratingOf(aiDriverOf(slot))));
   const pace = (slot: number): number => parentPace(slot) + (own[slot] as number);
+  const slots = Array.from({ length: 20 }, (_, s) => s);
+  const bySlot = new Map(slots.map((s) => [driverOfSlot(s, HUMAN_SLOTS), s]));
+  const values = modeValues({ cars: offsets, pace: (d) => (bySlot.has(d) ? pace(bySlot.get(d) as number) : d.startsWith('driver:person:') ? 0 : defaultOf(ratingOf(d))) });
+  const tauS = slots.map((s) => tauSessionOf(values, driverOfSlot(s, HUMAN_SLOTS)));
   const sessions: DeepReadonly<SessionSlice>[] = [];
   for (let r = 0; r < 2; r++) {
-    const { track, tMs } = TRACKS[rng.int(0, TRACKS.length - 1)]!;
+    const { track } = TRACKS[rng.int(0, TRACKS.length - 1)]!;
+    const tMs = baseOf(values, track);
     for (const kind of ['practice', 'qualifying', 'race'] as const) {
+      const level = kind === 'race' ? slots.map((s) => (tauS[s] as number) * tDeviate(rng)) : slots.map(() => 0);
       sessions.push(
-        paceSession({ ref: `modes-${r}-${kind}`, round: `round-${r}`, kind, track, tMs, index: sessions.length, rng, offsets, human: HUMAN_SLOTS, dev: (s) => own[s] as number, mode: (s) => modes[s] as number }),
+        paceSession({
+          ref: `modes-${r}-${kind}`,
+          round: `round-${r}`,
+          kind,
+          track,
+          tMs,
+          index: sessions.length,
+          rng,
+          offsets,
+          human: HUMAN_SLOTS,
+          dev: (s) => (own[s] as number) + (level[s] as number),
+          mode: (s) => modes[s] as number,
+        }),
       );
     }
   }
-  const slots = Array.from({ length: 20 }, (_, s) => s);
   const aiSlots = slots.filter((s) => !HUMAN_SLOTS.includes(s));
   const truth: Record<ProfileId, Record<EntryKey, number>> = Object.fromEntries(slots.map((s) => [driverOfSlot(s, HUMAN_SLOTS), { [MODE]: modes[s] as number }]));
   truth[AI_POPULATION] = { [MODE]: aiSlots.reduce((a, s) => a + (modes[s] as number), 0) / aiSlots.length };
-  const bySlot = new Map(slots.map((s) => [driverOfSlot(s, HUMAN_SLOTS), s]));
-  return { truth, sessions, values: modeValues({ cars: offsets, pace: (d) => (bySlot.has(d) ? pace(bySlot.get(d) as number) : d.startsWith('driver:person:') ? 0 : defaultOf(ratingOf(d))) }) };
+  return { truth, sessions, values };
 };
 
 /** The difficulties of a slope draw's four rounds. */
