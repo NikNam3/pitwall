@@ -22,7 +22,7 @@ export { rateLevel } from './rate-level.ts';
 export { tauPosterior, type TauGroup, type TauPosterior } from './tau.ts';
 export { penalisedMarginal } from './penalised.ts';
 export { profileTau, profileTaus, type ProfileTau, type ProfileTaus } from './profile-taus.ts';
-export { noDataTau, tauValue } from './tau-value.ts';
+export { noDataTau, noDataTauValue, storedTau, tauValue, type TauValueExtra } from './tau-value.ts';
 export { shrink, type Shrunk } from './shrink.ts';
 export { tMarginal, tShrink, tUpdate } from './student.ts';
 export { levelsShift, sumToZero } from './levels.ts';

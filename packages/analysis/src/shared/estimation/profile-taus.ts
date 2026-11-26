@@ -353,17 +353,104 @@ export const profileTaus = (
 /** A named τ that stands alone (one axis): the population's, the spread of log τ between profiles, each profile's. */
 export type ProfileTau = { population: TauPosterior; spread: TauPosterior; byProfile: Record<ProfileId, TauPosterior> };
 
+/** One profile's one-axis grid: its axis (even in log τ) and its likelihood there over its maximum. */
+type Grid1 = { t0: number; step: number; lik: Float64Array };
+
+const axisT = axisOf();
+
 /**
- * The one-axis `profileTaus` (R61), for a named τ that stands alone (τ_S, τ_W): per profile a grid in log τ of its
- * likelihood `logLik`; the population's τ and the spread of log τ between profiles by the same search; each profile's
- * posterior given them. A profile with no sessions (`logLik` ≡ 0) has the population's. Test-phase stub (TAUFIX).
+ * The one-axis population objective, `Σ_g log ∫ L_g(t) N(t; μ, σ²)` with L interpolated linearly between grid points
+ * (`Σ_i L_i W[i]`), and, with `gradient`, its gradient in (mean log τ, log spread).
+ */
+const populationLogLik1 = (grids: readonly Grid1[], x: Float64Array, gradient: Float64Array | null): number => {
+  const mu = x[0] as number;
+  const sigma = Math.exp(x[1] as number);
+  const derivatives = gradient !== null;
+  if (gradient !== null) gradient.fill(0);
+  let total = 0;
+  for (const g of grids) {
+    axisWeights(g.t0, g.step, mu, sigma, axisT, derivatives);
+    const L = g.lik;
+    let sum = 0;
+    let dM = 0;
+    let dS = 0;
+    for (let i = 0; i < AXIS; i++) {
+      const l = L[i] as number;
+      sum += l * (axisT.w[i] as number);
+      if (derivatives) {
+        dM += l * (axisT.dMean[i] as number);
+        dS += l * (axisT.dLogSd[i] as number);
+      }
+    }
+    total += Math.log(sum) + axisT.scale;
+    if (gradient !== null) {
+      gradient[0] = (gradient[0] as number) + dM / sum;
+      gradient[1] = (gradient[1] as number) + dS / sum;
+    }
+  }
+  return total;
+};
+
+/**
+ * The one-axis `profileTaus` (R61), for a named τ that stands alone (τ_S, τ_W): per profile a 41-point grid in log τ of
+ * its likelihood `logLik` (spanning its own posterior under `parent` ± 5 sds); the population's τ and the spread of log τ
+ * between profiles by maximising the product of the grid-integrated marginals (weak log-normal priors `parent` and
+ * `spread`); each profile's posterior on its grid given them, carrying the population's own uncertainty. A profile with
+ * no sessions (`logLik` ≡ 0) has the population's, widened by the spread.
  */
 export const profileTau = (
-  _profiles: readonly { id: ProfileId; logLik: (logTau: number) => number }[],
-  _parent: TauPrior,
-  _spread: TauPrior,
+  profiles: readonly { id: ProfileId; logLik: (logTau: number) => number }[],
+  parent: TauPrior,
+  spread: TauPrior,
 ): ProfileTau => {
-  throw new Error('profileTau: not implemented (TAUFIX test phase)');
+  const grids: Grid1[] = profiles.map((p) => {
+    const own = penalisedMarginal((lt) => p.logLik(lt[0] as number), [parent]);
+    const sd = Math.sqrt((own.cov[0] as number[])[0] as number);
+    const t0 = Math.log(own.median[0] as number) - HALF_WIDTH_SDS * sd;
+    const step = (2 * HALF_WIDTH_SDS * sd) / (AXIS - 1);
+    const lik = new Float64Array(AXIS);
+    let max = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < AXIS; i++) {
+      const v = p.logLik(t0 + i * step);
+      const x = Number.isNaN(v) ? Number.NEGATIVE_INFINITY : v;
+      lik[i] = x;
+      if (x > max) max = x;
+    }
+    for (let k = 0; k < lik.length; k++) lik[k] = Number.isFinite(max) ? Math.exp((lik[k] as number) - max) : 1;
+    return { t0, step, lik };
+  });
+  // the search starts from the profiles' own posteriors' mean (each grid's centre); the MAP does not depend on it
+  let startT = 0;
+  for (const g of grids) startT += g.t0 + ((AXIS - 1) / 2) * g.step;
+  const start = grids.length > 0 ? [startT / grids.length, spread.logMean] : undefined;
+  const population = penalisedMarginalWith((x) => populationLogLik1(grids, x, null), [parent, spread], {
+    withGradient: (x) => {
+      const gradient = new Float64Array(2);
+      return { value: populationLogLik1(grids, x, gradient), gradient };
+    },
+    ...(start === undefined ? {} : { start }),
+  });
+  const mu = Math.log(population.median[0] as number);
+  const sd = Math.sqrt((population.median[1] as number) ** 2 + ((population.cov[0] as number[])[0] as number));
+  const byProfile: Record<ProfileId, TauPosterior> = {};
+  profiles.forEach((p, k) => {
+    const g = grids[k] as Grid1;
+    const nodes = nodesOf(g.t0, g.step, mu, sd);
+    let max = Number.NEGATIVE_INFINITY;
+    for (let j = 0; j < nodes.logW.length; j++) max = Math.max(max, nodes.logW[j] as number);
+    const mass = nodes.logW.map((lw, j) => {
+      const c = nodes.cell[j] as number;
+      const f = nodes.frac[j] as number;
+      return Math.exp(lw - max) * ((g.lik[c] as number) * (1 - f) + (g.lik[c + 1] as number) * f);
+    });
+    byProfile[p.id] = axisPosterior(nodes, mass, mu, sd);
+  });
+  const posteriorOf = (j: number): TauPosterior => ({
+    median: population.median[j] as number,
+    lo: population.lo[j] as number,
+    hi: population.hi[j] as number,
+  });
+  return { population: posteriorOf(0), spread: posteriorOf(1), byProfile };
 };
 
 /** An axis's posterior from its nodes' marginal masses; one node (the population outside the grid): the population's. */
