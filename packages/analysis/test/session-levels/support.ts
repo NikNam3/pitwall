@@ -1,7 +1,7 @@
-// Shared by `session-levels`' estimator, refinement and budget tests (race model Plan 2 E5; design §6, §8 (τ_S row);
-// math §3, §3.2; R44, R46, R60, R61, R64; C8, C26, C31, C62a): push sessions (practice, qualifying) of known field
-// levels as the `tau-session` estimator reads them, the learned values its observation subtracts (R44), and the
-// simulated draws `checkEstimator` recovers.
+// Shared by `session-levels`' estimator, refinement and budget tests (race model Plan 2 E5, E8; design §6, §8 (the τ_S
+// row, the levels block); math §3, §3.2, §5.4; R44, R46, R51, R53, R54, R60, R61, R64; C8, C26, C31, C62a): push
+// sessions (practice, qualifying) of known field levels as the `tau-session` and `levels` estimators read them, the
+// learned values their observations subtract (R44), and the simulated draws `checkEstimator` recovers.
 //
 // A session: every car runs `laps` laps on one set fitted on lap 1 (one stint: laps 1 and 2 are its warm-up window);
 // lap n of car slot c completes at n · 2T + c ms on the race clock (frame n · FRAMES_PER_LAP + c + 1), so every car's
@@ -441,11 +441,11 @@ export const simulateTauSession = (rng: Rng): Simulated => {
   return { truth, sessions };
 };
 
-/** Statistics as `measure` makes them: one random session of a draw, measured (fast-check, by seed). */
-export const measuredGen = <S>(e: Estimator<S>): fc.Arbitrary<S> =>
+/** Statistics as `measure` makes them: one random session of a draw of `simulate` (default τ_S's), measured (fast-check, by seed). */
+export const measuredGen = <S>(e: Estimator<S>, simulate: (rng: Rng) => Simulated = simulateTauSession): fc.Arbitrary<S> =>
   fc.integer({ min: 0, max: 1_000_000 }).map((seed) => {
     const rng = createRng(seed);
-    const sim = simulateTauSession(rng);
+    const sim = simulate(rng);
     return e.measure(sim.sessions[rng.int(0, sim.sessions.length - 1)] as DeepReadonly<SessionSlice>, CTX);
   });
 
@@ -461,3 +461,127 @@ export const noDataOf =
       pushSlice({ uid: `no-data-${profile}`, round: `no-data-${profile}`, kind: 'practice', track: profile.startsWith('track:') && profile !== TRACK_POPULATION ? profile : 'track:9998', tMs: 90_000, level: 0, cars: [], laps: 0 }),
       CTX,
     );
+
+// ---------------------------------------------------------------------------------------------------------------------
+// E8: `session-levels.levels` (T per track, τ_W per track toward the global one with their between spread, δ_diff, and
+// the spread of T between tracks; design §8, math §3, §5.4; R51, R53, R54, R61). The rounds' field levels differ by
+// track (T), round level W (each track's τ_W), session level E (τ_S, E5's, fixed) and lobby difficulty (δ_diff · (D − 90)
+// on AI laps) at once.
+
+/** The estimator id (entry keys §1, last column). */
+export const LEVELS_ID = 'session-levels.levels';
+/** τ_W, the field's round level spread (math §3), `pctLap`: each track's, toward the global value on the track population (R61). */
+export const TAU_W = 'session-levels.base.tauRound';
+/** The spread of log τ_W between tracks (R61), on the track population. */
+export const TAU_W_BETWEEN = 'session-levels.base.tauRound.tauBetween';
+/** The spread of T between tracks (math §4.2), on the track population (ms). */
+export const BASE_BETWEEN = 'session-levels.base.tauBetween';
+/** δ_diff, the global AI difficulty slope (math §5.4), per point, on the AI driver population. */
+export const DELTA = 'session-levels.difficultySlope';
+export const AI_POPULATION: ProfileId = 'driver:ai-population';
+
+/** The estimators `levels` reads (the plan's row; tyre-pace.* = its four estimators). */
+export const LEVELS_READS: readonly string[] = [
+  TAU_SESSION_ID,
+  'car-pace.offset',
+  'driver-pace.offset',
+  'tyre-pace.fresh-offset',
+  'tyre-pace.loss-curve',
+  'tyre-pace.lap-noise',
+  'tyre-pace.loss-scale',
+  FUEL_EVOLUTION_ID,
+];
+
+/** The τ_S every track of E8's tests and draws holds, learned and fixed (E5's; review F6). */
+export const TAU_S_FIXED = 0.0044;
+
+/**
+ * The values `levels` reads: the field's (`fieldValues`; every driver's own `driver-pace.difficultySlope` at its parent,
+ * the declared δ_diff, as before any per-driver learning), each track's τ_S learned at `TAU_S_FIXED`, and the parents
+ * of its own values as declared: the track population's T, τ_W and their between spreads, the AI population's δ_diff.
+ */
+export const levelsValues = (cars: readonly PushCar[] = AI_FIELD, o: Parameters<typeof fieldValues>[1] = {}): ProfileValues => {
+  const out = fieldValues(cars, o) as Record<ProfileId, Record<EntryKey, ProfileValue>>;
+  for (const t of TRACKS) out[t] = { ...out[t], [TAU_S]: learnedPv(TAU_S_FIXED, 0.0005) };
+  out[TRACK_POPULATION] = {
+    ...out[TRACK_POPULATION],
+    [TAU_S]: learnedPv(TAU_S_FIXED, 0.0005),
+    [BASE]: declaredPv(BASE),
+    [BASE_BETWEEN]: declaredPv(BASE_BETWEEN),
+    [TAU_W]: declaredPv(TAU_W),
+    [TAU_W_BETWEEN]: declaredPv(TAU_W_BETWEEN),
+  };
+  out[AI_POPULATION] = { ...out[AI_POPULATION], [DELTA]: declaredPv(DELTA) };
+  return out;
+};
+
+/** One planted round: its round level `w`, each session's level `ep`, `eq` (default 0), its lobby difficulty. */
+export type PlantedRound = { round: string; w: number; ep?: number; eq?: number; difficulty: number };
+
+/**
+ * A track's rounds (a practice and a qualifying each, `pushRound`), its laps at base lap `tMs` (default the track's
+ * `TRACK_T`) and every AI driver's difficulty slope `slope` (default the learned one): per round the practice at
+ * W + E_p, the qualifying at W + E_q.
+ */
+export const levelRounds = (track: ProfileId, rounds: readonly PlantedRound[], o: { tMs?: number; slope?: number; cars?: readonly PushCar[]; startedAt?: string } = {}): PushSession[] =>
+  rounds.flatMap((r) =>
+    pushRound({ round: r.round, track, practice: r.w + (r.ep ?? 0), qualifying: r.w + (r.eq ?? 0), difficulty: r.difficulty, ...(o.cars !== undefined && { cars: o.cars }) }).map((s) => ({
+      ...s,
+      ...(o.tMs !== undefined && { tMs: o.tMs }),
+      ...(o.slope !== undefined && { difficultySlope: o.slope }),
+      ...(o.startedAt !== undefined && { startedAt: o.startedAt }),
+    })),
+  );
+
+/** `n` rounds on `track` cycling through `difficulties`, round levels ± `w` by a fixed pattern, sessions at the round's level. */
+export const patternRounds = (track: ProfileId, n: number, difficulties: readonly number[], w = 0.002): PlantedRound[] =>
+  Array.from({ length: n }, (_, r) => ({ round: `${track}-r${r}`, w: (r % 3 === 0 ? 1 : r % 3 === 1 ? -1 : 0) * w, ep: (r % 2 === 0 ? 1 : -1) * 0.001, eq: (r % 2 === 0 ? -1 : 1) * 0.001, difficulty: difficulties[r % difficulties.length] as number }));
+
+/** The tracks of an E8 draw, the difficulties each cycles through (track 11: one difficulty) and its rounds. */
+const LEVEL_TRACKS: readonly { track: ProfileId; difficulties: readonly number[] }[] = [
+  { track: 'track:3', difficulties: [70, 80, 90, 100] },
+  { track: 'track:5', difficulties: [100, 90, 80, 70] },
+  { track: 'track:10', difficulties: [80, 90, 100] },
+  { track: 'track:11', difficulties: [90] },
+];
+const LEVEL_ROUNDS = 8;
+
+/**
+ * One E8 draw (R61; math §3, §5.4): δ_diff uniform in [−0.0016, −0.0002] per point (wider than its declared default, so
+ * the data, not the default, recovers it); the global τ_W around 0.21 % (log sd 0.3), the spread of log τ_W between
+ * tracks in [0.15, 0.6], each track's τ_W = global · exp(spread · z); each track's T its `TRACK_T` · (1 + 1 % · z), away
+ * from the learned T the values hold (T is this estimator's own output); per round a round level W (Student-t of scale
+ * the track's τ_W at the run's ν, R25) and a lobby difficulty; per session its level E (Student-t, τ_S fixed at
+ * `TAU_S_FIXED`); every lap with lap noise of sd 0.2 % of T. Every other learned value is at its planted value. The
+ * session values `observe` recovers (θ_s = T · (1 + W + E), ms) are planted for the sessions at difficulty 90, where
+ * no difficulty term enters (the values hold every driver's own slope at its parent, not the draw's δ_diff).
+ */
+export const simulateLevels = (rng: Rng): Simulated => {
+  const nu = CTX.hyper.nu;
+  const delta = -0.0016 + 0.0014 * rng.next();
+  const global = 0.0021 * Math.exp(0.3 * normal(rng));
+  const between = 0.15 + 0.45 * rng.next();
+  const sessions: DeepReadonly<SessionSlice>[] = [];
+  const sessionTruth: Record<string, number>[] = [];
+  const truth: Record<ProfileId, Record<EntryKey, number>> = {
+    [TRACK_POPULATION]: { [TAU_W]: global, [TAU_W_BETWEEN]: between },
+    [AI_POPULATION]: { [DELTA]: delta },
+  };
+  for (const { track, difficulties } of LEVEL_TRACKS) {
+    const tauW = global * Math.exp(between * normal(rng));
+    const tMs = (TRACK_T[track] as number) * (1 + 0.01 * normal(rng));
+    truth[track] = { [BASE]: tMs, [TAU_W]: tauW };
+    for (let r = 0; r < LEVEL_ROUNDS; r++) {
+      const w = studentLevel(rng, tauW, nu);
+      const difficulty = difficulties[r % difficulties.length] as number;
+      for (const s of pushRound({ round: `${track}-r${r}`, track, practice: 0, qualifying: 0, difficulty })) {
+        const draws = AI_FIELD.map(() => Array.from({ length: s.laps }, () => 0.002 * tMs * normal(rng)));
+        const cars = AI_FIELD.map((c, slot) => ({ ...c, noiseMs: (n: number) => draws[slot]?.[n - 1] as number }));
+        const level = w + studentLevel(rng, TAU_S_FIXED, nu);
+        sessions.push(pushSlice({ ...s, tMs, cars, level, difficultySlope: delta }));
+        sessionTruth.push(difficulty === D_REF ? { [ref(track, BASE)]: tMs * (1 + level) } : {});
+      }
+    }
+  }
+  return { truth, sessions, values: levelsValues(), sessionTruth };
+};

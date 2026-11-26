@@ -1,9 +1,11 @@
-// `session-levels-refined` (race model Plan 2 E5 on M8; math §3, §3.2; R24a, R30; C31, C33, C39, C41, C43, C62a): the
-// one owner of `session-levels`' refined values, the union of its estimators' `refined:<id>` outputs (M8's
-// `unitRefinedCalculator`). E5's τ_S (`session-levels.base.tauSession`) is kind 3, each track's own and the global one
-// on the track population, with the spread of log τ_S between tracks (R61): a run never moves any of them, with or
-// without basis or live laps. The unit's entries no estimator owns yet (E8's `session-levels.levels`:
-// T, τ_W, δ_diff) pass through as the run snapshot holds them, as the skeleton gave them (Plan 1 F8).
+// `session-levels-refined` (race model Plan 2 E5, E8 on M8; math §3, §3.2; R24a, R30, R35, R45; C31, C33, C39, C41,
+// C43, C62a): the one owner of `session-levels`' refined values, the union of its estimators' `refined:<id>` outputs
+// (M8's `unitRefinedCalculator`). E5's τ_S (`session-levels.base.tauSession`) is kind 3, each track's own and the
+// global one on the track population, with the spread of log τ_S between tracks (R61): a run never moves any of them,
+// with or without basis or live laps. E8's T (`session-levels.base`) is kind 1, the field's term: with no basis and no
+// live laps its refined value is the learned value widened by its levels (its track's τ_W and τ_S on the `pctLap`
+// scale, `levelScale`); this session's laps move its session level, the basis its round level. τ_W, δ_diff (kind 2)
+// and the population's values never move (R24a, R30).
 import { describe, expect, it } from 'vitest';
 import { carDriverSpans, carId, known, weekendPhaseSpans, type EntryKey, type ProfileId, type ProfileValue, type Span } from '@pitwall/domain';
 import { type DeepReadonly, type EngineView, type Estimator, type ProfileValues, type StoredSession } from '@pitwall/engine/readers';
@@ -13,7 +15,31 @@ import { refinedCalculator, refinedId, roundCalculator, roundId } from '../../sr
 import { SESSION_LEVELS_ESTIMATORS } from '../../src/session-levels/estimators.ts';
 import { SESSION_LEVELS_LEVEL_CALCULATORS, SESSION_LEVELS_LIVE, SESSION_LEVELS_REFINED, sessionLevelsRefinedCalculator, type SessionLevelsRefined } from '../../src/session-levels/refined.ts';
 import { basisOf, seatOf } from '../shared/refine/support.ts';
-import { associationOf, BASE, declaredPv, fieldValues, learnedPv, mergeValues, pushRound, pushSlice, TAU_S, TAU_S_BETWEEN, TAU_SESSION_ID, TRACK_POPULATION, type PushSession } from './support.ts';
+import { LEARN_HYPER_DEFAULTS } from '@pitwall/domain';
+import { levelScale, sessionValue } from '../../src/shared/refine/index.ts';
+import { ALL_ENTRIES } from '../../src/shared/entries/index.ts';
+import {
+  AI_POPULATION,
+  associationOf,
+  BASE,
+  BASE_BETWEEN,
+  DELTA,
+  declaredPv,
+  fieldValues,
+  learnedPv,
+  LEVELS_ID,
+  mergeValues,
+  num,
+  pushRound,
+  pushSlice,
+  TAU_S,
+  TAU_S_BETWEEN,
+  TAU_SESSION_ID,
+  TAU_W,
+  TAU_W_BETWEEN,
+  TRACK_POPULATION,
+  type PushSession,
+} from './support.ts';
 
 type AnyEstimator = Estimator<unknown>;
 
@@ -23,12 +49,22 @@ const ESTIMATORS = (): AnyEstimator[] => [...((SESSION_LEVELS_ESTIMATORS ?? []) 
 /** This practice session (its laps at a field level 1 % off) and a round of basis sessions. */
 const [LIVE_PRACTICE, LIVE_QUALIFYING] = pushRound({ round: 'live', practice: 0.01, qualifying: -0.01 }) as [PushSession, PushSession];
 
-/** The unit's other entries in the snapshot (E8's, until its estimator): T of track 3, τ_W, δ_diff. */
+/** E8's entries in the snapshot: T of track 3 (90 s ± 80 ms) and its τ_W (0.3 %), the global T, τ_W and their between spreads, δ_diff. */
 const OTHERS: ProfileValues = {
-  'track:3': { [BASE]: learnedPv(90_000, 80) },
-  [TRACK_POPULATION]: { 'session-levels.base.tauRound': learnedPv(0.0021, 0.001), 'session-levels.base.tauBetween': learnedPv(15_000, 5000), [BASE]: learnedPv(95_000, 8000) },
-  'driver:ai-population': { 'session-levels.difficultySlope': learnedPv(-0.0008, 0.0002) },
+  'track:3': { [BASE]: learnedPv(90_000, 80), [TAU_W]: learnedPv(0.003, 0.001) },
+  [TRACK_POPULATION]: { [TAU_W]: learnedPv(0.0021, 0.001), [TAU_W_BETWEEN]: learnedPv(0.4, 0.2), [BASE_BETWEEN]: learnedPv(15_000, 5000), [BASE]: learnedPv(95_000, 8000) },
+  [AI_POPULATION]: { [DELTA]: learnedPv(-0.0008, 0.0002) },
 };
+
+/** E8's values no run moves (kinds 2 and 3, and the populations' values; R24a, R30). */
+const FIXED_REFS: readonly [ProfileId, EntryKey][] = [
+  ['track:3', TAU_W],
+  [TRACK_POPULATION, TAU_W],
+  [TRACK_POPULATION, TAU_W_BETWEEN],
+  [TRACK_POPULATION, BASE_BETWEEN],
+  [TRACK_POPULATION, BASE],
+  [AI_POPULATION, DELTA],
+];
 
 /** This session's track. */
 const TRACK: ProfileId = 'track:3';
@@ -121,9 +157,42 @@ describe('session-levels-refined (M8: unitRefinedCalculator over the unit’s es
     for (const [p, k] of TAU_REFS) expect(at(out, p, k), `${p} ${k}`).toEqual(VALUES[p]?.[k]);
   });
 
-  it("the unit's entries no estimator owns yet (E8: T, τ_W, δ_diff) pass through as the snapshot holds them", () => {
-    const out = runUnit(practiceView());
-    for (const [p, byKey] of Object.entries(OTHERS)) for (const [k, v] of Object.entries(byKey)) expect(at(out, p, k), `${p} ${k}`).toEqual(v);
+  it("E8's estimator is among them: T, τ_W, δ_diff are its, no longer the skeleton's", () => {
+    expect(ESTIMATORS().map((e) => e.id)).toContain(LEVELS_ID);
+  });
+
+  it("with no basis and no live data track 3's T is its learned value widened by its levels (kind 1; R35: its τ_W and τ_S on the pctLap scale)", () => {
+    const out = runUnit(practiceView({ laps: false }));
+    const learned = VALUES[TRACK]?.[BASE] as ProfileValue;
+    const tauSession = VALUES[TRACK]?.[TAU_S] as ProfileValue;
+    const nu = tauSession.source.kind === 'learned' ? tauSession.source.hyper.nu : LEARN_HYPER_DEFAULTS.nu;
+    const entry = ALL_ENTRIES.find((d) => d.key === BASE);
+    if (entry === undefined) throw new Error(`no entry ${BASE}`);
+    const expected = sessionValue(learned, learned.total ** 2, { tauRound: num(VALUES[TRACK]?.[TAU_W]), tauSession: num(tauSession), nu, scale: levelScale(entry, num(learned)) }, [], 'new');
+    const t = at(out, TRACK, BASE);
+    expect(num(t)).toBeCloseTo(90_000, 6);
+    expect(t.total).toBeGreaterThan(learned.total);
+    expect(Math.abs(t.total / expected.total - 1), `total ${t.total}, expected ${expected.total}`).toBeLessThan(1e-3);
+  });
+
+  it("this practice's laps move track 3's T: the field 1 % slow, its session value rises most of the way toward 90.9 s", () => {
+    const none = runUnit(practiceView({ laps: false }));
+    const live = runUnit(practiceView());
+    expect(num(at(live, TRACK, BASE))).toBeGreaterThan(90_450);
+    expect(at(live, TRACK, BASE).total).toBeLessThan(at(none, TRACK, BASE).total);
+  });
+
+  it("the round's basis sessions move T's round level: a basis practice and qualifying both 1 % slow raise it with no live laps", () => {
+    const none = runUnit(practiceView({ laps: false }));
+    const slow = { ...practiceView({ laps: false }), basis: basisOf([storedOf({ ...LIVE_PRACTICE, uid: 'b-p', level: 0.01 }), storedOf({ ...LIVE_QUALIFYING, uid: 'b-q', level: 0.01 })]) } as EngineView;
+    expect(num(at(runUnit(slow), TRACK, BASE))).toBeGreaterThan(num(at(none, TRACK, BASE)) + 30);
+  });
+
+  it("τ_W, δ_diff, the between spreads and the population's T never move, with or without laps or basis (kinds 2, 3; populations are never refined)", () => {
+    for (const view of [practiceView({ laps: false }), practiceView(), practiceView({ basis: true })]) {
+      const out = runUnit(view);
+      for (const [p, k] of FIXED_REFS) expect(at(out, p, k), `${p} ${k}`).toEqual(VALUES[p]?.[k]);
+    }
   });
 
   it('a snapshot without a learned τ_S passes what it resolved through (the declared defaults)', () => {

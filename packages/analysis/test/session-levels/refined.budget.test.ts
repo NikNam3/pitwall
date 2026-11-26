@@ -12,7 +12,30 @@ import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/re
 import { SESSION_LEVELS_ESTIMATORS } from '../../src/session-levels/estimators.ts';
 import { SESSION_LEVELS_LIVE } from '../../src/session-levels/refined.ts';
 import { basisOf, openDriverSpan, seatOf } from '../shared/refine/support.ts';
-import { BASE, CAR_OFFSET, CURVE_KEYS, declaredPv, DIFFICULTY_SLOPE, DRIVER_OFFSET, EVOLUTION, FRESH_OFFSET, FUEL_EFFECT, learnedPv, LOSS_SCALE, RACE_MODE, TAU_S, TAU_S_BETWEEN, TRACK_POPULATION, WARMUP_KEYS } from './support.ts';
+import {
+  AI_POPULATION,
+  BASE,
+  BASE_BETWEEN,
+  CAR_OFFSET,
+  CURVE_KEYS,
+  declaredPv,
+  DELTA,
+  DIFFICULTY_SLOPE,
+  DRIVER_OFFSET,
+  EVOLUTION,
+  FRESH_OFFSET,
+  FUEL_EFFECT,
+  learnedPv,
+  LEVELS_ID,
+  LOSS_SCALE,
+  RACE_MODE,
+  TAU_S,
+  TAU_S_BETWEEN,
+  TAU_W,
+  TAU_W_BETWEEN,
+  TRACK_POPULATION,
+  WARMUP_KEYS,
+} from './support.ts';
 
 const PASSES = 5;
 /** At most 2 ms per pass of a refined calculator (Global constraints). */
@@ -31,8 +54,16 @@ const assoc: Association = { track: TRACK, car: cars.map((c) => `car:${c % 10}`)
 /** Every learned value the observation subtracts (R44), learned; the track's and the global τ_S and their between spread as declared (R61). */
 const VALUES = (() => {
   const own: Record<ProfileId, Record<EntryKey, ProfileValue>> = {
-    [TRACK]: { [BASE]: learnedPv(90_000, 80), [EVOLUTION]: learnedPv(-0.0002, 0.00005), [FUEL_EFFECT]: learnedPv(30, 3), [TAU_S]: declaredPv(TAU_S) },
-    [TRACK_POPULATION]: { [TAU_S]: declaredPv(TAU_S), [TAU_S_BETWEEN]: declaredPv(TAU_S_BETWEEN) },
+    [TRACK]: { [BASE]: learnedPv(90_000, 80), [EVOLUTION]: learnedPv(-0.0002, 0.00005), [FUEL_EFFECT]: learnedPv(30, 3), [TAU_S]: declaredPv(TAU_S), [TAU_W]: declaredPv(TAU_W) },
+    [TRACK_POPULATION]: {
+      [TAU_S]: declaredPv(TAU_S),
+      [TAU_S_BETWEEN]: declaredPv(TAU_S_BETWEEN),
+      [TAU_W]: declaredPv(TAU_W),
+      [TAU_W_BETWEEN]: declaredPv(TAU_W_BETWEEN),
+      [BASE]: declaredPv(BASE),
+      [BASE_BETWEEN]: declaredPv(BASE_BETWEEN),
+    },
+    [AI_POPULATION]: { [DELTA]: declaredPv(DELTA) },
   };
   for (let c = 0; c < 10; c++) own[`car:${c}`] = { [CAR_OFFSET]: learnedPv(0.001 * (c - 5), 0.001) };
   for (const d of DRIVERS) own[d] = { [DRIVER_OFFSET]: learnedPv(0, 0.002), [DIFFICULTY_SLOPE]: learnedPv(-0.0008, 0.0002), [RACE_MODE]: learnedPv(0, 0.003) };
@@ -83,8 +114,10 @@ const best = (run: () => void): number => {
 };
 
 describe('session-levels refinement budgets', () => {
-  it('the budgets run for the row’s estimator (tau-session)', () => {
-    expect(((SESSION_LEVELS_ESTIMATORS ?? []) as readonly Estimator<unknown>[]).map((e) => e.id)).toContain('session-levels.tau-session');
+  it('the budgets run for the rows’ estimators (E5’s tau-session, E8’s levels)', () => {
+    const ids = ((SESSION_LEVELS_ESTIMATORS ?? []) as readonly Estimator<unknown>[]).map((e) => e.id);
+    expect(ids).toContain('session-levels.tau-session');
+    expect(ids).toContain(LEVELS_ID);
   });
 
   for (const e of (SESSION_LEVELS_ESTIMATORS ?? []) as readonly Estimator<unknown>[]) {
