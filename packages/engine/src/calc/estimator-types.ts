@@ -71,7 +71,9 @@ export type Estimator<S> = {
    * The estimators among `reads` whose session values (levels) this one's observation uses, in math §3.2's one-way
    * order (R40): `tyre-warmup`'s (`session-levels.levels`) and `driver-pace.difficulty-slope` / `.race-mode`'s
    * (`driver-pace.offset`, whose round levels they trend; review C9), and race mode's `session-levels.levels`, whose
-   * round level its push prediction holds (review F1, I5). Acyclic; checked by `chainOrder` (P1).
+   * round level its push prediction holds (review F1, I5). In learning, `observe`'s read gives their session values, and
+   * `estimate`'s read gives a read naming a session that session's value of them (E10 Q2 c). Acyclic; checked by
+   * `chainOrder` (P1).
    */
   levelReads?: readonly EstimatorId[];
   /**

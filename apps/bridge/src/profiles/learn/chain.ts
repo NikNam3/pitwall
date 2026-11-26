@@ -231,6 +231,26 @@ const stageRead = (run: Run, stage: Stage): ReadValue => (profile, key) =>
 /** The declaration of a held key: its own, else its root's. */
 const declOf = (run: Run, key: EntryKey): EntryDeclaration | undefined => run.byKey.get(key) ?? run.byKey.get(rootOf(key));
 
+/**
+ * The read `estimate` gets (R38, R40; E10 Q2 c; C62a): a call naming a session gives that session's own value of the
+ * estimator's `levelReads` entries (their `sessionValue`, by `heldName`), else `base`'s learned value; a call naming
+ * none, or a key no `levelReads` estimator holds a session value of, `base`'s.
+ */
+const levelRead = (run: Run, e: Estimator<unknown>, stage: Stage, base: ReadValue): ReadValue => {
+  const levelReads = e.levelReads ?? [];
+  if (levelReads.length === 0) return base;
+  return (profile, key, session) => {
+    if (session !== undefined) {
+      const name = sessionName(session);
+      for (const id of levelReads) {
+        const v = run.bySession[stage].get(id)?.get(name)?.[profile]?.[key];
+        if (v !== undefined) return v;
+      }
+    }
+    return base(profile, key);
+  };
+};
+
 /** Whether session `s` may teach entry `d` (design §9; R6, R58; C62a): of a kind it teaches, a closed round, equal cars only for driver values. */
 const teaches = (d: EntryDeclaration, s: ChainSession): boolean => {
   const kind = s.slice.kind;
@@ -287,7 +307,7 @@ function runEstimator(run: Run, e: Estimator<unknown>, stage: Stage): void {
     g.roots.push(d);
     groups.set(key, g);
   }
-  const read = stageRead(run, stage);
+  const read = levelRead(run, e, stage, stageRead(run, stage));
   for (const g of groups.values()) {
     const weighted: Weighted[] = g.sessions.flatMap((s) => {
       const raw = statOf(e, s, stage, run.i);
@@ -302,7 +322,7 @@ function runEstimator(run: Run, e: Estimator<unknown>, stage: Stage): void {
     const owned = new Set(g.roots.map((d) => d.key));
     const fitter = g.perSetting ? perSettingFitter(run, e, stage, g.roots, weighted, read) : (r: ReadValue, list: readonly Weighted[]) => estimateFit(run, e, list, r);
     const fit = withExclusions(run, weighted, (list, r) => fitter(r, list), read);
-    const sensitivities = secants(run, fit, (r) => withExclusions(run, weighted, (list, rr) => fitter(rr, list), r).values, read, stage);
+    const sensitivities = secants(run, e, fit,(r) => withExclusions(run, weighted, (list, rr) => fitter(rr, list), r).values, read, stage);
     keep(run, e, stage, fit, sensitivities, owned, !g.perSetting);
   }
   sessionValues(run, e, stage, roots, read);
@@ -347,8 +367,8 @@ function estimateFit(run: Run, e: Estimator<unknown>, list: readonly Weighted[],
   const used = new Set<ValueRef>();
   const logged =
     (r: ReadValue): ReadValue =>
-    (profile, key) => {
-      const v = r(profile, key);
+    (profile, key, session) => {
+      const v = r(profile, key, session);
       if (v !== undefined) used.add(refOf(profile, key));
       return v;
     };
@@ -472,8 +492,8 @@ function perSettingFitter(
   const owned = new Set(roots.map((d) => d.key));
   return (r, list) => {
     const used = new Set<ValueRef>();
-    const logged: ReadValue = (profile, key) => {
-      const v = r(profile, key);
+    const logged: ReadValue = (profile, key, session) => {
+      const v = r(profile, key, session);
       if (v !== undefined) used.add(refOf(profile, key));
       return v;
     };
@@ -681,14 +701,15 @@ const plain = (value: number, sd: number): ProfileValue => ({
  * Central secants (math §8.1): each value's sensitivity to each value it read that this run learned, the step the
  * read's own spread.
  */
-function secants(run: Run, fit: Fit, refit: (read: ReadValue) => ProfileValues, read: ReadValue, stage: Stage): Map<ValueRef, Record<ValueRef, number>> {
+function secants(run: Run, e: Estimator<unknown>, fit: Fit, refit: (read: ReadValue) => ProfileValues, read: ReadValue, stage: Stage): Map<ValueRef, Record<ValueRef, number>> {
   const out = new Map<ValueRef, Record<ValueRef, number>>();
   for (const ref of [...fit.used].sort()) {
     const [profile, key] = splitRef(ref);
     const v = stage === 'human' ? (get(run.learned.human, profile, key) ?? get(run.learned.ai, profile, key)) : get(run.learned.ai, profile, key);
     if (v === undefined || !v.value.known || !(v.own > 0)) continue;
     const x = v.value.value;
-    const at = (by: number): ProfileValues => refit((p, k) => (p === profile && k === key ? { ...v, value: known(x + by, 0) } : read(p, k)));
+    // the moved learned value under the same session-value reads as the fit's (`levelRead`)
+    const at = (by: number): ProfileValues => refit(levelRead(run, e, stage, (p, k) => (p === profile && k === key ? { ...v, value: known(x + by, 0) } : read(p, k))));
     const plus = at(v.own);
     const minus = at(-v.own);
     for (const [p, byKey] of Object.entries(fit.values)) {
