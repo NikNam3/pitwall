@@ -189,7 +189,7 @@ describe('runChain: the cut (R44, R46, R54; math §9.4)', () => {
     expect(num(fast.values[PERSON]?.['toy.pace'])).not.toBeCloseTo(num(slow.values[PERSON]?.['toy.pace']), 0);
   });
 
-  it('the AI stage hands each estimator the slices with their AI role frames only, the human stage with their human role frames only', () => {
+  it('the AI stage hands each estimator the slices with their AI role frames only, the human stage with every car\'s role frames (the AI ones as reference context; B12FIX)', () => {
     const log: ToyLog = [];
     run({ ...cutToys(log), sessions: [toySession({ uid: 1, slots: field({ person: 1100 }) })] });
     const measures = callsOf(log, 'toy-pace', 'measure');
