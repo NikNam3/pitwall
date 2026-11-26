@@ -24,7 +24,6 @@
 // `perSessionPooled`; the pull toward the population through `tShrink`, R65; no data: the parent ± its between spread,
 // R63). Tyre values are unweighted (R16): `discount` is the identity. Human laps teach no shared value (the cut, R60).
 import {
-  carLocationSpans,
   currentCrossingPositions,
   currentCrossingTimes,
   currentLaps,
@@ -39,7 +38,8 @@ import {
   type StintRecord,
   type ValueRef,
 } from '@pitwall/domain';
-import { coverageOf, type Coverage, type DeepReadonly, type Estimator, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import { type Coverage, type DeepReadonly, type Estimator, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import { pitAwayCoverage } from '../shared/neutralised.ts';
 import { entryOf } from '../shared/entries/index.ts';
 import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/conditions.ts';
@@ -74,9 +74,6 @@ const DIFFICULTY_SLOPE = 'driver-pace.difficultySlope';
 /** The difficulty the difficulty term is centred on (math §2.1 stored form; L1's formula). */
 const DIFFICULTY_CENTRE = 90;
 
-const CAR_LOCATION = carLocationSpans.machine;
-/** The car-location kinds a pit exit leaves: the stretch before the first boundary after it (design §8). */
-const IN_LANE: ReadonlySet<string> = new Set(['pitLane', 'garage']);
 
 /** The estimators the row reads (every pace estimator above it, `driver-pace.race-mode`; E's session value through `levelReads`). */
 const LEVELS = 'session-levels.levels';
@@ -255,7 +252,7 @@ function measureWarm(slice: DeepReadonly<SessionSlice>): WarmStat {
   const laneOf = (car: CarId): Coverage => {
     let c = lanes.get(car);
     if (c === undefined) {
-      c = coverageOf(source, CAR_LOCATION, { carId: car, keep: (s) => IN_LANE.has(s.kind) });
+      c = pitAwayCoverage(source, car);
       lanes.set(car, c);
     }
     return c;

@@ -123,6 +123,11 @@ export const isEnding = (span: Neutralisation): boolean =>
 const CAR_LOCATION: MachineId = 'car-location';
 const NO_TIME_LOSS_LOCATIONS: readonly string[] = ['pitLane', 'garage'];
 
+/** A car's pit visits and garage spells as a coverage of its frames (closed and open car-location spans; C26): the one rule. */
+export function pitAwayCoverage(view: ExclusionSource, carId: CarId): Coverage {
+  return coverageOf(view, CAR_LOCATION, { carId, keep: (s) => NO_TIME_LOSS_LOCATIONS.includes(s.kind) });
+}
+
 /**
  * What `timeLossExcludedOf` reads in a race (C41): the race's session-phase spans and car-location. In another weekend
  * phase it reads that phase's session-phase sub-machine instead (`NEUTRALISATION_READS`).
@@ -147,9 +152,8 @@ export function timeLossExcludedOf(view: ExclusionSource): TimeLossExcluded {
   const cars = new Set<CarId>();
   for (const s of view.history.spans[CAR_LOCATION] ?? []) if (s.carId !== undefined) cars.add(s.carId);
   for (const s of view.situation?.byMachine[CAR_LOCATION] ?? []) if (s.carId !== undefined) cars.add(s.carId);
-  const keep = (s: { kind: string }) => NO_TIME_LOSS_LOCATIONS.includes(s.kind);
   const away = new Map<CarId, Coverage>();
-  for (const carId of cars) away.set(carId, coverageOf(view, CAR_LOCATION, { carId, keep }));
+  for (const carId of cars) away.set(carId, pitAwayCoverage(view, carId));
   return (carId, from, to) => {
     const end = Math.max(to, from + 1);
     for (const covered of neutralised) if (covered(from, end)) return true;
