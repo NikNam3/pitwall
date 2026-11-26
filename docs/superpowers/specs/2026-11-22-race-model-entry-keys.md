@@ -860,7 +860,7 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `driver-pace.offset.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `driver-pace.offset.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `driver-pace.offset.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `driver-pace.difficultySlope` | aiDriver = driver:ai-population · session-levels.difficultySlope; person = driver:ai-population · session-levels.difficultySlope; aiPopulation = null; driverDefaults = null |
+| `driver-pace.difficultySlope` | aiDriver = driver:ai-population · session-levels.difficultySlope; person = null; aiPopulation = null; driverDefaults = null |
 | `driver-pace.difficultySlope.tauBetween` | aiPopulation = null |
 | `driver-pace.raceMode` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `driver-pace.raceMode.tauBetween` | aiPopulation = null; driverDefaults = null |
