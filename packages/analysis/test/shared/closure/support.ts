@@ -19,7 +19,9 @@
 // - A planted fresh offset (`freshOffset`, default 0) acts on every lap's T but the out-lap's, where it acts only from
 //   the out-lap's first mini-sector boundary after pit exit (C2's `outLapRemainderMs`; round 2 ruling Q1 b): the
 //   out-lap's crossings (every segment, evenly spaced, `frame = at`) and the car's pit-lane span (car-location, from
-//   pit-lane entry to exit) put pit exit between segment `EXIT_BOUNDARY − 1`'s boundary and `EXIT_BOUNDARY`'s.
+//   pit-lane entry to exit) put pit exit between segment `EXIT_BOUNDARY − 1`'s boundary and `EXIT_BOUNDARY`'s. Every
+//   other lap's crossings are evenly timed over the lap (from the previous lap's completion), so the boundary's share of
+//   a lap's time (round 2 ruling Q1 b, measured over the clean laps) is `EXIT_BOUNDARY / MINI_SECTORS`.
 import {
   carActivityRaceSpans,
   carDriverSpans,
@@ -182,6 +184,12 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
         vscShare: vsc ? 1 : 0,
         tyreSets: unknown('realism'),
       } as LapRecord);
+      // every other lap's crossings, evenly timed from the lap's start (the car's previous lap's completion; lap 1's: its
+      // completion less its time) to its completion, so the share of a lap's time before boundary k is k / MINI_SECTORS
+      if (n !== s + 1) {
+        const startAt = n === 1 ? Math.round(at - lapMs) : completedAtOf(n - 1, slot);
+        miniSectors.push(...lapCrossings(carId(slot), n, at - startAt, startAt).map((c) => ({ ...c, frame: c.at as MiniSectorCrossing['frame'] })));
+      }
     }
     // the out-lap starts at its completion minus its time; the box 2 s into it, the lane's exit between the out-lap's
     // crossings of segments EXIT_BOUNDARY − 1 and EXIT_BOUNDARY
