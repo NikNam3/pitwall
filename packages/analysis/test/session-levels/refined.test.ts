@@ -1,0 +1,146 @@
+// `session-levels-refined` (race model Plan 2 E5 on M8; math §3, §3.2; R24a, R30; C31, C33, C39, C41, C43, C62a): the
+// one owner of `session-levels`' refined values, the union of its estimators' `refined:<id>` outputs (M8's
+// `unitRefinedCalculator`). E5's τ_S (`session-levels.base.tauSession`) is kind 3 and a population value: a run never
+// moves it, with or without basis or live laps. The unit's entries no estimator owns yet (E8's `session-levels.levels`:
+// T, τ_W, δ_diff) pass through as the run snapshot holds them, as the skeleton gave them (Plan 1 F8).
+import { describe, expect, it } from 'vitest';
+import { carDriverSpans, carId, known, weekendPhaseSpans, type EntryKey, type ProfileId, type ProfileValue, type Span } from '@pitwall/domain';
+import { chainOrder, type DeepReadonly, type EngineView, type Estimator, type ProfileValues, type StoredSession } from '@pitwall/engine/readers';
+import { engineView } from '../../../../test-support/builders/index.ts';
+import { guardedView } from '../../../engine/test/support/scheduler.ts';
+import { refinedCalculator, refinedId, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
+import { SESSION_LEVELS_ESTIMATORS } from '../../src/session-levels/estimators.ts';
+import { SESSION_LEVELS_LEVEL_CALCULATORS, SESSION_LEVELS_LIVE, SESSION_LEVELS_REFINED, sessionLevelsRefinedCalculator, type SessionLevelsRefined } from '../../src/session-levels/refined.ts';
+import { basisOf, seatOf } from '../shared/refine/support.ts';
+import { associationOf, BASE, declaredPv, fieldValues, learnedPv, mergeValues, pushRound, pushSlice, TAU_S, TAU_SESSION_ID, TRACK_POPULATION, type PushSession } from './support.ts';
+
+type AnyEstimator = Estimator<unknown>;
+
+const ESTIMATORS = (): AnyEstimator[] => chainOrder((SESSION_LEVELS_ESTIMATORS ?? []) as readonly AnyEstimator[]);
+
+/** This practice session (its laps at a field level 1 % off) and a round of basis sessions. */
+const [LIVE_PRACTICE, LIVE_QUALIFYING] = pushRound({ round: 'live', practice: 0.01, qualifying: -0.01 }) as [PushSession, PushSession];
+
+/** The unit's other entries in the snapshot (E8's, until its estimator): T of track 3, τ_W, δ_diff. */
+const OTHERS: ProfileValues = {
+  'track:3': { [BASE]: learnedPv(90_000, 80) },
+  [TRACK_POPULATION]: { 'session-levels.base.tauRound': learnedPv(0.0021, 0.001), 'session-levels.base.tauBetween': learnedPv(15_000, 5000), [BASE]: learnedPv(95_000, 8000) },
+  'driver:ai-population': { 'session-levels.difficultySlope': learnedPv(-0.0008, 0.0002) },
+};
+
+/** The snapshot's values: the field's learned values, τ_S learned at 0.5 % ± 0.1 %, the unit's other entries. */
+const VALUES: ProfileValues = mergeValues(fieldValues(), OTHERS, { [TRACK_POPULATION]: { [TAU_S]: learnedPv(0.005, 0.001) } });
+
+/** A stored basis session of `s` (its practice or qualifying), every car AI-driven throughout. */
+const storedOf = (s: PushSession): StoredSession => {
+  const slice = pushSlice(s);
+  const phase = { machine: weekendPhaseSpans.machine, id: 0, kind: s.kind, start: 0, end: 10_000_000, confirmed: true, detail: s.kind === 'qualifying' ? { format: 'oneShot', segment: undefined } : { format: 'p1', segment: undefined }, startFrame: 0, endFrame: 100_000 } as unknown as Span;
+  return {
+    sessionUid: s.uid as never,
+    weekendId: 'w1',
+    playerCar: carId(0),
+    cars: s.cars.map((_, c) => ({ carId: carId(c), carKey: seatOf(c) })),
+    projection: { ...slice.projection, spans: { ...slice.projection.spans, [weekendPhaseSpans.machine]: [phase] } } as StoredSession['projection'],
+    association: associationOf(s),
+    startedAt: '2026-11-20T10:00:00Z',
+    settings: { aiDifficulty: known(90, 0), equalCars: known(false, 0), totalLaps: known(s.laps, 0) },
+  };
+};
+
+/** This practice's view: its laps (or none), the profiles, the basis (none unless `basis`), the delta. */
+const practiceView = (o: { laps?: boolean; upTo?: number; basis?: boolean; delta?: EngineView['delta'] } = {}): EngineView => {
+  const projection = pushSlice(LIVE_PRACTICE).projection;
+  const laps = o.laps === false ? [] : projection.laps.filter((l) => o.upTo === undefined || l.lapNumber <= o.upTo);
+  const view = engineView({
+    history: { ...projection, laps, stints: o.laps === false ? [] : projection.stints } as never,
+    session: { settings: { raceLength: 'unknown', aiDifficulty: 90 }, link: { season: 1, weekend: 7, session: 2 } },
+    situation: { weekendPhase: { kind: 'practice', format: 'p1', segment: undefined }, byMachine: { [carDriverSpans.machine]: [] } } as unknown as EngineView['situation'],
+    profiles: known({ snapshot: 'S', association: associationOf(LIVE_PRACTICE), values: VALUES }, 0),
+    ...(o.delta !== undefined && { delta: o.delta }),
+  });
+  const cars = view.live.cars.map((c, slot) => ({ ...c, identity: { ...c.identity, teamId: seatOf(slot).teamId, raceNumber: seatOf(slot).raceNumber } }));
+  return { ...view, live: { ...view.live, cars }, basis: o.basis === true ? basisOf([storedOf({ ...LIVE_PRACTICE, uid: 'b-p' }), storedOf({ ...LIVE_QUALIFYING, uid: 'b-q' })]) : undefined };
+};
+
+/** Every round and refined calculator in chain order, then the unit's: what the scheduler hands on. */
+const runUnit = (view: EngineView): DeepReadonly<SessionLevelsRefined> => {
+  const outputs = new Map<string, unknown>(view.outputs);
+  for (const e of ESTIMATORS()) {
+    outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
+    outputs.set(refinedId(e.id), refinedCalculator(e, { live: SESSION_LEVELS_LIVE }).compute({ ...view, outputs }));
+  }
+  const out = sessionLevelsRefinedCalculator.compute({ ...view, outputs });
+  if (!out.known) throw new Error(`session-levels-refined unknown: ${out.reason}`);
+  return out.value;
+};
+
+const at = (out: DeepReadonly<SessionLevelsRefined>, p: ProfileId, k: EntryKey): DeepReadonly<ProfileValue> => {
+  const v = out.byProfile[p]?.[k];
+  if (v === undefined) throw new Error(`no ${p}|${k} in session-levels-refined`);
+  return v;
+};
+
+describe('session-levels-refined (M8: unitRefinedCalculator over the unit’s estimators)', () => {
+  it("reads each estimator's refined output and the decisions; tau-session is among them", () => {
+    expect(sessionLevelsRefinedCalculator.id).toBe(SESSION_LEVELS_REFINED);
+    expect(ESTIMATORS().map((e) => e.id)).toContain(TAU_SESSION_ID);
+    expect(sessionLevelsRefinedCalculator.reads).toEqual(expect.arrayContaining([...ESTIMATORS().map((e) => ({ calculator: refinedId(e.id) })), 'decisions']));
+  });
+
+  it("registers every estimator's round and refined calculator, in chain order (SESSION_LEVELS_LEVEL_CALCULATORS)", () => {
+    const ids = SESSION_LEVELS_LEVEL_CALCULATORS.map((c) => c.id);
+    expect(ESTIMATORS().length).toBeGreaterThan(0);
+    for (const e of ESTIMATORS()) {
+      expect(ids).toContain(roundId(e.id));
+      expect(ids).toContain(refinedId(e.id));
+    }
+  });
+
+  it('with no basis and no live data τ_S is unchanged (kind 3, a population value: never refined)', () => {
+    expect(at(runUnit(practiceView({ laps: false })), TRACK_POPULATION, TAU_S)).toEqual(VALUES[TRACK_POPULATION]?.[TAU_S]);
+  });
+
+  it("this practice's laps and the round's basis sessions move no τ_S (R24a, R30)", () => {
+    expect(at(runUnit(practiceView({ basis: true })), TRACK_POPULATION, TAU_S)).toEqual(VALUES[TRACK_POPULATION]?.[TAU_S]);
+  });
+
+  it("the unit's entries no estimator owns yet (E8: T, τ_W, δ_diff) pass through as the snapshot holds them", () => {
+    const out = runUnit(practiceView());
+    for (const [p, byKey] of Object.entries(OTHERS)) for (const [k, v] of Object.entries(byKey)) expect(at(out, p, k), `${p} ${k}`).toEqual(v);
+  });
+
+  it('a snapshot without a learned τ_S passes its declared default through', () => {
+    const view = practiceView();
+    const values = mergeValues(VALUES, { [TRACK_POPULATION]: { [TAU_S]: declaredPv(TAU_S) } });
+    const withDeclared = { ...view, profiles: known({ snapshot: 'S', association: associationOf(LIVE_PRACTICE), values }, 0) } as EngineView;
+    expect(at(runUnit(withDeclared), TRACK_POPULATION, TAU_S)).toEqual(declaredPv(TAU_S));
+  });
+
+  it('refined = from scratch after a rewind (C31, C33)', () => {
+    const full = practiceView();
+    const kept = practiceView({ upTo: 6 });
+    const rewound = { ...kept, delta: { before: { laps: full.history.laps.length }, after: { laps: kept.history.laps.length }, rewound: { frameId: 6_500, at: 6 * 180_000 } } as unknown as EngineView['delta'] };
+    expect(runUnit(rewound)).toEqual(runUnit(kept));
+  });
+
+  // lessons of batch 5 (B5FIX; C41): with profiles, each registered refined calculator reads only what it declares
+  // (every projection list and machine its measure reads through liveSlice)
+  it('each refined calculator reads only what it declares, with profiles (C41: the guarded view does not throw)', () => {
+    const view = practiceView({ basis: true });
+    let outputs = new Map(view.outputs);
+    const refined = SESSION_LEVELS_LEVEL_CALCULATORS.filter((c) => c.id.startsWith('refined:'));
+    expect(ESTIMATORS().length).toBeGreaterThan(0);
+    expect(refined.length).toBe(ESTIMATORS().length);
+    for (const calc of SESSION_LEVELS_LEVEL_CALCULATORS) {
+      const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
+      const out = calc.compute(guarded) as { known: boolean };
+      expect(out.known, calc.id).toBe(true);
+      outputs = new Map([...outputs, [calc.id, out]]);
+    }
+  });
+
+  it('no profiles: the unknown passes through (C3)', () => {
+    const view = { ...practiceView(), profiles: { known: false, reason: 'notApplicable' } as EngineView['profiles'] };
+    expect(sessionLevelsRefinedCalculator.compute(view).known).toBe(false);
+  });
+});
