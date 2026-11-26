@@ -5,7 +5,7 @@
 // its τs and the populations pass through unchanged. This practice's own laps move its session value.
 import { describe, expect, it } from 'vitest';
 import { known, type Association, type ProfileId, type ProfileValue } from '@pitwall/domain';
-import { chainOrder, createRng, type DeepReadonly, type EngineView, type Estimator, type ProfileValues } from '@pitwall/engine/readers';
+import { createRng, type DeepReadonly, type EngineView, type Estimator, type ProfileValues } from '@pitwall/engine/readers';
 import {
   DRIVER_PACE_ESTIMATORS,
   DRIVER_PACE_LEVEL_CALCULATORS,
@@ -42,7 +42,8 @@ import {
 
 type AnyEstimator = Estimator<unknown>;
 
-const ESTIMATORS = (): AnyEstimator[] => chainOrder(DRIVER_PACE_ESTIMATORS as readonly AnyEstimator[]);
+// the unit's own list (its reads are other units'; the chain order over every feature is M7a's; E11 Q1 a)
+const ESTIMATORS = (): AnyEstimator[] => [...(DRIVER_PACE_ESTIMATORS as readonly AnyEstimator[])];
 
 /** The slot a person drives in the live practice (team 3's first car). */
 const HUMAN = [6];

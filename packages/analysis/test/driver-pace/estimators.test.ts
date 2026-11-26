@@ -159,7 +159,7 @@ describe('driver-pace estimator: checkEstimator (C86; M8 observe properties)', (
         entries: ALL_ENTRIES,
         zeroPoints: ZERO_POINTS,
         rating: RATING,
-        newProfiles: { aiDriver: [NEW_RATED_AI] },
+        newProfiles: { aiDriver: [NEW_RATED_AI, UNRATED_AI] }, // the unrated one widened by ratings.paceSd × β_guess (RATSD; math §4)
         draws: 100,
         runs: 30,
       });
