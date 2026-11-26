@@ -993,10 +993,11 @@ const parentValue = (parent: { value: number; total: number; ref: ValueRef }, tb
 // integrated out; each round's sessions sharing its round level τ_d,W, each its session level τ_d,S, the offset's τs of
 // the profile, else its population's; age weights multiplying each session's precision) is δ_d − δ_read, so the
 // driver's own slope is δ_read + the trend ± its spread. One difficulty across every round: no trend, no data. Each AI
-// driver pulled toward the global slope δ_diff (`session-levels.difficultySlope`, the AI driver population's); a person,
-// whose frames carry no difficulty term, stands at it ± the AI population's between spread (Q1 a). The populations'
-// own values are roots: the AI population's from its drivers' slopes toward its declared default, driver defaults' its
-// root as it stands. A session's own slope does not exist (one difficulty per session): `observe` gives none.
+// driver pulled toward the global slope δ_diff (`session-levels.difficultySlope`, the AI driver population's). A person
+// has no difficulty input (its frames carry no difficulty term; design §1 goal 2, ruling E9 Q1 c1): the estimate holds
+// no value for a person or driver defaults, which keep the run snapshot's (declared) value: never learned, never read.
+// The AI population's own value is a root, from its drivers' slopes toward its declared default. A session's own slope
+// does not exist (one difficulty per session): `observe` gives none.
 
 type SlopeSession = {
   ref: SessionRef;
@@ -1005,14 +1006,15 @@ type SlopeSession = {
   difficulty: number | null;
   /** The AI drivers with counted AI laps (the offset's rule): whose session value of the offset exists. */
   drove: readonly ProfileId[];
-  named: { ai: readonly ProfileId[]; human: readonly ProfileId[] };
+  /** The AI drivers its association names (a person's slope is never learned). */
+  named: readonly ProfileId[];
 };
 type SlopeStat = readonly SlopeSession[];
 
 function measureSlope(slice: DeepReadonly<SessionSlice>): SlopeStat {
   const s = measureDrivers(slice)[0] as DriverSession;
   const drove = [...new Set(s.laps.filter((l) => l.role === 'ai').map((l) => l.driver))].sort();
-  return [{ ref: s.ref, round: s.round, weight: 1, difficulty: s.difficulty, drove, named: s.named }];
+  return [{ ref: s.ref, round: s.round, weight: 1, difficulty: s.difficulty, drove, named: s.named.ai }];
 }
 
 /** One session's value of the trend: `y ± √v` at `x` = D − 90, its round, age weight and the session value's sensitivities. */
@@ -1064,11 +1066,10 @@ function trend(points: readonly TrendPoint[], tauR: number, tauS: number): { b: 
 
 function estimateSlopes(s: SlopeStat, prior: ReadValue, read: ReadValue, ctx: EstimatorCtx): ProfileValues {
   const out: ProfileValues = {};
-  const named = { ai: new Set<ProfileId>(), human: new Set<ProfileId>() };
+  const named = new Set<ProfileId>();
   const points = new Map<ProfileId, TrendPoint[]>();
   for (const session of s) {
-    for (const p of session.named.ai) named.ai.add(p);
-    for (const p of session.named.human) named.human.add(p);
+    for (const p of session.named) named.add(p);
     if (!(session.weight > 0) || session.difficulty === null) continue;
     for (const d of session.drove) {
       const v = read(d, KEY, session.ref);
@@ -1077,10 +1078,7 @@ function estimateSlopes(s: SlopeStat, prior: ReadValue, read: ReadValue, ctx: Es
       points.set(d, [...(points.get(d) ?? []), { y, v: v.total * v.total, x: session.difficulty - DIFFICULTY_CENTRE, a: session.weight, round: session.round, dy: v.sensitivities, ref: session.ref }]);
     }
   }
-  for (const p of [AI_POPULATION, DRIVER_DEFAULTS]) {
-    named.ai.delete(p);
-    named.human.delete(p);
-  }
+  named.delete(AI_POPULATION);
 
   // each AI driver's data-only slope: the slope the offset subtracted plus the trend of its session values
   const own = new Map<ProfileId, { value: number; se: number; dOwn: Record<ValueRef, number>; sessions: SessionRef[]; n: number }>();
@@ -1110,13 +1108,10 @@ function estimateSlopes(s: SlopeStat, prior: ReadValue, read: ReadValue, ctx: Es
     [DIFFICULTY_SLOPE]: own.size === 0 ? aiRoot : value(pop.value, pop.sd, pop.sd, { ctx, sessions: [...new Set([...own.values()].flatMap((o) => o.sessions))] }),
     [SLOPE_TAU_BETWEEN]: tbValue,
   };
-  out[DRIVER_DEFAULTS] = { [DIFFICULTY_SLOPE]: rootValue(prior, DRIVER_DEFAULTS, DIFFICULTY_SLOPE, ctx) };
-  for (const d of [...new Set([...named.ai, ...own.keys()])].sort()) {
+  for (const d of [...new Set([...named, ...own.keys()])].sort()) {
     const o = own.get(d);
     out[d] = { [DIFFICULTY_SLOPE]: o === undefined ? parentValue(parent, tb, ctx) : pulledValue(o, parent, tb, o.dOwn, () => 0, ctx, o.sessions, Math.max(0, o.n - 2)) };
   }
-  // a person: the global slope ± the AI population's between spread (Q1 a); its frames carry no difficulty term
-  for (const d of [...named.human].sort()) if (out[d] === undefined) out[d] = { [DIFFICULTY_SLOPE]: parentValue(parent, tb, ctx) };
   return out;
 }
 
@@ -1133,7 +1128,7 @@ function slopeEstimator(): Estimator<SlopeStat> {
     kind: 'quick',
     version: VERSION,
     parents: {
-      [DIFFICULTY_SLOPE]: { aiDriver: { profile: AI_POPULATION, key: GLOBAL_SLOPE }, person: { profile: AI_POPULATION, key: GLOBAL_SLOPE }, aiPopulation: null, driverDefaults: null },
+      [DIFFICULTY_SLOPE]: { aiDriver: { profile: AI_POPULATION, key: GLOBAL_SLOPE }, person: null, aiPopulation: null, driverDefaults: null },
       [SLOPE_TAU_BETWEEN]: { aiPopulation: null },
     },
     measure: (slice) => measureSlope(slice),
