@@ -28,7 +28,12 @@ export type SessionSlice = {
   round: string;
 };
 export type FrameRange = { from: FrameNumber; to?: FrameNumber };
-export type ReadValue = (profile: ProfileId, key: EntryKey) => ProfileValue | undefined;
+/**
+ * A read of a value an estimator declared: the learned value, or with `session` (learning's `estimate` only) that
+ * session's own value of a `levelReads` estimator's entry (R38, R40: warm-up against the session's E; E10 Q2 c), the
+ * learned value for every other key.
+ */
+export type ReadValue = (profile: ProfileId, key: EntryKey, session?: DeepReadonly<SessionRef>) => ProfileValue | undefined;
 /** Values by profile and entry: what `estimate` returns and `fromValue` takes. */
 export type ProfileValues = Record<ProfileId, Record<EntryKey, ProfileValue>>;
 /**
