@@ -30,7 +30,8 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
  */
 // E14 (2026-11-24): the `fuel` feature registers FUEL_CONFIG (`fieldWindowMs`, C47), so the effective config carries a `fuel` key.
 // E7 (2026-11-26): the `car-pace` feature registers CAR_PACE_CONFIG (`fieldWindowMs`, C47), so the effective config carries a `car-pace` key.
-const REFERENCE = '4109a8ffff4701e1c849184827f892cb1cd9b882e96f2202d973c716495da1a3';
+// E11 (2026-11-26): the `driver-pace` feature registers DRIVER_PACE_CONFIG (`fieldWindowMs`, C47), so the effective config carries a `driver-pace` key.
+const REFERENCE = '80808cebf307e3a3dbccc036cd76e5336c99458f1350e058d2ba044cef305826';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */
