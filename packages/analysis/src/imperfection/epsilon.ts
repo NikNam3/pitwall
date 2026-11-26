@@ -167,7 +167,7 @@ export function epsilonsOf(out: DeepReadonly<MistakesOutput>, slice: DeepReadonl
     if (records === undefined || stretches === undefined || clean === undefined || summaries.length === 0) return;
     // per lap number its point (null: realism hid a part of its state, C8), one object for every lap it serves
     const points: (LapPoint | null)[] = [];
-    const pointAt = (n: number): LapPoint | null => {
+    const lapPointAt = (n: number): LapPoint | null => {
       const known = points[n];
       if (known !== undefined) return known;
       const r = records[n];
@@ -188,7 +188,7 @@ export function epsilonsOf(out: DeepReadonly<MistakesOutput>, slice: DeepReadonl
       if (profile === undefined) continue;
       const list = listOf.get(profile);
       if (list === undefined) continue;
-      const own = pointAt(lapNumber);
+      const own = lapPointAt(lapNumber);
       if (own === null) continue;
       // the clean laps before it F6's reference rests on, at most REFERENCE_LAPS; a hidden state among them leaves the
       // lap out (C8)
@@ -198,7 +198,7 @@ export function epsilonsOf(out: DeepReadonly<MistakesOutput>, slice: DeepReadonl
       let hidden = false;
       for (let k = end - count; k < end; k++) {
         let p = cleanPoints[k];
-        if (p === undefined) cleanPoints[k] = p = pointAt(clean[k] as number);
+        if (p === undefined) cleanPoints[k] = p = lapPointAt(clean[k] as number);
         if (p === null) hidden = true;
       }
       if (hidden) continue;
