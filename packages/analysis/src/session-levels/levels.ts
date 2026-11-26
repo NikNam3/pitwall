@@ -850,7 +850,7 @@ export const levelsEstimator: Estimator<LevelsStat> = {
     "the rounds' field levels from push sessions only (R44): each session's own T from its dry clean AI-driven laps outside warm-up windows against every car's full learned prediction (R40, R44); step 1 one track's rounds at different lobby difficulties, as fractions of the track's mean (T cancels; W integrated out with that track's τ_W, τ_S fixed), age-weighted; step 2 each track's rounds unweighted with δ_diff and τ_W fixed",
   reads: READS,
   levelReads: [],
-  subtracts: [RACE_MODE, DIFFICULTY_SLOPE],
+  subtracts: [RACE_MODE, DIFFICULTY_SLOPE, ...WARMUP_KEYS],
   kind: 'quick',
   version: VERSION,
   parents: {
