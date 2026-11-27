@@ -562,6 +562,12 @@ function perSettingFitter(
   }
 
   const owned = new Set(roots.map((d) => d.key));
+  // the cut (R44; plan M7a step 3): a stage learns its own profiles only, of every kind (population profiles and driver
+  // defaults included); the human stage's `estimateGroup` names the AI drivers too (their frames its reference context)
+  const mineOf = (ref: ValueRef): boolean => {
+    const [profile, key] = splitRef(ref);
+    return owned.has(key) && (stage === 'human') === isHumanProfile(profile);
+  };
   return (r, list) => {
     const used = new Set<ValueRef>();
     const logged: ReadValue = (profile, key, session) => {
@@ -586,7 +592,7 @@ function perSettingFitter(
     const rateDataOnly = new Map<ValueRef, { rl: RaceLength; value: number; se: number }[]>();
     for (const [rl, out] of bySetting) {
       for (const [ref, sessions] of Object.entries(out.rates ?? {}) as [ValueRef, readonly CountSession[]][]) {
-        if (!owned.has(splitRef(ref)[1])) continue;
+        if (!mineOf(ref)) continue;
         // a setting without exposure tells nothing: it is a setting without data (R63, R76)
         const exposed = sessions.filter((s) => s.exposure > 0);
         if (exposed.length === 0) continue;
@@ -603,10 +609,11 @@ function perSettingFitter(
         rateDataOnly.set(ref, [...(rateDataOnly.get(ref) ?? []), { rl, value: dataOnly.theta, se: dataOnly.sd }]);
       }
       for (const [ref, x] of Object.entries(out.values) as [ValueRef, { value: number; se: number }][]) {
-        if (!owned.has(splitRef(ref)[1])) continue;
+        if (!mineOf(ref)) continue;
         scalar.set(ref, [...(scalar.get(ref) ?? []), { rl, value: x.value, se: x.se }]);
       }
       for (const b of out.blocks) {
+        if (!b.refs.every(mineOf)) continue;
         const key = b.refs.join(',');
         const entry = blocks.get(key) ?? { refs: b.refs, bySetting: [] };
         entry.bySetting.push({ rl, value: b.value, cov: b.cov });
@@ -660,13 +667,10 @@ function perSettingFitter(
     };
     for (const [ref, gs] of scalar) {
       const [profile, key] = splitRef(ref);
-      if ((stage === 'human') !== isHumanProfile(profile)) continue;
       const r2 = settingPool(gs, priorOf(profile, key), between.get(key) as number, run.i.hyper.nu);
       write(profile, key, r2.pooled, r2.bySetting);
     }
     for (const b of blocks.values()) {
-      const profiles = b.refs.map((ref) => splitRef(ref)[0]);
-      if (profiles.some((p) => (stage === 'human') !== isHumanProfile(p))) continue;
       const r2 = settingPoolBlock(
         b.bySetting,
         b.refs.map((ref) => priorOf(...splitRef(ref))),
@@ -688,7 +692,6 @@ function perSettingFitter(
     for (const [ref, gs] of rateGroups) {
       const [profile, key] = splitRef(ref);
       rateKeys.add(key);
-      if ((stage === 'human') !== isHumanProfile(profile)) continue;
       const prior = priorOf(profile, key);
       if (!(prior.mean > 0)) throw new Error(`settingPoolRate: ${ref}'s parent ${prior.mean} is no positive rate`);
       const r2 = settingPoolRate(gs, { logMean: Math.log(prior.mean), logSd: prior.sd / prior.mean }, between.get(key) as number, run.i.hyper.nu);
