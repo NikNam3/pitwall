@@ -2,7 +2,7 @@
 
 The full `profiles check --all` (271 folds, each its own exact chain run, ~2.4 GB per thread) runs on Euler only, never on the laptop. Student share: one node, up to 48 cores, ~120 GB, time limits 24 h / 120 h.
 
-Status: **draft until task CHECKSPEED is merged** (it adds `--threads`, `--max-folds`, `--preflight`, progress lines and the report's `meta`). The supervisor names the commit to copy.
+Commit to copy: `f8943677` (race-model/integ, CHECKSPEED merged and reviewed 2026-11-28). Preflight on the laptop: 271/271 sessions complete, 0 stale, rules version `e82b1ec1`.
 
 ## 1. Laptop: copy code and data
 
