@@ -32,7 +32,7 @@ It stops at the first failing step:
 1. the check and learn test suites on Euler;
 2. `--preflight`: rules version, sessions, folds, threads; exits 1 when a session would need a rebuild (the data was copied without a current log);
 3. and 4. `check --all --max-folds 2` on 1 and on 2 threads (full chain + 2 folds), timed with `/usr/bin/time -v`;
-5. `verify-smoke.mjs`: the two reports' rows are identical; prints wall time, peak RSS and a suggested `THREADS`.
+5. `verify-smoke.ts`: the two reports' rows are identical; prints wall time, peak RSS and a suggested `THREADS`.
 
 Send the supervisor the whole `pitwall-smoke-<jobid>.out` and `~/pitwall-out/smoke-<jobid>/`.
 

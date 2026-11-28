@@ -15,5 +15,5 @@ echo "== 1 tests";      pnpm vitest run apps/bridge/test/profiles/check apps/bri
 echo "== 2 preflight";  $P --preflight --threads 2 --json "$O/preflight.json"
 echo "== 3 threads 1";  /usr/bin/time -v $P --max-folds 2 --threads 1 --json "$O/t1.json" 2> >(tee "$O/t1.err" >&2)
 echo "== 4 threads 2";  /usr/bin/time -v $P --max-folds 2 --threads 2 --json "$O/t2.json" 2> >(tee "$O/t2.err" >&2)
-echo "== 5 verify";     node scripts/euler/verify-smoke.mjs "$O/t1.json" "$O/t2.json"
+echo "== 5 verify";     node scripts/euler/verify-smoke.ts "$O/t1.json" "$O/t2.json"
 echo "SMOKE OK: $O"
