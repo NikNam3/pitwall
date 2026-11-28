@@ -58,7 +58,7 @@ Plan 1's "How this plan runs" points 1–6 and 9 apply unchanged. Changes:
 5. **Merge order = chain order.** Tests and implementations run in parallel against fixture values; a task merges only once every estimator it reads is merged.
 6. **The data checks are measurements, batched, not merge gates:**
    - the data checks start only after S1's human-roles step, so no rows are reported with every person unassigned (review J5);
-   - one `pnpm pitwall profiles check --all` runs the chain over the folds once and reports every merged estimator, plain and `--from-neutral`, its folds on worker threads (`--threads`, default the machine's cores; results identical at any thread count); no wall-time budget: it runs on Euler (48 cores, user 2026-11-28);
+   - one `pnpm pitwall profiles check --all` runs the chain over the folds once and reports every merged estimator, plain and `--from-neutral`, its folds on worker threads (`--threads`, default 1, Euler passes 48; results identical at any thread count); no wall-time budget: it runs on Euler (48 cores, user 2026-11-28);
    - the supervisor runs it after every third estimator merge and at H3, and appends each estimator's rows to its task's report;
    - every check reports, beside its plain rows, a slice per race-length setting (R50, R56: the game's race-length setting, `settings.raceLength`, pooled across tracks);
    - the supervisor's learn-all (M7) and closure (X1) runs come at the ready marker, once the whole estimator chain is merged (point 7), never at M7's or X1's own merge, when no estimator exists yet (review G6, I10);

@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-27T02:08+01:00",
+ "updated": "2026-11-28T16:41+01:00",
  "branch": "race-model/integ",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -398,7 +398,7 @@
      "id": "H3",
      "name": "Handoff Plan 3",
      "state": "test",
-     "updated": "2026-11-27T00:53+01:00"
+     "updated": "2026-11-28T16:41+01:00"
     },
     {
      "id": "H4",
