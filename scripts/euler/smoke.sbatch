@@ -11,7 +11,7 @@ export PATH=$HOME/opt/node/bin:$PATH PITWALL_DATA_DIR=$HOME/pitwall-data
 cd "$HOME/pitwall"
 O=$HOME/pitwall-out/smoke-$SLURM_JOB_ID; mkdir -p "$O"
 P="node apps/bridge/src/cli/pitwall.ts profiles check --all"
-echo "== 1 tests";      pnpm vitest run apps/bridge/test/profiles/check apps/bridge/test/profiles/learn --maxWorkers=4
+echo "== 1 tests";      if [ "${SKIP_TESTS:-0}" = 1 ]; then echo "skipped (SKIP_TESTS=1)"; else pnpm vitest run apps/bridge/test/profiles/check apps/bridge/test/profiles/learn --maxWorkers=4; fi
 echo "== 2 preflight";  $P --preflight --threads 2 --json "$O/preflight.json"
 echo "== 3 threads 1";  /usr/bin/time -v $P --max-folds 2 --threads 1 --json "$O/t1.json" 2> >(tee "$O/t1.err" >&2)
 echo "== 4 threads 2";  /usr/bin/time -v $P --max-folds 2 --threads 2 --json "$O/t2.json" 2> >(tee "$O/t2.err" >&2)
