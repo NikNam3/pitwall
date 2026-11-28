@@ -6,7 +6,11 @@ U=$1; C=${2:-race-model/integ}
 R=$(git -C "$(dirname "$0")/../.." rev-parse --show-toplevel)
 D=$R/.superpowers/sdd/2026-11-22-race-model/check-data
 SHA=$(git -C "$R" rev-parse --short "$C")
-git -C "$R" archive --format=tar.gz --prefix="pitwall-$SHA/" "$C" > "/tmp/pitwall-$SHA.tar.gz"
+# the commit's code, plus this checkout's scripts/euler (the scripts live on main, the code on the commit named)
+git -C "$R" archive --format=tar --prefix="pitwall-$SHA/" "$C" > "/tmp/pitwall-$SHA.tar"
+tar --delete -f "/tmp/pitwall-$SHA.tar" "pitwall-$SHA/scripts/euler" 2>/dev/null || true
+tar -rf "/tmp/pitwall-$SHA.tar" -C "$R" --transform "s#^#pitwall-$SHA/#" scripts/euler
+gzip -f "/tmp/pitwall-$SHA.tar"
 scp "/tmp/pitwall-$SHA.tar.gz" "$U@euler.ethz.ch:"
 # the check reads the stored logs (pitwall.db) and the recordings' sidecars (track file, config, basis), never the
 # recordings themselves (preflight: 0 stale, nothing to rebuild), so the 5 GB of .pwrec.gz stay home
