@@ -7,7 +7,7 @@ Commit to copy: `f8943677` (race-model/integ, CHECKSPEED merged and reviewed 202
 ## 1. Laptop: copy code and data
 
 ```sh
-scripts/euler/pack.sh <ethz-user> <commit>     # git archive of that commit + rsync of the check data (5.2 GB) to ~/pitwall-data
+scripts/euler/pack.sh <ethz-user> <commit>     # git archive of that commit + the check data without the recordings (~230 MB: the stored logs and the sidecars) to ~/pitwall-data
 ```
 
 ## 2. Euler login node: set up (once per commit)
