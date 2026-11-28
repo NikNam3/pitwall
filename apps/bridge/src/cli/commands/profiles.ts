@@ -22,8 +22,8 @@ import { UsageError } from '../usage.ts';
  * Plan 2 Task M7a) every registered estimator in chain order, one chain run per fold.
  */
 export type CheckOptions =
-  | { estimator: string; all?: undefined; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string }
-  | { estimator?: undefined; all: true; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string };
+  | { estimator: string; all?: undefined; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string; threads?: number }
+  | { estimator?: undefined; all: true; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string; threads?: number };
 
 /** The flags `pitwall profiles` reads. */
 export type ProfilesValues = {
@@ -33,6 +33,8 @@ export type ProfilesValues = {
   json?: string | undefined;
   against?: string | undefined;
   all?: boolean | undefined;
+  /** `--threads <n>`: the worker threads `check` runs its folds on (a whole number ≥ 1; default `os.availableParallelism()`). */
+  threads?: string | undefined;
 };
 
 /** `check --all`'s report (M7a): a row set per estimator, as `checkReport` gives it, from one chain run per fold. */

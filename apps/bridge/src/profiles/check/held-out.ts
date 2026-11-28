@@ -194,6 +194,22 @@ export function heldOutChain(input: ChainInput, leave: 'session' | 'round'): Hel
   return { byEstimator, folds: units.size };
 }
 
+/**
+ * What a fold worker thread imports (`profiles check --threads`; CHECKSPEED): estimators are functions, never
+ * structured-cloned, so a worker imports `moduleHref` and calls its `chainWork(args)` export, which gives the chain's
+ * input without its sessions (handed over as data) and its statistics cache.
+ */
+export type FoldWork = { moduleHref: string; args: unknown };
+
+/** `heldOutChainOnThreads`' input: the work a thread builds, the stored sessions, the held-out unit and the thread count (≥ 1). */
+export type HeldOutThreadsOptions = { work: FoldWork; sessions: readonly ChainSession[]; leave: 'session' | 'round'; threads: number };
+
+/**
+ * `heldOutChain` with its folds on `threads` worker threads (CHECKSPEED; user 2026-11-28 Q3): the same result, row for
+ * row and in the same order, at any thread count and completion order. Type-only stub of the test phase.
+ */
+export declare function heldOutChainOnThreads(o: HeldOutThreadsOptions): Promise<HeldOutChainResult>;
+
 /** A held key's entry: without a generated spread's suffix and without `#<rl>`. */
 const rootKey = (key: EntryKey): EntryKey => {
   let k = key;

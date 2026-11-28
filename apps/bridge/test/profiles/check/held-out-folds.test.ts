@@ -4,67 +4,18 @@
 //   of one, an open round, a per-setting estimator and an estimator reading an upstream one;
 // - the counted work: statistics measured once whatever the folds; a fold is the full combine less the held-out
 //   sessions (`subtract`), so the combines and age weights a whole check makes grow with the sessions, not with
-//   folds × sessions; each estimator's `estimate` runs once per fold and stage (plus the full run).
+//   folds × sessions; each estimator's `estimate` runs once per fold and stage (plus the full run);
+// - session values only for the estimators some `levelReads` names (user 2026-11-28 Q3), in the full run and every fold;
+// - the folds on worker threads (`profiles check --threads`): identical results at 1 and 3 threads, equal to the oracle.
+// Each fold takes its own secants (Q1 a); a leave-session fold shares nothing with its round's others (Q2 a).
 // Synthetic sessions only (C84).
 import { beforeAll, describe, expect, it } from 'vitest';
 import { isPerRaceLength, type EntryKey, type ProfileId, type ProfileValue, type RaceLength, type ValueRef } from '@pitwall/domain';
 import { chainOrder, type Estimator, type EstimatorId, type Observation, type ProfileValues, type ReadValue } from '@pitwall/engine/readers';
-import { heldName, heldOutChain, type HeldOutChainResult } from '../../../src/profiles/check/held-out.ts';
+import { heldName, heldOutChain, heldOutChainOnThreads, type HeldOutChainResult } from '../../../src/profiles/check/held-out.ts';
 import { isHumanProfile, runChain, STAGES, statOf, type ChainInput, type ChainSession } from '../../../src/profiles/learn/chain.ts';
-import { AI_POP, chainInput, entry, field, TRACK, toy, toySession, type SessionReadValue, type ToyLog } from '../learn/support.ts';
-
-// ---------------------------------------------------------------------------------------------------------------------
-// The world
-
-/** The track's pooled value as a driver toy reads it (an upstream read, so the fold's secants and totals matter). */
-const minusTrack = (read: SessionReadValue): number => {
-  const v = read(TRACK, 'toy.track');
-  return v !== undefined && v.value.known ? v.value.value - 1000 : 0;
-};
-
-/**
- * Four toys in chain order: the AI driver population, the track per race-length setting (kind 1, R68), the car, and the
- * drivers (kind 1) reading the track (`withReads`) and the population.
- */
-function toys(o: { withReads: boolean }) {
-  const log: ToyLog = [];
-  return {
-    estimators: [
-      toy({ id: 'toy-pop', key: 'toy.pop', who: 'aiPopulation', log }),
-      toy({ id: 'toy-track', key: 'toy.track', who: 'track', log, perSetting: true, discount: 'identity' }),
-      toy({ id: 'toy-car', key: 'toy.car', who: 'car', log, discount: 'identity' }),
-      toy({ id: 'toy-pace', key: 'toy.pace', who: 'driver', log, reads: ['toy-pop', 'toy-track'], ...(o.withReads && { minus: minusTrack }) }),
-    ] as Estimator<unknown>[],
-    entries: [
-      entry('toy.pop', 'driver', { estimator: 'toy-pop', holder: AI_POP }),
-      entry('toy.track', 'track', { estimator: 'toy-track', kind: 1, conditions: ['raceLength'] }),
-      entry('toy.car', 'car', { estimator: 'toy-car' }),
-      entry('toy.pace', 'driver', { estimator: 'toy-pace', kind: 1 }),
-    ],
-  };
-}
-
-/**
- * `n` rounds of a practice and a race (settings full and short in turn), `ones` rounds of a single race, and one open
- * round (a race of it not stored complete: predicted, never learned from); every session a different age, the newest a
- * race of round 0; a person in every other round.
- */
-function world(n: number, ones: number, o: { person: boolean }): ChainSession[] {
-  const out: ChainSession[] = [];
-  for (let r = 0; r < n; r += 1) {
-    const rl: RaceLength = r % 2 === 0 ? 'full' : 'short';
-    const person = o.person && r % 2 === 1 ? 1060 + r : null;
-    out.push(
-      toySession({ uid: 10 * r + 1, kind: 'practice', round: `r${r}`, raceLength: rl, daysOld: 7 * r + 3, slots: field({ base: 1000 + 4 * r, wobble: 2, person }) }),
-      toySession({ uid: 10 * r + 2, kind: 'race', round: `r${r}`, raceLength: rl, daysOld: 7 * r, slots: field({ base: 1005 + 4 * r, wobble: 2, person }) }),
-    );
-  }
-  for (let k = 0; k < ones; k += 1) {
-    out.push(toySession({ uid: 500 + k, kind: 'race', round: `one${k}`, raceLength: 'full', daysOld: 11 * k + 5, slots: field({ base: 990 + 3 * k, wobble: 2 }) }));
-  }
-  out.push(toySession({ uid: 900, kind: 'race', round: 'open', open: true, raceLength: 'full', daysOld: 1, slots: field({ base: 1010, wobble: 2 }) }));
-  return out;
-}
+import { chainInput } from '../learn/support.ts';
+import { toys, world } from './fold-world.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The oracle: a from-scratch `runChain` per fold, the rows as `HeldOutRow` defines them
@@ -325,6 +276,92 @@ describe('heldOutChain: the counted work (CHECKSPEED; plan 2 :558: statistics on
         const work = (c: Record<string, number>) => (c.combine ?? 0) + (c.subtract ?? 0);
         expect(work(l) / work(s), `${id}: combine + subtract, ${work(s)} → ${work(l)}`).toBeLessThanOrEqual(2.5);
         expect((l.discount ?? 0) / (s.discount ?? 1), `${id}: discount, ${s.discount} → ${l.discount}`).toBeLessThanOrEqual(2.5);
+      }
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Session values only where read (user 2026-11-28 Q3)
+
+/**
+ * The world with a downstream toy whose `levelReads` name the drivers (`toy-lvl`): the drivers' session values are read;
+ * `toy-lvl`'s own (kind 1) and the track's (kind 1, per setting) by no estimator. No person: one stage, so each session
+ * is observed once as a held-out session.
+ */
+function levelWorld() {
+  const t = toys({ withReads: false, levelReader: true });
+  const sessions = world(4, 2, { person: false });
+  return { t, sessions, input: chainInput({ estimators: t.estimators, entries: t.entries, sessions }) };
+}
+
+/** The `observe` calls `id` got. */
+const observes = (log: ReturnType<typeof toys>['log'], id: EstimatorId): number => log.filter((c) => c.est === id && c.fn === 'observe').length;
+
+/** The entries `bySession` holds a session value of, over every session. */
+const sessionValueKeys = (bySession: Record<string, ProfileValues>): Set<EntryKey> =>
+  new Set(Object.values(bySession).flatMap((byProfile) => Object.values(byProfile).flatMap((byKey) => Object.keys(byKey))));
+
+describe('session values only for the estimators some levelReads names (CHECKSPEED; user 2026-11-28 Q3)', () => {
+  it('a full run computes session values only of the estimators a levelReads names: the drivers, not the track nor the level reader', () => {
+    const { input } = levelWorld();
+    const keys = sessionValueKeys(runChain(input).bySession);
+    expect(keys.has('toy.pace'), 'toy-pace: named by toy-lvl\'s levelReads').toBe(true);
+    for (const k of keys) expect(k.startsWith('toy.lvl') || k.startsWith('toy.track'), `a session value of ${k}, read by no estimator`).toBe(false);
+  });
+
+  for (const leave of ['session', 'round'] as const) {
+    it(`no fold computes a session value of an estimator nobody's levelReads names: its only observes are the held-out sessions' (leave ${leave})`, () => {
+      const { t, sessions, input } = levelWorld();
+      heldOutChain(input, leave);
+      // bound: every session is held out exactly once and observed once (one stage, AI frames only); a session value
+      // would observe each training session of each fold and of the full run on top
+      expect(observes(t.log, 'toy-lvl'), 'toy-lvl: observes').toBe(sessions.length);
+      // the control: the drivers' session values are read, so each fold and the full run observe their sessions too
+      expect(observes(t.log, 'toy-pace'), 'toy-pace: observes').toBeGreaterThan(sessions.length);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The folds on worker threads (`profiles check --threads`; user 2026-11-28 Q3)
+
+/** The module a fold worker imports: the oracle's world (`chainWork`). */
+const FOLD_WORLD = new URL('./fold-world.ts', import.meta.url).href;
+
+/** `x` without any learning date (`learnedAt`), the one field two runs of the same work may differ in. */
+function undated(x: unknown): unknown {
+  if (Array.isArray(x)) return x.map(undated);
+  if (x === null || typeof x !== 'object') return x;
+  return Object.fromEntries(Object.entries(x).filter(([k]) => k !== 'learnedAt').map(([k, v]) => [k, undated(v)]));
+}
+
+describe('heldOutChainOnThreads: the folds on worker threads (CHECKSPEED; user 2026-11-28 Q3)', () => {
+  for (const c of CASES.filter((x) => x.withReads)) {
+    it(`the check's result at 1 and 3 threads is identical, row for row and in order, and equals the from-scratch oracle (leave ${c.leave}, a downstream read)`, async () => {
+      const sessions = world(4, 2, { person: c.person });
+      const work = { moduleHref: FOLD_WORLD, args: { withReads: c.withReads } };
+      const one = await heldOutChainOnThreads({ work, sessions, leave: c.leave, threads: 1 });
+      const three = await heldOutChainOnThreads({ work, sessions, leave: c.leave, threads: 3 });
+      // deep equal, not within a tolerance: the same sums in the same order on any thread
+      expect(undated(three)).toEqual(undated(one));
+      // and the in-process check's, which the oracle pins
+      expect(undated(three)).toEqual(undated(heldOutChain(chainInput({ ...toys({ withReads: c.withReads }), sessions }), c.leave)));
+      const want = oracle(chainInput({ ...toys({ withReads: c.withReads }), sessions }), c.leave);
+      expect(three.folds).toBe(want.folds);
+      for (const { id, got, exp } of pairs(three, want)) {
+        expect(got.predicted.value.known, `${id} ${rowKey(exp)}`).toBe(exp.predicted.value.known);
+        if (got.predicted.value.known && exp.predicted.value.known) close(got.predicted.value.value, exp.predicted.value.value, `${id} ${rowKey(exp)} predicted`);
+        close(got.predicted.own, exp.predicted.own, `${id} ${rowKey(exp)} own`);
+        close(got.predicted.total, exp.predicted.total, `${id} ${rowKey(exp)} total`);
+        expect(got.z.known, `${id} ${rowKey(exp)} z known`).toBe(exp.z !== null);
+        if (got.z.known && exp.z !== null) close(got.z.value, exp.z, `${id} ${rowKey(exp)} z`);
+      }
+      // the fitted values are the full run's
+      for (const [id, r] of Object.entries(three.byEstimator)) {
+        for (const [profile, byKey] of Object.entries(r.fitted)) {
+          for (const [key, v] of Object.entries(byKey)) expect(undated(v), `${id} fitted ${profile}|${key}`).toEqual(undated(want.fitted[profile]?.[key]));
+        }
       }
     });
   }
