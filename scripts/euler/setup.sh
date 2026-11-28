@@ -16,8 +16,8 @@ cd "$HOME/pitwall-$SHA"
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 pnpm install --frozen-lockfile
 # better-sqlite3 needs its native binding; if the prebuilt download failed, build it:
-node -e "require('better-sqlite3')(':memory:')" 2>/dev/null || { module load stack gcc python 2>/dev/null || true; pnpm rebuild better-sqlite3; }
-node -e "require('better-sqlite3')(':memory:'); console.log('better-sqlite3 ok')"
+node -e "require('./apps/bridge/node_modules/better-sqlite3')(':memory:')" 2>/dev/null || { module load stack gcc python 2>/dev/null || true; pnpm -r rebuild better-sqlite3; }
+node -e "require('./apps/bridge/node_modules/better-sqlite3')(':memory:'); console.log('better-sqlite3 ok')"
 pnpm -s gen
 # the stored sessions name their recordings by the laptop's absolute path; the sidecars are read beside it: point them here
 node -e "
