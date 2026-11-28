@@ -8,7 +8,8 @@
 import { isPerRaceLength, known, RACE_LENGTHS, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { Neutral } from '@pitwall/analysis';
 import { chainOrder, type DeepReadonly, type Estimator, type EstimatorCtx, type EstimatorId, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
-import { isHumanProfile, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainSession } from '../learn/chain.ts';
+import { isHumanProfile, runChain, runChainBase, sessionName, STAGES, statOf, type ChainBase, type ChainInput, type ChainResult, type ChainSession } from '../learn/chain.ts';
+import type { Worker as FoldThread } from 'node:worker_threads';
 import type { ResolvedValue } from '../resolve.ts';
 
 /** The two-sided 80 % normal quantile: a held-out value is inside its 80 % interval when |z| ≤ this. */
@@ -136,54 +137,95 @@ export type HeldOutChainResult = { byEstimator: Record<EstimatorId, HeldOutResul
  * per value of the estimator's own entries the fold predicts (at the session's setting for a per-setting entry, R68).
  */
 export function heldOutChain(input: ChainInput, leave: 'session' | 'round'): HeldOutChainResult {
+  const plan = foldPlan(input.sessions, leave);
+  const { result: full, base } = runChainBase({ ...input, sessions: plan.once });
+  return assembleFolds(input, full, plan.units.map((unit) => foldRows(input, plan.once, unit, base)), plan.units.length);
+}
+
+/** One held-out unit: its name (`HeldOutRow.held`) and its sessions by `heldName`. */
+export type FoldUnit = { held: string; members: string[] };
+
+/**
+ * The check's folds: every session once (the first listing of a session uid + weekend id), the held-out units in the
+ * sessions' listing order (deterministic: `--max-folds n` runs the first n).
+ */
+export type FoldPlan = { once: ChainSession[]; units: FoldUnit[] };
+
+export function foldPlan(sessions: readonly ChainSession[], leave: 'session' | 'round'): FoldPlan {
   const seen = new Set<string>();
-  const once = input.sessions.filter((s) => {
+  const once = sessions.filter((s) => {
     const name = heldName(s.ref);
     if (seen.has(name)) return false;
     seen.add(name);
     return true;
   });
-  const order = chainOrder(input.estimators);
-  const full = runChain({ ...input, sessions: once });
-  const perEstimator = new Map(order.map((e) => [e.id, { rows: [] as HeldOutRow[], settings: [] as (RaceLength | 'unknown')[], skipped: 0 }]));
-  const units = new Map<string, ChainSession[]>();
+  const units = new Map<string, string[]>();
   for (const s of once) {
     const name = leave === 'session' ? heldName(s.ref) : s.round;
-    units.set(name, [...(units.get(name) ?? []), s]);
+    units.set(name, [...(units.get(name) ?? []), heldName(s.ref)]);
   }
+  return { once, units: [...units].map(([held, members]) => ({ held, members })) };
+}
+
+/** One fold's rows per estimator: its rows, each row's session setting (R50, R56), its skipped values. */
+export type FoldRows = Record<EstimatorId, { rows: HeldOutRow[]; settings: (RaceLength | 'unknown')[]; skipped: number }>;
+
+/**
+ * One fold: `runChain` on the training sessions (`once` less the unit's), reusing the full run's groups (`base`); each
+ * held-out session's `observe` per stage, with the fold's learned values as reads (else the declared defaults); a row
+ * per value of an estimator's own entries the fold predicts (at the session's setting for a per-setting entry, R68).
+ */
+export function foldRows(input: ChainInput, once: readonly ChainSession[], unit: FoldUnit, base: ChainBase): FoldRows {
+  const order = chainOrder(input.estimators);
+  const inUnit = new Set(unit.members);
+  const members = once.filter((s) => inUnit.has(heldName(s.ref)));
+  const training = once.filter((s) => !inUnit.has(heldName(s.ref)));
+  const fold = training.some((s) => !s.open) ? runChain({ ...input, sessions: training }, base) : undefined;
+  const read: ReadValue = (profile, key) => fold?.values[profile]?.[key] ?? input.declared(profile, key);
   const entryOf = new Map(input.entries.map((d) => [d.key, d]));
-  for (const [held, members] of units) {
-    const training = once.filter((s) => !members.includes(s));
-    const fold = training.some((s) => !s.open) ? runChain({ ...input, sessions: training }) : undefined;
-    const read: ReadValue = (profile, key) => fold?.values[profile]?.[key] ?? input.declared(profile, key);
-    for (const m of members) {
-      const rl = m.slice.settings.raceLength;
-      for (const e of order) {
-        const acc = perEstimator.get(e.id) as { rows: HeldOutRow[]; settings: (RaceLength | 'unknown')[]; skipped: number };
-        const own = new Set<EntryKey>(e.entries);
-        for (const stage of STAGES) {
-          const stat = statOf(e, m, stage, input);
-          if (stat === undefined) continue;
-          for (const { profile, key, observation } of observedValues(e.observe(stat, read, input.ctx))) {
-            if (!own.has(key) || (stage === 'human') !== isHumanProfile(profile)) continue;
-            const d = entryOf.get(key);
-            const at = d !== undefined && isPerRaceLength(d) && rl !== 'unknown' ? `${key}#${rl}` : key;
-            const predicted = fold?.values[profile]?.[at];
-            // a profile with no data outside the held-out unit has no prediction; a count observation has its rate check
-            if (predicted === undefined || observation.kind !== 'normal') {
-              acc.skipped += 1;
-              continue;
-            }
-            acc.rows.push({ held, profile, key, role: roleOf(profile), predicted, measured: known(observation.value, 0), z: zOf(observation.value, observation.variance, predicted) });
-            acc.settings.push(rl);
+  const out: FoldRows = Object.fromEntries(order.map((e) => [e.id, { rows: [], settings: [], skipped: 0 }]));
+  for (const m of members) {
+    const rl = m.slice.settings.raceLength;
+    for (const e of order) {
+      const acc = out[e.id] as FoldRows[string];
+      const own = new Set<EntryKey>(e.entries);
+      for (const stage of STAGES) {
+        const stat = statOf(e, m, stage, input);
+        if (stat === undefined) continue;
+        for (const { profile, key, observation } of observedValues(e.observe(stat, read, input.ctx))) {
+          if (!own.has(key) || (stage === 'human') !== isHumanProfile(profile)) continue;
+          const d = entryOf.get(key);
+          const at = d !== undefined && isPerRaceLength(d) && rl !== 'unknown' ? `${key}#${rl}` : key;
+          const learned = fold?.values[profile]?.[at];
+          // a profile with no data outside the held-out unit has no prediction; a count observation has its rate check
+          if (learned === undefined || observation.kind !== 'normal') {
+            acc.skipped += 1;
+            continue;
           }
+          const predicted = undated(learned);
+          acc.rows.push({ held: unit.held, profile, key, role: roleOf(profile), predicted, measured: known(observation.value, 0), z: zOf(observation.value, observation.variance, predicted) });
+          acc.settings.push(rl);
         }
       }
     }
   }
+  return out;
+}
+
+/** A learned value without its learning date: the check's report carries no time outside its `meta` (supervisor ruling, round 3 Q1 a). */
+function undated(v: ProfileValue): ProfileValue {
+  if (v.source.kind !== 'learned') return v;
+  const { learnedAt: _date, ...source } = v.source;
+  return { ...v, source: source as typeof v.source };
+}
+
+/** The check's result from the full run and its folds' rows (in fold order), `folds` the units they hold. */
+export function assembleFolds(input: Pick<ChainInput, 'estimators'>, full: ChainResult, folds: readonly FoldRows[], count: number): HeldOutChainResult {
   const byEstimator: Record<EstimatorId, HeldOutResult> = {};
-  for (const e of order) {
-    const { rows, settings, skipped } = perEstimator.get(e.id) as { rows: HeldOutRow[]; settings: (RaceLength | 'unknown')[]; skipped: number };
+  for (const e of chainOrder(input.estimators)) {
+    const rows = folds.flatMap((f) => f[e.id]?.rows ?? []);
+    const settings = folds.flatMap((f) => f[e.id]?.settings ?? []);
+    const skipped = folds.reduce((n, f) => n + (f[e.id]?.skipped ?? 0), 0);
     const own = new Set<EntryKey>(e.entries);
     const fitted: ProfileValues = {};
     for (const [profile, byKey] of Object.entries(full.values)) {
@@ -191,7 +233,7 @@ export function heldOutChain(input: ChainInput, leave: 'session' | 'round'): Hel
     }
     byEstimator[e.id] = { perHeldOut: rows, ...summaryOf(rows), fitted, skipped, ...splits(rows, settings) };
   }
-  return { byEstimator, folds: units.size };
+  return { byEstimator, folds: count };
 }
 
 /**
@@ -206,9 +248,183 @@ export type HeldOutThreadsOptions = { work: FoldWork; sessions: readonly ChainSe
 
 /**
  * `heldOutChain` with its folds on `threads` worker threads (CHECKSPEED; user 2026-11-28 Q3): the same result, row for
- * row and in the same order, at any thread count and completion order. Type-only stub of the test phase.
+ * row and in the same order, at any thread count and completion order. The chain's input from `work`, here as in each thread.
  */
-export declare function heldOutChainOnThreads(o: HeldOutThreadsOptions): Promise<HeldOutChainResult>;
+export async function heldOutChainOnThreads(o: HeldOutThreadsOptions): Promise<HeldOutChainResult> {
+  const chain = await chainOfWork(o.work);
+  return (await heldOutFolds({ chain, work: o.work, sessions: o.sessions, leave: o.leave, threads: o.threads })).result;
+}
+
+/** The chain's input a `FoldWork` module builds (`chainWork(args)`, sync or async). */
+export async function chainOfWork(work: FoldWork): Promise<Omit<ChainInput, 'sessions' | 'stats'>> {
+  const module = (await import(work.moduleHref)) as { chainWork: (args: unknown) => Omit<ChainInput, 'sessions' | 'stats'> | Promise<Omit<ChainInput, 'sessions' | 'stats'>> };
+  return await module.chainWork(work.args);
+}
+
+/** A finished fold as `heldOutFolds` reports it: its index in fold order, its unit, its seconds, the process's RSS after it, its thread (1-based). */
+export type FoldDone = { index: number; of: number; held: string; seconds: number; rssMb: number; thread: number };
+
+export type HeldOutFoldsOptions = {
+  chain: Omit<ChainInput, 'sessions' | 'stats'>;
+  /** What each fold thread builds its chain from; needed with more than one thread. */
+  work?: FoldWork;
+  sessions: readonly ChainSession[];
+  leave: 'session' | 'round';
+  threads: number;
+  /** Only the first n folds in fold order. */
+  maxFolds?: number;
+  onFull?: (seconds: number) => void;
+  onFold?: (done: FoldDone) => void;
+};
+
+/**
+ * The held-out check over the chain (`heldOutChain`) with the shell's options: the full run once, then the first
+ * `maxFolds` folds (all without it), on `threads` worker threads (1: in this thread); statistics measured once, here,
+ * and handed to every thread. `foldsTotal` the units of the whole check.
+ */
+export async function heldOutFolds(o: HeldOutFoldsOptions): Promise<{ result: HeldOutChainResult; foldsRun: number; foldsTotal: number }> {
+  const stats = new Map<string, unknown>();
+  const input: ChainInput = { ...o.chain, sessions: o.sessions, stats: { get: (k) => stats.get(k), set: (k, v) => void stats.set(k, v) } };
+  const plan = foldPlan(o.sessions, o.leave);
+  const units = plan.units.slice(0, Math.min(o.maxFolds ?? plan.units.length, plan.units.length));
+  if (o.threads > 1 && o.work === undefined) throw new Error('heldOutFolds: more than one thread needs the work each thread builds its chain from');
+  // the threads start (each loads its chain) while this one runs the full chain
+  const pool = o.threads > 1 && units.length > 0 ? await startFoldThreads(o.work as FoldWork, Math.min(o.threads, units.length)) : undefined;
+  try {
+    const started = performance.now();
+    const { result: full, base } = runChainBase({ ...input, sessions: plan.once });
+    o.onFull?.((performance.now() - started) / 1000);
+    let folds: FoldRows[];
+    if (pool === undefined) {
+      folds = units.map((unit, index) => {
+        const t = performance.now();
+        const rows = foldRows(input, plan.once, unit, base);
+        o.onFold?.({ index, of: plan.units.length, held: unit.held, seconds: (performance.now() - t) / 1000, rssMb: rssMb(), thread: 1 });
+        return rows;
+      });
+    } else {
+      // every statistic a fold reads, measured here once (a thread never measures: it gets no projection)
+      const order = chainOrder(input.estimators);
+      for (const s of plan.once) for (const e of order) for (const stage of STAGES) statOf(e, s, stage, input);
+      const onFold = o.onFold;
+      folds = await pool.run({ once: plan.once, stats: [...stats], base }, units, onFold === undefined ? undefined : (done) => onFold({ ...done, of: plan.units.length }));
+    }
+    return { result: assembleFolds(input, full, folds, units.length), foldsRun: units.length, foldsTotal: plan.units.length };
+  } finally {
+    await pool?.close();
+  }
+}
+
+/** What a fold thread is started with (`fold-worker.ts`): the work it builds its chain from, at once. */
+export type FoldWorkerData = { foldWorker: true; work: FoldWork };
+/**
+ * What a fold thread gets once the full run is done: the sessions without their projections (every statistic is in
+ * `stats`, so none is measured there), the statistics, the full run's groups.
+ */
+export type FoldThreadInit = { once: ChainSession[]; stats: [string, unknown][]; base: ChainBase };
+/** The messages to a fold thread: its init (first, once), then each fold to run by its index in fold order. */
+export type ToFoldWorker = ({ kind: 'init' } & FoldThreadInit) | { kind: 'fold'; index: number; unit: FoldUnit };
+/** A fold's rows (or the error that stopped it). */
+export type FromFoldWorker = { index: number; rows: FoldRows; seconds: number; rssMb: number } | { index: number; error: string };
+
+/** Started fold threads: `run` gives them the folds (once), `close` ends them. */
+type FoldThreads = {
+  run: (init: FoldThreadInit, units: readonly FoldUnit[], onFold?: (done: Omit<FoldDone, 'of'>) => void) => Promise<FoldRows[]>;
+  close: () => Promise<void>;
+};
+
+
+/**
+ * Idle fold threads by the work they built their chain from (`workKey`): a thread loads the chain's modules once (most of
+ * its start), so a later check of the same work in this process reuses it. An idle thread is unreferenced (the process
+ * exits without waiting for it) and holds no run's data beyond its last init, replaced by the next.
+ */
+const idleThreads = new Map<string, FoldThread[]>();
+const workKey = (work: FoldWork): string => `${work.moduleHref}\u0000${JSON.stringify(work.args)}`;
+
+/**
+ * `count` fold threads, idle ones of the same work first, the rest started now (each imports its chain meanwhile);
+ * `run` hands each the init, then each fold to the next free thread in fold order; the result in fold order whatever
+ * order they finish in. A thread's failure, also one before `run`, rejects it; `close` ends every thread after a
+ * failure, else leaves them idle.
+ */
+async function startFoldThreads(work: FoldWork, count: number): Promise<FoldThreads> {
+  const { Worker } = await import('node:worker_threads');
+  const key = workKey(work);
+  const data: FoldWorkerData = { foldWorker: true, work };
+  const idle = idleThreads.get(key) ?? [];
+  const workers: FoldThread[] = idle.splice(0, count);
+  while (workers.length < count) {
+    const w = new Worker(new URL('./fold-worker.ts', import.meta.url), { workerData: data });
+    // an idle thread's error ends it (its exit below); a leased thread's also fails its run (`onError`)
+    w.on('error', () => {});
+    // a thread that ends is never idle again
+    w.on('exit', () => {
+      const list = idleThreads.get(key);
+      if (list?.includes(w) === true) list.splice(list.indexOf(w), 1);
+    });
+    workers.push(w);
+  }
+  let failed: Error | undefined;
+  let fail: (error: Error) => void = (error) => void (failed ??= error);
+  const onError = (error: Error): void => fail(error);
+  const onExit = (code: number): void => fail(new Error(`a fold thread exited with code ${code}`));
+  for (const w of workers) {
+    w.ref();
+    w.on('error', onError);
+    w.on('exit', onExit);
+  }
+  const run: FoldThreads['run'] = (init, units, onFold) =>
+    new Promise<FoldRows[]>((resolve, reject) => {
+      if (failed !== undefined) return reject(failed);
+      fail = (error) => {
+        failed ??= error;
+        reject(error);
+      };
+      const out: FoldRows[] = new Array(units.length);
+      let left = units.length;
+      let next = 0;
+      if (left === 0) return resolve(out);
+      const once = init.once.map((s) => ({ ...s, slice: { ...s.slice, projection: undefined } })) as unknown as ChainSession[];
+      const give = (w: FoldThread): void => {
+        if (next >= units.length) return;
+        const index = next++;
+        w.postMessage({ kind: 'fold', index, unit: units[index] as FoldUnit } satisfies ToFoldWorker);
+      };
+      workers.forEach((w, k) => {
+        w.on('message', (m: FromFoldWorker) => {
+          if ('error' in m) return fail(new Error(`fold ${m.index + 1} (${units[m.index]?.held}): ${m.error}`));
+          out[m.index] = m.rows;
+          onFold?.({ index: m.index, held: (units[m.index] as FoldUnit).held, seconds: m.seconds, rssMb: m.rssMb, thread: k + 1 });
+          left -= 1;
+          if (left === 0) resolve(out);
+          else give(w);
+        });
+        w.postMessage({ kind: 'init', once, stats: init.stats, base: init.base } satisfies ToFoldWorker);
+        give(w);
+      });
+    });
+  return {
+    run,
+    close: async () => {
+      fail = () => {};
+      for (const w of workers) {
+        w.removeAllListeners('message');
+        w.off('error', onError);
+        w.off('exit', onExit);
+      }
+      if (failed !== undefined) {
+        await Promise.all(workers.map((w) => w.terminate()));
+        return;
+      }
+      for (const w of workers) w.unref();
+      idleThreads.set(key, [...(idleThreads.get(key) ?? []), ...workers]);
+    },
+  };
+}
+
+/** The process's resident memory now, in MB (every thread's). */
+export const rssMb = (): number => Math.round(process.memoryUsage().rss / 2 ** 20);
 
 /** A held key's entry: without a generated spread's suffix and without `#<rl>`. */
 const rootKey = (key: EntryKey): EntryKey => {

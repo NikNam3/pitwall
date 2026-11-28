@@ -59,8 +59,10 @@ export const USAGE = `usage: pitwall <live|replay|tap|reprocess|import> …
                             open a planning round on a qualifying and a practice basis, with its race assumptions;
                             <setting> is veryShort, short, medium, mediumLong, long or full (without it: not entered)
                             <session> is <sessionUid>/<weekendId>; --feed defaults to the bridge's only feed
-  profiles check <estimatorId> [--leave session|round] [--track id] [--from-neutral] [--json <out.json>] [--against <today.json>]
-  profiles check --all [--leave session|round] [--track id] [--from-neutral] [--json <out.json>]
+  profiles check <estimatorId> [--leave session|round] [--track id] [--from-neutral] [--json <out.json>] [--against <today.json>] [--preflight]
+  profiles check --all [--leave session|round] [--track id] [--from-neutral] [--json <out.json>] [--threads n] [--max-folds n] [--preflight]
+                            --threads n: the folds on n worker threads (default 1); --max-folds n: the full chain, then the first n folds;
+                            --preflight: no fit, what it would read and run; exit 1 when a session is stale or none is complete
   profiles closure [--track id] [--json <out.json>]   the closure check, leave-round-out, per window kind and track and per race-length setting; stores and publishes nothing
                             the held-out check of one estimator over the complete stored sessions; stores and publishes nothing
   migrate seat-links --data-dir <path> [--apply]

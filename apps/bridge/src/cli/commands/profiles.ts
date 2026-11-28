@@ -16,6 +16,7 @@ import type { CheckReport, CheckReportValue, Expected, TodaysNumbers } from '../
 import type { CheckRepository } from '../../profiles/check/stored-slices.ts';
 import type { ChainInput, ChainSession } from '../../profiles/learn/chain.ts';
 import type { ReadStoredSlicesOptions, SliceDataError, StoredSliceSet } from '../../profiles/slices.ts';
+import type { StoredSessionRow } from '../../storage/db.ts';
 import { cliLogger, dataRoot, type CliIo } from '../io.ts';
 import { UsageError } from '../usage.ts';
 
@@ -63,7 +64,8 @@ export type CheckAllMeta = {
  */
 export type CheckRunOptions = {
   sessions: readonly ChainSession[];
-  work: FoldWork;
+  /** What each fold thread builds its chain from; needed with more than one thread. */
+  work?: FoldWork;
   chain: Omit<ChainInput, 'sessions' | 'stats'>;
   leave: 'session' | 'round';
   fromNeutral: boolean;
@@ -74,8 +76,54 @@ export type CheckRunOptions = {
   progress?: (line: string) => void;
 };
 
-/** Type-only stub of the test phase (CHECKSPEED round 3). */
-export declare function runCheckAll(o: CheckRunOptions): Promise<CheckAllReport>;
+/** `check --all` over sessions already read (CHECKSPEED round 3): the folds' rows, each estimator's report, the run's `meta`. */
+export async function runCheckAll(o: CheckRunOptions): Promise<CheckAllReport> {
+  const [{ heldOutFolds }, { checkReport }] = await Promise.all([import('../../profiles/check/held-out.ts'), import('../../profiles/check/report.ts')]);
+  const startedAt = new Date();
+  const threads = o.threads ?? 1;
+  const progress = o.progress ?? (() => {});
+  const run =
+    o.sessions.length === 0
+      ? undefined
+      : await heldOutFolds({
+          chain: o.chain,
+          ...(o.work !== undefined && { work: o.work }),
+          sessions: o.sessions,
+          leave: o.leave,
+          threads,
+          ...(o.maxFolds !== undefined && { maxFolds: o.maxFolds }),
+          onFull: (s) => progress(`full chain done ${s.toFixed(1)} s`),
+          onFold: (d) => progress(`fold ${d.index + 1}/${d.of} ${d.held} ${d.seconds.toFixed(1)} s rss ${d.rssMb} MB thread ${d.thread}`),
+        });
+  const estimators = Object.entries(run?.result.byEstimator ?? {}).map(([estimator, r]) =>
+    checkReport(r, { estimator, leave: o.leave, fromNeutral: o.fromNeutral, expectedOf: o.expectedOf, dataErrors: o.dataErrors }),
+  );
+  const endedAt = new Date();
+  const wallSeconds = (endedAt.getTime() - startedAt.getTime()) / 1000;
+  // `maxRSS` in kilobytes: the process's peak resident memory so far, every thread's
+  const peakRssMb = Math.round(process.resourceUsage().maxRSS / 1024);
+  progress(`done ${wallSeconds.toFixed(1)} s peak rss ${peakRssMb} MB`);
+  const foldsRun = run?.foldsRun ?? 0;
+  return {
+    leave: o.leave,
+    fromNeutral: o.fromNeutral,
+    folds: foldsRun,
+    sessions: o.sessions.length,
+    estimators,
+    dataErrors: o.dataErrors,
+    meta: {
+      rulesVersion: o.chain.rulesVersion,
+      threads,
+      foldsRun,
+      foldsTotal: run?.foldsTotal ?? 0,
+      nodeVersion: process.version,
+      startedAt: startedAt.toISOString(),
+      endedAt: endedAt.toISOString(),
+      wallSeconds,
+      peakRssMb,
+    },
+  };
+}
 
 /** `profiles check --preflight`'s report (CHECKSPEED round 3): printed, and with `--json` written. */
 export type CheckPreflightReport = {
@@ -100,8 +148,63 @@ export type CheckPreflightOptions = {
   threads?: number;
 };
 
-/** Type-only stub of the test phase (CHECKSPEED round 3): `code` 1 when a session it would read is stale or none is complete, else 0. */
-export declare function checkPreflight(o: CheckPreflightOptions): Promise<{ code: 0 | 1; report: CheckPreflightReport }>;
+/**
+ * `profiles check --preflight` (CHECKSPEED round 3): what the check would read and run, from the stored rows only (no
+ * projection read, nothing rebuilt, nothing fitted); `code` 1 when a session it would read is stale (complete under
+ * another rules version: a rebuild, C61, no job for a batch node) or none is complete, else 0.
+ */
+export async function checkPreflight(o: CheckPreflightOptions): Promise<{ code: 0 | 1; report: CheckPreflightReport }> {
+  const [{ availableParallelism }, { finalBasis }, { checkSessions }, { chainOrder }] = await Promise.all([
+    import('node:os'),
+    import('@pitwall/analysis'),
+    import('../../profiles/check/stored-slices.ts'),
+    import('@pitwall/engine/readers'),
+  ]);
+  const { repo, weekendIds, rulesVersion, trackId } = o.slices;
+  const sessions = new Map<string, StoredSessionRow[]>();
+  for (const weekendId of weekendIds) {
+    for (const row of repo.sessionsOf(weekendId)) {
+      const key = `${row.sessionUid}/${row.weekendId}`;
+      sessions.set(key, [...(sessions.get(key) ?? []), row]);
+    }
+  }
+  const onTrack = [...sessions.values()].filter((rows) => trackId === undefined || rows.some((r) => r.trackId === trackId));
+  const complete = onTrack.filter((rows) => rows.some((r) => r.complete));
+  const stale = complete.filter((rows) => rows.some((r) => r.complete && r.rulesVersion !== rulesVersion));
+  // the rounds over every stored row (C62 "Rounds"), each row's final basis from its stored inputs
+  const checkRows = [...sessions.values()].flat().map((row) => {
+    const { startBasis, decisions } = repo.finalBasisInputs({ sessionUid: row.sessionUid, weekendId: row.weekendId, playerCar: row.playerCar });
+    const player = row.cars.find((c) => c.carId === row.playerCar)?.carKey;
+    const earlier = player === undefined ? [] : repo.seatSessionsBefore(row.weekendId, player, row.startedAt).map((r) => ({ ref: { sessionUid: r.sessionUid, weekendId: r.weekendId }, kind: r.kind }));
+    return { ref: { sessionUid: row.sessionUid, weekendId: row.weekendId }, playerCar: row.playerCar, laps: 0, kind: row.kind, trackId: row.trackId, complete: row.complete, basis: finalBasis(startBasis, decisions, earlier, row.kind) };
+  });
+  const plans = checkSessions(checkRows, trackId === undefined ? {} : { track: trackId });
+  const folds = o.leave === 'session' ? plans.length : new Set(plans.map((p) => p.round)).size;
+  const report: CheckPreflightReport = {
+    rulesVersion,
+    sessions: { total: onTrack.length, complete: complete.length, stale: stale.length },
+    folds,
+    estimators: chainOrder(o.estimators).map((e) => e.id),
+    threads: o.threads ?? 1,
+    availableParallelism: availableParallelism(),
+    nodeVersion: process.version,
+    dataDir: o.slices.dataDir,
+  };
+  return { code: stale.length > 0 || complete.length === 0 ? 1 : 0, report };
+}
+
+/** The preflight as the CLI prints it. */
+function preflightText(r: CheckPreflightReport): string[] {
+  return [
+    `rules version ${r.rulesVersion}`,
+    `data dir ${r.dataDir}`,
+    `stored sessions ${r.sessions.total}, complete ${r.sessions.complete}, stale ${r.sessions.stale}${r.sessions.stale > 0 ? ' (a rebuild first: pitwall reprocess)' : ''}`,
+    `folds ${r.folds}`,
+    `threads ${r.threads} (available parallelism ${r.availableParallelism})`,
+    `node ${r.nodeVersion}`,
+    `estimators (${r.estimators.length}, chain order): ${r.estimators.join(', ')}`,
+  ];
+}
 
 /** `check --all`'s report (M7a): a row set per estimator, as `checkReport` gives it, from one chain run per fold. */
 export type CheckAllReport = {
@@ -113,8 +216,8 @@ export type CheckAllReport = {
   sessions: number;
   estimators: CheckReport[];
   dataErrors: SliceDataError[];
-  /** The run's facts (CHECKSPEED round 3); optional only in the test phase's stub. */
-  meta?: CheckAllMeta;
+  /** The run's facts (CHECKSPEED round 3); its only times. */
+  meta: CheckAllMeta;
 };
 
 /**
@@ -125,27 +228,29 @@ export type CheckAllReport = {
 export type CheckAllOptions = {
   slices: Omit<ReadStoredSlicesOptions, 'stale' | 'association'> & { dataDir: string; rebuild: (refs: SessionRef[]) => Promise<void>; err: (line: string) => void };
   chain: Omit<ChainInput, 'sessions' | 'stats'>;
+  /** What each fold thread builds its chain from (`threads` > 1). */
+  work?: FoldWork;
   leave: 'session' | 'round';
   fromNeutral: boolean;
   expectedOf: (key: EntryKey) => Expected | undefined;
-};
+} & Pick<CheckRunOptions, 'threads' | 'maxFolds' | 'progress'>;
 
-/** `check --all` over the stored sessions (M7a). */
+/** `check --all` over the stored sessions (M7a): read (each made current first, C61), then `runCheckAll`; statistics in memory (a diagnostic stores nothing, C47; review I11). */
 export async function checkAll(o: CheckAllOptions): Promise<CheckAllReport> {
-  const [{ heldOutChain }, { checkReport }, { memoryStatsCache }] = await Promise.all([
-    import('../../profiles/check/held-out.ts'),
-    import('../../profiles/check/report.ts'),
-    import('../../profiles/learn/chain.ts'),
-  ]);
   // the final association (readStoredSlices' default with the data dir's corrections; review H2, I3)
   const { sessions, dataErrors } = await cliStoredSlices(o.slices);
-  if (sessions.length === 0) return { leave: o.leave, fromNeutral: o.fromNeutral, folds: 0, sessions: 0, estimators: [], dataErrors };
-  // a diagnostic stores nothing: its statistics in memory (C47; review I11)
-  const result = heldOutChain({ ...o.chain, sessions, stats: memoryStatsCache() }, o.leave);
-  const estimators = Object.entries(result.byEstimator).map(([estimator, r]) =>
-    checkReport(r, { estimator, leave: o.leave, fromNeutral: o.fromNeutral, expectedOf: o.expectedOf, dataErrors }),
-  );
-  return { leave: o.leave, fromNeutral: o.fromNeutral, folds: result.folds, sessions: sessions.length, estimators, dataErrors };
+  return runCheckAll({
+    sessions,
+    chain: o.chain,
+    ...(o.work !== undefined && { work: o.work }),
+    leave: o.leave,
+    fromNeutral: o.fromNeutral,
+    expectedOf: o.expectedOf,
+    dataErrors,
+    ...(o.threads !== undefined && { threads: o.threads }),
+    ...(o.maxFolds !== undefined && { maxFolds: o.maxFolds }),
+    ...(o.progress !== undefined && { progress: o.progress }),
+  });
 }
 
 /** `pitwall profiles learn [--from-neutral] [--json <file>]` (M7): fit everything over the complete stored sessions. */
@@ -285,8 +390,17 @@ export function parseCheckArgs(positionals: readonly string[], values: ProfilesV
     fromNeutral: values['from-neutral'] === true,
     ...(values.json !== undefined && { json: values.json }),
     ...(values.against !== undefined && { against: values.against }),
+    ...(values.threads !== undefined && { threads: wholeNumber('--threads', values.threads) }),
+    ...(values.preflight === true && { preflight: true }),
+    ...(values['max-folds'] !== undefined && { maxFolds: wholeNumber('--max-folds', values['max-folds']) }),
   } as const;
   return all ? { all: true, ...rest } : { estimator: estimator as string, ...rest };
+}
+
+/** A flag's whole number ≥ 1; a usage error otherwise (C3: reported as a value by `main`). */
+function wholeNumber(flag: string, text: string): number {
+  if (!/^[1-9]\d*$/.test(text)) throw new UsageError(`${flag} is a whole number ≥ 1, got "${text}"`);
+  return Number(text);
 }
 
 /** The registered estimator `id`; a usage error naming the registered ids otherwise. */
@@ -403,9 +517,17 @@ async function closureRun(o: ClosureOptions, io: CliIo): Promise<number> {
  */
 async function runAll(o: Extract<CheckOptions, { all: true }>, io: CliIo): Promise<number> {
   const { reportText } = await import('../../profiles/check/report.ts');
+  if (o.preflight === true) return preflightRun(o, io);
   return overStored({ fromNeutral: o.fromNeutral, ...(o.track !== undefined && { track: o.track }) }, io, async (input) => {
-    const report = await checkAll({ ...input, leave: o.leave });
-    io.out(`${report.sessions} stored sessions read${o.track === undefined ? '' : ` on track ${o.track}`}, ${report.folds} folds (leave one ${o.leave} out)`);
+    // progress on stderr only: stdout and --json stay the report (CHECKSPEED round 3)
+    const report = await checkAll({
+      ...input,
+      leave: o.leave,
+      ...(o.threads !== undefined && { threads: o.threads }),
+      ...(o.maxFolds !== undefined && { maxFolds: o.maxFolds }),
+      progress: (line) => io.err(line),
+    });
+    io.out(`${report.sessions} stored sessions read${o.track === undefined ? '' : ` on track ${o.track}`}, ${report.meta.foldsRun} of ${report.meta.foldsTotal} folds (leave one ${o.leave} out), ${report.meta.threads} threads, ${report.meta.wallSeconds.toFixed(1)} s, peak rss ${report.meta.peakRssMb} MB`);
     for (const r of report.estimators) io.out(`${reportText(r)}\n`);
     if (o.json !== undefined) writeFileSync(o.json, `${JSON.stringify(report, null, 2)}\n`);
     return 0;
@@ -419,32 +541,13 @@ async function runAll(o: Extract<CheckOptions, { all: true }>, io: CliIo): Promi
  * bridge, C61). `use` gets it; the database and the rebuild are closed after. Without a database: a line on `io.err`, 1.
  */
 export async function overStored(o: { fromNeutral: boolean; track?: number }, io: CliIo, use: (input: Omit<CheckAllOptions, 'leave'>) => Promise<number>): Promise<number> {
-  const [
-    { ALL_ENTRIES, entryOf, neutralOf },
-    { FEATURES },
-    { loadFeatureConfig },
-    { openDatabase },
-    { rulesVersion, SOURCE_ROOT },
-    { WeekendRepository },
-    tracks,
-    { StaleSessions },
-    { committedTrackFiles, declaredValue, holds },
-    { ratingsFor },
-    { readProfiles },
-    { known: knownOf },
-  ] = await Promise.all([
-    import('@pitwall/analysis'),
-    import('../../features/index.generated.ts'),
-    import('../../feature-config.ts'),
+  const [{ openDatabase }, { rulesVersion, SOURCE_ROOT }, { WeekendRepository }, tracks, { StaleSessions }, { registryChain }] = await Promise.all([
     import('../../storage/db.ts'),
     import('../../storage/rules-version.ts'),
     import('../../storage/weekend-repository.ts'),
     import('../../track-files/load.ts'),
     import('../rebuild-database.ts'),
-    import('../../profiles/defaults.ts'),
-    import('../../ratings-files/load.ts'),
-    import('../../profiles/check/resolved.ts'),
-    import('@pitwall/domain'),
+    import('../../profiles/check/registry-chain.ts'),
   ]);
   const root = dataRoot(io.env);
   const dbPath = join(root, 'pitwall.db');
@@ -457,7 +560,10 @@ export async function overStored(o: { fromNeutral: boolean; track?: number }, io
   let stale: InstanceType<typeof StaleSessions> | undefined;
   try {
     const version = await rulesVersion(SOURCE_ROOT);
-    const config = loadFeatureConfig(root, FEATURES);
+    // the registry's chain over the data dir, and what a fold thread builds the same chain from (`chainWork`)
+    const args = { dataDir: root, rulesVersion: version, fromNeutral: o.fromNeutral };
+    const { chain, config, expectedOf } = registryChain({ ...args, warn });
+    const work: FoldWork = { moduleHref: new URL('../../profiles/check/registry-chain.ts', import.meta.url).href, args };
     const repo = new WeekendRepository(db, { rulesVersion: version, log: cliLogger(io, 'warn') });
     const rebuild = async (refs: SessionRef[]): Promise<void> => {
       stale ??= new StaleSessions(db, config, io, version);
@@ -467,21 +573,6 @@ export async function overStored(o: { fromNeutral: boolean; track?: number }, io
         }
       }
     };
-    const sources = { tracks: committedTrackFiles(tracks.TRACKS_DIR, (trackId, dir) => tracks.loadTrackFile(trackId, dir)), ratings: ratingsFor(null).file };
-    const byKey = new Map(ALL_ENTRIES.map((e) => [e.key, e]));
-    // every value's declared default; with --from-neutral its neutral start (a game-stated one kept)
-    const declared = (profile: ProfileId, key: EntryKey) => {
-      const e = byKey.get(key);
-      if (e === undefined || !holds(e, profile)) return undefined;
-      const value = declaredValue(e, profile, sources);
-      const neutral = o.fromNeutral ? neutralOf(key) : undefined;
-      if (neutral === undefined || 'gameStated' in neutral) return value;
-      return { ...value, value: knownOf(neutral.value, 0), total: neutral.spread, own: neutral.spread, source: { kind: 'declared' as const, from: `neutral: ${neutral.note}` } };
-    };
-    // each profile's excluded sessions, as its profile file lists them (C62a)
-    const profiles = readProfiles(root, ALL_ENTRIES, warn);
-    const excluded = (profile: ProfileId, ref: SessionRef): boolean =>
-      (profiles.get(profile)?.excluded ?? []).some((x) => x.sessionUid === ref.sessionUid && x.weekendId === ref.weekendId);
     return await use({
       slices: {
         repo,
@@ -494,20 +585,53 @@ export async function overStored(o: { fromNeutral: boolean; track?: number }, io
         rebuild,
         err: (line) => io.err(line),
       },
-      chain: {
-        estimators: FEATURES.flatMap((f) => f.estimators ?? []),
-        hyper: LEARN_HYPER_DEFAULTS,
-        excluded,
-        declared,
-        ctx: { config, hyper: LEARN_HYPER_DEFAULTS },
-        entries: ALL_ENTRIES,
-        rulesVersion: version,
-      },
+      chain,
+      work,
       fromNeutral: o.fromNeutral,
-      expectedOf: (key) => entryOf(key)?.expected,
+      expectedOf,
     });
   } finally {
     await stale?.close();
+    db.close();
+  }
+}
+
+/**
+ * `profiles check --preflight` from the CLI (CHECKSPEED round 3): over the stored rows only (nothing read from a log,
+ * nothing rebuilt, nothing fitted), every registered estimator with `--all`, else the one named (supervisor ruling Q2
+ * a); printed, `--json` written; exit 1 when a session it would read is stale or none is complete.
+ */
+async function preflightRun(o: CheckOptions, io: CliIo): Promise<number> {
+  const [{ FEATURES }, { openDatabase }, { rulesVersion, SOURCE_ROOT }, { WeekendRepository }] = await Promise.all([
+    import('../../features/index.generated.ts'),
+    import('../../storage/db.ts'),
+    import('../../storage/rules-version.ts'),
+    import('../../storage/weekend-repository.ts'),
+  ]);
+  const registered = FEATURES.flatMap((f) => f.estimators ?? []);
+  const estimators = o.all === true ? registered : [findEstimator(o.estimator, registered)];
+  const root = dataRoot(io.env);
+  const dbPath = join(root, 'pitwall.db');
+  if (!existsSync(dbPath)) {
+    io.err(`pitwall: no database at ${dbPath}: no stored sessions to read`);
+    return 1;
+  }
+  const db = openDatabase(dbPath);
+  try {
+    const version = await rulesVersion(SOURCE_ROOT);
+    const repo = new WeekendRepository(db, { rulesVersion: version, log: cliLogger(io, 'warn') });
+    const { code, report } = await checkPreflight({
+      slices: { repo, weekendIds: repo.weekendIds(), rulesVersion: version, dataDir: root, ...(o.track !== undefined && { trackId: o.track }) },
+      estimators,
+      leave: o.leave,
+      ...(o.threads !== undefined && { threads: o.threads }),
+    });
+    for (const line of preflightText(report)) io.out(line);
+    if (o.json !== undefined) writeFileSync(o.json, `${JSON.stringify(report, null, 2)}\n`);
+    if (report.sessions.stale > 0) io.err(`pitwall: ${report.sessions.stale} stale stored sessions: rebuild them first (pitwall reprocess; it needs the recordings), then run the check`);
+    if (report.sessions.complete === 0) io.err('pitwall: no complete stored session: nothing to check');
+    return code;
+  } finally {
     db.close();
   }
 }
@@ -520,6 +644,7 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
   if (positionals[0] === 'learn') return learn(parseLearnArgs(positionals, values), io);
   if (positionals[0] === 'closure') return closureRun(parseClosureArgs(positionals, values), io);
   const o = parseCheckArgs(positionals, values);
+  if (o.preflight === true) return preflightRun(o, io);
   if (o.all === true) return runAll(o, io);
   const against = o.against === undefined ? undefined : readAgainst(o.against);
   const [
