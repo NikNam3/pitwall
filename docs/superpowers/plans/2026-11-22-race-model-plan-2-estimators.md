@@ -58,7 +58,7 @@ Plan 1's "How this plan runs" points 1–6 and 9 apply unchanged. Changes:
 5. **Merge order = chain order.** Tests and implementations run in parallel against fixture values; a task merges only once every estimator it reads is merged.
 6. **The data checks are measurements, batched, not merge gates:**
    - the data checks start only after S1's human-roles step, so no rows are reported with every person unassigned (review J5);
-   - one `pnpm pitwall profiles check --all` runs the chain over the folds once and reports every merged estimator, plain and `--from-neutral` (budget ≤ 20 min);
+   - one `pnpm pitwall profiles check --all` runs the chain over the folds once and reports every merged estimator, plain and `--from-neutral`, its folds on worker threads (`--threads`, default the machine's cores; results identical at any thread count); no wall-time budget: it runs on Euler (48 cores, user 2026-11-28);
    - the supervisor runs it after every third estimator merge and at H3, and appends each estimator's rows to its task's report;
    - every check reports, beside its plain rows, a slice per race-length setting (R50, R56: the game's race-length setting, `settings.raceLength`, pooled across tracks);
    - the supervisor's learn-all (M7) and closure (X1) runs come at the ready marker, once the whole estimator chain is merged (point 7), never at M7's or X1's own merge, when no estimator exists yet (review G6, I10);
@@ -165,7 +165,7 @@ Nothing of revision 6's own feeds, drift keys, nested levels, level-components b
   - a refined calculator ≤ 2 ms per pass (mean over lap 70 of the long-race builder, 70 laps × 20 cars, with three full basis sessions loaded);
   - a round calculator ≤ 150 ms per run (three full basis sessions; it runs only on its triggers);
   - fit-everything over the check data ≤ 10 min, and a learn after one race (only the new sessions measured) within the same target (R37);
-  - one `profiles check --all` ≤ 20 min on the check data;
+  - one `profiles check --all` completes on the check data (on Euler with 48 threads; time and peak RSS per thread reported);
   - the chained draw ≤ 0.3 ms per simulated race for 200 values.
 
 ## Review focus
@@ -555,7 +555,7 @@ Wet terms (`(slope_k + κ_d) · w`) are absent: wet values are deferred (R31) an
   - **guards:** an entry learns only from sessions of its `teaches` kinds (design §9); sessions of an open round never (R6; M3's `rounds`); excluded sessions per profile; equal-car-performance sessions only for driver values (design §4); realism-hidden values skipped; slick values only on `dryLap` laps; deferred values skipped through `isDeferred`, by key and by profile (`tyre:7|8`, `trackCorrection.7|8`; they keep their declared defaults; R31, review F3); a session learned before a round named it counts as history (design §8);
   - **identifiability** (math §9.5): a coefficient whose input never varied in its data is saved as its parent ± spread with `noData` in its provenance (R63; never `unknown`); no minimum of data anywhere (R64);
   - provenance per value: sessions with their statistics fingerprints, every used value by `ValueRef` with its fingerprint, `hyper`, `against`, the newest session's game version, estimator version, date.
-- **The check in chain order:** `heldOut` runs `runChain` on each training fold (upstream first, then the checked estimator); per fold only `estimate` reruns, statistics are cached once and a fold is a `subtract` (exact); upstream results are shared by the folds of one round.
+- **The check in chain order:** `heldOut` runs `runChain` on each training fold (upstream first, then the checked estimator); per fold `estimate` and its secants rerun (each fold its own sensitivities, exact), statistics are cached once and a fold is a `subtract` (exact); session values only for estimators a `levelReads` names; a leave-session fold shares nothing with its round's other folds (user 2026-11-28).
 - [ ] **Test phase** (synthetic sessions):
   - "a second learn with nothing new changes nothing, τs included";
   - "the prior is the declared parent: learning twice over the same sessions gives the same values and spreads";
