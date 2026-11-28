@@ -11,8 +11,10 @@ import { join } from 'node:path';
 import { LEARN_HYPER_DEFAULTS, type Association, type EntryKey, type ProfileId, type SessionRef } from '@pitwall/domain';
 import type { ClosureStat, ClosureSummary } from '@pitwall/analysis';
 import type { Estimator } from '@pitwall/engine/readers';
+import type { FoldWork } from '../../profiles/check/held-out.ts';
 import type { CheckReport, CheckReportValue, Expected, TodaysNumbers } from '../../profiles/check/report.ts';
-import type { ChainInput } from '../../profiles/learn/chain.ts';
+import type { CheckRepository } from '../../profiles/check/stored-slices.ts';
+import type { ChainInput, ChainSession } from '../../profiles/learn/chain.ts';
 import type { ReadStoredSlicesOptions, SliceDataError, StoredSliceSet } from '../../profiles/slices.ts';
 import { cliLogger, dataRoot, type CliIo } from '../io.ts';
 import { UsageError } from '../usage.ts';
@@ -22,8 +24,8 @@ import { UsageError } from '../usage.ts';
  * Plan 2 Task M7a) every registered estimator in chain order, one chain run per fold.
  */
 export type CheckOptions =
-  | { estimator: string; all?: undefined; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string; threads?: number }
-  | { estimator?: undefined; all: true; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string; threads?: number };
+  | { estimator: string; all?: undefined; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string; threads?: number; preflight?: boolean; maxFolds?: number }
+  | { estimator?: undefined; all: true; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string; threads?: number; preflight?: boolean; maxFolds?: number };
 
 /** The flags `pitwall profiles` reads. */
 export type ProfilesValues = {
@@ -33,9 +35,73 @@ export type ProfilesValues = {
   json?: string | undefined;
   against?: string | undefined;
   all?: boolean | undefined;
-  /** `--threads <n>`: the worker threads `check` runs its folds on (a whole number ≥ 1; default `os.availableParallelism()`). */
+  /** `--threads <n>`: the worker threads `check` runs its folds on (a whole number ≥ 1; default 1, never the core count). */
   threads?: string | undefined;
+  /** `--preflight`: no fit; what the check would read and run, exit 1 on a stale session or none complete (CHECKSPEED round 3). */
+  preflight?: boolean | undefined;
+  /** `--max-folds <n>`: the full chain once, then only the first n folds in the check's fold order (a whole number ≥ 1). */
+  'max-folds'?: string | undefined;
 };
+
+/** `check --all`'s run facts (CHECKSPEED round 3; `scripts/euler/verify-smoke.ts` reads them): ISO times, peak RSS of every thread. */
+export type CheckAllMeta = {
+  rulesVersion: string;
+  threads: number;
+  foldsRun: number;
+  foldsTotal: number;
+  nodeVersion: string;
+  startedAt: string;
+  endedAt: string;
+  wallSeconds: number;
+  peakRssMb: number;
+};
+
+/**
+ * `check --all` over sessions already read (CHECKSPEED round 3): the full chain once, then the folds (the first
+ * `maxFolds` in the check's fold order when given) on `threads` worker threads (default 1), each thread building the
+ * chain from `work`; a progress line per finished stage on `progress` (the CLI's stderr); the report with its `meta`.
+ */
+export type CheckRunOptions = {
+  sessions: readonly ChainSession[];
+  work: FoldWork;
+  chain: Omit<ChainInput, 'sessions' | 'stats'>;
+  leave: 'session' | 'round';
+  fromNeutral: boolean;
+  expectedOf: (key: EntryKey) => Expected | undefined;
+  dataErrors: SliceDataError[];
+  threads?: number;
+  maxFolds?: number;
+  progress?: (line: string) => void;
+};
+
+/** Type-only stub of the test phase (CHECKSPEED round 3). */
+export declare function runCheckAll(o: CheckRunOptions): Promise<CheckAllReport>;
+
+/** `profiles check --preflight`'s report (CHECKSPEED round 3): printed, and with `--json` written. */
+export type CheckPreflightReport = {
+  rulesVersion: string;
+  /** Stored sessions by session uid + weekend id: every one, the complete ones, the stale ones (complete, another rules version: a rebuild, C61). */
+  sessions: { total: number; complete: number; stale: number };
+  /** The folds the check would run (held-out sessions or rounds). */
+  folds: number;
+  /** The estimators in chain order. */
+  estimators: string[];
+  threads: number;
+  availableParallelism: number;
+  nodeVersion: string;
+  dataDir: string;
+};
+
+/** `checkPreflight`'s input: the stored rows (no projection is read, nothing rebuilt), the estimators, the held-out unit, the threads asked (default 1). */
+export type CheckPreflightOptions = {
+  slices: { repo: CheckRepository; weekendIds: readonly string[]; rulesVersion: string; dataDir: string; trackId?: number };
+  estimators: readonly Estimator<unknown>[];
+  leave: 'session' | 'round';
+  threads?: number;
+};
+
+/** Type-only stub of the test phase (CHECKSPEED round 3): `code` 1 when a session it would read is stale or none is complete, else 0. */
+export declare function checkPreflight(o: CheckPreflightOptions): Promise<{ code: 0 | 1; report: CheckPreflightReport }>;
 
 /** `check --all`'s report (M7a): a row set per estimator, as `checkReport` gives it, from one chain run per fold. */
 export type CheckAllReport = {
@@ -47,6 +113,8 @@ export type CheckAllReport = {
   sessions: number;
   estimators: CheckReport[];
   dataErrors: SliceDataError[];
+  /** The run's facts (CHECKSPEED round 3); optional only in the test phase's stub. */
+  meta?: CheckAllMeta;
 };
 
 /**

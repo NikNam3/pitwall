@@ -1,5 +1,5 @@
 // `pitwall profiles check --threads <n>` (task CHECKSPEED; user 2026-11-28 Q3; C3, C47): the worker threads the check
-// runs its folds on, a whole number ≥ 1 (default `os.availableParallelism()`); anything else a usage error, reported as
+// runs its folds on, a whole number ≥ 1 (default 1, never the core count: user 2026-11-28); anything else a usage error, reported as
 // a value (exit code and message), never an escaping throw. An empty temporary data dir the test made (C84).
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
