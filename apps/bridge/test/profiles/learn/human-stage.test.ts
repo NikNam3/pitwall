@@ -32,13 +32,13 @@ const offset = (): Estimator<unknown> => {
  * Stand-ins for the estimators `driver-pace.offset` reads (car-pace, tyre-pace, track-evolution): registered so the
  * chain orders it, learning nothing, so every read the lap formula holds is the run snapshot's planted value.
  */
-const upstream = (): Estimator<unknown>[] =>
-  offset().reads.map((id) => ({
+const standIn = (id: string, reads: readonly string[] = []): Estimator<unknown> => ({
     id,
     unit: 'stand-in',
     entries: [],
     isolatedBy: 'nothing: a stand-in that learns no value',
-    reads: [],
+    reads,
+    ...(reads.length > 0 && { levelReads: reads }),
     kind: 'quick',
     version: 1,
     parents: {},
@@ -50,7 +50,10 @@ const upstream = (): Estimator<unknown>[] =>
     estimate: () => ({}),
     fromValue: () => [],
     observe: () => ({ values: {}, blocks: [] }),
-  }));
+  });
+const upstream = (): Estimator<unknown>[] => offset().reads.map((id) => standIn(id));
+/** A stand-in reader of driver-pace.offset's session values (as the registry's trend and race-mode estimators), so the chain computes them. */
+const reader = (): Estimator<unknown> => standIn('stand-in-offset-reader', [offset().id]);
 
 const numOf =(v: { value: { known: boolean; value?: number } } | undefined): number => {
   if (v === undefined || !v.value.known) throw new Error('expected a known value');
@@ -81,7 +84,7 @@ function round(seed: number, pace: number): { chain: ChainSession[]; slices: Dee
 }
 
 const input = (sessions: readonly ChainSession[]): ChainInput => ({
-  estimators: [...upstream(), offset()],
+  estimators: [...upstream(), offset(), reader()],
   sessions,
   hyper: LEARN_HYPER_DEFAULTS,
   excluded: () => false,

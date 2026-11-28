@@ -31,10 +31,13 @@ describe("the human stage's level reads (B13FIX; C62a; spec §2, the cut; R40, R
         // the push prediction: the track's level of that session
         minus: (read, _p, _rl, session) => num(read(TRACK, 'toy.level', session)),
       }),
+      // a reader of toy-mode's session values, so the chain computes them (only a levelReads-named estimator's are)
+      toy({ id: 'toy-r', key: 'toy.r', who: 'track', log, reads: ['toy-mode'], levelReads: ['toy-mode'] }),
     ];
     const entries = [
       entry('toy.level', 'track', { estimator: 'toy-level', kind: 1, teaches: ['practice', 'qualifying'] }),
       entry('toy.mode', 'driver', { estimator: 'toy-mode', kind: 1, teaches: ['race'] }),
+      entry('toy.r', 'track', { estimator: 'toy-r' }),
     ];
     // four rounds of practice, qualifying and race, a person in car 3 throughout; round r1's push pace 40 above the others'
     const sessions = [1, 2, 3, 4].flatMap((r) => {

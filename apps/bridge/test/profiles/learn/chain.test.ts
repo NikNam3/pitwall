@@ -408,11 +408,14 @@ describe('runChain: reads along the chain (R40, R44; review I5; math §8.1)', ()
         levelReads: ['toy-u'],
         minus: (read) => num(read(TRACK, 'toy.u')) + num(read('car:0', 'toy.o')),
       }),
+      // a reader of toy-d's session values, so the chain computes them (only a levelReads-named estimator's are)
+      toy({ id: 'toy-r', key: 'toy.r', who: 'track', log, reads: ['toy-d'], levelReads: ['toy-d'] }),
     ];
     const entries = [
       entry('toy.u', 'track', { estimator: 'toy-u', kind: 1 }),
       entry('toy.o', 'car', { estimator: 'toy-o' }),
       entry('toy.d', 'driver', { estimator: 'toy-d', kind: 1 }),
+      entry('toy.r', 'track', { estimator: 'toy-r' }),
     ];
     const sessions = [1, 2, 3].map((uid) => toySession({ uid, slots: field({ base: 1000 + 30 * uid, wobble: 1 }) }));
     const result = run({ estimators, sessions, entries });
@@ -490,10 +493,13 @@ describe('runChain: reads along the chain (R40, R44; review I5; math §8.1)', ()
     const estimators = [
       toy({ id: 'toy-level', key: 'toy.level', who: 'driver', log }),
       toy({ id: 'toy-mode', key: 'toy.mode', who: 'driver', log, reads: ['toy-level'], levelReads: ['toy-level'], minus: (read, p) => num(read(p, 'toy.level')) }),
+      // a reader of toy-mode's session values, so the chain computes them (only a levelReads-named estimator's are)
+      toy({ id: 'toy-r', key: 'toy.r', who: 'track', log, reads: ['toy-mode'], levelReads: ['toy-mode'] }),
     ];
     const entries = [
       entry('toy.level', 'driver', { estimator: 'toy-level', kind: 1, teaches: ['practice', 'qualifying'] }),
       entry('toy.mode', 'driver', { estimator: 'toy-mode', kind: 1, teaches: ['race'] }),
+      entry('toy.r', 'track', { estimator: 'toy-r' }),
     ];
     // four rounds of practice, qualifying and race; round r1's push pace 40 above the others'
     const sessions = [1, 2, 3, 4].flatMap((r) => {
