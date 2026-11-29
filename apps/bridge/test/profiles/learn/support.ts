@@ -13,6 +13,7 @@ import { LEARN_HYPER_DEFAULTS, profileKindOf } from '@pitwall/domain';
 import { dryLap } from '@pitwall/analysis';
 import type { DeepReadonly, Estimator, EstimatorCtx, EstimatorId, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { withTau } from '../../../../../packages/analysis/src/shared/entries/tau.ts';
+import { dropTail } from '../../../../../packages/analysis/src/shared/estimation/matrix.ts';
 import { pv } from '../../../../../packages/engine/test/support/profile-values.ts';
 import { heldName } from '../../../src/profiles/check/held-out.ts';
 import { declaredValue, holds } from '../../../src/profiles/defaults.ts';
@@ -252,6 +253,13 @@ export type ToyOptions = {
   parentOf?: (profile: ProfileId) => { profile: ProfileId; key: EntryKey };
   /** `identity`: an unweighted value's estimator (R16: track, car and tyre values). */
   discount?: 'weight' | 'identity';
+  /**
+   * `tail`: `subtract` removes only the statistic's last entries, through the shared `dropTail` (as `pooled` and
+   * `robust`, and the real units' list statistics: the spec's property is only `subtract(combine(a, b), b) = a`, math
+   * :460, C86); it throws on entries the statistic does not end with. Default `anywhere`: it drops the named sessions
+   * wherever they are.
+   */
+  subtract?: 'anywhere' | 'tail';
   /** A slope toy: its value is the slope of y on x (centred), its parent the prior of the slope; with x never varied the posterior is the prior. */
   slope?: boolean;
   /** A slick value: only laps L1's `dryLap` calls dry, over the slice's weather list (R19, R23). */
@@ -381,6 +389,7 @@ export function toy(o: ToyOptions): Estimator<ToyStat> {
     empty: [],
     combine: (a, b) => [...a, ...b],
     subtract: (a, b) => {
+      if (o.subtract === 'tail') return dropTail(a, b);
       const drop = new Map<string, number>();
       for (const x of b) drop.set(x.name, (drop.get(x.name) ?? 0) + 1);
       return a.filter((x) => {

@@ -2,11 +2,14 @@
 // - the oracle: `heldOutChain`'s rows equal a from-scratch `runChain` per fold (every estimator in chain order over the
 //   training sessions, statistics through the cache), row for row, within float tolerance; over several rounds, rounds
 //   of one, an open round, a per-setting estimator and an estimator reading an upstream one;
-// - the counted work: statistics measured once whatever the folds; a fold is the full combine less the held-out
-//   sessions (`subtract`), so the combines and age weights a whole check makes grow with the sessions, not with
-//   folds × sessions; each estimator's `estimate` runs once per fold and stage (plus the full run);
+// - the oracle over list statistics whose `subtract` removes only their last entries (the shared `dropTail`, as the
+//   real registry's: the spec's property is only `subtract(combine(a, b), b) = a`, math :460, C86), the held-out
+//   session in the middle of the combine order: no throw (the Euler smoke run's fold-2 crash, 2026-11-29);
+// - the counted work: statistics measured once whatever the folds; each estimator's `estimate` runs once per fold and
+//   stage (plus the full run); a fold combines its training sessions' statistics from scratch (CHECKSPEED fold fix);
 // - session values only for the estimators some `levelReads` names (user 2026-11-28 Q3), in the full run and every fold;
-// - the folds on worker threads (`profiles check --threads`): identical results at 1 and 3 threads, equal to the oracle.
+// - the folds on worker threads (`profiles check --threads`): identical results at 1 and 3 threads; equal to the
+//   in-process check's (which the oracle pins).
 // Each fold takes its own secants (Q1 a); a leave-session fold shares nothing with its round's others (Q2 a).
 // Synthetic sessions only (C84).
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -174,6 +177,50 @@ describe('heldOutChain: the oracle (CHECKSPEED; plan 2 :558)', () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
+// List statistics that subtract only from the tail (the Euler smoke run's fold-2 crash, 2026-11-29)
+
+describe('heldOutChain over list statistics whose subtract removes only their last entries (CHECKSPEED fold fix; math :460, C86)', () => {
+  it('the premise: the tail toys throw on subtracting a session that is not the last one combined, as the real list statistics do', () => {
+    const input = chainInput({ ...toys({ withReads: false, tail: true }), sessions: world(2, 0, { person: false }) });
+    const e = input.estimators[0] as Estimator<unknown>;
+    const [a, b, c] = input.sessions.slice(0, 3).map((s) => statOf(e, s, 'ai', input));
+    const whole = e.combine(e.combine(a, b), c);
+    expect(() => e.subtract(whole, b)).toThrow(/does not end with/);
+    expect(e.subtract(whole, c)).toEqual(e.combine(a, b));
+  });
+
+  for (const c of CASES) {
+    const label = `leave ${c.leave}${c.withReads ? ', a downstream read' : ''}`;
+    it(`check --all over tail-only subtracts, the held-out unit in the middle of the combine order: no throw, rows equal a from-scratch runChain per fold (${label})`, () => {
+      const input = chainInput({ ...toys({ withReads: c.withReads, tail: true }), sessions: world(4, 2, { person: c.person }) });
+      // the oracle never subtracts: every fold a from-scratch runChain over its training sessions
+      const want = oracle(input, c.leave);
+      // every session (round) is held out once, so whatever the combine order most folds hold out a unit in its middle
+      const result = heldOutChain(input, c.leave);
+      expect(result.folds).toBe(want.folds);
+      for (const [id, n] of want.skipped) expect(result.byEstimator[id]?.skipped, `${id}: skipped`).toBe(n);
+      for (const { id, got, exp } of pairs(result, want)) {
+        expect(got.predicted.value.known, `${id} ${rowKey(exp)}`).toBe(exp.predicted.value.known);
+        if (got.predicted.value.known && exp.predicted.value.known) close(got.predicted.value.value, exp.predicted.value.value, `${id} ${rowKey(exp)} predicted`);
+        close(got.predicted.own, exp.predicted.own, `${id} ${rowKey(exp)} own`);
+        close(got.predicted.total, exp.predicted.total, `${id} ${rowKey(exp)} total`);
+        expect(got.z.known, `${id} ${rowKey(exp)} z known`).toBe(exp.z !== null);
+        if (got.z.known && exp.z !== null) close(got.z.value, exp.z, `${id} ${rowKey(exp)} z`);
+      }
+      for (const id of Object.keys(result.byEstimator)) {
+        for (const [profile, byKey] of Object.entries(result.byEstimator[id]?.fitted ?? {})) {
+          for (const [key, v] of Object.entries(byKey)) {
+            const w = want.fitted[profile]?.[key];
+            expect(w, `${id} fitted ${profile}|${key}`).toBeDefined();
+            if (v.value.known && w?.value.known) close(v.value.value, w.value.value, `${id} fitted ${profile}|${key}`);
+          }
+        }
+      }
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
 // The counted work
 
 /** Each estimator with its every call counted (the toys' own bodies unchanged). */
@@ -238,9 +285,9 @@ function countedCheckOnce(n: number, leave: 'session' | 'round') {
   return { result, counts, sessions };
 }
 
-describe('heldOutChain: the counted work (CHECKSPEED; plan 2 :558: statistics once, a fold a subtract, only estimate reruns)', () => {
+describe('heldOutChain: the counted work (CHECKSPEED; plan 2 :558: statistics once, only estimate reruns)', () => {
   for (const leave of ['session', 'round'] as const) {
-    // each check once, shared by the tests below (a from-scratch fold makes the larger one slow: what this task fixes)
+    // each check once, shared by the tests below
     beforeAll(() => {
       for (const n of SIZES) countedCheck(n, leave);
     });
@@ -259,23 +306,6 @@ describe('heldOutChain: the counted work (CHECKSPEED; plan 2 :558: statistics on
         const foldsWithTraining = result.folds; // every unit leaves closed training sessions in this world
         for (const id of ['toy-pop', 'toy-car', 'toy-pace']) expect(counts.get(id)?.estimate, `${id} n=${n}`).toBeLessThanOrEqual(foldsWithTraining + 1);
         expect(counts.get('toy-track')?.estimateGroup, `toy-track n=${n}`).toBeLessThanOrEqual(2 * (foldsWithTraining + 1));
-      }
-    });
-
-    it(`a fold is the full combine less the held-out sessions: combines and age weights grow with the sessions, not folds × sessions (leave ${leave})`, () => {
-      // bound: the full run combines and weights each session once per estimator and group; a fold subtracts its held-out
-      // sessions (one subtract, their own combine) and reweights only when it holds the run's newest session (the age
-      // reference, R26), one fold of all; so doubling the sessions (and the folds) at most doubles the work (+ 25 %
-      // slack), where a from-scratch fold quadruples it
-      const small = countedCheck(SIZES[0], leave);
-      const large = countedCheck(SIZES[1], leave);
-      expect(large.sessions.length).toBe(2 * small.sessions.length - 1);
-      for (const id of small.counts.keys()) {
-        const s = small.counts.get(id) as Record<string, number>;
-        const l = large.counts.get(id) as Record<string, number>;
-        const work = (c: Record<string, number>) => (c.combine ?? 0) + (c.subtract ?? 0);
-        expect(work(l) / work(s), `${id}: combine + subtract, ${work(s)} → ${work(l)}`).toBeLessThanOrEqual(2.5);
-        expect((l.discount ?? 0) / (s.discount ?? 1), `${id}: discount, ${s.discount} → ${l.discount}`).toBeLessThanOrEqual(2.5);
       }
     });
   }
@@ -338,31 +368,22 @@ function undated(x: unknown): unknown {
 
 describe('heldOutChainOnThreads: the folds on worker threads (CHECKSPEED; user 2026-11-28 Q3)', () => {
   for (const c of CASES.filter((x) => x.withReads)) {
-    it(`the check's result at 1 and 3 threads is identical, row for row and in order, and equals the from-scratch oracle (leave ${c.leave}, a downstream read)`, async () => {
+    // split (Euler job 22903931: the joint test took 5.7 s > 5 s): the oracle's tests pin the in-process check; these
+    // pin threads = threads and threads = in-process
+    it(`the check's result at 1 and 3 threads is identical, row for row and in order (leave ${c.leave}, a downstream read)`, async () => {
       const sessions = world(4, 2, { person: c.person });
       const work = { moduleHref: FOLD_WORLD, args: { withReads: c.withReads } };
       const one = await heldOutChainOnThreads({ work, sessions, leave: c.leave, threads: 1 });
       const three = await heldOutChainOnThreads({ work, sessions, leave: c.leave, threads: 3 });
       // deep equal, not within a tolerance: the same sums in the same order on any thread
       expect(undated(three)).toEqual(undated(one));
-      // and the in-process check's, which the oracle pins
+    });
+
+    it(`the check's result on worker threads equals the in-process check's, which the oracle pins (leave ${c.leave}, a downstream read)`, async () => {
+      const sessions = world(4, 2, { person: c.person });
+      const work = { moduleHref: FOLD_WORLD, args: { withReads: c.withReads } };
+      const three = await heldOutChainOnThreads({ work, sessions, leave: c.leave, threads: 3 });
       expect(undated(three)).toEqual(undated(heldOutChain(chainInput({ ...toys({ withReads: c.withReads }), sessions }), c.leave)));
-      const want = oracle(chainInput({ ...toys({ withReads: c.withReads }), sessions }), c.leave);
-      expect(three.folds).toBe(want.folds);
-      for (const { id, got, exp } of pairs(three, want)) {
-        expect(got.predicted.value.known, `${id} ${rowKey(exp)}`).toBe(exp.predicted.value.known);
-        if (got.predicted.value.known && exp.predicted.value.known) close(got.predicted.value.value, exp.predicted.value.value, `${id} ${rowKey(exp)} predicted`);
-        close(got.predicted.own, exp.predicted.own, `${id} ${rowKey(exp)} own`);
-        close(got.predicted.total, exp.predicted.total, `${id} ${rowKey(exp)} total`);
-        expect(got.z.known, `${id} ${rowKey(exp)} z known`).toBe(exp.z !== null);
-        if (got.z.known && exp.z !== null) close(got.z.value, exp.z, `${id} ${rowKey(exp)} z`);
-      }
-      // the fitted values are the full run's
-      for (const [id, r] of Object.entries(three.byEstimator)) {
-        for (const [profile, byKey] of Object.entries(r.fitted)) {
-          for (const [key, v] of Object.entries(byKey)) expect(undated(v), `${id} fitted ${profile}|${key}`).toEqual(undated(want.fitted[profile]?.[key]));
-        }
-      }
     });
   }
 });

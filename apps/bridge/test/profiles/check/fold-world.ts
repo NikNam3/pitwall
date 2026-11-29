@@ -12,8 +12,12 @@ const minusTrack = (read: SessionReadValue): number => {
   return v !== undefined && v.value.known ? v.value.value - 1000 : 0;
 };
 
-/** The world's options: the driver toy reading the track (`withReads`); a downstream toy reading the drivers' session values (`levelReader`). */
-export type ToysOptions = { withReads: boolean; levelReader?: boolean };
+/**
+ * The world's options: the driver toy reading the track (`withReads`); a downstream toy reading the drivers' session
+ * values (`levelReader`); every toy's `subtract` removing only its statistic's last entries (`tail`: the shared
+ * `dropTail`, as the real registry's list statistics; it throws on entries the statistic does not end with).
+ */
+export type ToysOptions = { withReads: boolean; levelReader?: boolean; tail?: boolean };
 
 /**
  * Toys in chain order: the AI driver population, the track per race-length setting (kind 1, R68), the car, and the
@@ -21,14 +25,15 @@ export type ToysOptions = { withReads: boolean; levelReader?: boolean };
  * `levelReads` name the drivers (so the drivers' session values are read, its own by nobody).
  */
 export function toys(o: ToysOptions, log: ToyLog = []) {
+  const subtract = o.tail === true ? ('tail' as const) : ('anywhere' as const);
   return {
     log,
     estimators: [
-      toy({ id: 'toy-pop', key: 'toy.pop', who: 'aiPopulation', log }),
-      toy({ id: 'toy-track', key: 'toy.track', who: 'track', log, perSetting: true, discount: 'identity' }),
-      toy({ id: 'toy-car', key: 'toy.car', who: 'car', log, discount: 'identity' }),
-      toy({ id: 'toy-pace', key: 'toy.pace', who: 'driver', log, reads: ['toy-pop', 'toy-track'], ...(o.withReads && { minus: minusTrack }) }),
-      ...(o.levelReader === true ? [toy({ id: 'toy-lvl', key: 'toy.lvl', who: 'track', log, reads: ['toy-pace'], levelReads: ['toy-pace'], discount: 'identity' })] : []),
+      toy({ id: 'toy-pop', key: 'toy.pop', who: 'aiPopulation', log, subtract }),
+      toy({ id: 'toy-track', key: 'toy.track', who: 'track', log, subtract, perSetting: true, discount: 'identity' }),
+      toy({ id: 'toy-car', key: 'toy.car', who: 'car', log, subtract, discount: 'identity' }),
+      toy({ id: 'toy-pace', key: 'toy.pace', who: 'driver', log, subtract, reads: ['toy-pop', 'toy-track'], ...(o.withReads && { minus: minusTrack }) }),
+      ...(o.levelReader === true ? [toy({ id: 'toy-lvl', key: 'toy.lvl', who: 'track', log, subtract, reads: ['toy-pace'], levelReads: ['toy-pace'], discount: 'identity' })] : []),
     ] as Estimator<unknown>[],
     entries: [
       entry('toy.pop', 'driver', { estimator: 'toy-pop', holder: AI_POP }),
