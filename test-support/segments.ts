@@ -9,6 +9,7 @@ import { decode, type Packet } from '../packages/protocol/src/index.ts';
  * Provenance and what each shows: the `segments` entries of `fixtures/index.json`.
  */
 export const SEGMENTS = {
+  raceSimulatedEnd: 'race-simulated-end.pwrec.gz',
   practiceGarageRestartLine: 'practice-garage-restart-line.pwrec.gz',
   qualifyingTexasSend: 'qualifying-texas-send.pwrec.gz',
   qualifyingTexas2026EndAsy: 'qualifying-texas-2026-end-asy.pwrec.gz',

@@ -11,6 +11,7 @@ export const segmentPath = (file: string): string => join(import.meta.dirname, '
 
 /** Every committed segment (all of normal sessions). */
 export const SEGMENT_FILES = [
+  'race-simulated-end.pwrec.gz',
   'race-singapore-start.pwrec.gz',
   'race-singapore-wet-start.pwrec.gz',
   'race-zandvoort-online-start.pwrec.gz',
