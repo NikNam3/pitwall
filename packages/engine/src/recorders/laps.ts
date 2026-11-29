@@ -11,14 +11,15 @@ import { carsInSession, carsWithLapData, type LiveCar } from './cars.ts';
 import { lapMarkOf, lapNotBegun, lapStepOf, markActivity } from './lap-boundary.ts';
 import type { LapCursor } from './lap-cursor.ts';
 import { crossesLine } from './line-crossing.ts';
-import { emptyChannels, lapEndSamples, lapStartSamples, observeLapFrame, unknownLapEnd } from './lap-samples.ts';
+import { emptyChannels, lapEndSamples, lapStartSamples, observeLapFrame } from './lap-samples.ts';
 import { initialRaceStartMark, raceStartStep, type RaceStartMark } from './race-start.ts';
 import { activityOf, finishOpened, lapInvalid, neutralisedBy, recordsNoLap, type SituationSpan } from './spans.ts';
 
 /**
  * A lap that has a record: its provisional one with the id the log gave it (C21) until Session History confirms it, and
- * whether it is confirmed. `completed: false`: the lap number rose without a crossing of the line (`notCompleted`); the
- * lap never completed, so it gets no record, neither provisional nor confirmed.
+ * whether it is confirmed. `completed: false`: the feed never saw the lap driven (the lap number rose without a crossing
+ * of the line, `notCompleted`, or jumped by more than one); it gets no record, neither provisional nor confirmed, unless a
+ * rise by one at a crossing completes it later.
  */
 export type RecordedLap = { provisional?: { lap: LapRecord; id: FactRef }; confirmed: boolean; completed?: false };
 
@@ -113,29 +114,6 @@ const lapFromCursor = (car: LiveCar, cursor: LapCursor, lapNumber: number, lapTi
   };
 };
 
-/** A lap LapData never showed us, describing frame `frame`: only Session History has it, so what LapData would have given is unknown. */
-const lapFromHistoryOnly = (car: LiveCar, lapNumber: number, lapTimeMs: number, at: SessionTime, frame: FrameNumber): LapRecord => ({
-  carId: car.id,
-  lapNumber,
-  lapTimeMs,
-  sectorTimesMs: [0, 0, 0],
-  valid: { lap: true, sectors: [true, true, true] },
-  actualCompound: 'unknown',
-  visualCompound: 'unknown',
-  tyreAgeAtStart: 0,
-  fuelAtStartKg: unknown('notReceived'),
-  fuelAtEndKg: unknown('notReceived'),
-  scShare: 0,
-  vscShare: 0,
-  inLap: false,
-  outLap: false,
-  positionAtEnd: 0,
-  status: 'provisional',
-  completedAt: at,
-  ...unknownLapEnd(),
-  frame,
-});
-
 /** Opens the car's lap cursor on this frame; the frame is the lap's first. */
 const startLap = (own: LapsOwn, car: LiveCar, at: SessionTime, fromStart: boolean): LapCursor => {
   const cursor = openCursor(car, at, fromStart);
@@ -207,8 +185,17 @@ const addFrame = (own: LapsOwn, car: LiveCar, cursor: LapCursor, completed: bool
   }
   const lapNumber = timing.lap - 1;
   const recorded = own.recorded[car.id];
-  // Laps a lost frame swallowed have no provisional; Session History can still supply them.
-  if (recorded) for (let skipped = cursor.lap; skipped < lapNumber; skipped++) recorded[skipped] ??= { confirmed: false };
+  if (lapNumber > cursor.lap) {
+    // A jump of more than one lap: the feed saw none of the laps it skips driven, nor the end of the lap the car was on,
+    // nor the start of the lap it lands on; none gets a record, and Session History confirms none of them. The lap it
+    // lands on gets one only if a rise by one at a crossing completes it later (`addFrame`).
+    if (recorded) {
+      for (let lap = cursor.lap; lap <= timing.lap; lap++) {
+        if (!recorded[lap]?.confirmed) recorded[lap] = { confirmed: false, completed: false };
+      }
+    }
+    return startLap(own, car, at, false);
+  }
   if (notCompleted(cursor.lapDistanceM, timing.lapDistanceM, f.trackLengthM)) {
     if (recorded && !recorded[lapNumber]?.confirmed) recorded[lapNumber] = { confirmed: false, completed: false };
   } else if (!recorded?.[lapNumber]?.confirmed) {
@@ -255,9 +242,9 @@ const corrections = (provisional: LapRecord, confirmed: LapRecord): LapCorrectio
 
 /**
  * The lap before Session History confirms it: the stored provisional (with its id, which the confirmed lap names, C25),
- * the car's open lap (a final lap the game never rolled over) or a lap skipped by a lap-number jump; these two have no
- * provisional in the log, so the confirmed lap names none. Laps from before the engine saw the car stay unknown. A lap
- * made now describes frame `frame`, the current one.
+ * or the car's open lap (a final lap the game never rolled over), which has no provisional in the log, so the confirmed
+ * lap names none. A lap the feed never saw driven (`completed: false`: a rise without a crossing, a lap-number jump) and
+ * laps from before the engine saw the car get none. A lap made now describes frame `frame`, the current one.
  */
 const unconfirmedLap = (
   own: LapsOwn,
@@ -272,7 +259,7 @@ const unconfirmedLap = (
   if (slot?.provisional !== undefined) return { lap: slot.provisional.lap, reported: true, supersedes: slot.provisional.id };
   const cursor = own.cursors[car.id];
   if (cursor?.lap === lapNumber) return { lap: lapFromCursor(car, cursor, lapNumber, entry.lapTimeMs, at, frame), reported: false };
-  return slot ? { lap: lapFromHistoryOnly(car, lapNumber, entry.lapTimeMs, at, frame), reported: false } : undefined;
+  return undefined;
 };
 
 /**
