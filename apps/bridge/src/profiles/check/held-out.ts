@@ -98,7 +98,8 @@ export function heldOut(
   let skipped = 0;
   for (const [held, members] of units) {
     const training = members.filter((m) => !m.session.open);
-    const rest = training.length === 0 ? total : estimator.subtract(total, combineAll(training));
+    // the other closed sessions combined from scratch: `subtract` removes only the last sessions combined (math §8, C86)
+    const rest = training.length === 0 ? total : combineAll(measured.filter((m) => !m.session.open && !training.includes(m)));
     const predictedValues = training.length === 0 ? fitted : estimator.estimate(rest, read, read, ctx);
     for (const m of members) {
       for (const { profile, key, observation } of observedValues(estimator.observe(m.stat, read, ctx))) {
