@@ -11,6 +11,7 @@ import { createRng, type DeepReadonly, type Estimator, type EstimatorCtx, type P
 import { describe, expect, it } from 'vitest';
 import { normal, toyDriver, toySlice, type NormalStat, type ToyCar } from '../../../../packages/engine/test/support/toy-estimators.ts';
 import { pv } from '../../../../packages/engine/test/support/profile-values.ts';
+import { dropTail } from '../../../../packages/analysis/src/shared/estimation/matrix.ts';
 import { findEstimator, parseCheckArgs } from '../../src/cli/commands/profiles.ts';
 import { heldName, heldOut, startValues, Z80, type HeldOutResult, type HeldOutRole, type HeldOutSession } from '../../src/profiles/check/held-out.ts';
 import { checkReport, reportText } from '../../src/profiles/check/report.ts';
@@ -171,6 +172,74 @@ describe('heldOut: leaving one out equals refitting without it', () => {
       expect(rows).toHaveLength(members.length * AI.length);
       const predicted = refit(byRound.filter((x) => x.round !== round));
       for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(predicted[row.profile]![KEY]!.value), 9);
+    }
+  });
+});
+
+/**
+ * The toy over a list statistic whose `subtract` removes only its last entries (the shared `dropTail`, as the real
+ * registry's list statistics: the spec's property is only `subtract(combine(a, b), b) = a`, math :460, C86): one entry
+ * per session, folded into the toy's statistic only to estimate and observe.
+ */
+function tailOnly(base: Estimator<NormalStat> = estimator()): Estimator<readonly NormalStat[]> {
+  const fold = (xs: readonly NormalStat[]): NormalStat => xs.reduce<NormalStat>((acc, x) => base.combine(acc, x), base.empty);
+  return {
+    ...(base as unknown as Estimator<readonly NormalStat[]>),
+    empty: [],
+    measure: (slice, ctx) => [base.measure(slice, ctx)],
+    combine: (a, b) => [...a, ...b],
+    subtract: (a, b) => dropTail(a, b),
+    estimate: (s, read, prior, ctx) => base.estimate(fold(s), read, prior, ctx),
+    observe: (s, read, ctx) => base.observe(fold(s), read, ctx),
+  };
+}
+
+describe('heldOut over a statistic whose subtract removes only its last entries (CHECKSPEED fold fix; math :460, C86)', () => {
+  /** The rows of `a` and `b` equal, row for row (up to the order of summing). */
+  function expectSameRows(a: HeldOutResult, b: HeldOutResult): void {
+    expect(a.perHeldOut.map((r) => [r.held, r.profile, r.key, r.role])).toEqual(b.perHeldOut.map((r) => [r.held, r.profile, r.key, r.role]));
+    a.perHeldOut.forEach((r, i) => {
+      const w = b.perHeldOut[i]!;
+      expect(num(r.predicted.value)).toBeCloseTo(num(w.predicted.value), 9);
+      expect(r.predicted.total).toBeCloseTo(w.predicted.total, 9);
+      expect(num(r.measured)).toBeCloseTo(num(w.measured), 9);
+      expect(num(r.z)).toBeCloseTo(num(w.z), 9);
+    });
+    expect(a.n).toBe(b.n);
+    expect(a.skipped).toBe(b.skipped);
+    for (const p of AI) expect(num(a.fitted[p]![KEY]!.value)).toBeCloseTo(num(b.fitted[p]![KEY]!.value), 9);
+  }
+
+  it('leave session, the held-out session in the middle: no throw; each prediction is the refit from scratch without it', () => {
+    const sessions = [0, 1, 2, 3].map((i) => session(i, fixedCars(i)));
+    const result = heldOut(tailOnly() as Estimator<unknown>, sessions, 'session', READ, CTX);
+    for (const h of sessions) {
+      const predicted = refit(sessions.filter((x) => x !== h));
+      const rows = rowsOf(result, heldName(h.ref));
+      expect(rows).toHaveLength(AI.length);
+      for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(predicted[row.profile]![KEY]!.value), 9);
+    }
+    expectSameRows(result, heldOut(estimator(), sessions, 'session', READ, CTX));
+  });
+
+  it('leave round, the held-out round in the middle: no throw; each prediction is the refit from scratch without its sessions', () => {
+    const byRound = [0, 1, 2, 3, 4, 5].map((i) => session(i, fixedCars(i), { round: `r${Math.floor(i / 2)}` }));
+    const result = heldOut(tailOnly() as Estimator<unknown>, byRound, 'round', READ, CTX);
+    for (const round of ['r0', 'r1', 'r2']) {
+      const predicted = refit(byRound.filter((x) => x.round !== round));
+      const rows = rowsOf(result, round);
+      expect(rows).toHaveLength(2 * AI.length);
+      for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(predicted[row.profile]![KEY]!.value), 9);
+    }
+    expectSameRows(result, heldOut(estimator(), byRound, 'round', READ, CTX));
+  });
+
+  it('with an open round: its session predicted from every closed one, never learned from', () => {
+    const closed = [0, 1, 2].map((i) => session(i, fixedCars(i), { round: `r${i}` }));
+    const open = session(3, fixedCars(3), { round: 'r9', open: true });
+    const listed = [closed[0]!, open, closed[1]!, closed[2]!];
+    for (const leave of ['session', 'round'] as const) {
+      expectSameRows(heldOut(tailOnly() as Estimator<unknown>, listed, leave, READ, CTX), heldOut(estimator(), listed, leave, READ, CTX));
     }
   });
 });
