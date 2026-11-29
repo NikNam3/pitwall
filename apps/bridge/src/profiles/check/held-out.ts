@@ -8,7 +8,7 @@
 import { isPerRaceLength, known, RACE_LENGTHS, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { Neutral } from '@pitwall/analysis';
 import { chainOrder, type DeepReadonly, type Estimator, type EstimatorCtx, type EstimatorId, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
-import { isHumanProfile, runChain, runChainBase, sessionName, STAGES, statOf, type ChainBase, type ChainInput, type ChainResult, type ChainSession } from '../learn/chain.ts';
+import { isHumanProfile, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainResult, type ChainSession } from '../learn/chain.ts';
 import type { Worker as FoldThread } from 'node:worker_threads';
 import type { ResolvedValue } from '../resolve.ts';
 
@@ -138,8 +138,8 @@ export type HeldOutChainResult = { byEstimator: Record<EstimatorId, HeldOutResul
  */
 export function heldOutChain(input: ChainInput, leave: 'session' | 'round'): HeldOutChainResult {
   const plan = foldPlan(input.sessions, leave);
-  const { result: full, base } = runChainBase({ ...input, sessions: plan.once });
-  return assembleFolds(input, full, plan.units.map((unit) => foldRows(input, plan.once, unit, base)), plan.units.length);
+  const full = runChain({ ...input, sessions: plan.once });
+  return assembleFolds(input, full, plan.units.map((unit) => foldRows(input, plan.once, unit)), plan.units.length);
 }
 
 /** One held-out unit: its name (`HeldOutRow.held`) and its sessions by `heldName`. */
@@ -171,16 +171,16 @@ export function foldPlan(sessions: readonly ChainSession[], leave: 'session' | '
 export type FoldRows = Record<EstimatorId, { rows: HeldOutRow[]; settings: (RaceLength | 'unknown')[]; skipped: number }>;
 
 /**
- * One fold: `runChain` on the training sessions (`once` less the unit's), reusing the full run's groups (`base`); each
+ * One fold: `runChain` on the training sessions (`once` less the unit's), combined from scratch; each
  * held-out session's `observe` per stage, with the fold's learned values as reads (else the declared defaults); a row
  * per value of an estimator's own entries the fold predicts (at the session's setting for a per-setting entry, R68).
  */
-export function foldRows(input: ChainInput, once: readonly ChainSession[], unit: FoldUnit, base: ChainBase): FoldRows {
+export function foldRows(input: ChainInput, once: readonly ChainSession[], unit: FoldUnit): FoldRows {
   const order = chainOrder(input.estimators);
   const inUnit = new Set(unit.members);
   const members = once.filter((s) => inUnit.has(heldName(s.ref)));
   const training = once.filter((s) => !inUnit.has(heldName(s.ref)));
-  const fold = training.some((s) => !s.open) ? runChain({ ...input, sessions: training }, base) : undefined;
+  const fold = training.some((s) => !s.open) ? runChain({ ...input, sessions: training }) : undefined;
   const read: ReadValue = (profile, key) => fold?.values[profile]?.[key] ?? input.declared(profile, key);
   const entryOf = new Map(input.entries.map((d) => [d.key, d]));
   const out: FoldRows = Object.fromEntries(order.map((e) => [e.id, { rows: [], settings: [], skipped: 0 }]));
@@ -292,13 +292,13 @@ export async function heldOutFolds(o: HeldOutFoldsOptions): Promise<{ result: He
   const pool = o.threads > 1 && units.length > 0 ? await startFoldThreads(o.work as FoldWork, Math.min(o.threads, units.length)) : undefined;
   try {
     const started = performance.now();
-    const { result: full, base } = runChainBase({ ...input, sessions: plan.once });
+    const full = runChain({ ...input, sessions: plan.once });
     o.onFull?.((performance.now() - started) / 1000);
     let folds: FoldRows[];
     if (pool === undefined) {
       folds = units.map((unit, index) => {
         const t = performance.now();
-        const rows = foldRows(input, plan.once, unit, base);
+        const rows = foldRows(input, plan.once, unit);
         o.onFold?.({ index, of: plan.units.length, held: unit.held, seconds: (performance.now() - t) / 1000, rssMb: rssMb(), thread: 1 });
         return rows;
       });
@@ -307,7 +307,7 @@ export async function heldOutFolds(o: HeldOutFoldsOptions): Promise<{ result: He
       const order = chainOrder(input.estimators);
       for (const s of plan.once) for (const e of order) for (const stage of STAGES) statOf(e, s, stage, input);
       const onFold = o.onFold;
-      folds = await pool.run({ once: plan.once, stats: [...stats], base }, units, onFold === undefined ? undefined : (done) => onFold({ ...done, of: plan.units.length }));
+      folds = await pool.run({ once: plan.once, stats: [...stats] }, units, onFold === undefined ? undefined : (done) => onFold({ ...done, of: plan.units.length }));
     }
     return { result: assembleFolds(input, full, folds, units.length), foldsRun: units.length, foldsTotal: plan.units.length };
   } finally {
@@ -319,9 +319,9 @@ export async function heldOutFolds(o: HeldOutFoldsOptions): Promise<{ result: He
 export type FoldWorkerData = { foldWorker: true; work: FoldWork };
 /**
  * What a fold thread gets once the full run is done: the sessions without their projections (every statistic is in
- * `stats`, so none is measured there), the statistics, the full run's groups.
+ * `stats`, so none is measured there) and the statistics.
  */
-export type FoldThreadInit = { once: ChainSession[]; stats: [string, unknown][]; base: ChainBase };
+export type FoldThreadInit = { once: ChainSession[]; stats: [string, unknown][] };
 /** The messages to a fold thread: its init (first, once), then each fold to run by its index in fold order. */
 export type ToFoldWorker = ({ kind: 'init' } & FoldThreadInit) | { kind: 'fold'; index: number; unit: FoldUnit };
 /** A fold's rows (or the error that stopped it). */
@@ -400,7 +400,7 @@ async function startFoldThreads(work: FoldWork, count: number): Promise<FoldThre
           if (left === 0) resolve(out);
           else give(w);
         });
-        w.postMessage({ kind: 'init', once, stats: init.stats, base: init.base } satisfies ToFoldWorker);
+        w.postMessage({ kind: 'init', once, stats: init.stats } satisfies ToFoldWorker);
         give(w);
       });
     });

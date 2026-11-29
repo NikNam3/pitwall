@@ -96,29 +96,6 @@ export type ChainResult = {
   gameVersion: string | null;
 };
 
-/**
- * What a held-out fold reuses of the full run (task CHECKSPEED; plan 2 `:558`): per estimator, stage and entry (by
- * `baseKey`), its group's sessions in order with their race-length settings, each session's age-weighted statistic, and
- * the combine of all of them (a per-setting group's per setting). A fold whose age reference (the newest learnable
- * session, R26) is the full run's weights nothing again and combines only its held-out sessions: its total is the full
- * one less theirs (`subtract`, exact on per-session statistics). Plain data (structured-cloneable to a fold thread).
- */
-export type ChainBase = { newest: string; groups: Record<string, BaseGroup> };
-
-/** One group of the full run as `ChainBase` holds it. */
-export type BaseGroup = {
-  names: string[];
-  settings: Record<string, RaceLength | 'unknown'>;
-  weighted: Record<string, unknown>;
-  /** The combine of every session's weighted statistic (an estimate group). */
-  total?: unknown;
-  /** Per setting, the combine of its sessions' weighted statistics (a per-setting group). */
-  bySetting: Partial<Record<RaceLength, unknown>>;
-};
-
-/** A group's key in `ChainBase.groups`: by estimator, stage and one of its entries. */
-const baseKey = (e: Estimator<unknown>, stage: Stage, key: EntryKey): string => `${e.id}|${stage}|${key}`;
-
 /** The two stages (math §9.4, R44): AI-driven frames first, then human-driven ones with every AI-stage value fixed. */
 export type Stage = 'ai' | 'human';
 export const STAGES: readonly Stage[] = ['ai', 'human'];
@@ -302,10 +279,6 @@ type Run = {
   statsRead: Map<string, { ai?: unknown; human?: unknown }>;
   /** The estimators some estimator's `levelReads` names: only theirs get session values (user 2026-11-28 Q3). */
   levelRead: ReadonlySet<EstimatorId>;
-  /** The full run's groups a fold reuses: only when its age reference is the full run's (else every weight changes). */
-  reuse?: ChainBase;
-  /** The groups this run records for its folds (`runChainBase`). */
-  record?: ChainBase;
 };
 
 const get = (l: Learned, profile: ProfileId, key: EntryKey): ProfileValue | undefined => l.get(profile)?.get(key);
@@ -360,22 +333,8 @@ const teaches = (d: EntryDeclaration, s: ChainSession): boolean => {
   return d.type === 'driver' || !(equal.known && equal.value);
 };
 
-/**
- * One chain run over `i.sessions`, every profile (R33); with `from` (a held-out fold, `i.sessions` the full run's less
- * the held-out ones) the full run's groups reused where its age reference is the same: the same values, less work.
- */
-export function runChain(i: ChainInput, from?: ChainBase): ChainResult {
-  return chainRun(i, from, undefined);
-}
-
-/** `runChain` that also records the groups its held-out folds reuse (`ChainBase`). */
-export function runChainBase(i: ChainInput): { result: ChainResult; base: ChainBase } {
-  const base: ChainBase = { newest: '', groups: {} };
-  const result = chainRun(i, undefined, base);
-  return { result, base };
-}
-
-function chainRun(i: ChainInput, from: ChainBase | undefined, record: ChainBase | undefined): ChainResult {
+/** One chain run over `i.sessions`, every profile (R33). */
+export function runChain(i: ChainInput): ChainResult {
   if (i.sessions.length === 0) throw new Error('runChain: no session');
   const seen = new Set<string>();
   const once = i.sessions.filter((s) => {
@@ -398,10 +357,7 @@ function chainRun(i: ChainInput, from: ChainBase | undefined, record: ChainBase 
     bySession: { ai: new Map(), human: new Map() },
     statsRead: new Map(),
     levelRead: new Set(i.estimators.flatMap((e) => e.levelReads ?? [])),
-    ...(from !== undefined && from.newest === sessionName(newest.ref) && { reuse: from }),
-    ...(record !== undefined && { record }),
   };
-  if (record !== undefined) record.newest = sessionName(newest.ref);
   const order = chainOrder(i.estimators);
   for (const stage of STAGES) for (const e of order) runEstimator(run, e, stage);
   return finish(run);
@@ -428,7 +384,6 @@ function runEstimator(run: Run, e: Estimator<unknown>, stage: Stage): void {
   }
   const read = levelRead(run, e, stage, stageRead(run, stage));
   for (const g of groups.values()) {
-    const from = run.reuse?.groups[baseKey(e, stage, (g.roots[0] as EntryDeclaration).key)];
     const weighted: Weighted[] = g.sessions.flatMap((s) => {
       const raw = statOf(e, s, stage, run.i);
       if (raw === undefined) return [];
@@ -436,18 +391,15 @@ function runEstimator(run: Run, e: Estimator<unknown>, stage: Stage): void {
       const seenStats = run.statsRead.get(`${e.id}/${name}`) ?? {};
       seenStats[stage] = raw;
       run.statsRead.set(`${e.id}/${name}`, seenStats);
-      // a fold with the full run's age reference: the full run's weighted statistic, the same weight
-      const stat = from !== undefined && Object.hasOwn(from.weighted, name) ? from.weighted[name] : e.discount(raw, ageOf(run, s, stage));
-      return [{ s, name, raw, stat }];
+      return [{ s, name, raw, stat: e.discount(raw, ageOf(run, s, stage)) }];
     });
     if (weighted.length === 0) continue;
     const owned = new Set(g.roots.map((d) => d.key));
-    const totals = groupTotals(e, weighted, from);
+    const totals = groupTotals(e);
     const fitter = g.perSetting ? perSettingFitter(run, e, stage, g.roots, weighted, read, totals) : (r: ReadValue, list: readonly Weighted[]) => estimateFit(run, e, list, r, totals);
     const fit = withExclusions(run, weighted, (list, r) => fitter(r, list), read);
     const sensitivities = secants(run, e, fit,(r) => withExclusions(run, weighted, (list, rr) => fitter(rr, list), r).values, read, stage);
     keep(run, e, stage, fit, sensitivities, owned, !g.perSetting);
-    if (run.record !== undefined) recordGroup(run.record, e, stage, g.roots, g.perSetting, weighted, totals);
   }
   // session values only where an estimator's levelReads reads them (user 2026-11-28 Q3)
   if (run.levelRead.has(e.id)) sessionValues(run, e, stage, roots, read);
@@ -461,22 +413,10 @@ type GroupTotals = {
   bySetting: (list: readonly Weighted[], rl: RaceLength) => unknown;
 };
 
-/**
- * The group's combines, each list's once (by its sessions' names); with `from` (the full run's group) a list of the
- * full group's sessions less some is its total less theirs (`subtract`): a fold combines only its held-out sessions.
- */
-function groupTotals(e: Estimator<unknown>, weighted: readonly Weighted[], from: BaseGroup | undefined): GroupTotals {
+/** The group's combines, each list's once (by its sessions' names), from its sessions' weighted statistics. */
+function groupTotals(e: Estimator<unknown>): GroupTotals {
   const memo = new Map<string, unknown>();
-  const combineAll = (list: readonly unknown[]): unknown => list.reduce<unknown>((acc, stat) => e.combine(acc, stat), e.empty);
-  /** The full group's sessions `list` leaves out (of setting `rl` when given); undefined where `list` is no part of it. */
-  const leftOut = (list: readonly Weighted[], rl?: RaceLength): unknown[] | undefined => {
-    if (from === undefined || list !== weighted) return undefined;
-    const names = new Set(list.map((w) => w.name));
-    // every session the full group's, at the full run's weight
-    if (!list.every((w) => Object.hasOwn(from.weighted, w.name) && from.weighted[w.name] === w.stat)) return undefined;
-    return from.names.filter((n) => !names.has(n) && (rl === undefined || from.settings[n] === rl)).map((n) => from.weighted[n]);
-  };
-  const lessLeftOut = (whole: unknown, out: readonly unknown[]): unknown => (out.length === 0 ? whole : e.subtract(whole, combineAll(out)));
+  const combineAll = (list: readonly Weighted[]): unknown => list.reduce<unknown>((acc, w) => e.combine(acc, w.stat), e.empty);
   const memoised = (key: string, compute: () => unknown): unknown => {
     if (memo.has(key)) return memo.get(key);
     const value = compute();
@@ -484,38 +424,13 @@ function groupTotals(e: Estimator<unknown>, weighted: readonly Weighted[], from:
     return value;
   };
   return {
-    total: (list) =>
-      memoised(list.map((w) => w.name).join(','), () => {
-        const out = from?.total === undefined ? undefined : leftOut(list);
-        return out === undefined ? combineAll(list.map((w) => w.stat)) : lessLeftOut(from?.total, out);
-      }),
+    total: (list) => memoised(list.map((w) => w.name).join(','), () => combineAll(list)),
     bySetting: (list, rl) => {
       const members = list.filter((w) => w.s.slice.settings.raceLength === rl);
       if (members.length === 0) return undefined;
-      return memoised(`${rl}#${members.map((w) => w.name).join(',')}`, () => {
-        const whole = from?.bySetting[rl];
-        const out = whole === undefined ? undefined : leftOut(list, rl);
-        return out === undefined ? combineAll(members.map((w) => w.stat)) : lessLeftOut(whole, out);
-      });
+      return memoised(`${rl}#${members.map((w) => w.name).join(',')}`, () => combineAll(members));
     },
   };
-}
-
-/** Records a full run's group for its folds (`ChainBase`), under each of its entries. */
-function recordGroup(into: ChainBase, e: Estimator<unknown>, stage: Stage, roots: readonly EntryDeclaration[], perSetting: boolean, weighted: readonly Weighted[], totals: GroupTotals): void {
-  const group: BaseGroup = {
-    names: weighted.map((w) => w.name),
-    settings: Object.fromEntries(weighted.map((w) => [w.name, w.s.slice.settings.raceLength])),
-    weighted: Object.fromEntries(weighted.map((w) => [w.name, w.stat])),
-    bySetting: {},
-  };
-  if (perSetting) {
-    for (const rl of RACE_LENGTHS) {
-      const t = totals.bySetting(weighted, rl);
-      if (t !== undefined) group.bySetting[rl] = t;
-    }
-  } else group.total = totals.total(weighted);
-  for (const d of roots) into.groups[baseKey(e, stage, d.key)] = group;
 }
 
 /** `fit` over every session, and for each profile with excluded sessions over the rest (C62a: per profile). */
