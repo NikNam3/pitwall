@@ -12,7 +12,7 @@ About 4,400 clean race laps (all cars), well covered only at Austin (4 races, 1,
 
 ## The four anchor weekends
 
-Pick from each row one track that is on the league calendar (or the first in the row). Check the game's compound allocation on the tyre screen and tick the compounds you got.
+Pick from each row one track that is on the league calendar (or the first in the row). In the game you choose soft, medium and hard only; the track decides which actual compound (C1–C6) each one is. The column below is the real-F1 allocation from memory: the game's may differ, and the first weekend shows it. Pitwall records the actual compound of every lap, so the supervisor ticks the tally after each import.
 
 | # | Track kind | Track (pick one) | Covers | Done |
 |---|---|---|---|---|
@@ -21,7 +21,7 @@ Pick from each row one track that is on the league calendar (or the first in the
 | 3 | fast, long lap | Silverstone · Spa | C1–C3 (Silverstone) / C2–C4 (Spa) | [ ] |
 | 4 | street circuit | Baku · Jeddah | C3–C5 (and C6, if the game has it) | [ ] |
 
-Compound tally (tick when a compound has ≥ 2 long stints of 10+ laps somewhere): C1 [ ] · C2 [ ] · C3 [ ] · C4 [ ] · C5 [ ] · C6 [ ]
+Compound tally (ticked by the supervisor after import, when an actual compound has ≥ 2 long stints of 10+ laps somewhere): C1 [ ] · C2 [ ] · C3 [ ] · C4 [ ] · C5 [ ] · C6 [ ]
 
 ## Before each weekend
 
@@ -36,7 +36,7 @@ Compound tally (tick when a compound has ≥ 2 long stints of 10+ laps somewhere
 ## The weekend
 
 **Practice** (one full session, or FP1–FP3):
-- [ ] A long run on each compound of the weekend: **10+ laps** each, on high fuel, no quali sims in between.
+- [ ] A long run on **soft, medium and hard**: **10+ laps** each, on high fuel, no quali sims in between.
 - [ ] A short quali sim at the end (2–3 push laps).
 - [ ] At least one in-lap and out-lap through the pit lane (teaches pit-lane loss on this track).
 - The AI cars run their own programmes: no action needed, they are most of the data.
