@@ -44,3 +44,19 @@ sbatch --export=ALL,THREADS=<from smoke>,MODE=from-neutral --dependency=afterok:
 ```
 
 The progress lines on stderr (`fold i/N … s rss … MB`) land in `pitwall-check-<jobid>.out`. Results: `~/pitwall-out/check-<mode>-<jobid>/check-all.json`; copy back with `scp -r <ethz-user>@euler.ethz.ch:pitwall-out/check-* .`.
+
+## When the rules version changed (a rebuild first)
+
+The commit's preflight reports stale sessions: rebuild on Euler (needs the recordings there), then chain the jobs:
+
+```sh
+WITH_RECORDINGS=1 scripts/euler/pack.sh <ethz-user> <commit>     # laptop: sends only recordings not there yet
+# Euler login node:
+tar xzf pitwall-<sha>.tar.gz && bash pitwall-<sha>/scripts/euler/setup.sh <sha>
+R=$(sbatch --parsable ~/pitwall/scripts/euler/rebuild.sbatch)
+S=$(sbatch --parsable --dependency=afterok:$R ~/pitwall/scripts/euler/smoke.sbatch)
+P=$(sbatch --parsable --dependency=afterok:$S --export=ALL,THREADS=48,MODE=plain ~/pitwall/scripts/euler/check.sbatch)
+sbatch --dependency=afterok:$P --export=ALL,THREADS=48,MODE=from-neutral ~/pitwall/scripts/euler/check.sbatch
+```
+
+Every job passes `--exclude <data>/exclude-start-practice.json` when that file is in the data dir.
