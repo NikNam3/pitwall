@@ -31,6 +31,7 @@ const OPTIONS = {
   threads: { type: 'string' },
   preflight: { type: 'boolean' },
   'max-folds': { type: 'string' },
+  exclude: { type: 'string' },
   against: { type: 'string' },
   compare: { type: 'string' },
   profiles: { type: 'string' },

@@ -60,10 +60,10 @@ export type CheckAllMeta = {
   endedAt: string;
   wallSeconds: number;
   peakRssMb: number;
-  /** The stored sessions `--exclude` left out (0 without it). Optional only as the test phase's type stub: required once implemented. */
-  excluded?: number;
-  /** The `--exclude` file's path, null without it. Optional only as the test phase's type stub: required once implemented. */
-  excludeFile?: string | null;
+  /** The stored sessions `--exclude` left out (0 without it). */
+  excluded: number;
+  /** The `--exclude` file's path, null without it. */
+  excludeFile: string | null;
 };
 
 /**
@@ -83,6 +83,8 @@ export type CheckRunOptions = {
   threads?: number;
   maxFolds?: number;
   progress?: (line: string) => void;
+  /** `--exclude`: the stored sessions it left out and its file, for `meta` (none without it). */
+  excluded?: { count: number; file: string };
 };
 
 /** `check --all` over sessions already read (CHECKSPEED round 3): the folds' rows, each estimator's report, the run's `meta`. */
@@ -130,6 +132,8 @@ export async function runCheckAll(o: CheckRunOptions): Promise<CheckAllReport> {
       endedAt: endedAt.toISOString(),
       wallSeconds,
       peakRssMb,
+      excluded: o.excluded?.count ?? 0,
+      excludeFile: o.excluded?.file ?? null,
     },
   };
 }
@@ -147,8 +151,8 @@ export type CheckPreflightReport = {
   availableParallelism: number;
   nodeVersion: string;
   dataDir: string;
-  /** The stored sessions `--exclude` left out (0 without it). Optional only as the test phase's type stub: required once implemented. */
-  excluded?: number;
+  /** The stored sessions `--exclude` left out (0 without it). */
+  excluded: number;
 };
 
 /** `checkPreflight`'s input: the stored rows (no projection is read, nothing rebuilt), the estimators, the held-out unit, the threads asked (default 1). */
@@ -159,6 +163,8 @@ export type CheckPreflightOptions = {
   threads?: number;
   /** `--exclude`: the listed sessions left out, as if not stored. */
   exclude?: ExcludeList;
+  /** Where a listed session not stored is reported, one line each. */
+  err?: (line: string) => void;
 };
 
 /**
@@ -173,7 +179,8 @@ export async function checkPreflight(o: CheckPreflightOptions): Promise<{ code: 
     import('../../profiles/check/stored-slices.ts'),
     import('@pitwall/engine/readers'),
   ]);
-  const { repo, weekendIds, rulesVersion, trackId } = o.slices;
+  const { weekendIds, rulesVersion, trackId } = o.slices;
+  const { repo, excluded } = await excluding(o.slices.repo, o.exclude, o.err);
   const sessions = new Map<string, StoredSessionRow[]>();
   for (const weekendId of weekendIds) {
     for (const row of repo.sessionsOf(weekendId)) {
@@ -202,6 +209,7 @@ export async function checkPreflight(o: CheckPreflightOptions): Promise<{ code: 
     availableParallelism: availableParallelism(),
     nodeVersion: process.version,
     dataDir: o.slices.dataDir,
+    excluded,
   };
   return { code: stale.length > 0 || complete.length === 0 ? 1 : 0, report };
 }
@@ -212,6 +220,7 @@ function preflightText(r: CheckPreflightReport): string[] {
     `rules version ${r.rulesVersion}`,
     `data dir ${r.dataDir}`,
     `stored sessions ${r.sessions.total}, complete ${r.sessions.complete}, stale ${r.sessions.stale}${r.sessions.stale > 0 ? ' (a rebuild first: pitwall reprocess)' : ''}`,
+    `excluded ${r.excluded}`,
     `folds ${r.folds}`,
     `threads ${r.threads} (available parallelism ${r.availableParallelism})`,
     `node ${r.nodeVersion}`,
@@ -253,7 +262,8 @@ export type CheckAllOptions = {
 /** `check --all` over the stored sessions (M7a): read (each made current first, C61), then `runCheckAll`; statistics in memory (a diagnostic stores nothing, C47; review I11). */
 export async function checkAll(o: CheckAllOptions): Promise<CheckAllReport> {
   // the final association (readStoredSlices' default with the data dir's corrections; review H2, I3)
-  const { sessions, dataErrors } = await cliStoredSlices(o.slices);
+  const { slices, excluded } = await excludingSlices(o.slices, o.exclude);
+  const { sessions, dataErrors } = await cliStoredSlices(slices);
   return runCheckAll({
     sessions,
     chain: o.chain,
@@ -265,7 +275,26 @@ export async function checkAll(o: CheckAllOptions): Promise<CheckAllReport> {
     ...(o.threads !== undefined && { threads: o.threads }),
     ...(o.maxFolds !== undefined && { maxFolds: o.maxFolds }),
     ...(o.progress !== undefined && { progress: o.progress }),
+    ...(o.exclude !== undefined && { excluded: { count: excluded, file: o.exclude.file } }),
   });
+}
+
+/**
+ * `repo` without `exclude`'s sessions (`excludingRepo`: as if not stored), one line on `err` per listed session not
+ * stored; `repo` as it is without a list.
+ */
+async function excluding(repo: CheckRepository, exclude: ExcludeList | undefined, err: ((line: string) => void) | undefined): Promise<{ repo: CheckRepository; excluded: number }> {
+  if (exclude === undefined) return { repo, excluded: 0 };
+  const { excludingRepo, notStoredLine } = await import('../../profiles/check/stored-slices.ts');
+  const out = excludingRepo(repo, exclude.sessions);
+  for (const r of out.missing) err?.(notStoredLine(r));
+  return { repo: out.repo, excluded: out.excluded };
+}
+
+/** The stored slices' options with `exclude`'s sessions left out of their repository (`excluding`), a missing one reported on their `err`. */
+async function excludingSlices<S extends { repo: CheckRepository; err: (line: string) => void }>(slices: S, exclude: ExcludeList | undefined): Promise<{ slices: S; excluded: number }> {
+  const { repo, excluded } = await excluding(slices.repo, exclude, slices.err);
+  return { slices: { ...slices, repo }, excluded };
 }
 
 /** `pitwall profiles learn [--from-neutral] [--json <file>]` (M7): fit everything over the complete stored sessions. */
@@ -294,7 +323,7 @@ export type LearnAllOptions = Omit<CheckAllOptions, 'leave'>;
 export async function learnAll(o: LearnAllOptions): Promise<LearnAllReport> {
   const [{ memoryStatsCache, runChain }, { known, unknown }] = await Promise.all([import('../../profiles/learn/chain.ts'), import('@pitwall/domain')]);
   const started = performance.now();
-  const { sessions, dataErrors } = await cliStoredSlices(o.slices);
+  const { sessions, dataErrors } = await cliStoredSlices((await excludingSlices(o.slices, o.exclude)).slices);
   const used = sessions.filter((s) => !s.open).length;
   // a diagnostic stores nothing: its statistics in memory (C47; review I11)
   const result = sessions.length === 0 ? null : runChain({ ...o.chain, sessions, stats: memoryStatsCache() });
@@ -346,7 +375,7 @@ export async function closureAll(o: LearnAllOptions): Promise<ClosureReport> {
     import('../../profiles/learn/chain.ts'),
     import('@pitwall/analysis'),
   ]);
-  const { sessions: read, dataErrors } = await cliStoredSlices(o.slices);
+  const { sessions: read, dataErrors } = await cliStoredSlices((await excludingSlices(o.slices, o.exclude)).slices);
   const seen = new Set<string>();
   const sessions = read.filter((s) => {
     const name = sessionName(s.ref);
@@ -385,7 +414,7 @@ export function parseLearnArgs(positionals: readonly string[], values: ProfilesV
   const [verb, ...extra] = positionals;
   if (verb !== 'learn') throw new UsageError(`expected profiles learn, got "${verb ?? ''}"`);
   if (extra.length > 0) throw new UsageError(`profiles learn takes no argument, got "${extra.join(' ')}"`);
-  return { fromNeutral: values['from-neutral'] === true, ...(values.json !== undefined && { json: values.json }) };
+  return { fromNeutral: values['from-neutral'] === true, ...(values.json !== undefined && { json: values.json }), ...(values.exclude !== undefined && { exclude: values.exclude }) };
 }
 
 /** `check <estimatorId>` or `check --all` with its flags (`--leave` defaults to `session`); a usage error otherwise. */
@@ -408,6 +437,7 @@ export function parseCheckArgs(positionals: readonly string[], values: ProfilesV
     ...(values.threads !== undefined && { threads: wholeNumber('--threads', values.threads) }),
     ...(values.preflight === true && { preflight: true }),
     ...(values['max-folds'] !== undefined && { maxFolds: wholeNumber('--max-folds', values['max-folds']) }),
+    ...(values.exclude !== undefined && { exclude: values.exclude }),
   } as const;
   return all ? { all: true, ...rest } : { estimator: estimator as string, ...rest };
 }
@@ -428,11 +458,29 @@ export function findEstimator(id: string, estimators: readonly Estimator<unknown
 
 /**
  * The sessions of an `--exclude <file>` (`{ note?, sessions: [{ sessionUid, weekendId }, …] }`), in the file's order; a
- * file that cannot be read or is not of that shape is a usage error naming `--exclude` (C3). Stub of the test phase.
+ * file that cannot be read or is not of that shape is a usage error naming `--exclude` (C3).
  */
 export function readExcludeFile(path: string): SessionRef[] {
-  throw new Error(`readExcludeFile(${path}): not implemented (CHECKSPEED --exclude, test phase stub)`);
+  let json: unknown;
+  try {
+    json = JSON.parse(readFileSync(path, 'utf8'));
+  } catch (error) {
+    throw new UsageError(`--exclude ${path}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const shape = `--exclude ${path}: not { note?, sessions: [{ sessionUid, weekendId }, …] }`;
+  if (typeof json !== 'object' || json === null || Array.isArray(json)) throw new UsageError(shape);
+  const sessions = (json as Record<string, unknown>)['sessions'];
+  if (!Array.isArray(sessions)) throw new UsageError(shape);
+  return sessions.map((entry: unknown, i): SessionRef => {
+    const e = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? (entry as Record<string, unknown>) : {};
+    const { sessionUid, weekendId } = e;
+    if (typeof sessionUid !== 'string' || typeof weekendId !== 'string') throw new UsageError(`${shape}: entry ${i}`);
+    return { sessionUid, weekendId };
+  });
 }
+
+/** `--exclude <file>` read (a usage error when malformed), or none without it. */
+const excludeListOf = (path: string | undefined): ExcludeList | undefined => (path === undefined ? undefined : { file: path, sessions: readExcludeFile(path) });
 
 /** Today's numbers of `--against <file>`: `{ meanAbs?, coverage80? }`. */
 function readAgainst(path: string): TodaysNumbers {
@@ -491,7 +539,7 @@ export async function cliStoredSlices(
  * stored sessions (`learnAll`), the report printed, `--json` written. A diagnostic (C47): it never saves; beside a
  * bridge it refuses (the store is the bridge's, review B4: learn through the running bridge).
  */
-async function learn(o: LearnOptions, io: CliIo): Promise<number> {
+async function learn(o: LearnOptions, exclude: ExcludeList | undefined, io: CliIo): Promise<number> {
   const { bridgeHolds, bridgeLockPath } = await import('../../profiles/data-lock.ts');
   const root = dataRoot(io.env);
   const holder = bridgeHolds(root);
@@ -499,7 +547,7 @@ async function learn(o: LearnOptions, io: CliIo): Promise<number> {
     io.err(`pitwall: a bridge holds the data dir ${root} (${bridgeLockPath(root)}, pid ${holder.pid}): profiles learn never saves beside it; learn through the running bridge`);
     return 1;
   }
-  return overStored({ fromNeutral: o.fromNeutral }, io, async (input) => {
+  return overStored({ fromNeutral: o.fromNeutral, ...(exclude !== undefined && { exclude }) }, io, async (input) => {
     const report = await learnAll(input);
     io.out(`${report.sessions} stored sessions read, ${report.used} learned from, ${report.values.length} values in ${(report.durationMs / 1000).toFixed(1)} s, peak memory ${(report.peakRssBytes / 2 ** 20).toFixed(0)} MiB (nothing saved)`);
     for (const v of report.values) {
@@ -538,10 +586,10 @@ async function closureRun(o: ClosureOptions, io: CliIo): Promise<number> {
  * `check --all` from the CLI (M7a): every registered estimator in chain order over the complete stored sessions
  * (`overStored`); the report per estimator printed, `--json` written. A diagnostic (C47): nothing stored.
  */
-async function runAll(o: Extract<CheckOptions, { all: true }>, io: CliIo): Promise<number> {
+async function runAll(o: Extract<CheckOptions, { all: true }>, exclude: ExcludeList | undefined, io: CliIo): Promise<number> {
   const { reportText } = await import('../../profiles/check/report.ts');
-  if (o.preflight === true) return preflightRun(o, io);
-  return overStored({ fromNeutral: o.fromNeutral, ...(o.track !== undefined && { track: o.track }) }, io, async (input) => {
+  if (o.preflight === true) return preflightRun(o, exclude, io);
+  return overStored({ fromNeutral: o.fromNeutral, ...(o.track !== undefined && { track: o.track }), ...(exclude !== undefined && { exclude }) }, io, async (input) => {
     // progress on stderr only: stdout and --json stay the report (CHECKSPEED round 3)
     const report = await checkAll({
       ...input,
@@ -561,9 +609,10 @@ async function runAll(o: Extract<CheckOptions, { all: true }>, io: CliIo): Promi
  * The chain's input over the complete stored sessions as the diagnostic CLIs read them (`check --all`, `learn`): every
  * registered estimator, its priors every value's declared default (C86; `fromNeutral`: each entry's neutral start, a
  * game-stated one kept), its exclusions the profile files'; the CLI's own rebuild for a stale session (never beside a
- * bridge, C61). `use` gets it; the database and the rebuild are closed after. Without a database: a line on `io.err`, 1.
+ * bridge, C61); `exclude`'s sessions left out as if not stored. `use` gets it; the database and the rebuild are closed
+ * after. Without a database: a line on `io.err`, 1.
  */
-export async function overStored(o: { fromNeutral: boolean; track?: number }, io: CliIo, use: (input: Omit<CheckAllOptions, 'leave'>) => Promise<number>): Promise<number> {
+export async function overStored(o: { fromNeutral: boolean; track?: number; exclude?: ExcludeList }, io: CliIo, use: (input: Omit<CheckAllOptions, 'leave'>) => Promise<number>): Promise<number> {
   const [{ openDatabase }, { rulesVersion, SOURCE_ROOT }, { WeekendRepository }, tracks, { StaleSessions }, { registryChain }] = await Promise.all([
     import('../../storage/db.ts'),
     import('../../storage/rules-version.ts'),
@@ -612,6 +661,7 @@ export async function overStored(o: { fromNeutral: boolean; track?: number }, io
       work,
       fromNeutral: o.fromNeutral,
       expectedOf,
+      ...(o.exclude !== undefined && { exclude: o.exclude }),
     });
   } finally {
     await stale?.close();
@@ -624,7 +674,7 @@ export async function overStored(o: { fromNeutral: boolean; track?: number }, io
  * nothing rebuilt, nothing fitted), every registered estimator with `--all`, else the one named (supervisor ruling Q2
  * a); printed, `--json` written; exit 1 when a session it would read is stale or none is complete.
  */
-async function preflightRun(o: CheckOptions, io: CliIo): Promise<number> {
+async function preflightRun(o: CheckOptions, exclude: ExcludeList | undefined, io: CliIo): Promise<number> {
   const [{ FEATURES }, { openDatabase }, { rulesVersion, SOURCE_ROOT }, { WeekendRepository }] = await Promise.all([
     import('../../features/index.generated.ts'),
     import('../../storage/db.ts'),
@@ -648,6 +698,8 @@ async function preflightRun(o: CheckOptions, io: CliIo): Promise<number> {
       estimators,
       leave: o.leave,
       ...(o.threads !== undefined && { threads: o.threads }),
+      ...(exclude !== undefined && { exclude }),
+      err: (line) => io.err(line),
     });
     for (const line of preflightText(report)) io.out(line);
     if (o.json !== undefined) writeFileSync(o.json, `${JSON.stringify(report, null, 2)}\n`);
@@ -664,11 +716,16 @@ const profilesOf = (a: Association): ProfileId[] =>
   [a.track, ...a.car, ...Object.values(a.tyre), ...a.aiDriver, ...a.humanDriver].filter((p): p is ProfileId => p !== null);
 
 export async function run(positionals: string[], values: ProfilesValues, io: CliIo): Promise<number> {
-  if (positionals[0] === 'learn') return learn(parseLearnArgs(positionals, values), io);
+  if (positionals[0] === 'learn') {
+    const o = parseLearnArgs(positionals, values);
+    return learn(o, excludeListOf(o.exclude), io);
+  }
   if (positionals[0] === 'closure') return closureRun(parseClosureArgs(positionals, values), io);
   const o = parseCheckArgs(positionals, values);
-  if (o.preflight === true) return preflightRun(o, io);
-  if (o.all === true) return runAll(o, io);
+  // the list read first: a malformed one is a usage error before anything is opened (C3)
+  const exclude = excludeListOf(o.exclude);
+  if (o.preflight === true) return preflightRun(o, exclude, io);
+  if (o.all === true) return runAll(o, exclude, io);
   const against = o.against === undefined ? undefined : readAgainst(o.against);
   const [
     { ALL_ENTRIES, entryOf, neutralOf, ZERO_POINTS },
@@ -724,7 +781,8 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
         }
       };
       const { sessions, dataErrors } = await cliStoredSlices({
-        repo,
+        // `--exclude`: the listed sessions as if not stored
+        repo: (await excluding(repo, exclude, io.err)).repo,
         weekendIds: repo.weekendIds(),
         track: (row) => (row.pwrecPath === null ? tracks.loadTrackFile(row.trackId, tracks.TRACKS_DIR) : tracks.recordingTrack(row.pwrecPath, row.trackId, tracks.TRACKS_DIR)),
         ...(o.track !== undefined && { trackId: o.track }),

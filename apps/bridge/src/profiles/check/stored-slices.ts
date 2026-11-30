@@ -56,6 +56,35 @@ export type StoredSlots = { trackId: number; cars: readonly ({ teamId: number; d
 /** What the check reads of the weekend repository: rows, projections (of current sessions only, C61) and final-basis inputs. */
 export type CheckRepository = Pick<WeekendRepository, 'sessionsOf' | 'sessionOf' | 'projectionOf' | 'finalBasisInputs' | 'seatSessionsBefore'>;
 
+/** `excludingRepo`'s result: the repository without the listed sessions, how many listed ones are stored, and the listed ones that are not. */
+export type ExcludingRepo = { repo: CheckRepository; excluded: number; missing: SessionRef[] };
+
+/**
+ * `repo` with every `listed` session (by session uid + weekend id, every feed) left out, as if not stored: no row, no
+ * projection, never an earlier session of a seat (so no round or basis member, no rebuild). `excluded` counts the
+ * listed sessions stored (any track); `missing` the listed ones not stored, in the list's order, each once.
+ */
+export function excludingRepo(repo: CheckRepository, listed: readonly SessionRef[]): ExcludingRepo {
+  const keys = new Set(listed.map(refKey));
+  const unique = [...new Map(listed.map((r) => [refKey(r), r])).values()];
+  const isStored = (r: SessionRef): boolean => repo.sessionsOf(r.weekendId).some((row) => row.sessionUid === r.sessionUid);
+  const kept = (r: SessionRef): boolean => !keys.has(refKey(r));
+  return {
+    repo: {
+      sessionsOf: (weekendId) => repo.sessionsOf(weekendId).filter(kept),
+      sessionOf: (key) => (kept(key) ? repo.sessionOf(key) : undefined),
+      projectionOf: async (key) => (kept(key) ? repo.projectionOf(key) : undefined),
+      finalBasisInputs: (key) => repo.finalBasisInputs(key),
+      seatSessionsBefore: (weekendId, player, startedAt) => repo.seatSessionsBefore(weekendId, player, startedAt).filter(kept),
+    },
+    excluded: unique.filter(isStored).length,
+    missing: unique.filter((r) => !isStored(r)),
+  };
+}
+
+/** The line a listed session not stored gets (`--exclude`). */
+export const notStoredLine = (r: SessionRef): string => `pitwall: --exclude lists ${refKey(r)}: not stored`;
+
 export type ReadCheckOptions = {
   repo: CheckRepository;
   /** Every stored weekend id. */
