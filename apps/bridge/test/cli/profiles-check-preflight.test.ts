@@ -94,6 +94,7 @@ describe('checkPreflight: what the check would read and run, without a fit (CHEC
         availableParallelism: availableParallelism(),
         nodeVersion: process.version,
         dataDir: dir,
+        excluded: 0,
       });
       expect(est.calls(), 'no statistic measured, nothing fitted').toBe(0);
     }
