@@ -4,7 +4,8 @@
 //   same folds of a run without the option, and `meta` says `foldsRun: n` of `foldsTotal: N`;
 // - progress: one line per finished stage (`full chain done <s> s`, per fold `fold <i>/<N> <id> <s> s rss <MB> MB` with
 //   its thread, then `done <s> s peak rss <MB> MB`), on the progress sink only (the CLI's stderr), never in the report;
-// - `meta: { rulesVersion, threads, foldsRun, foldsTotal, nodeVersion, startedAt, endedAt, wallSeconds, peakRssMb }`,
+// - `meta: { rulesVersion, threads, foldsRun, foldsTotal, nodeVersion, startedAt, endedAt, wallSeconds, peakRssMb,
+//   excluded, excludeFile }` (the last two: `--exclude`'s count and path, 0 and null without it),
 //   the report minus `meta` deep equal at any thread count (`scripts/euler/verify-smoke.ts` compares exactly that);
 // - threads default 1 (never the core count).
 // Synthetic sessions only (C84): the oracle's toy world, its folds built by the worker from `fold-world.ts`.
@@ -62,7 +63,10 @@ describe('runCheckAll: the run facts (CHECKSPEED round 3)', () => {
   it('meta holds exactly the keys verify-smoke reads: rules version, threads, folds run of total, node version, ISO times, wall seconds, peak RSS', async () => {
     const { report } = await check({ threads: 2 });
     const meta = metaOf(report);
-    expect(Object.keys(meta).sort()).toEqual(['endedAt', 'foldsRun', 'foldsTotal', 'nodeVersion', 'peakRssMb', 'rulesVersion', 'startedAt', 'threads', 'wallSeconds']);
+    expect(Object.keys(meta).sort()).toEqual(['endedAt', 'excludeFile', 'excluded', 'foldsRun', 'foldsTotal', 'nodeVersion', 'peakRssMb', 'rulesVersion', 'startedAt', 'threads', 'wallSeconds']);
+    // without --exclude: none left out, no file (CHECKSPEED, the exclude list)
+    expect(meta.excluded).toBe(0);
+    expect(meta.excludeFile).toBeNull();
     expect(meta.rulesVersion).toBe(chainWork(ARGS).rulesVersion);
     expect(meta.threads).toBe(2);
     expect(meta.foldsTotal).toBe(report.folds);

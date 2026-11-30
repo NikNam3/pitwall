@@ -25,8 +25,8 @@ import { UsageError } from '../usage.ts';
  * Plan 2 Task M7a) every registered estimator in chain order, one chain run per fold.
  */
 export type CheckOptions =
-  | { estimator: string; all?: undefined; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string; threads?: number; preflight?: boolean; maxFolds?: number }
-  | { estimator?: undefined; all: true; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string; threads?: number; preflight?: boolean; maxFolds?: number };
+  | { estimator: string; all?: undefined; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string; threads?: number; preflight?: boolean; maxFolds?: number; exclude?: string }
+  | { estimator?: undefined; all: true; leave: 'session' | 'round'; track?: number; fromNeutral: boolean; json?: string; against?: string; threads?: number; preflight?: boolean; maxFolds?: number; exclude?: string };
 
 /** The flags `pitwall profiles` reads. */
 export type ProfilesValues = {
@@ -42,7 +42,12 @@ export type ProfilesValues = {
   preflight?: boolean | undefined;
   /** `--max-folds <n>`: the full chain once, then only the first n folds in the check's fold order (a whole number ≥ 1). */
   'max-folds'?: string | undefined;
+  /** `--exclude <file>`: the sessions `{ note?, sessions: [{ sessionUid, weekendId }] }` lists left out entirely, as if not chosen (CHECKSPEED, the exclude list). */
+  exclude?: string | undefined;
 };
+
+/** `--exclude <file>`: the listed sessions, and the file's path (CHECKSPEED, the exclude list). */
+export type ExcludeList = { file: string; sessions: readonly SessionRef[] };
 
 /** `check --all`'s run facts (CHECKSPEED round 3; `scripts/euler/verify-smoke.ts` reads them): ISO times, peak RSS of every thread. */
 export type CheckAllMeta = {
@@ -55,6 +60,10 @@ export type CheckAllMeta = {
   endedAt: string;
   wallSeconds: number;
   peakRssMb: number;
+  /** The stored sessions `--exclude` left out (0 without it). Optional only as the test phase's type stub: required once implemented. */
+  excluded?: number;
+  /** The `--exclude` file's path, null without it. Optional only as the test phase's type stub: required once implemented. */
+  excludeFile?: string | null;
 };
 
 /**
@@ -138,6 +147,8 @@ export type CheckPreflightReport = {
   availableParallelism: number;
   nodeVersion: string;
   dataDir: string;
+  /** The stored sessions `--exclude` left out (0 without it). Optional only as the test phase's type stub: required once implemented. */
+  excluded?: number;
 };
 
 /** `checkPreflight`'s input: the stored rows (no projection is read, nothing rebuilt), the estimators, the held-out unit, the threads asked (default 1). */
@@ -146,6 +157,8 @@ export type CheckPreflightOptions = {
   estimators: readonly Estimator<unknown>[];
   leave: 'session' | 'round';
   threads?: number;
+  /** `--exclude`: the listed sessions left out, as if not stored. */
+  exclude?: ExcludeList;
 };
 
 /**
@@ -233,6 +246,8 @@ export type CheckAllOptions = {
   leave: 'session' | 'round';
   fromNeutral: boolean;
   expectedOf: (key: EntryKey) => Expected | undefined;
+  /** `--exclude`: the listed sessions left out entirely, as if not stored; one line on `slices.err` per listed session not stored. */
+  exclude?: ExcludeList;
 } & Pick<CheckRunOptions, 'threads' | 'maxFolds' | 'progress'>;
 
 /** `check --all` over the stored sessions (M7a): read (each made current first, C61), then `runCheckAll`; statistics in memory (a diagnostic stores nothing, C47; review I11). */
@@ -254,7 +269,7 @@ export async function checkAll(o: CheckAllOptions): Promise<CheckAllReport> {
 }
 
 /** `pitwall profiles learn [--from-neutral] [--json <file>]` (M7): fit everything over the complete stored sessions. */
-export type LearnOptions = { fromNeutral: boolean; json?: string };
+export type LearnOptions = { fromNeutral: boolean; json?: string; exclude?: string };
 
 /**
  * `profiles learn`'s report (M7; the supervisor's learn-all run at the ready marker): the stored sessions read, the run's
@@ -409,6 +424,14 @@ export function findEstimator(id: string, estimators: readonly Estimator<unknown
   if (found !== undefined) return found;
   const ids = estimators.map((e) => e.id).sort();
   throw new UsageError(`no estimator "${id}"; registered: ${ids.length === 0 ? 'none' : ids.join(', ')}`);
+}
+
+/**
+ * The sessions of an `--exclude <file>` (`{ note?, sessions: [{ sessionUid, weekendId }, …] }`), in the file's order; a
+ * file that cannot be read or is not of that shape is a usage error naming `--exclude` (C3). Stub of the test phase.
+ */
+export function readExcludeFile(path: string): SessionRef[] {
+  throw new Error(`readExcludeFile(${path}): not implemented (CHECKSPEED --exclude, test phase stub)`);
 }
 
 /** Today's numbers of `--against <file>`: `{ meanAbs?, coverage80? }`. */
