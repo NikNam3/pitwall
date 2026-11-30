@@ -960,6 +960,20 @@
         "not in the acceptance gate (a segment)",
         "duration 4969.229 ms"
       ]
+    },
+    {
+      "file": "race-simulated-end.pwrec.gz",
+      "source": "2026-11-21_00-32-33_09c69486b4326520_car19.pwrec.gz (bridge recording of the check data, player car 19)",
+      "fromS": 1611,
+      "toS": 1623.1,
+      "records": 2978,
+      "features": [
+        "929 623 bytes; sha256 1799cbc2d74cd9c614f2b65bf4180c1379ffe838a2b86e52ae6f74d7c9fd1105; context Session and Participants in front; track 31, 50-lap race of 2026-11-21 (session 704413697999791392, weekend 2679290778)",
+        "the player (car 19) retires on lap 16: RTMT at 1622.005; in the next LapData (1622.058) every AI car's currentLapNum jumps from 16 to 50 with resultStatus 3 (the game simulates the rest of the race; session time does not jump); SEND at 1623.044",
+        "no car crosses the line inside the segment: every car is on lap 16 until the jump",
+        "not in the acceptance gate (a segment)",
+        "duration 12080.418 ms"
+      ]
     }
   ]
 }
