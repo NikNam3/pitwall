@@ -25,7 +25,7 @@ Compound tally (tick when a compound has ≥ 2 long stints of 10+ laps somewhere
 
 ## Before each weekend
 
-- [ ] Your local **bridge** records (not pitwall-recorder, which still stores the game's simulated laps; or update it first).
+- [ ] A recording runs: your local **bridge** or **pitwall-recorder** (both keep the raw packets; the game's simulated laps are dropped when pitwall processes them, task SIMLAPS). With pitwall-recorder, assign the human seats afterwards as an association correction in the panel (C62c): its files carry no decisions.
 - [ ] **Person profiles** exist for every human driver, and each human seat (team + race number) is assigned in the panel's association.
 - [ ] **Realism off** (it hides the rivals' tyre wear and fuel: 19 cars' worth of data).
 - [ ] **Dry weather** (wet values are deferred in the model and learn nothing yet).
