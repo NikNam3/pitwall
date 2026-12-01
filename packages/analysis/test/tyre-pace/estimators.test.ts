@@ -241,7 +241,7 @@ describe('fresh-offset: the game’s lapDeltaTime between new sets, against C3 (
     }
   });
 
-  it('the planted offsets come back where every session’s median clean lap sits 4 % above T (every lap 4 % slower): within 1e-5, well below the T / median effect (≈ 2e-4 at C4), and as where the median is T', () => {
+  it('the planted offsets come back where every session’s median clean lap sits 4 % above T (every lap 4 % slower): within 5e-5 (the stated deltas are whole ms, TRULE ruling Q2 a), well below the T / median effect (≈ 2e-4 at C4), and as where the median is T', () => {
     const slow = TRACKS.map(({ track, tMs }, i) =>
       freshSession({ ref: `exact-${i}`, track, tMs, allocation: i % 2 === 0 ? HARD_ALLOCATION : [CODE.C3, CODE.C4, CODE.C5], offsets: OFFSET, slowMs: () => 0.04 * tMs }),
     );
@@ -249,7 +249,7 @@ describe('fresh-offset: the game’s lapDeltaTime between new sets, against C3 (
     const usual = estimateOver(e(), exact());
     for (const k of [CODE.C2, CODE.C4, CODE.C5]) {
       const v = num(out[tyreOf(k)]?.[FRESH_OFFSET]);
-      expect(Math.abs(v - (OFFSET[k] as number)), `${k}: ${v}`).toBeLessThanOrEqual(1e-5);
+      expect(Math.abs(v - (OFFSET[k] as number)), `${k}: ${v}`).toBeLessThanOrEqual(5e-5);
       expect(Math.abs(v - num(usual[tyreOf(k)]?.[FRESH_OFFSET])), `${k}`).toBeLessThanOrEqual(1e-9);
     }
   });

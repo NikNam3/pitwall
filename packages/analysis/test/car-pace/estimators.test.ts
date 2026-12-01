@@ -411,7 +411,8 @@ describe('car-pace estimator: the residual as a fraction of the read T, session-
     for (const c of ['car:0', 'car:1', 'car:5'] as const) {
       const fd = (offsetIn(up, c) - offsetIn(down, c)) / 40;
       const s = (out[c]?.[KEY] as ProfileValue).sensitivities[`track:3|${BASE_KEY}`] ?? 0;
-      expect(Math.abs(s - fd), `${c}: ${s} vs ${fd}`).toBeLessThanOrEqual(0.05 * Math.abs(fd) + 1e-12);
+      // + 2e-9: the solve's fixed penalty weights leave a ~1e-9 gap (TRULE ruling Q1 a), which dominates for a car at 0
+      expect(Math.abs(s - fd), `${c}: ${s} vs ${fd}`).toBeLessThanOrEqual(0.05 * Math.abs(fd) + 2e-9);
     }
   });
 
