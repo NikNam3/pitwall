@@ -3,8 +3,9 @@
 // AI laps in push sessions only (practice, qualifying; R58) against the field reference (the other cars' laps in a
 // race-clock window, each against its full learned prediction, the other teams' cars at their prior: R42, R46, R49),
 // minus each of its AI drivers' declared default `β_guess · (rating.pace − r_ref)` as a fixed number (R60); Σ C_c = 0
-// over the ten teams exactly (`car-sum-0`), My Team's car outside the set. Through `checkEstimator` (its observe
-// properties included), then the row's own tests.
+// over the ten teams exactly (`car-sum-0`), My Team's car outside the set; each residual a fraction of the read T
+// (`session-levels.base`, ruling E11 Q2 b: TRULE), never of the session's median lap. Through `checkEstimator` (its
+// observe properties included), then the row's own tests.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,8 +41,12 @@ import {
   TYRE_PACE_IDS,
   defaultCode,
   defaultFuel,
+  EVOLUTION,
+  FUEL_EFFECT,
 } from './support.ts';
-import { CODE } from '../tyre-pace/support.ts';
+import { CODE, lapNoiseValues } from '../tyre-pace/support.ts';
+
+const BASE_KEY = 'session-levels.base';
 
 const SLOW = 300_000;
 
@@ -253,7 +258,7 @@ describe('car-pace estimator: the AI drivers’ declared defaults (R60)', () => 
     const atRef = (d: ProfileId): number => (team3.has(d) ? R_REF : ratingOf(d));
     const high = estimateOf(pushes(33, offsets, { rating: rated }), carValues({ rating: rated }));
     const ref = estimateOf(pushes(33, offsets, { rating: atRef }), carValues({ rating: atRef }));
-    // 1e-5: laps are whole ms and the lap scale is the session's median lap (E7 Q2 a); a learned default would move it far more
+    // 1e-5: laps are whole ms (E7 Q2 a); a learned default would move it far more
     sameCars(high, ref, 1e-5);
   });
 
@@ -328,5 +333,91 @@ describe('car-pace estimator: against the field reference, net of every learned 
     const out = estimateOf(pushes(46, offsets));
     const hits = TEAMS.filter((c) => Math.abs(offsetIn(out, c) - (offsets[c] as number)) <= 2 * (out[c]?.[KEY] as ProfileValue).total).length;
     expect(hits).toBeGreaterThanOrEqual(9);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+
+describe('car-pace estimator: the residual as a fraction of the read T, session-levels.base (TRULE; ruling E11 Q2 b; C3, C43, C62a)', () => {
+  /** `values` with track 3's base (pooled and every race-length setting's copy) at `x(T)`, or removed (`x` gives null). */
+  const withBase = (values: ProfileValues, x: (t: number) => number | null): ProfileValues => {
+    const next: Record<string, ProfileValue> = {};
+    for (const [k, v] of Object.entries(values['track:3'] ?? {})) {
+      if (k !== BASE_KEY && !k.startsWith(`${BASE_KEY}#`)) {
+        next[k] = v;
+        continue;
+      }
+      const y = x(num(v));
+      if (y !== null) next[k] = pv(y, v.total);
+    }
+    return { ...values, 'track:3': next };
+  };
+  /** The planted offsets as every car's prior (and read value), so the other cars' full residuals carry no car term; a small learned lap noise (no shrinkage to speak of). */
+  const plantedAsPrior = (values: ProfileValues, offsets: Readonly<Record<ProfileId, number>>): ProfileValues =>
+    merged(values, Object.fromEntries(Object.entries(offsets).map(([c, x]) => [c, { [KEY]: pv(x, 0.0005) }])), lapNoiseValues(15, undefined, AI_DRIVERS));
+  /** Three push sessions at `SPLIT` without lap noise (whole ms only), each at the field level `level`. */
+  const exactPushes = (seed: number, level: number, o: Partial<Parameters<typeof pushSession>[0]> = {}): DeepReadonly<SessionSlice>[] =>
+    pushes(seed, SPLIT, { noiseMs: 0, ...o, level });
+
+  it('the planted offsets come back where each session’s median clean lap sits ≈ 5 % above T (a field level of +5 %): within 1e-5 of ±0.6 %, well below the T / median effect (≈ 3e-4)', () => {
+    const values = plantedAsPrior(VALUES, SPLIT);
+    for (const level of [0, 0.05]) {
+      const out = estimateOf(exactPushes(61, level), values);
+      for (const c of TEAMS) expect(Math.abs(offsetIn(out, c) - (SPLIT[c] as number)), `level ${level} ${c}: ${offsetIn(out, c)}`).toBeLessThanOrEqual(1e-5);
+    }
+  });
+
+  it('a field level common to every car scales nothing: +5 % leaves every car’s value within 1e-6 of the level-0 one', () => {
+    const values = plantedAsPrior(VALUES, SPLIT);
+    nearCars(estimateOf(exactPushes(62, 0.05), values), estimateOf(exactPushes(62, 0), values), 1e-6);
+  });
+
+  it('a session whose track has no session-levels.base teaches nothing (C3; never a fallback to the median): every car at its parent 0, no session', () => {
+    const out = estimateOf(pushes(63, SPLIT), withBase(VALUES, () => null));
+    for (const c of TEAMS) {
+      const v = out[c]?.[KEY];
+      expect(v, c).toBeDefined();
+      expect(num(v), c).toBe(0);
+      const src = (v as ProfileValue).source;
+      expect(src.kind === 'learned' ? src.sessions.length : 0, c).toBe(0);
+    }
+  });
+
+  it('a session without a base added to sessions with one changes no car value', () => {
+    const base = pushes(64, SPLIT);
+    const other = pushSession({ ref: 'no-base', track: 'track:77', tMs: 80_000, rng: createRng(65), offsets: plantedOffsets(createRng(66)) });
+    const values = merged(VALUES, { 'track:77': { 'track-evolution.evolution': pv(EVOLUTION, 1e-6), 'track-evolution.fuelEffect': pv(FUEL_EFFECT, 1) } });
+    sameCars(estimateOf([...base, other], values), estimateOf(base, values));
+  });
+
+  it('the read T appears in each learned car value’s sensitivities: where every lap-formula fraction but the car’s is 0 (all on C3, drivers at r_ref), ∂ value / ∂ T = −value / T (value = residual ÷ T)', () => {
+    const atRef = (): number => R_REF;
+    const values = plantedAsPrior(carValues({ rating: atRef }), SPLIT);
+    const out = estimateOf(exactPushes(67, 0.03, { rating: atRef, code: () => CODE.C3 }), values);
+    for (const c of ['car:0', 'car:1'] as const) {
+      const v = out[c]?.[KEY] as ProfileValue;
+      const s = v.sensitivities[`track:3|${BASE_KEY}`];
+      expect(s, `${c}: no sensitivity to track:3|${BASE_KEY}`).toBeDefined();
+      expect(Math.abs((s as number) - -num(v) / 90_000), `${c}: ${s} vs ${-num(v) / 90_000}`).toBeLessThanOrEqual(0.1 * Math.abs(num(v) / 90_000));
+    }
+  });
+
+  it('its sensitivity to the read T matches the estimate’s finite difference in T (the laps fixed, the snapshot’s T moved ± 20 ms)', () => {
+    const values = plantedAsPrior(VALUES, SPLIT);
+    const sessions = pushes(68, SPLIT, { level: 0.03 });
+    const out = estimateOf(sessions, values);
+    const up = estimateOf(sessions, withBase(values, (t) => t + 20));
+    const down = estimateOf(sessions, withBase(values, (t) => t - 20));
+    for (const c of ['car:0', 'car:1', 'car:5'] as const) {
+      const fd = (offsetIn(up, c) - offsetIn(down, c)) / 40;
+      const s = (out[c]?.[KEY] as ProfileValue).sensitivities[`track:3|${BASE_KEY}`] ?? 0;
+      expect(Math.abs(s - fd), `${c}: ${s} vs ${fd}`).toBeLessThanOrEqual(0.05 * Math.abs(fd) + 1e-12);
+    }
+  });
+
+  it('how it isolates the value names the read T (session-levels.base), never the median lap', () => {
+    const e = E();
+    expect(e.isolatedBy).toMatch(/session-levels\.base/);
+    expect(e.isolatedBy).not.toMatch(/median/);
   });
 });
