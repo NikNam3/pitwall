@@ -31,7 +31,9 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
 // E14 (2026-11-24): the `fuel` feature registers FUEL_CONFIG (`fieldWindowMs`, C47), so the effective config carries a `fuel` key.
 // E7 (2026-11-26): the `car-pace` feature registers CAR_PACE_CONFIG (`fieldWindowMs`, C47), so the effective config carries a `car-pace` key.
 // E11 (2026-11-26): the `driver-pace` feature registers DRIVER_PACE_CONFIG (`fieldWindowMs`, C47), so the effective config carries a `driver-pace` key.
-const REFERENCE = '80808cebf307e3a3dbccc036cd76e5336c99458f1350e058d2ba044cef305826';
+// Recomputed at MEASUREQ (race-model/euler d0a5a48c): a lap Session History confirms from the open lap has its end readings
+// unknown, and online AI fuel is unknown, so the segment's lap records changed (a ruled change, not a regression).
+const REFERENCE = 'b0cb616b137a24b06cec2f48c47629c412acf26e8015e3bef8cc455e139732e0';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */
