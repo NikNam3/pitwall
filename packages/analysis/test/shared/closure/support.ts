@@ -112,6 +112,12 @@ export type RaceOptions = {
   freshOffset?: number;
   /** Whether the out-laps' crossings are in the projection (default true); without them no crossing locates pit exit. */
   exitCrossings?: boolean;
+  /** The session's kind (default race): its weekend-phase span's and its laps' state (`stateOf`'s `race`). */
+  kind?: 'race' | 'practice';
+  /** The slice's round (default `round:w-<uid>`). */
+  round?: string;
+  /** The planted values of each slot (default `trueValues`); the fresh offset still `freshOffset`'s. */
+  values?: (slot: number) => LapValues;
 };
 
 /** The completion time (and frame) of slot `slot`'s lap `n`. */
@@ -125,14 +131,14 @@ export const wearOf = (n: number, slot: number): number => WEAR_PER_LAP_PCT * se
 
 const fuelOf = (n: number): number => 100 - 1.6 * (n - 1);
 
-/** Slot `slot`'s lap state on lap `n` (the lap formula's; the human slot has no difficulty term). */
-export const stateOf = (n: number, slot: number): LapState => ({
+/** Slot `slot`'s lap state on lap `n` (the lap formula's; the human slot has no difficulty term; `race`: a race's lap, default true). */
+export const stateOf = (n: number, slot: number, race = true): LapState => ({
   progressLaps: n - 1,
   fuelKg: fuelOf(n),
   setAgeLaps: setAgeOf(n, slot),
   wearPct: wearOf(n, slot),
   difficulty: slot === HUMAN_SLOT ? null : 90,
-  race: true,
+  race,
 });
 
 const corners = (x: number, at: number): Corners<Known<number>> => ({ fl: known(x, at), fr: known(x, at), rl: known(x, at), rr: known(x, at) });
@@ -155,9 +161,12 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
   const lanes: Span[] = [];
   const miniSectors: MiniSectorCrossing[] = [];
   const fresh = o.freshOffset ?? 0;
+  const kind = o.kind ?? 'race';
+  const race = kind === 'race';
+  const valuesOf = o.values ?? trueValues;
   for (let slot = 0; slot < CARS; slot++) {
     const s = inLapOf(slot);
-    const v = { ...trueValues(slot), freshOffset: fresh };
+    const v = { ...valuesOf(slot), freshOffset: fresh };
     for (let n = 1; n <= LAPS; n++) {
       const at = completedAtOf(n, slot);
       const sc = (SC_LAPS as readonly number[]).includes(n);
@@ -166,7 +175,7 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
       const neutralMs = (sc ? SC_EXTRA : vsc ? VSC_EXTRA : 0) * T_MS;
       // the out-lap: the fresh offset only after the pit-exit boundary (C2's out-lap remainder)
       const formulaMs =
-        n === s + 1 ? lapFormulaMs({ ...v, freshOffset: 0 }, stateOf(n, slot)) + (1 - EXIT_BOUNDARY / MINI_SECTORS) * T_MS * fresh : lapFormulaMs(v, stateOf(n, slot));
+        n === s + 1 ? lapFormulaMs({ ...v, freshOffset: 0 }, stateOf(n, slot, race)) + (1 - EXIT_BOUNDARY / MINI_SECTORS) * v.baseMs * fresh : lapFormulaMs(v, stateOf(n, slot, race));
       const lapMs = formulaMs + shift * T_MS + stopMs + neutralMs + noise * gauss(rng.next);
       const fuel = fuelOf(n);
       laps.push({
@@ -225,8 +234,8 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
     neutralisation({ kind: 'SC', start: scFrom, end: scTo, id: 0 }),
     neutralisation({ kind: 'VSC', start: vscFrom, end: vscTo, id: 1 }),
   ];
-  // the race's weekend-phase span (what a stored session's kind is read from)
-  const phase = { machine: weekendPhaseSpans.machine, id: 0, kind: 'race', start: 0, end, confirmed: true, detail: { format: 'grandPrix' }, startFrame: 0, endFrame: end } as unknown as Span;
+  // the session's weekend-phase span (what a stored session's kind is read from)
+  const phase = { machine: weekendPhaseSpans.machine, id: 0, kind, start: 0, end, confirmed: true, detail: { format: 'grandPrix' }, startFrame: 0, endFrame: end } as unknown as Span;
   const weather: WeatherRecord[] =[{ frame: 0 as WeatherRecord['frame'], at: 0, weather: known('clear', 0), trackTempC: known(30, 0), airTempC: known(22, 0) }];
   const track = o.track ?? 'track:26';
   const association: Association = {
@@ -239,9 +248,9 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
   const uid = o.uid ?? 'race-1';
   return sliceOf({
     ref: { sessionUid: uid as SessionUid, weekendId: `w-${uid}` },
-    round: `round:w-${uid}`,
+    round: o.round ?? `round:w-${uid}`,
     feedCar: carId(0),
-    kind: 'race',
+    kind,
     startedAt: '2026-11-01T14:00:00Z',
     projection: history({
       laps,
