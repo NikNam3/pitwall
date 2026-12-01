@@ -367,37 +367,21 @@ export type ClosureReport = {
 /**
  * `profiles closure` over the stored sessions (X1): per round, M7a's chain on every other round's sessions
  * (leave-round-out; a value the fold holds none of is its declared default, as `heldOutChain` reads it), then each of
- * the round's sessions closed against those values (`learnedModel`: C1's lap values, C2's stop cost) window by window.
+ * the round's sessions closed against those values (`learnedModel`: C1's lap values, C2's stop cost) window by window,
+ * each kind-1 value at the session's own session value (`closureFolds`; CLOSURELEVEL, C62a "In a run").
  * Statistics in memory (C47; review I11): a diagnostic stores nothing.
  */
 export async function closureAll(o: LearnAllOptions): Promise<ClosureReport> {
-  const [{ memoryStatsCache, runChain, sessionName }, { closure, closureSummary, learnedModel, windowsOf }] = await Promise.all([
+  const [{ memoryStatsCache, sessionName }, { closureFolds }, { closureSummary }] = await Promise.all([
     import('../../profiles/learn/chain.ts'),
+    import('../../profiles/check/closure.ts'),
     import('@pitwall/analysis'),
   ]);
   const { sessions: read, dataErrors } = await cliStoredSlices((await excludingSlices(o.slices, o.exclude)).slices);
-  const seen = new Set<string>();
-  const sessions = read.filter((s) => {
-    const name = sessionName(s.ref);
-    if (seen.has(name)) return false;
-    seen.add(name);
-    return true;
-  });
-  const stats = memoryStatsCache();
-  const rounds = new Map<string, typeof sessions>();
-  for (const s of sessions) rounds.set(s.round, [...(rounds.get(s.round) ?? []), s]);
-  const keys = o.chain.entries.map((e) => e.key);
-  const closed: { slice: (typeof sessions)[number]['slice']; rows: ReturnType<typeof closure> }[] = [];
-  for (const members of rounds.values()) {
-    const training = sessions.filter((s) => !members.includes(s));
-    const fold = training.some((s) => !s.open) ? runChain({ ...o.chain, sessions: training, stats }) : undefined;
-    const readValue = (profile: ProfileId, key: EntryKey) => fold?.values[profile]?.[key] ?? o.chain.declared(profile, key);
-    for (const m of members) {
-      const model = learnedModel(m.slice, readValue, keys);
-      closed.push({ slice: m.slice, rows: closure(m.slice, model.values, model.stop, windowsOf(m.slice.projection)) });
-    }
-  }
-  return { sessions: sessions.length, folds: rounds.size, rows: closed.reduce((n, s) => n + s.rows.length, 0), summary: closureSummary(closed), dataErrors };
+  const names = new Set(read.map((s) => sessionName(s.ref)));
+  const rounds = new Set(read.map((s) => s.round));
+  const closed = closureFolds(read, o.chain, memoryStatsCache());
+  return { sessions: names.size, folds: rounds.size, rows: closed.reduce((n, s) => n + s.rows.length, 0), summary: closureSummary(closed), dataErrors };
 }
 
 /** `closure` with its flags; a usage error for any other. */
