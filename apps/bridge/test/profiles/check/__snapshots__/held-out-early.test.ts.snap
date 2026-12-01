@@ -1,0 +1,1014 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`runChain without held: learning keeps the whole round (CHECKEARLY) > its results deep-equal today's (the snapshot taken before the change, learning dates aside) 1`] = `
+{
+  "bySession": {
+    "1001/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.04192719847039,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.04192719847039,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 980.248668135023,
+          },
+        },
+      },
+    },
+    "1002/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.041931881820241,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.041931881820241,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 980.8109979195242,
+          },
+        },
+      },
+    },
+    "1011/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.041892327049563,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.041892327049563,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 1039.8893080095954,
+          },
+        },
+      },
+    },
+    "1012/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.04189042889512,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.04189042889512,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 1040.4288972310708,
+          },
+        },
+      },
+    },
+    "1021/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.0453251592323385,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.0453251592323385,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 940.5204385835485,
+          },
+        },
+      },
+    },
+    "1022/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.0458212288009436,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.0458212288009436,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 941.0812384853333,
+          },
+        },
+      },
+    },
+    "1031/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.0418721589565942,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.0418721589565942,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 1019.9914806067907,
+          },
+        },
+      },
+    },
+    "1032/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.041871921368524,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.041871921368524,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 1020.5427017969486,
+          },
+        },
+      },
+    },
+    "1071/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.8891748554243066,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.8891748554243066,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 1060.220646176908,
+          },
+        },
+      },
+    },
+    "1072/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.150694495910834,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.150694495910834,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 1066.9766006405005,
+          },
+        },
+      },
+    },
+    "1081/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.6829977858904255,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.6829977858904255,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 1060.1076626732204,
+          },
+        },
+      },
+    },
+    "1082/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.073333812436381,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.073333812436381,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 1063.9141381806799,
+          },
+        },
+      },
+    },
+    "1083/w1": {
+      "track:3": {
+        "toy.base": {
+          "df": 0,
+          "own": 2.0374503500177696,
+          "sensitivities": {},
+          "source": {
+            "against": "",
+            "estimatorVersion": 0,
+            "gameVersion": null,
+            "hyper": {
+              "halfLifeAiDays": 0,
+              "halfLifeHumanDays": 0,
+              "nu": 0,
+            },
+            "kind": "learned",
+            "sessions": [],
+            "used": {},
+          },
+          "spreadKind": "predictive",
+          "stale": false,
+          "total": 2.0374503500177696,
+          "value": {
+            "at": 0,
+            "known": true,
+            "value": 1067.544214592175,
+          },
+        },
+      },
+    },
+  },
+  "noData": [],
+  "values": {
+    "driver:ai:1": {
+      "toy.warm": {
+        "df": 0,
+        "own": 1.2063814056289217,
+        "sensitivities": {},
+        "source": {
+          "against": "",
+          "estimatorVersion": 1,
+          "gameVersion": "25.1",
+          "hyper": {
+            "halfLifeAiDays": 365,
+            "halfLifeHumanDays": 90,
+            "nu": 4,
+          },
+          "kind": "learned",
+          "sessions": [
+            {
+              "ref": {
+                "sessionUid": "1001",
+                "weekendId": "w1",
+              },
+              "stats": "2e7b5db4b02157be",
+            },
+            {
+              "ref": {
+                "sessionUid": "1002",
+                "weekendId": "w1",
+              },
+              "stats": "f1003fba66f58856",
+            },
+            {
+              "ref": {
+                "sessionUid": "1011",
+                "weekendId": "w1",
+              },
+              "stats": "5bc45b63dd83a970",
+            },
+            {
+              "ref": {
+                "sessionUid": "1012",
+                "weekendId": "w1",
+              },
+              "stats": "0340b67b7a6ee1ee",
+            },
+            {
+              "ref": {
+                "sessionUid": "1021",
+                "weekendId": "w1",
+              },
+              "stats": "602be46801d153bd",
+            },
+            {
+              "ref": {
+                "sessionUid": "1022",
+                "weekendId": "w1",
+              },
+              "stats": "cf38467104f5c162",
+            },
+            {
+              "ref": {
+                "sessionUid": "1031",
+                "weekendId": "w1",
+              },
+              "stats": "ea7604be41d69142",
+            },
+            {
+              "ref": {
+                "sessionUid": "1032",
+                "weekendId": "w1",
+              },
+              "stats": "18c97f806d480179",
+            },
+            {
+              "ref": {
+                "sessionUid": "1083",
+                "weekendId": "w1",
+              },
+              "stats": "bfe27f17ffba664f",
+            },
+            {
+              "ref": {
+                "sessionUid": "1081",
+                "weekendId": "w1",
+              },
+              "stats": "6a2b435ab67a9926",
+            },
+            {
+              "ref": {
+                "sessionUid": "1082",
+                "weekendId": "w1",
+              },
+              "stats": "aabd2b94fa64e4ef",
+            },
+            {
+              "ref": {
+                "sessionUid": "1071",
+                "weekendId": "w1",
+              },
+              "stats": "216969d76c9a354d",
+            },
+            {
+              "ref": {
+                "sessionUid": "1072",
+                "weekendId": "w1",
+              },
+              "stats": "59e4f5257558486f",
+            },
+          ],
+          "used": {
+            "driver:ai-population|toy.warm": "d53aeebe93dc9543",
+            "track:3|toy.base": "186a251c06084cc0",
+          },
+        },
+        "spreadKind": "parameter",
+        "stale": false,
+        "total": 1.2063814056289217,
+        "value": {
+          "at": 0,
+          "known": true,
+          "value": -19.865722258912484,
+        },
+      },
+    },
+    "driver:ai:2": {
+      "toy.warm": {
+        "df": 0,
+        "own": 1.2063814056289217,
+        "sensitivities": {},
+        "source": {
+          "against": "",
+          "estimatorVersion": 1,
+          "gameVersion": "25.1",
+          "hyper": {
+            "halfLifeAiDays": 365,
+            "halfLifeHumanDays": 90,
+            "nu": 4,
+          },
+          "kind": "learned",
+          "sessions": [
+            {
+              "ref": {
+                "sessionUid": "1001",
+                "weekendId": "w1",
+              },
+              "stats": "2e7b5db4b02157be",
+            },
+            {
+              "ref": {
+                "sessionUid": "1002",
+                "weekendId": "w1",
+              },
+              "stats": "f1003fba66f58856",
+            },
+            {
+              "ref": {
+                "sessionUid": "1011",
+                "weekendId": "w1",
+              },
+              "stats": "5bc45b63dd83a970",
+            },
+            {
+              "ref": {
+                "sessionUid": "1012",
+                "weekendId": "w1",
+              },
+              "stats": "0340b67b7a6ee1ee",
+            },
+            {
+              "ref": {
+                "sessionUid": "1021",
+                "weekendId": "w1",
+              },
+              "stats": "602be46801d153bd",
+            },
+            {
+              "ref": {
+                "sessionUid": "1022",
+                "weekendId": "w1",
+              },
+              "stats": "cf38467104f5c162",
+            },
+            {
+              "ref": {
+                "sessionUid": "1031",
+                "weekendId": "w1",
+              },
+              "stats": "ea7604be41d69142",
+            },
+            {
+              "ref": {
+                "sessionUid": "1032",
+                "weekendId": "w1",
+              },
+              "stats": "18c97f806d480179",
+            },
+            {
+              "ref": {
+                "sessionUid": "1083",
+                "weekendId": "w1",
+              },
+              "stats": "bfe27f17ffba664f",
+            },
+            {
+              "ref": {
+                "sessionUid": "1081",
+                "weekendId": "w1",
+              },
+              "stats": "6a2b435ab67a9926",
+            },
+            {
+              "ref": {
+                "sessionUid": "1082",
+                "weekendId": "w1",
+              },
+              "stats": "aabd2b94fa64e4ef",
+            },
+            {
+              "ref": {
+                "sessionUid": "1071",
+                "weekendId": "w1",
+              },
+              "stats": "216969d76c9a354d",
+            },
+            {
+              "ref": {
+                "sessionUid": "1072",
+                "weekendId": "w1",
+              },
+              "stats": "59e4f5257558486f",
+            },
+          ],
+          "used": {
+            "driver:ai-population|toy.warm": "d53aeebe93dc9543",
+            "track:3|toy.base": "186a251c06084cc0",
+          },
+        },
+        "spreadKind": "parameter",
+        "stale": false,
+        "total": 1.2063814056289217,
+        "value": {
+          "at": 0,
+          "known": true,
+          "value": 0.043619264927505286,
+        },
+      },
+    },
+    "driver:ai:3": {
+      "toy.warm": {
+        "df": 0,
+        "own": 1.2063814056289217,
+        "sensitivities": {},
+        "source": {
+          "against": "",
+          "estimatorVersion": 1,
+          "gameVersion": "25.1",
+          "hyper": {
+            "halfLifeAiDays": 365,
+            "halfLifeHumanDays": 90,
+            "nu": 4,
+          },
+          "kind": "learned",
+          "sessions": [
+            {
+              "ref": {
+                "sessionUid": "1001",
+                "weekendId": "w1",
+              },
+              "stats": "2e7b5db4b02157be",
+            },
+            {
+              "ref": {
+                "sessionUid": "1002",
+                "weekendId": "w1",
+              },
+              "stats": "f1003fba66f58856",
+            },
+            {
+              "ref": {
+                "sessionUid": "1011",
+                "weekendId": "w1",
+              },
+              "stats": "5bc45b63dd83a970",
+            },
+            {
+              "ref": {
+                "sessionUid": "1012",
+                "weekendId": "w1",
+              },
+              "stats": "0340b67b7a6ee1ee",
+            },
+            {
+              "ref": {
+                "sessionUid": "1021",
+                "weekendId": "w1",
+              },
+              "stats": "602be46801d153bd",
+            },
+            {
+              "ref": {
+                "sessionUid": "1022",
+                "weekendId": "w1",
+              },
+              "stats": "cf38467104f5c162",
+            },
+            {
+              "ref": {
+                "sessionUid": "1031",
+                "weekendId": "w1",
+              },
+              "stats": "ea7604be41d69142",
+            },
+            {
+              "ref": {
+                "sessionUid": "1032",
+                "weekendId": "w1",
+              },
+              "stats": "18c97f806d480179",
+            },
+            {
+              "ref": {
+                "sessionUid": "1083",
+                "weekendId": "w1",
+              },
+              "stats": "bfe27f17ffba664f",
+            },
+            {
+              "ref": {
+                "sessionUid": "1081",
+                "weekendId": "w1",
+              },
+              "stats": "6a2b435ab67a9926",
+            },
+            {
+              "ref": {
+                "sessionUid": "1082",
+                "weekendId": "w1",
+              },
+              "stats": "aabd2b94fa64e4ef",
+            },
+            {
+              "ref": {
+                "sessionUid": "1071",
+                "weekendId": "w1",
+              },
+              "stats": "216969d76c9a354d",
+            },
+            {
+              "ref": {
+                "sessionUid": "1072",
+                "weekendId": "w1",
+              },
+              "stats": "59e4f5257558486f",
+            },
+          ],
+          "used": {
+            "driver:ai-population|toy.warm": "d53aeebe93dc9543",
+            "track:3|toy.base": "186a251c06084cc0",
+          },
+        },
+        "spreadKind": "parameter",
+        "stale": false,
+        "total": 1.2063814056289217,
+        "value": {
+          "at": 0,
+          "known": true,
+          "value": 19.997631405854378,
+        },
+      },
+    },
+    "driver:person:p": {
+      "toy.warm": {
+        "df": 0,
+        "own": 1.2400190913700788,
+        "sensitivities": {},
+        "source": {
+          "against": "",
+          "estimatorVersion": 1,
+          "gameVersion": "25.1",
+          "hyper": {
+            "halfLifeAiDays": 365,
+            "halfLifeHumanDays": 90,
+            "nu": 4,
+          },
+          "kind": "learned",
+          "sessions": [
+            {
+              "ref": {
+                "sessionUid": "1001",
+                "weekendId": "w1",
+              },
+              "stats": "69c5edd731a352e9",
+            },
+            {
+              "ref": {
+                "sessionUid": "1002",
+                "weekendId": "w1",
+              },
+              "stats": "e4f6917b13b72892",
+            },
+            {
+              "ref": {
+                "sessionUid": "1011",
+                "weekendId": "w1",
+              },
+              "stats": "c1b47155b0586d30",
+            },
+            {
+              "ref": {
+                "sessionUid": "1012",
+                "weekendId": "w1",
+              },
+              "stats": "de7e82bbc1d526ab",
+            },
+            {
+              "ref": {
+                "sessionUid": "1021",
+                "weekendId": "w1",
+              },
+              "stats": "ebd4505291b44cd2",
+            },
+            {
+              "ref": {
+                "sessionUid": "1022",
+                "weekendId": "w1",
+              },
+              "stats": "7be1cc75f13c731f",
+            },
+            {
+              "ref": {
+                "sessionUid": "1031",
+                "weekendId": "w1",
+              },
+              "stats": "9c03bad41fbc0329",
+            },
+            {
+              "ref": {
+                "sessionUid": "1032",
+                "weekendId": "w1",
+              },
+              "stats": "3b3f0aad72f33558",
+            },
+            {
+              "ref": {
+                "sessionUid": "1083",
+                "weekendId": "w1",
+              },
+              "stats": "51187fb27a516eb0",
+            },
+            {
+              "ref": {
+                "sessionUid": "1081",
+                "weekendId": "w1",
+              },
+              "stats": "2089b9e0e1e5c721",
+            },
+            {
+              "ref": {
+                "sessionUid": "1082",
+                "weekendId": "w1",
+              },
+              "stats": "6d774875e925634c",
+            },
+            {
+              "ref": {
+                "sessionUid": "1071",
+                "weekendId": "w1",
+              },
+              "stats": "81468639b72dc189",
+            },
+            {
+              "ref": {
+                "sessionUid": "1072",
+                "weekendId": "w1",
+              },
+              "stats": "d69c90aee70a3ef8",
+            },
+          ],
+          "used": {
+            "driver:ai-population|toy.warm": "d53aeebe93dc9543",
+            "driver:defaults|toy.warm": "d53aeebe93dc9543",
+            "track:3|toy.base": "186a251c06084cc0",
+          },
+        },
+        "spreadKind": "parameter",
+        "stale": false,
+        "total": 1.2400190913700788,
+        "value": {
+          "at": 0,
+          "known": true,
+          "value": 31.26225677846255,
+        },
+      },
+    },
+    "track:3": {
+      "toy.base": {
+        "df": 0,
+        "own": 0.690065557699341,
+        "sensitivities": {},
+        "source": {
+          "against": "",
+          "estimatorVersion": 1,
+          "gameVersion": "25.1",
+          "hyper": {
+            "halfLifeAiDays": 365,
+            "halfLifeHumanDays": 90,
+            "nu": 4,
+          },
+          "kind": "learned",
+          "sessions": [
+            {
+              "ref": {
+                "sessionUid": "1001",
+                "weekendId": "w1",
+              },
+              "stats": "46010c0660ddff3d",
+            },
+            {
+              "ref": {
+                "sessionUid": "1002",
+                "weekendId": "w1",
+              },
+              "stats": "75e7282abbce7e86",
+            },
+            {
+              "ref": {
+                "sessionUid": "1011",
+                "weekendId": "w1",
+              },
+              "stats": "c243ad64a8d516eb",
+            },
+            {
+              "ref": {
+                "sessionUid": "1012",
+                "weekendId": "w1",
+              },
+              "stats": "bb05bfbeac683412",
+            },
+            {
+              "ref": {
+                "sessionUid": "1021",
+                "weekendId": "w1",
+              },
+              "stats": "01dbc069f3fd1367",
+            },
+            {
+              "ref": {
+                "sessionUid": "1022",
+                "weekendId": "w1",
+              },
+              "stats": "5bdf40c0bf9d26c3",
+            },
+            {
+              "ref": {
+                "sessionUid": "1031",
+                "weekendId": "w1",
+              },
+              "stats": "93832343a09a16c9",
+            },
+            {
+              "ref": {
+                "sessionUid": "1032",
+                "weekendId": "w1",
+              },
+              "stats": "2533fea6c564e5e8",
+            },
+            {
+              "ref": {
+                "sessionUid": "1083",
+                "weekendId": "w1",
+              },
+              "stats": "5f87e7721ef913a2",
+            },
+            {
+              "ref": {
+                "sessionUid": "1081",
+                "weekendId": "w1",
+              },
+              "stats": "e5c78052947d338c",
+            },
+            {
+              "ref": {
+                "sessionUid": "1082",
+                "weekendId": "w1",
+              },
+              "stats": "a01dd34cb40efbe3",
+            },
+            {
+              "ref": {
+                "sessionUid": "1071",
+                "weekendId": "w1",
+              },
+              "stats": "ad3c2834ae96a804",
+            },
+            {
+              "ref": {
+                "sessionUid": "1072",
+                "weekendId": "w1",
+              },
+              "stats": "e313b51680ef0023",
+            },
+          ],
+          "used": {},
+        },
+        "spreadKind": "parameter",
+        "stale": false,
+        "total": 0.690065557699341,
+        "value": {
+          "at": 0,
+          "known": true,
+          "value": 1017.3751608800695,
+        },
+      },
+    },
+  },
+}
+`;
