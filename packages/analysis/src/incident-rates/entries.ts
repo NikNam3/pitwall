@@ -69,8 +69,8 @@ export const INCIDENT_RATES_ENTRIES: readonly EntryDeclaration[] = withTau([
 ]);
 
 export const INCIDENT_RATES_NEUTRAL: NeutralValues = neutralWithTau(INCIDENT_RATES_ENTRIES, {
-  'incident-rates.retirement': { value: 0, spread: 0.0125, note: 'a rate: 0' },
-  'incident-rates.bigMistake': { value: 0, spread: 0.0125, note: 'a rate: 0' },
+  'incident-rates.retirement': { value: 0.025, spread: 0.0125, note: 'a count rate: the middle of the range' },
+  'incident-rates.bigMistake': { value: 0.025, spread: 0.0125, note: 'a count rate: the middle of the range' },
   'incident-rates.bigMistakeSize': { value: 32500, spread: 13750, note: 'the middle of the range' },
   'incident-rates.bigMistakeSize.sigmaLog': { value: 1, spread: 0.5, note: 'the middle of the range' },
 });
