@@ -6,6 +6,8 @@ import type { TauPrior } from './types.ts';
 
 /** One group's own estimate `y` with its sampling variance `v` (v > 0). */
 export type TauGroup = { y: number; v: number };
+/** One group with its age weight `a` in (0, 1] (math §9.6, R26; a round's: its sessions' mean, as `pooled`'s ā). */
+export type WeightedTauGroup = TauGroup & { a: number };
 /** The posterior of τ: its median and its central 95 % interval (`lo` = 2.5 %, `hi` = 97.5 % quantile); all > 0. */
 export type TauPosterior = { median: number; lo: number; hi: number };
 
@@ -76,7 +78,15 @@ export const tauLogLik = (groups: readonly TauGroup[], tau: number, nu?: number)
   return nu === undefined || !Number.isFinite(nu) ? normalLogLik(groups, tau * tau) : studentLogLik(groups, tau, nu);
 };
 
-const normalLogLik = (groups: readonly TauGroup[], tau2: number): number => {
+/**
+ * `tauLogLik` with each group weighted by its age weight `a` (AGEW; math §9.6, R26): every `a` = 1 is `tauLogLik`
+ * exactly. Stub of the test phase: the weighting convention awaits the supervisor's ruling.
+ */
+export const weightedTauLogLik = (groups: readonly WeightedTauGroup[], tau: number, nu?: number): number => {
+  throw new Error(`weightedTauLogLik(${groups.length} groups, τ ${tau}, ν ${nu}): not implemented (AGEW, test phase stub)`);
+};
+
+const normalLogLik =(groups: readonly TauGroup[], tau2: number): number => {
   let sw = 0;
   let swy = 0;
   let logDet = 0;

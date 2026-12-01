@@ -1,6 +1,7 @@
 // The between-group spread τ with few groups (race-model math §4.3): a grid posterior, never DerSimonian–Laird.
 import { describe, expect, it } from 'vitest';
 import { tauPosterior, type TauGroup } from '../../../src/shared/estimation/index.ts';
+import { tauLogLik, weightedTauLogLik } from '../../../src/shared/estimation/tau.ts';
 import { seeded } from './support.ts';
 
 const Z_QUARTILE = 0.6745;
@@ -79,5 +80,25 @@ describe('tauPosterior', () => {
     expect(p.lo).toBeLessThan(0.4);
     expect(p.hi).toBeGreaterThan(0.4);
     expect(p.hi - p.lo).toBeLessThan(0.25);
+  });
+});
+
+describe('weightedTauLogLik (AGEW; math §9.6, R26): each group carries its age weight', () => {
+  it('every weight 1 is tauLogLik exactly: normal levels and Student-t (ν 4), one, two and many groups, at τ from 1e-4 to 1', () => {
+    const rng = seeded(11);
+    for (const n of [1, 2, 3, 7]) {
+      const groups: TauGroup[] = Array.from({ length: n }, () => ({ y: 0.01 * rng.gauss(), v: 1e-5 * (1 + rng.next()) }));
+      const weighted = groups.map((g) => ({ ...g, a: 1 }));
+      for (const tau of [1e-4, 1e-3, 0.01, 0.1, 1]) {
+        for (const nu of [undefined, Number.POSITIVE_INFINITY, 4]) {
+          expect(weightedTauLogLik(weighted, tau, nu), `${n} groups, τ ${tau}, ν ${nu}`).toBe(tauLogLik(groups, tau, nu));
+        }
+      }
+    }
+  });
+
+  it('no group is 0', () => {
+    expect(weightedTauLogLik([], 0.01)).toBe(0);
+    expect(weightedTauLogLik([], 0.01, 4)).toBe(0);
   });
 });
