@@ -106,12 +106,15 @@ export type SessionLevels = Record<Stage, Record<EstimatorId, Record<string, Pro
 
 /**
  * `runChain`'s options. `held`: sessions the run never learns from whose own session values it computes as it computes
- * a training session's (`sessionValues`: the run's learned value updated by the observations of every session of that
- * session's round, training and held, R35, R40; C62a "In a run"); a held session's own data enters only the held
- * sessions' values, never a training session's or a fit (the held-out check, CHECKLEVEL; the closure check,
- * CLOSURELEVEL, user 2026-12-01 option a: only the level nuisance, never a term a closure window tests).
+ * a training session's (`sessionValues`: the run's learned value updated by the observations of that session's round,
+ * R35, R40; C62a "In a run"), but from only its round's sessions, training or held, that started before it, and itself
+ * (CHECKEARLY, user 2026-12-01: a live run's basis holds only earlier sessions, C62); a held session's own data enters
+ * only the held sessions' values, never a training session's or a fit (the held-out check, CHECKLEVEL; the closure
+ * check, CLOSURELEVEL, user 2026-12-01 option a: only the level nuisance, never a term a closure window tests).
+ * `listing`: the check's session listing (the stored order), which breaks a tie in start time: the session listed
+ * earlier started before (supervisor Q1 a); default the run's sessions, then the held ones.
  */
-export type RunOptions = { held?: readonly ChainSession[] };
+export type RunOptions = { held?: readonly ChainSession[]; listing?: readonly ChainSession[] };
 
 /** The two stages (math §9.4, R44): AI-driven frames first, then human-driven ones with every AI-stage value fixed. */
 export type Stage = 'ai' | 'human';
@@ -296,6 +299,8 @@ type Run = {
   held: readonly ChainSession[];
   /** Each estimator's session values of the held sessions per stage, by session name. */
   heldBySession: Record<Stage, Map<EstimatorId, Map<string, ProfileValues>>>;
+  /** Each session's place in the check's listing (`RunOptions.listing`), by session name: breaks a tie in start time. */
+  listed: ReadonlyMap<string, number>;
   /** The statistics read, per estimator and session name. */
   statsRead: Map<string, { ai?: unknown; human?: unknown }>;
   /** The estimators some estimator's `levelReads` names: only theirs get session values (user 2026-11-28 Q3). */
@@ -416,6 +421,7 @@ export function runChain(i: ChainInput, o: RunOptions = {}): ChainResult {
     // a held session once, never one the run learns from or lists
     held: (o.held ?? []).filter((s) => !seen.has(sessionName(s.ref)) && seen.add(sessionName(s.ref)) !== undefined),
     heldBySession: { ai: new Map(), human: new Map() },
+    listed: listedOf(o.listing ?? [...i.sessions, ...(o.held ?? [])]),
     statsRead: new Map(),
     levelRead: new Set(i.estimators.flatMap((e) => e.levelReads ?? [])),
   };
@@ -427,6 +433,33 @@ export function runChain(i: ChainInput, o: RunOptions = {}): ChainResult {
     Object.fromEntries([...m].map(([id, byName]) => [id, Object.fromEntries(byName)]));
   return { ...result, held: { ai: plainOf(run.heldBySession.ai), human: plainOf(run.heldBySession.human) } };
 }
+
+/** Each session's first place in `listing`, by session name. */
+function listedOf(listing: readonly ChainSession[]): Map<string, number> {
+  const out = new Map<string, number>();
+  listing.forEach((s, n) => {
+    const name = sessionName(s.ref);
+    if (!out.has(name)) out.set(name, n);
+  });
+  return out;
+}
+
+/**
+ * Whether session `s` started before session `t` (CHECKEARLY): an earlier `startedAt`; at an equal one, listed earlier
+ * in the run's listing (`RunOptions.listing`; a session it does not list after every listed one).
+ */
+const startedBefore = (run: Run, s: ChainSession, t: ChainSession): boolean => {
+  const a = Date.parse(s.slice.startedAt);
+  const b = Date.parse(t.slice.startedAt);
+  if (a !== b) return a < b;
+  const place = (x: ChainSession): number => run.listed.get(sessionName(x.ref)) ?? Number.POSITIVE_INFINITY;
+  return place(s) < place(t);
+};
+
+/** What a target's session value reads of its round: every session (learning), or those before it and itself (a held one). */
+type RoundReads = (target: ChainSession, s: ChainSession) => boolean;
+const wholeRound: RoundReads = () => true;
+const earlierAndOwn = (run: Run): RoundReads => (t, s) => sessionName(s.ref) === sessionName(t.ref) || startedBefore(run, s, t);
 
 /** The age weight of session `s` in `stage` (R16, R26; math §9.6): by the days to the run's newest session. */
 const ageOf = (run: Run, s: ChainSession, stage: Stage): number => {
@@ -468,11 +501,11 @@ function runEstimator(run: Run, e: Estimator<unknown>, stage: Stage): void {
   }
   // session values only where an estimator's levelReads reads them (user 2026-11-28 Q3)
   const levelReadOne = run.levelRead.has(e.id);
-  if (levelReadOne) run.bySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, run.learnable, run.learnable));
-  // the held sessions' own values, from the observations of their rounds' training sessions and of the held ones
-  // (CHECKLEVEL, CLOSURELEVEL): no fit reads a held session's value
+  if (levelReadOne) run.bySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, run.learnable, run.learnable, wholeRound));
+  // the held sessions' own values, from the observations of their rounds' sessions, training or held, that started
+  // before them, and their own (CHECKLEVEL, CLOSURELEVEL, CHECKEARLY): no fit reads a held session's value
   if (run.held.length > 0 && levelReadOne)
-    run.heldBySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, [...run.learnable, ...run.held], run.held));
+    run.heldBySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, [...run.learnable, ...run.held], run.held, earlierAndOwn(run)));
 }
 
 /** A group's combines (C31: `combine` reads no value, so one combine per list serves every fit and secant of the group). */
@@ -1028,7 +1061,8 @@ const isPopulation = (profile: ProfileId): boolean => {
  * Each target session's own value of the estimator's kind-1 values (`sessionValue`, the same function as in a run; R35,
  * R40): observations from `observed`, the sessions each entry learned from (and, for held sessions, the held ones:
  * `RunOptions.held`), each `observe` reading its `levelReads`' values of that session (race mode: the round level given
- * the round's push sessions, review I5) and every other read's learned value; each target's from its round's.
+ * the round's push sessions, review I5) and every other read's learned value; each target's from its round's that
+ * `reads` names for it (learning: the whole round; a held session: those before it and itself, CHECKEARLY).
  */
 function sessionValues(
   run: Run,
@@ -1038,6 +1072,7 @@ function sessionValues(
   read: ReadValue,
   observed: readonly ChainSession[],
   targets: readonly ChainSession[],
+  reads: RoundReads,
 ): Map<string, ProfileValues> {
   const out = new Map<string, ProfileValues>();
   const kind1 = roots.filter((d) => d.kind === 1);
@@ -1055,7 +1090,7 @@ function sessionValues(
   const held = new Set(run.held);
   const observes = (d: EntryDeclaration, s: ChainSession): boolean => (held.has(s) ? teaches(d, { ...s, open: false }) : teaches(d, s));
   // the observations, each mapped to the setting's key (R68), by ref
-  const byRef = new Map<ValueRef, (RoundObservation & { round: string })[]>();
+  const byRef = new Map<ValueRef, (RoundObservation & { from: ChainSession })[]>();
   for (const s of observed) {
     if (!kind1.some((d) => observes(d, s))) continue;
     const raw = statOf(e, s, stage, run.i);
@@ -1070,7 +1105,7 @@ function sessionValues(
       if (d === undefined || !observes(d, s)) continue;
       const at = isPerRaceLength(d) && rl !== 'unknown' ? `${key}#${rl}` : key;
       const target = refOf(profile, at);
-      byRef.set(target, [...(byRef.get(target) ?? []), { session: name, obs, round: s.round }]);
+      byRef.set(target, [...(byRef.get(target) ?? []), { session: name, obs, from: s }]);
     }
   }
   const current = (p: ProfileId, k: EntryKey): ProfileValue | undefined => read(p, k);
@@ -1115,7 +1150,7 @@ function sessionValues(
           terms.set(termKey, termVar);
         }
         const levels = { tauRound: taus.round, tauSession: taus.session, nu: run.i.hyper.nu, scale };
-        const round = (byRef.get(refOf(profile, key)) ?? []).filter((o) => o.round === t.round).map(({ session, obs }) => ({ session, obs }));
+        const round = (byRef.get(refOf(profile, key)) ?? []).filter((o) => o.from.round === t.round && reads(t, o.from)).map(({ session, obs }) => ({ session, obs }));
         const value = d.unit === 'perLap' || round.some((o) => o.obs.kind === 'counts') ? rateSessionValue(v, termVar, levels, round, name) : sessionValue(v, termVar, levels, round, name);
         (values[profile] ??= {})[key] = value;
       }
