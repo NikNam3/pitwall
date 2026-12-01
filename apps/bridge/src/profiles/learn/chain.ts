@@ -95,8 +95,9 @@ export type ChainResult = {
   newestSession: SessionRef;
   gameVersion: string | null;
   /**
-   * With `RunOptions.held` only: each held session's own values of every `levelReads` estimator's kind-1 values, per
-   * stage and estimator, by `heldName` (the held-out check's reads, `heldLevelRead`; CHECKLEVEL).
+   * With `RunOptions.held` only: each held session's own values of every `levelReads` estimator's kind-1 values (with
+   * `RunOptions.heldEvery` every estimator's), per stage and estimator, by `heldName` (the held-out check's reads,
+   * `heldLevelRead`, CHECKLEVEL; the closure check's, `heldValueOf`, CLOSURELEVEL).
    */
   held?: SessionLevels;
 };
@@ -108,9 +109,11 @@ export type SessionLevels = Record<Stage, Record<EstimatorId, Record<string, Pro
  * `runChain`'s options. `held`: sessions the run never learns from whose own session values it computes as it computes
  * a training session's (`sessionValues`: the run's learned value updated by the observations of every session of that
  * session's round, training and held, R35, R40; C62a "In a run"); a held session's own data enters only the held
- * sessions' values, never a training session's or a fit (the held-out check, CHECKLEVEL).
+ * sessions' values, never a training session's or a fit (the held-out check, CHECKLEVEL). `heldEvery`: the held
+ * sessions' values of every estimator with kind-1 entries, not only of those some `levelReads` names (the closure
+ * check, CLOSURELEVEL); the training sessions' values and what the run learns stay as without it.
  */
-export type RunOptions = { held?: readonly ChainSession[] };
+export type RunOptions = { held?: readonly ChainSession[]; heldEvery?: boolean };
 
 /** The two stages (math §9.4, R44): AI-driven frames first, then human-driven ones with every AI-stage value fixed. */
 export type Stage = 'ai' | 'human';
@@ -299,6 +302,8 @@ type Run = {
   statsRead: Map<string, { ai?: unknown; human?: unknown }>;
   /** The estimators some estimator's `levelReads` names: only theirs get session values (user 2026-11-28 Q3). */
   levelRead: ReadonlySet<EstimatorId>;
+  /** `RunOptions.heldEvery`: the held sessions get every estimator's session values. */
+  heldEvery: boolean;
 };
 
 const get = (l: Learned, profile: ProfileId, key: EntryKey): ProfileValue | undefined => l.get(profile)?.get(key);
@@ -360,6 +365,22 @@ export function heldLevelRead(result: ChainResult, e: Estimator<unknown>, stage:
 }
 
 /**
+ * A held session's own value of `profile`'s `key` (CLOSURELEVEL; C62a "In a run"): the human stage's (the stage whose
+ * value `values` keeps), else the AI stage's, of whichever estimator holds one; undefined where none does (a value of no
+ * kind-1 entry, a population value, a run without held sessions).
+ */
+export function heldValueOf(result: ChainResult, name: string, profile: ProfileId, key: EntryKey): ProfileValue | undefined {
+  const held = result.held;
+  if (held === undefined) return undefined;
+  for (const stage of ['human', 'ai'] as const)
+    for (const byName of Object.values(held[stage])) {
+      const v = byName[name]?.[profile]?.[key];
+      if (v !== undefined) return v;
+    }
+  return undefined;
+}
+
+/**
  * A `levelReads` estimator's session value in `stage` (R40): the stage's own; in the human stage else the AI stage's,
  * the AI values the cut keeps fixed (spec §2), so a person's race mode reads T's round level as in a run (B13FIX).
  */
@@ -401,6 +422,7 @@ export function runChain(i: ChainInput, o: RunOptions = {}): ChainResult {
     heldBySession: { ai: new Map(), human: new Map() },
     statsRead: new Map(),
     levelRead: new Set(i.estimators.flatMap((e) => e.levelReads ?? [])),
+    heldEvery: o.heldEvery === true,
   };
   const order = chainOrder(i.estimators);
   for (const stage of STAGES) for (const e of order) runEstimator(run, e, stage);
@@ -450,11 +472,12 @@ function runEstimator(run: Run, e: Estimator<unknown>, stage: Stage): void {
     keep(run, e, stage, fit, sensitivities, owned, !g.perSetting);
   }
   // session values only where an estimator's levelReads reads them (user 2026-11-28 Q3)
-  if (run.levelRead.has(e.id)) {
-    run.bySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, run.learnable, run.learnable));
-    // the held sessions' own values, from the observations of their rounds' training sessions and of the held ones (CHECKLEVEL)
-    if (run.held.length > 0) run.heldBySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, [...run.learnable, ...run.held], run.held));
-  }
+  const levelReadOne = run.levelRead.has(e.id);
+  if (levelReadOne) run.bySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, run.learnable, run.learnable));
+  // the held sessions' own values, from the observations of their rounds' training sessions and of the held ones
+  // (CHECKLEVEL); with `heldEvery` every estimator's (CLOSURELEVEL): no fit reads a held session's value
+  if (run.held.length > 0 && (levelReadOne || run.heldEvery))
+    run.heldBySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, [...run.learnable, ...run.held], run.held));
 }
 
 /** A group's combines (C31: `combine` reads no value, so one combine per list serves every fit and secant of the group). */
