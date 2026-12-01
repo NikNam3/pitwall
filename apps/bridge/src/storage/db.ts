@@ -134,6 +134,14 @@ function migrate7To8(db: Db): void {
 const OF_KEY = 'session_uid = @sessionUid AND weekend_id = @weekendId AND player_car = @playerCar';
 
 /**
+ * Opens the pitwall database at `path` read only, as it is: nothing created, migrated or marked (a reader beside its
+ * writer, e.g. a worker thread of `pitwall reprocess --workers`, C61).
+ */
+export function openDatabaseReadOnly(path: string): Db {
+  return new Database(path, { readonly: true, fileMustExist: true });
+}
+
+/**
  * Opens (creating it if empty) the pitwall database; a schema-6 one is migrated in place to schema 7 and on to 8, a
  * schema-7 one to 8; a database of any other schema version is refused.
  */

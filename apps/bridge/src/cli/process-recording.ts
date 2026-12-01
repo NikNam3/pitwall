@@ -10,12 +10,14 @@ import type { Logger } from '../log.ts';
 import { recordingBasis } from '../pipeline/basis-sidecar.ts';
 import { recordingDecisions } from '../pipeline/decision-sidecars.ts';
 import { FeedPipeline, type FeedPipelineOptions } from '../pipeline/feed-pipeline.ts';
+import type { SessionStorageOptions } from '../pipeline/session-storage.ts';
 import { recordingProfiles } from '../pipeline/profile-sidecar.ts';
 import type { RecordedSnapshot } from '../profiles/snapshot/index.ts';
 import { recordedSnapshotOf } from '../profiles/snapshot/recorded.ts';
 import { StartupError } from '../startup-error.ts';
 import { recordingTrack, TRACKS_DIR } from '../track-files/load.ts';
 import type { Db } from '../storage/db.ts';
+import type { ReplacedLog } from '../storage/storage-writer.ts';
 
 /** The feed a recording is processed on. */
 export const RECORDING_FEED: FeedId = feedId('replay');
@@ -97,6 +99,8 @@ export async function runToEnd(pipeline: FeedPipeline, path: string, signal: Abo
  * nothing). Nobody listens to the hub. An aborted `signal` (also one aborted before the call) stops the run, and it
  * throws a `StartupError`. `keepUnendedOpen` (the live bridge's startup rebuild, C59): a session the recording holds no
  * end of is stored as the stopped live run left it, its row incomplete, so the feed that continues it appends to it.
+ * `onReplaced`: each log it stored, as written (`StorageWriterOptions.onReplaced`); `readDb`, `onRead`: where its reads
+ * of stored sessions go and the hook on each (`SessionStorageOptions`; both for `pitwall reprocess --workers`).
  */
 export async function processRecording(
   path: string,
@@ -105,12 +109,21 @@ export async function processRecording(
   signal: AbortSignal,
   config: FeatureConfig,
   rulesVersion: string,
-  opts: { keepUnendedOpen?: boolean } = {},
+  opts: { keepUnendedOpen?: boolean; onReplaced?: (replaced: ReplacedLog) => void; readDb?: Db; onRead?: SessionStorageOptions['onRead'] } = {},
 ): Promise<void> {
   if (signal.aborted) throw new StartupError('interrupted');
   let pipeline: FeedPipeline | undefined = undefined;
   const hub = recordingHub(() => pipeline);
-  const storage = { db, sourcePath: path, rulesVersion, mode: 'replace' as const, ...(opts.keepUnendedOpen === true && { keepUnendedOpen: true }) };
+  const storage = {
+    db,
+    sourcePath: path,
+    rulesVersion,
+    mode: 'replace' as const,
+    ...(opts.keepUnendedOpen === true && { keepUnendedOpen: true }),
+    ...(opts.onReplaced && { onReplaced: opts.onReplaced }),
+    ...(opts.readDb && { readDb: opts.readDb }),
+    ...(opts.onRead && { onRead: opts.onRead }),
+  };
   pipeline = recordingPipeline({ path, hub, log, config, storage });
   await runToEnd(pipeline, path, signal);
 }

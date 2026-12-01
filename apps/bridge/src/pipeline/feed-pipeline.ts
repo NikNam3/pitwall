@@ -25,6 +25,7 @@ import { readPwrec, readPwrecMeta } from '../pwrec/reader.ts';
 import { PwrecWriter } from '../pwrec/writer.ts';
 import type { Db, SessionKey, SessionRow, StoredSessionRow } from '../storage/db.ts';
 import { SessionFile, sessionRecordingName } from '../storage/session-files.ts';
+import type { ReplacedLog } from '../storage/storage-writer.ts';
 import { isStale, WeekendRepository } from '../storage/weekend-repository.ts';
 import { loadTrackFile, recordingTrack, TRACKS_DIR, trackSidecarPath } from '../track-files/load.ts';
 import { decisionsSidecarPath, noRunPriors, priorsSidecarPath, readSidecar, recordingDecisions, writeSidecar, type GivenDecision, type RecordedDecision, type RecordedRun } from './decision-sidecars.ts';
@@ -35,7 +36,7 @@ import type { CalcStats } from '../dev/calc-stats.ts';
 import { FeedMonitor } from './feed-monitor.ts';
 import { sessionClock, type SessionClock } from './session-clock.ts';
 import { playerCarOf, SessionProcessor } from './session-processor.ts';
-import { SessionStorage, type StorageMode } from './session-storage.ts';
+import { SessionStorage, type SessionStorageOptions, type StorageMode } from './session-storage.ts';
 import { StaleSweep } from './stale-sweep.ts';
 import type { PlanDecision, TeamFeeds } from './team-feeds.ts';
 import { TopicPublisher } from './topic-publisher.ts';
@@ -121,6 +122,11 @@ export type FeedPipelineOptions = {
     keepUnendedOpen?: boolean;
     /** Live: called once a session's log is stored complete (`serve` recomputes the calibration store, ruling R14). */
     onStored?: () => void;
+    /** A rebuild (`replace`): called with each log it replaced, as written (the offline rebuild's worker threads, C61). */
+    onReplaced?: (replaced: ReplacedLog) => void;
+    /** The database the sessions' reads go to, when not `db`, and the hook on each read (`SessionStorageOptions`). */
+    readDb?: Db;
+    onRead?: SessionStorageOptions['onRead'];
   };
   /**
    * Live: the calibration store's slice a run uses (C62a, spec 3.3). A session starts on the track's preselection
@@ -1608,6 +1614,9 @@ export class FeedPipeline {
       rulesVersion: storage.rulesVersion,
       mode: storage.mode ?? 'append',
       ...(storage.onStored && { onStored: storage.onStored }),
+      ...(storage.onReplaced && { onReplaced: storage.onReplaced }),
+      ...(storage.readDb && { readDb: storage.readDb }),
+      ...(storage.onRead && { onRead: storage.onRead }),
     };
     const { basisOverride } = this.#o;
     return basisOverride === undefined ? new SessionStorage(storage.db, opts) : new OverriddenBasisStorage(storage.db, opts, basisOverride);

@@ -10,7 +10,15 @@ export interface StorageWriterOptions {
   readonly onError: (error: unknown) => void;
   /** The rules version a live session's row is stored with (C61). */
   readonly rulesVersion: string;
+  /**
+   * Called with each log a rebuild replaced (`replaceLog`), after its transaction: what it wrote, so another writer can
+   * write the same rows into another database (`replaceRows`; the offline rebuild's worker threads, C61).
+   */
+  readonly onReplaced?: (replaced: ReplacedLog) => void;
 }
+
+/** One rebuild's write (`replaceLog`): the session's row, its log as rows, the rules version and whether it is complete. */
+export type ReplacedLog = { row: SessionRow; rows: FactRow[]; rulesVersion: string; complete: boolean };
 
 /** The rows of one stored session, bound to `@sessionUid`, `@weekendId` and `@playerCar`. */
 const OF_SESSION = 'session_uid = @sessionUid AND weekend_id = @weekendId AND player_car = @playerCar';
@@ -41,6 +49,7 @@ export class StorageWriter {
   readonly #db: Db;
   readonly #onError: (error: unknown) => void;
   readonly #rulesVersion: string;
+  readonly #onReplaced: ((replaced: ReplacedLog) => void) | undefined;
   readonly #statements;
   /** Per session key, the log positions written so far, by list (`voids` and `spans:<machine>` included). */
   readonly #written = new Map<string, Map<string, number>>();
@@ -49,6 +58,7 @@ export class StorageWriter {
     this.#db = db;
     this.#onError = options.onError;
     this.#rulesVersion = options.rulesVersion;
+    this.#onReplaced = options.onReplaced;
     this.#statements = {
       insertWeekend: db.prepare('INSERT OR IGNORE INTO weekends (weekend_id, season_id, track_id) VALUES (?, ?, ?)'),
       upsertSession: db.prepare(
@@ -130,18 +140,29 @@ export class StorageWriter {
    * row as they were.
    */
   replaceLog(row: SessionRow, log: DeepReadonly<Log>, rulesVersion: string, opts: { complete: boolean } = { complete: true }): void {
+    const replaced: ReplacedLog = { row, rows: logRows(log, () => 0), rulesVersion, complete: opts.complete };
+    if (this.replaceRows(replaced)) this.#onReplaced?.(replaced);
+  }
+
+  /**
+   * `replaceLog` of a log given as its rows (`ReplacedLog`): the same transaction, the same rows in the same order. True
+   * when it was written; a failure goes to `onError` and leaves the old log and row as they were.
+   */
+  replaceRows({ row, rows, rulesVersion, complete }: ReplacedLog): boolean {
     const key = keyParams(row);
-    const rows = logRows(log, () => 0);
+    let done = false;
     this.#guarded(() => {
       this.#db.transaction(() => {
         this.#statements.deleteFacts.run(key);
-        this.#writeRow(row, rulesVersion, opts.complete);
+        this.#writeRow(row, rulesVersion, complete);
         for (const fact of rows) this.#statements.insertFact.run({ ...key, ...fact });
       })();
       const written = new Map<string, number>();
       for (const fact of rows) written.set(fact.list, fact.seq + 1);
       this.#written.set(keyString(row), written);
+      done = true;
     });
+    return done;
   }
 
   /**

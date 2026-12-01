@@ -3,7 +3,7 @@ import { carKeyOf, known, unknown, type CarId, type CarKey, type SessionBasis, t
 import type { DeepReadonly, EngineState, BasisContext } from '@pitwall/engine/readers';
 import type { Logger } from '../log.ts';
 import type { Db, SessionKey, StoredSessionKind, SessionRow, StoredSessionRow } from '../storage/db.ts';
-import { StorageWriter } from '../storage/storage-writer.ts';
+import { StorageWriter, type ReplacedLog } from '../storage/storage-writer.ts';
 import { isStale, WeekendRepository } from '../storage/weekend-repository.ts';
 
 /**
@@ -71,7 +71,35 @@ export type SessionStorageOptions = {
   mode: StorageMode;
   /** Live only: called once the session's log is stored complete (the calibration store's candidates change, C62a). */
   onStored?: () => void;
+  /** A rebuild (`replace`): called with each log it replaced, as written (`StorageWriterOptions.onReplaced`). */
+  onReplaced?: (replaced: ReplacedLog) => void;
+  /** The database the reads go to, when not the one written to (the offline rebuild's worker threads read the pitwall database, C61). */
+  readDb?: Db;
+  /** Called after each read of the database with the call and its result (`replayRead` repeats it). */
+  onRead?: (call: StorageReadCall, result: unknown) => void;
 };
+
+/** The reads of `SessionStorage` that go to the database. */
+type ReadMethod = 'weekendContext' | 'seatSessionsBefore' | 'seatRowsOf' | 'seatSessionsOnTrack' | 'basisContext';
+
+/** One read of `SessionStorage`: its method and arguments (structured-cloneable). */
+export type StorageReadCall = { [M in ReadMethod]: { method: M; args: Parameters<SessionStorage[M]> } }[ReadMethod];
+
+/** `call` repeated on `storage`: its result. */
+export function replayRead(storage: SessionStorage, call: StorageReadCall): unknown {
+  switch (call.method) {
+    case 'weekendContext':
+      return storage.weekendContext(...call.args);
+    case 'seatSessionsBefore':
+      return storage.seatSessionsBefore(...call.args);
+    case 'seatRowsOf':
+      return storage.seatRowsOf(...call.args);
+    case 'seatSessionsOnTrack':
+      return storage.seatSessionsOnTrack(...call.args);
+    case 'basisContext':
+      return storage.basisContext(...call.args);
+  }
+}
 
 const keyOf = (row: SessionKey): SessionKey => ({ sessionUid: row.sessionUid, weekendId: row.weekendId, playerCar: row.playerCar });
 
@@ -87,8 +115,12 @@ export class SessionStorage {
     this.#o = opts;
     try {
       this.#access = {
-        writer: new StorageWriter(db, { onError: (error) => this.#fail(error), rulesVersion: opts.rulesVersion }),
-        repo: new WeekendRepository(db, { log: opts.log, rulesVersion: opts.rulesVersion }),
+        writer: new StorageWriter(db, {
+          onError: (error) => this.#fail(error),
+          rulesVersion: opts.rulesVersion,
+          ...(opts.onReplaced && { onReplaced: opts.onReplaced }),
+        }),
+        repo: new WeekendRepository(opts.readDb ?? db, { log: opts.log, rulesVersion: opts.rulesVersion }),
       };
     } catch (error) {
       this.#fail(error);
@@ -147,27 +179,27 @@ export class SessionStorage {
    * out; `undefined` when storage is off.
    */
   weekendContext(row: SessionRow, player: CarKey): BasisContext | undefined {
-    return this.#read((repo) => repo.weekendContext(row.weekendId, player, keyOf(row), { startedAt: row.startedAt }).context);
+    return this.#read({ method: 'weekendContext', args: [row, player] }, (repo) => repo.weekendContext(row.weekendId, player, keyOf(row), { startedAt: row.startedAt }).context);
   }
 
   /** The rows of the seat's earlier sessions of the weekend, stale ones included (the preselection's own weekend, C62). */
   seatSessionsBefore(row: SessionRow, player: CarKey): StoredSessionRow[] | undefined {
-    return this.#read((repo) => repo.seatSessionsBefore(row.weekendId, player, row.startedAt));
+    return this.#read({ method: 'seatSessionsBefore', args: [row, player] }, (repo) => repo.seatSessionsBefore(row.weekendId, player, row.startedAt));
   }
 
   /** The stored rows of `refs` of the seat (C62): a ref the seat never stored is missing. */
   seatRowsOf(refs: readonly SessionRef[], player: CarKey): StoredSessionRow[] | undefined {
-    return this.#read((repo) => repo.seatRowsOf(refs, player));
+    return this.#read({ method: 'seatRowsOf', args: [refs, player] }, (repo) => repo.seatRowsOf(refs, player));
   }
 
   /** The rows of every stored session of the seat on `trackId`, stale ones included (the picker's candidates, C54, C62). */
   seatSessionsOnTrack(trackId: number, player: CarKey): StoredSessionRow[] | undefined {
-    return this.#read((repo) => repo.seatSessionsOnTrack(trackId, player));
+    return this.#read({ method: 'seatSessionsOnTrack', args: [trackId, player] }, (repo) => repo.seatSessionsOnTrack(trackId, player));
   }
 
   /** The context of `basis` for the seat (C62): the named sessions the seat stored and that are current. */
   basisContext(basis: SessionBasis, player: CarKey): BasisContext | undefined {
-    return this.#read((repo) => repo.contextOf(basis, player));
+    return this.#read({ method: 'basisContext', args: [basis, player] }, (repo) => repo.contextOf(basis, player));
   }
 
   /** Whether a stored row is stale under the session's rules version (C61). */
@@ -175,8 +207,17 @@ export class SessionStorage {
     return isStale(row, this.#o.rulesVersion);
   }
 
-  /** A read of the database; `undefined` when storage is off or the read failed (storage is off from then on). */
-  #read<T>(read: (repo: WeekendRepository) => T): T | undefined {
+  /**
+   * A read of the database; `undefined` when storage is off or the read failed (storage is off from then on). `onRead`
+   * hears `call` and its result.
+   */
+  #read<T>(call: StorageReadCall, read: (repo: WeekendRepository) => T): T | undefined {
+    const result = this.#readRepo(read);
+    this.#o.onRead?.(call, result);
+    return result;
+  }
+
+  #readRepo<T>(read: (repo: WeekendRepository) => T): T | undefined {
     const repo = this.#access?.repo;
     if (repo === undefined) return undefined;
     try {
