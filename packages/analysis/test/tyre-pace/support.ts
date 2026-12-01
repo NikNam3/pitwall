@@ -5,8 +5,8 @@
 //
 // The four estimators of the row (test round 2: the user's Q9 A, Q10 B; rulings Q1 B, Q4 A, Q5 A, Q7 A):
 // - `fresh-offset` (`tyre-pace.freshOffset`, kind 3, with `.freshOffset.spread`, Q9 A): the game's `lapDeltaTime`
-//   between new sets, against C3, as a fraction of the session's own median clean lap (Q1 B: never
-//   `session-levels.base`, which would make a read cycle); each compound's pooled value is the precision-weighted mean
+//   between new sets, against C3, as a fraction of the read T (`session-levels.base` of the session's track, through
+//   `subtracts`: no ordering edge, so no read cycle; ruling E11 Q2 b, TRULE); each compound's pooled value is the precision-weighted mean
 //   of its sessions under the learned spread between sessions;
 // - `loss-curve` (`tyre-pace.lossCurve.<knot>`, kind 3, R80, with `.lossCurve.spread`, a log factor on the whole curve,
 //   Q9 A): the game's stated loss of the fitted set (0 − the delta of a new set of its actual compound) against the
@@ -714,7 +714,7 @@ export const driverDeclared = (drivers: readonly ProfileId[] = AI_DRIVERS): Prof
 /** Every `tyre-pace` value as declared: the tyre values and the driver values. */
 export const unitValues = (): ProfileValues => merged(tyreValues(), driverDeclared());
 
-/** Each track's T as `session-levels.base`: a value fresh-offset must NOT read (Q1 B: it divides by the session's own median clean lap). */
+/** Each track's T as `session-levels.base` (default the simulation's `tMs`, else `tMs(track)`): fresh-offset's lap scale (ruling E11 Q2 b, TRULE). */
 export const baseValues = (tMs?: (track: ProfileId) => number): ProfileValues =>
   Object.fromEntries([...TRACKS, { track: SCALE_TRACK, tMs: SCALE_T_MS }].map(({ track, tMs: t }) => [track, { [BASE]: pv(tMs?.(track) ?? t, 50) }]));
 
@@ -778,12 +778,14 @@ export const fuelValues = (msPerKg = 30): ProfileValues => {
 };
 
 /**
- * What each estimator's estimate reads: the declared `tyre-pace` values, and its reads: fresh-offset none (no T: Q1 B);
+ * What each estimator's estimate reads: the declared `tyre-pace` values, and its reads: fresh-offset each track's T
+ * (`baseValues`, the simulation's: ruling E11 Q2 b);
  * loss-curve none; lap-noise its state prediction's values (`noiseStateValues`); loss-scale the curve, the learned lap
  * noise (the simulation's `LAP_NOISE_MS` for every driver) and γ.
  */
 export const valuesFor = (id: string): ProfileValues => {
   if (id === IDS.lapNoise) return noiseStateValues();
   if (id === IDS.lossScale) return merged(unitValues(), curveValues(), lapNoiseValues(LAP_NOISE_MS), fuelValues());
+  if (id === IDS.freshOffset) return merged(unitValues(), baseValues());
   return unitValues();
 };

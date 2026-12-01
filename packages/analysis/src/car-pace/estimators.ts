@@ -10,8 +10,10 @@
 // sensitivity), the difficulty term (every learned value the formula holds, R44). Its field reference is the other
 // car slots' laps in the race-clock window (`fieldReferences`, R42), each against its full prediction with its car at
 // its prior (R46, R49: the leave-one-out bias accepted). A team's session value is the mean of its laps' own residual
-// less their reference, as a fraction of the session's own median clean lap (Q1 a); its variance its drivers' learned
-// lap noise over its laps plus the mean of the references' own variances (as `fuel.burn-factor`).
+// less their reference, ÷ T (the read `session-levels.base` of the session's track, through `subtracts`, R44): the car
+// term enters the formula as T · C_c (ruling E11 Q2 b, as `driver-pace.offset`; no median lap); a session whose track
+// has no T teaches nothing (C3); its variance its drivers' learned lap noise over its laps plus the mean of the
+// references' own variances, ÷ T² (as `fuel.burn-factor`).
 //
 // The sessions' values of each car are pooled (precision × age weight, `discount`); the between spread from the cars'
 // pooled values (`tauPosterior`, toward the population's, else declared, Q3 a); the block solved at once
@@ -47,7 +49,6 @@ import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfC
 import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
-import { medianOf } from '../shared/slices/lap-scale.ts';
 import { aiRatingDefault } from '../shared/rating-default.ts';
 import { CAR_PACE_CONFIG } from './config.ts';
 
@@ -110,7 +111,7 @@ type CarLap = {
   tyre: ProfileId;
 };
 
-/** One session: its ref, round, age weight, track, setting, AI difficulty, own median clean lap (Q1 a), the cars its association names, its laps. */
+/** One session: its ref, round, age weight, track, setting, AI difficulty, the cars its association names, its laps. */
 type CarSession = {
   ref: SessionRef;
   round: string;
@@ -118,7 +119,6 @@ type CarSession = {
   track: ProfileId | null;
   raceLength: RaceLength | 'unknown';
   difficulty: number | null;
-  medianMs: number | null;
   named: readonly ProfileId[];
   laps: readonly CarLap[];
 };
@@ -162,7 +162,7 @@ const TEACHES: readonly string[] = entryOf(OFFSET)?.teaches ?? [];
 function measureCars(slice: DeepReadonly<SessionSlice>): CarStat {
   const named = [...new Set(slice.association.car.filter((p): p is ProfileId => typeof p === 'string'))].sort();
   const d = slice.settings.aiDifficulty;
-  const session: Omit<CarSession, 'laps' | 'medianMs'> = {
+  const session: Omit<CarSession, 'laps'> = {
     ref: refOfSlice(slice),
     round: slice.round,
     weight: 1,
@@ -172,7 +172,7 @@ function measureCars(slice: DeepReadonly<SessionSlice>): CarStat {
     named,
   };
   const equal = slice.settings.equalCars;
-  if (slice.kind === 'none' || !TEACHES.includes(slice.kind) || !equal.known || equal.value) return [{ ...session, medianMs: null, laps: [] }];
+  if (slice.kind === 'none' || !TEACHES.includes(slice.kind) || !equal.known || equal.value) return [{ ...session, laps: [] }];
   const projection = slice.projection;
   const current = currentLaps(projection.laps as readonly LapRecord[]);
   const progressAt = progressLapsIndexOfCurrent(current);
@@ -213,8 +213,7 @@ function measureCars(slice: DeepReadonly<SessionSlice>): CarStat {
   rows.forEach((r, i) => {
     if (dry[i] === true) laps.push({ ...r, progress: progressAt(r.startAt) });
   });
-  // the session's own median clean lap (Q1 a), over the laps the estimator counts (a person's laps teach nothing here)
-  return [{ ...session, medianMs: medianOf(laps.map((l) => l.ms)), laps }];
+  return [{ ...session, laps }];
 }
 
 const combine = (a: CarStat, b: CarStat): CarStat => (b.length === 0 ? a : a.length === 0 ? b : [...a, ...b]);
@@ -292,7 +291,7 @@ const logPrior = (v: DeepReadonly<ProfileValue> | undefined, fallback: { value: 
 // One session's value of each team
 
 /** A lap's prediction parts at the read values: its prediction without the car term, the multiplier of the car term, its lap noise and `∂ prediction / ∂ read value`. */
-type Predicted = { predMs: number; baseMs: number; sigma: number; d: [ValueRef, number][] };
+type Predicted = { predMs: number; baseMs: number; baseRef: ValueRef; sigma: number; d: [ValueRef, number][] };
 
 /** The values one session's laps read, looked up once per profile and key. */
 function predictor(s: CarSession, read: ReadValue): ((l: CarLap) => Predicted | null) | null {
@@ -370,7 +369,7 @@ function predictor(s: CarSession, read: ReadValue): ((l: CarLap) => Predicted | 
       if (w !== 0) d.push([(k as { ref: ValueRef }).ref, scale.x * w]);
     });
     if (slope.ref !== null && off !== 0) d.push([slope.ref, T * off]);
-    return { predMs, baseMs: T, sigma: sigma.x, d };
+    return { predMs, baseMs: T, baseRef: base.ref, sigma: sigma.x, d };
   };
 }
 
@@ -379,12 +378,12 @@ type TeamObs = { y: number; v: number; dy: Record<ValueRef, number> };
 
 /**
  * Each team's value in session `s` (the header): per counted lap its own residual less its field reference (the other
- * slots' full residuals, their cars at `prior`, R49), averaged over the team's laps with a reference, divided by the
- * session's median clean lap (Q1 a).
+ * slots' full residuals, their cars at `prior`, R49), averaged over the team's laps with a reference, ÷ T (the read
+ * `session-levels.base`, ruling E11 Q2 b); a session whose track has no T teaches nothing (C3).
  */
 function sessionTeams(s: CarSession, prior: ReadValue, read: ReadValue, windowMs: number): Map<ProfileId, TeamObs> {
   const out = new Map<ProfileId, TeamObs>();
-  if (s.medianMs === null || s.laps.length === 0) return out;
+  if (s.laps.length === 0) return out;
   const predict = predictor(s, read);
   if (predict === null) return out;
   const laps: CarLap[] = [];
@@ -452,11 +451,15 @@ function sessionTeams(s: CarSession, prior: ReadValue, read: ReadValue, windowMs
       if (x !== 0) a.dy.set(ref, (a.dy.get(ref) ?? 0) + x);
     }
   });
-  const t = s.medianMs;
+  // T (`session-levels.base`): the car term enters the formula as T · C_c, so the residual is measured ÷ T (E11 Q2 b);
+  // the division adds −y / T to the sensitivity to T
+  const { baseMs: t, baseRef } = preds[0] as Predicted;
   for (const [car, a] of acc) {
+    const y = a.sum / a.n / t;
     const dy: Record<ValueRef, number> = {};
     for (const [ref, x] of a.dy) dy[ref] = x / a.n / t;
-    out.set(car, { y: a.sum / a.n / t, v: (a.noise / (a.n * a.n) + a.field / a.n) / (t * t), dy });
+    dy[baseRef] = (dy[baseRef] ?? 0) - y / t;
+    out.set(car, { y, v: (a.noise / (a.n * a.n) + a.field / a.n) / (t * t), dy });
   }
   return out;
 }
@@ -576,7 +579,7 @@ function carOffsetEstimator(): Estimator<CarStat> {
     blockBecause:
       'the cars: Σ C_c = 0 over the ten teams (car-sum-0) ties every car profile, so no car value exists without the others (design §8, math §6.2); the car population’s between spread is learned from the same cars’ values it pulls (Q3 a)',
     isolatedBy:
-      "each team's dry clean AI-driven laps of push sessions (practice, qualifying; R58), outside warm-up windows, against the leave-one-out field (fieldReference: the other car slots' laps in a race-clock window, each against its full learned prediction, the other cars at their prior, R42, R46, R49), net of every learned value the lap formula holds (R44) and of each AI driver's declared default β_guess · (rating.pace − r_ref) as a fixed number (R60), as a fraction of the session's median clean lap",
+      "each team's dry clean AI-driven laps of push sessions (practice, qualifying; R58), outside warm-up windows, against the leave-one-out field (fieldReference: the other car slots' laps in a race-clock window, each against its full learned prediction, the other cars at their prior, R42, R46, R49), net of every learned value the lap formula holds (R44) and of each AI driver's declared default β_guess · (rating.pace − r_ref) as a fixed number (R60), ÷ T (the read session-levels.base of the session's track: the car term enters the formula as T · C_c)",
     reads: ['tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'],
     // the rating default's inputs are read as fixed numbers, sensitivities 0 (R60; C62a): subtracted, no ordering edge (R44)
     subtracts: [BASE, DIFFICULTY_SLOPE, RATING_GUESS, PACE_REF, PACE_RATING],

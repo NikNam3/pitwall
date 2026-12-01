@@ -2,8 +2,8 @@
 // R60, R61, R62, R68, R80; the user's Q9 A, Q10 B; rulings Q1 B, Q4 A, Q5 A, Q6 A, Q7 A; C3, C8, C31, C62a, C86):
 // `tyre-pace`'s four estimators:
 // - `fresh-offset` → `tyre-pace.freshOffset` (kind 3) and `.freshOffset.spread` (kind 3, Q9 A): the game's
-//   `lapDeltaTime` between new sets, against C3 (C3 = 0 exactly, zero point `tyre-c3-0`), as a fraction of the session's
-//   own median clean lap (Q1 B); the spread between sessions learned with it;
+//   `lapDeltaTime` between new sets, against C3 (C3 = 0 exactly, zero point `tyre-c3-0`), as a fraction of the read T
+//   (`session-levels.base` of the session's track; ruling E11 Q2 b, TRULE); the spread between sessions learned with it;
 // - `loss-curve` → `tyre-pace.lossCurve.<knot>` (kind 3) and `.lossCurve.spread` (kind 3, a log factor on the whole
 //   curve, Q9 A): the game's stated loss of the fitted set (against a new set of its compound) by its wear %, a
 //   piecewise-linear table at 3 … 30 % (R80; the last slope above 30 %, Q7 A);
@@ -19,9 +19,11 @@ import { unknown, type EntryKey, type ProfileId } from '@pitwall/domain';
 import { chainOrder, createRng, type DeepReadonly, type Estimator, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
 import { ALL_ENTRIES, TYRE_PACE_ESTIMATORS, ZERO_POINTS } from '../../src/index.ts';
 import { checkEstimator, closeTo } from '../../../engine/test/support/estimator-properties.ts';
+import { pv } from '../../../engine/test/support/profile-values.ts';
 import {
   AI_DRIVERS,
   aiSeats,
+  BASE,
   baseValues,
   C3,
   catalogueKeys,
@@ -230,13 +232,68 @@ describe('fresh-offset: the game’s lapDeltaTime between new sets, against C3 (
     expect(num(out[tyreOf(CODE.C5)]?.[FRESH_OFFSET])).toBeCloseTo(OFFSET[CODE.C5] as number, 3);
   });
 
-  it("divides by the session's own median clean lap (Q1 B), never session-levels.base: the snapshot's T at 60 s changes nothing", () => {
-    const a = estimateOver(e(), exact());
-    const b = estimateOver(e(), exact(), merged(unitValues(), baseValues(() => 60_000)));
-    sameOffsets(a, b);
+  it('divides by the read T, session-levels.base (TRULE; ruling E11 Q2 b), never a lap time: a snapshot T 5 % above every track’s scales every offset by 1 / 1.05', () => {
+    const at = new Map(TRACKS.map(({ track, tMs }) => [track, tMs]));
+    const out = estimateOver(e(), exact(), merged(unitValues(), baseValues((track) => 1.05 * (at.get(track) as number))));
+    for (const k of [CODE.C2, CODE.C4, CODE.C5]) {
+      const v = num(out[tyreOf(k)]?.[FRESH_OFFSET]);
+      expect(Math.abs(v - (OFFSET[k] as number) / 1.05), `${k}: ${v}`).toBeLessThanOrEqual(1e-5);
+    }
   });
 
-  it('the median, not the mean (Q1 B): three clean laps 30 s slower move no offset', () => {
+  it('the planted offsets come back where every session’s median clean lap sits 4 % above T (every lap 4 % slower): within 5e-5 (the stated deltas are whole ms, TRULE ruling Q2 a), well below the T / median effect (≈ 2e-4 at C4), and as where the median is T', () => {
+    const slow = TRACKS.map(({ track, tMs }, i) =>
+      freshSession({ ref: `exact-${i}`, track, tMs, allocation: i % 2 === 0 ? HARD_ALLOCATION : [CODE.C3, CODE.C4, CODE.C5], offsets: OFFSET, slowMs: () => 0.04 * tMs }),
+    );
+    const out = estimateOver(e(), slow);
+    const usual = estimateOver(e(), exact());
+    for (const k of [CODE.C2, CODE.C4, CODE.C5]) {
+      const v = num(out[tyreOf(k)]?.[FRESH_OFFSET]);
+      expect(Math.abs(v - (OFFSET[k] as number)), `${k}: ${v}`).toBeLessThanOrEqual(5e-5);
+      expect(Math.abs(v - num(usual[tyreOf(k)]?.[FRESH_OFFSET])), `${k}`).toBeLessThanOrEqual(1e-9);
+    }
+  });
+
+  it('a session whose track has no session-levels.base teaches nothing (C3; never a fallback to the median): added with offsets five times the planted ones, it moves no offset', () => {
+    const wild = Object.fromEntries(Object.entries(OFFSET).map(([k, x]) => [k, 5 * x]));
+    const lost = freshSession({ ref: 'no-base', track: 'track:77', tMs: 80_000, allocation: HARD_ALLOCATION, offsets: wild });
+    sameOffsets(estimateOver(e(), [...exact(), lost]), estimateOver(e(), exact()));
+  });
+
+  it('every session without a base: each slick but C3 keeps its declared parent value (C3, C86)', () => {
+    const declared = tyreValues();
+    const out = estimateOver(e(), exact(), unitValues());
+    for (const k of [CODE.C2, CODE.C4, CODE.C5]) expect(num(out[tyreOf(k)]?.[FRESH_OFFSET]), String(k)).toBeCloseTo(num(declared[tyreOf(k)]?.[FRESH_OFFSET]), 12);
+  });
+
+  it('the read T appears in each learned offset’s sensitivities: one per session’s track, ∂ value / ∂ T matching the finite difference (the statements fixed, the snapshot’s T moved ± 20 ms)', () => {
+    const values = valuesFor(IDS.freshOffset);
+    const out = estimateOver(e(), exact(), values);
+    const { track, tMs } = TRACKS[1]!;
+    const moved = (d: number): ProfileValues => merged(values, { [track]: { [BASE]: pv(tMs + d, 50) } });
+    const up = estimateOver(e(), exact(), moved(20));
+    const down = estimateOver(e(), exact(), moved(-20));
+    for (const k of [CODE.C4, CODE.C5]) {
+      const v = out[tyreOf(k)]?.[FRESH_OFFSET];
+      for (const t of TRACKS) expect(Object.keys(v?.sensitivities ?? {}), `${k}`).toContain(`${t.track}|${BASE}`);
+      const s = v?.sensitivities[`${track}|${BASE}`] ?? 0;
+      const fd = (num(up[tyreOf(k)]?.[FRESH_OFFSET]) - num(down[tyreOf(k)]?.[FRESH_OFFSET])) / 40;
+      expect(fd, `${k}: the offset moves with T`).not.toBe(0);
+      expect(Math.abs(s - fd), `${k}: ${s} vs ${fd}`).toBeLessThanOrEqual(0.05 * Math.abs(fd));
+    }
+  });
+
+  it('reads the T through subtracts (as driver-pace and car-pace do: no ordering edge, so no cycle with session-levels, which subtracts the fresh offset)', () => {
+    expect(e().subtracts ?? []).toContain(BASE);
+    expect(e().reads).toEqual([]);
+  });
+
+  it('how it isolates the value names the read T (session-levels.base), never the median lap', () => {
+    expect(e().isolatedBy).toMatch(/session-levels\.base/);
+    expect(e().isolatedBy).not.toMatch(/median/);
+  });
+
+  it('no lap time enters the statement: three clean laps 30 s slower move no offset', () => {
     const a = estimateOver(e(), exact());
     const slow = (car: number, lap: number): number => ((car === 0 && (lap === 2 || lap === 3)) || (car === 1 && lap === 4) ? 30_000 : 0);
     sameOffsets(a, estimateOver(e(), exact({ slowMs: slow })), 1e-6);
