@@ -19,6 +19,7 @@ export const SEGMENTS = {
   raceScAfterCollision: 'race-sc-after-collision.pwrec.gz',
   raceTexasGrid: 'race-texas-grid.pwrec.gz',
   raceWarningCollision: 'race-warning-collision.pwrec.gz',
+  raceOnlineAiFuel: 'race-online-ai-fuel.pwrec.gz',
 } as const;
 
 export type SegmentName = keyof typeof SEGMENTS;

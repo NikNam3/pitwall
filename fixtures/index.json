@@ -974,6 +974,22 @@
         "not in the acceptance gate (a segment)",
         "duration 12080.418 ms"
       ]
+    },
+    {
+      "file": "race-online-ai-fuel.pwrec.gz",
+      "source": "2026-11-25_23-15-53_df4b7f474fa5845b.pwrec.gz (online race, networkGame 1, session 16090094037966881883; not in the recordings list)",
+      "fromS": 446.5,
+      "toS": 453.5,
+      "records": 3072,
+      "features": [
+        "978 584 bytes; sha256 1c0273abb5775292d5f6db6498868354d27bce82b498367853ed941757c19491; context Session and Participants in front (2 context packets); MEASUREQ round 2, cause A",
+        "the session restarts in the recording; the window holds its seventh run (lap 5 to 6) and, after it in file order, the eighth run's packets of the same session times: frame assembly drops those (their frame ids restart lower), 237 frames reach the engine (446.505 to 453.476), the session time never falls",
+        "Participants: cars 0-17 AI, 18 and 19 human (19 the player), 20 active cars",
+        "Car Status fuel of AI cars 0-8 is not their tank: it rises and falls between packets on track (car 8 103.09 to 103.17 kg, car 4 102.33 to 102.36) and jumps (car 2 and car 6 by 0.71 and 0.74 kg in one packet); car 1 holds 110.00; cars 9-17 fall steadily by at most 0.016 kg per packet; the human car 18 steps by up to 0.33 kg, the player (19) by 0.001 kg",
+        "line crossings (lap 6 begins): car 18 at 447.89, AI cars 4 450.10, 5 450.16, 3 450.40, 0 452.13, 6 452.84, 2 453.25, 9 453.28",
+        "not in the acceptance gate (a segment)",
+        "duration 659127.868 ms (the dropped eighth-run packets arrive 651 s later in the recording)"
+      ]
     }
   ]
 }

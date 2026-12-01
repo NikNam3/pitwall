@@ -11,7 +11,7 @@ import { carsInSession, carsWithLapData, type LiveCar } from './cars.ts';
 import { lapMarkOf, lapNotBegun, lapStepOf, markActivity } from './lap-boundary.ts';
 import type { LapCursor } from './lap-cursor.ts';
 import { crossesLine } from './line-crossing.ts';
-import { emptyChannels, lapEndSamples, lapStartSamples, observeLapFrame } from './lap-samples.ts';
+import { emptyChannels, lapEndSamples, lapStartSamples, observeLapFrame, unseenLapEnd } from './lap-samples.ts';
 import { initialRaceStartMark, raceStartStep, type RaceStartMark } from './race-start.ts';
 import { activityOf, finishOpened, lapInvalid, neutralisedBy, recordsNoLap, type SituationSpan } from './spans.ts';
 
@@ -258,7 +258,8 @@ const unconfirmedLap = (
   if (slot?.completed === false) return undefined;
   if (slot?.provisional !== undefined) return { lap: slot.provisional.lap, reported: true, supersedes: slot.provisional.id };
   const cursor = own.cursors[car.id];
-  if (cursor?.lap === lapNumber) return { lap: lapFromCursor(car, cursor, lapNumber, entry.lapTimeMs, at, frame), reported: false };
+  // The car is still on the lap: this frame is not its end, so nothing read from it is the lap's end (`unseenLapEnd`).
+  if (cursor?.lap === lapNumber) return { lap: { ...lapFromCursor(car, cursor, lapNumber, entry.lapTimeMs, at, frame), ...unseenLapEnd() }, reported: false };
   return undefined;
 };
 

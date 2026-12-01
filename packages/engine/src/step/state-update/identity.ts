@@ -30,7 +30,7 @@ const visibilityOf = (ai: boolean, telemetryPublic: boolean, isPlayer: boolean):
 };
 
 /** Whether the AI drives the car, by the signals of this frame; a slot without signals reads as the AI. */
-const aiControlled = (signals: Pick<Signals, 'cars'>, car: CarState): boolean => signals.cars[car.id]?.aiControlled ?? true;
+export const aiControlled = (signals: Pick<Signals, 'cars'>, car: CarState): boolean => signals.cars[car.id]?.aiControlled ?? true;
 
 /**
  * The car's visibility after this frame, from the frame's Participants and player (else the car's identity as it was)
