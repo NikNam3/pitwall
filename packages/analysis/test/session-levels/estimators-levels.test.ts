@@ -347,6 +347,38 @@ describe('the two weightings (R51, R53; review J7; math §9.6)', () => {
     // a weighted fit would also pull T toward its parent (the global T, 100 s ± 30 s): the planted T is still recovered
     expect(within(old, t10)).toBe(true);
   });
+
+  it(
+    "step 1 weights each round by its own age weight, not the track's mean (AGEW; R26, R51, math §9.6): one old round far off among fresh ones close together moves neither the track's τ_W nor δ_diff",
+    () => {
+      // track 3's twelve fresh rounds (70 … 100, round levels ± 0.2 %) and track 5's, every slope planted at −0.0008;
+      // one old round on track 3 at difficulty 100, its field 3 % slow (against −0.8 % the slope plants there)
+      const planted = -0.0008;
+      const fresh = SPREAD_ROUNDS(planted);
+      const oldRound = levelRounds('track:3', [{ round: 'track:3-old', w: 0.03, difficulty: 100 }], { slope: planted });
+      const isOld = (s: PushSession): boolean => oldRound.some((o) => o.uid === s.uid);
+      const sessions = [...fresh, ...oldRound];
+      const freshOnly = estimateOf(fresh);
+      // the old round counted as fresh: it is far off (the test's power: it moves both τ_W and δ_diff)
+      const even = estimateOf(sessions);
+      // the old round at age weight 0.001, the fresh ones at 1
+      const weighted = estimateOf(sessions, levelsValues(), (s) => (isOld(s) ? 0.001 : 1));
+      const tauFresh = num(at(freshOnly, 'track:3', TAU_W));
+      const tauEven = num(at(even, 'track:3', TAU_W));
+      const tauWeighted = num(at(weighted, 'track:3', TAU_W));
+      expect(Math.abs(Math.log(tauEven / tauFresh)), `τ_W fresh ${tauFresh}, old round at weight 1 ${tauEven}`).toBeGreaterThan(0.3);
+      // weighted 0.001, the old round counts for (almost) nothing: τ_W follows the fresh rounds
+      expect(Math.abs(Math.log(tauWeighted / tauFresh)), `τ_W fresh ${tauFresh}, old round at weight 0.001 ${tauWeighted}`).toBeLessThan(0.1);
+      const dFresh = deltaOf(freshOnly);
+      const dEven = deltaOf(even);
+      const dWeighted = deltaOf(weighted);
+      expect(Math.abs(num(dEven) - num(dFresh)), `δ_diff fresh ${num(dFresh)}, old round at weight 1 ${num(dEven)}`).toBeGreaterThan(0.2 * dFresh.total);
+      expect(Math.abs(num(dWeighted) - num(dFresh)), `δ_diff fresh ${num(dFresh)}, old round at weight 0.001 ${num(dWeighted)}`).toBeLessThan(0.1 * dFresh.total);
+      // the planted slope comes back
+      expect(within(dWeighted, planted), JSON.stringify(core(dWeighted))).toBe(true);
+    },
+    SLOW,
+  );
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

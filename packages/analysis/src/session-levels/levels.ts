@@ -21,9 +21,10 @@
 // 1. δ_diff and each track's τ_W together (R51, R53, R61): each session's θ_s with each AI driver's deviation of
 //    `driver-pace.difficultySlope` from δ_diff subtracted (ruling Q1 a: δ_diff learns the whole trend), as a fraction of
 //    the track's mean θ (T cancels); per round its sessions' precision-weighted level (each session's precision 1 over
-//    its variance + τ_S's predictive variance); W integrated out per track by `tauLogLik` (Student-t, its intercept
-//    integrated out), the track's likelihood to the power of its sessions' mean age weight (an old track's rounds count
-//    as fewer). δ_diff: the posterior on a grid around its normal-theory start, its declared default as a
+//    its variance + τ_S's predictive variance); W integrated out per track by `weightedTauLogLik` (Student-t, its
+//    intercept integrated out), each round weighted by its own age weight (its sessions' mean): the track's likelihood
+//    to the power of its rounds' mean weight ā, each round a_i/ā copies inside (ruling AGEW Q1 c; old rounds count as
+//    fewer). δ_diff: the posterior on a grid around its normal-theory start, its declared default as a
 //    normal prior (a root); each track's τ_W through the one-axis `profileTau` toward the global one, with the between
 //    spread; three alternations. A track with one round adds nothing; one whose rounds share a difficulty adds only to its
 //    τ_W (review K8). No contrast anywhere: δ_diff its declared default ± its spread, flagged no data (R63).
@@ -52,7 +53,7 @@ import {
   type TauPosterior,
 } from '../shared/estimation/index.ts';
 import { dropTail } from '../shared/estimation/matrix.ts';
-import { tauLogLik } from '../shared/estimation/tau.ts';
+import { weightedTauLogLik } from '../shared/estimation/tau.ts';
 import { lapFormulaMs, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LapState, type LapValues, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
@@ -451,33 +452,32 @@ const thetaOf = (t: Taken, shift: Shift): number => (shift === null ? t.own.thet
 const tauSAt = (track: Track, shift: Shift): number => (shift !== null && track.tauSRef !== null && shift.ref === track.tauSRef ? track.tauS + shift.by : track.tauS);
 
 /**
- * A track's rounds in step 1: per round Y (its level, a fraction of the track's mean θ), X (its difficulty term) and its
- * variance; `weight` the mean age weight of its sessions (the power its likelihood carries); `contrast` whether its
- * rounds differ in difficulty.
+ * A track's rounds in step 1: per round Y (its level, a fraction of the track's mean θ), X (its difficulty term), its
+ * variance and `a` its age weight (its sessions' mean weight, `pooled`'s ā; inside a round sessions combine by precision
+ * alone, ruling Q2 a); `contrast` whether its rounds differ in difficulty.
  */
-type Rounds = { y: number[]; x: number[]; v: number[]; weight: number; contrast: boolean };
+type Rounds = { y: number[]; x: number[]; v: number[]; a: number[]; contrast: boolean };
 
 function roundsOf(track: Track, nu: number, shift: Shift): Rounds {
   const thetas = track.taken.map((t) => thetaOf(t, shift));
   let mean = 0;
-  let weight = 0;
   for (const th of thetas) mean += th;
   mean /= thetas.length;
   const tauS = tauSAt(track, shift);
   const sessionVar = tauS * tauS * tFactor(nu);
-  const byRound = new Map<string, { u: number; uy: number; ux: number; xs: number[] }>();
+  const byRound = new Map<string, { u: number; uy: number; ux: number; xs: number[]; weight: number }>();
   track.taken.forEach((t, i) => {
     const f = (thetas[i] as number) / mean - 1;
     const u = 1 / (t.own.v / (mean * mean) + sessionVar);
-    const r = byRound.get(t.s.round) ?? { u: 0, uy: 0, ux: 0, xs: [] };
+    const r = byRound.get(t.s.round) ?? { u: 0, uy: 0, ux: 0, xs: [], weight: 0 };
     r.u += u;
     r.uy += u * f;
     r.ux += u * t.x;
     r.xs.push(t.x);
+    r.weight += t.s.weight;
     byRound.set(t.s.round, r);
-    weight += t.s.weight;
   });
-  const out: Rounds = { y: [], x: [], v: [], weight: weight / track.taken.length, contrast: false };
+  const out: Rounds = { y: [], x: [], v: [], a: [], contrast: false };
   const difficulties = new Set<number>();
   for (const r of byRound.values()) {
     if (!(r.u > 0)) continue;
@@ -487,19 +487,20 @@ function roundsOf(track: Track, nu: number, shift: Shift): Rounds {
     out.y.push(r.uy / r.u);
     out.x.push(x);
     out.v.push(1 / r.u);
+    out.a.push(r.weight / r.xs.length);
   }
   out.contrast = out.y.length >= 2 && difficulties.size > 1;
   return out;
 }
 
 /**
- * log L(δ, τ_W) of a track's rounds, W Student-t and the track's intercept (T) integrated out (`tauLogLik`), to the
- * power of its sessions' mean age weight (an old track's rounds count as fewer, R16, R51).
+ * log L(δ, τ_W) of a track's rounds, W Student-t and the track's intercept (T) integrated out, each round weighted by
+ * its own age weight (`weightedTauLogLik`, the relative power, ruling AGEW Q1 c: the track's ā over its rounds, each
+ * round a_i/ā copies inside; old rounds count as fewer, R16, R26, R51).
  */
 const trackLogLik = (r: Rounds, delta: number, tauW: number, nu: number): number =>
-  r.weight *
-  tauLogLik(
-    r.y.map((y, i) => ({ y: y - delta * (r.x[i] as number), v: r.v[i] as number })),
+  weightedTauLogLik(
+    r.y.map((y, i) => ({ y: y - delta * (r.x[i] as number), v: r.v[i] as number, a: r.a[i] as number })),
     tauW,
     nu,
   );

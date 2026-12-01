@@ -6,6 +6,8 @@ import type { TauPrior } from './types.ts';
 
 /** One group's own estimate `y` with its sampling variance `v` (v > 0). */
 export type TauGroup = { y: number; v: number };
+/** One group with its age weight `a` ≥ 0 (math §9.6, R26; a round's: its sessions' mean, as `pooled`'s ā). */
+export type WeightedTauGroup = TauGroup & { a: number };
 /** The posterior of τ: its median and its central 95 % interval (`lo` = 2.5 %, `hi` = 97.5 % quantile); all > 0. */
 export type TauPosterior = { median: number; lo: number; hi: number };
 
@@ -76,24 +78,62 @@ export const tauLogLik = (groups: readonly TauGroup[], tau: number, nu?: number)
   return nu === undefined || !Number.isFinite(nu) ? normalLogLik(groups, tau * tau) : studentLogLik(groups, tau, nu);
 };
 
-const normalLogLik = (groups: readonly TauGroup[], tau2: number): number => {
+/**
+ * `tauLogLik` with each group weighted by its age weight `a` ≥ 0 (AGEW, ruling Q1 (c), the relative power; math §9.6,
+ * R26): `ā · log ∫ Π_i p_i(μ)^{a_i/ā} dμ`, ā the groups' mean weight, p_i the group's level density (`tMarginal`), μ
+ * flat; on `tauLogLik`'s own additive convention (its normal form drops `(n − 1)/2 · log 2π`; Σ a_i/ā = n keeps it), so
+ * within the groups each counts as a_i/ā copies and the whole carries the power ā. Every weight the same c: exactly
+ * c × `tauLogLik` (every a = 1 is `tauLogLik`); a weight of 0 adds nothing (p⁰ = 1). Mixed weights: normal levels in
+ * closed form, Student-t levels by `tauLogLik`'s adaptive Gauss–Hermite over μ with `WEIGHTED_MU_NODES` nodes.
+ */
+export const weightedTauLogLik = (groups: readonly WeightedTauGroup[], tau: number, nu?: number): number => {
+  if (groups.length === 0) return 0;
+  const first = (groups[0] as WeightedTauGroup).a;
+  if (groups.every((g) => g.a === first)) return first === 0 ? 0 : first === 1 ? tauLogLik(groups, tau, nu) : first * tauLogLik(groups, tau, nu);
+  let sum = 0;
+  for (const g of groups) sum += g.a;
+  const mean = sum / groups.length;
+  const exponents = groups.map((g) => g.a / mean);
+  const normal = nu === undefined || !Number.isFinite(nu);
+  return mean * (normal ? normalLogLik(groups, tau * tau, exponents) : studentQuadrature(groups, tau, nu, exponents, WEIGHTED_MU_NODES));
+};
+
+/**
+ * The normal form of `tauLogLik`, each group's density to the power `e_i` (default 1): `−½ Σ e_i log(v_i + τ²)
+ * − ½ log Σ e_i w_i − ½ Σ e_i w_i (y_i − μ̂)²`, μ̂ the e·w-weighted mean; with Σ e_i = n the dropped constant stays
+ * `(n − 1)/2 · log 2π`.
+ */
+const normalLogLik = (groups: readonly TauGroup[], tau2: number, exponents?: readonly number[]): number => {
   let sw = 0;
   let swy = 0;
   let logDet = 0;
-  for (const g of groups) {
-    const w = 1 / (g.v + tau2);
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i] as TauGroup;
+    const e = exponents === undefined ? 1 : (exponents[i] as number);
+    if (e === 0) continue;
+    const w = e / (g.v + tau2);
     sw += w;
     swy += w * g.y;
-    logDet += Math.log(g.v + tau2);
+    logDet += e * Math.log(g.v + tau2);
   }
   const mu = swy / sw;
   let q = 0;
-  for (const g of groups) q += ((g.y - mu) * (g.y - mu)) / (g.v + tau2);
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i] as TauGroup;
+    const e = exponents === undefined ? 1 : (exponents[i] as number);
+    if (e === 0) continue;
+    q += (e * (g.y - mu) * (g.y - mu)) / (g.v + tau2);
+  }
   return -0.5 * (logDet + Math.log(sw) + q);
 };
 
 /** Gauss–Hermite nodes of the μ integral (more groups than a pair): Laplace is its one-node case. */
 const MU_NODES = 8;
+/**
+ * Gauss–Hermite nodes of the weighted μ integral (mixed age weights, `weightedTauLogLik`): fractional powers of the
+ * levels' scale mixtures leave a tail 8 nodes miss (4e-4 at τ 0.01, ν 4), 32 still 3e-6; 64 reach 1e-6.
+ */
+const WEIGHTED_MU_NODES = 64;
 /** Newton stops once its step is below this part of the scale σ. */
 const MODE_TOL = 1e-7;
 
@@ -109,13 +149,23 @@ const studentLogLik = (groups: readonly TauGroup[], tau: number, nu: number): nu
     const [a, b] = groups as readonly [TauGroup, TauGroup];
     return pairLogLik(a.y - b.y, a.v + b.v, tau, nu);
   }
+  return studentQuadrature(groups, tau, nu);
+};
+
+/**
+ * `log ∫ e^ℓ dμ`, `ℓ(μ) = Σ e_i log tMarginal(y_i − μ)` (each `e_i` default 1; a group of `e_i` 0 adds nothing), by
+ * adaptive Gauss–Hermite around ℓ's mode (`studentLogLik`'s method).
+ */
+const studentQuadrature = (groups: readonly TauGroup[], tau: number, nu: number, exponents?: readonly number[], nodes = MU_NODES): number => {
   const tau2 = tau * tau;
   const mix = groupMixtures(groups, tau2, nu);
+  const e = (i: number): number => (exponents === undefined ? 1 : (exponents[i] as number));
   // start from the normal mean
   let sw = 0;
   let swy = 0;
-  for (const g of groups) {
-    const w = 1 / (g.v + tau2);
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i] as TauGroup;
+    const w = e(i) / (g.v + tau2);
     sw += w;
     swy += w * g.y;
   }
@@ -127,11 +177,13 @@ const studentLogLik = (groups: readonly TauGroup[], tau: number, nu: number): nu
     let irls = 0;
     for (let i = 0; i < groups.length; i++) {
       const g = groups[i] as TauGroup;
+      const ei = e(i);
+      if (ei === 0) continue;
       mix.at(i, g.y - mu);
       // d/dμ = −d/dy
-      d1 -= mix.d1;
-      d2 += mix.d2;
-      irls += g.y - mu !== 0 ? -mix.d1 / (g.y - mu) : 1 / (g.v + tau2);
+      d1 -= ei * mix.d1;
+      d2 += ei * mix.d2;
+      irls += ei * (g.y - mu !== 0 ? -mix.d1 / (g.y - mu) : 1 / (g.v + tau2));
     }
     curvature = d2 < 0 ? -d2 : irls;
     const step = d1 / curvature;
@@ -140,22 +192,24 @@ const studentLogLik = (groups: readonly TauGroup[], tau: number, nu: number): nu
     if (Math.abs(step) * Math.sqrt(curvature) < MODE_TOL) break;
   }
   const sigma = 1 / Math.sqrt(curvature);
-  const { x, weight } = hermiteNodes(MU_NODES);
-  const logs = new Float64Array(MU_NODES);
+  const { x, weight } = hermiteNodes(nodes);
+  const logs = new Float64Array(nodes);
   let max = Number.NEGATIVE_INFINITY;
-  for (let k = 0; k < MU_NODES; k++) {
+  for (let k = 0; k < nodes; k++) {
     const xk = x[k] as number;
     const at = mu + sigma * xk;
     let s = Math.log(weight[k] as number) + (xk * xk) / 2;
     for (let i = 0; i < groups.length; i++) {
+      const ei = e(i);
+      if (ei === 0) continue;
       mix.at(i, (groups[i] as TauGroup).y - at);
-      s += mix.log;
+      s += ei * mix.log;
     }
     logs[k] = s;
     if (s > max) max = s;
   }
   let sum = 0;
-  for (let k = 0; k < MU_NODES; k++) sum += Math.exp((logs[k] as number) - max);
+  for (let k = 0; k < nodes; k++) sum += Math.exp((logs[k] as number) - max);
   return max + Math.log(sum) + Math.log(sigma * Math.sqrt(2 * Math.PI));
 };
 
