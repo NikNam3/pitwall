@@ -2,7 +2,7 @@
 // E10 row; R35, R38, R40; C62a "In a run", C86):
 // - a held-out session's `measured` = its `observe(measure(session))` read as `runChain` reads a session it learns
 //   from: each `levelReads` entry at that session's own value (`sessionValue`: the fold's learned value updated by the
-//   observations of the held-out unit's sessions of that round, the fold's τs), every other read at the fold's learned
+//   observations of every session of that round, the fold's τs), every other read at the fold's learned
 //   value (else declared); `predicted` stays the fold's learned value. Oracle: a from-scratch `sessionValue` of the
 //   held-out session with the fold's values (leave session and leave round; the AI stage and the human stage, which
 //   reads the AI stage's session values);
@@ -106,7 +106,7 @@ const foldRead = (input: ChainInput, fold: ChainResult | undefined): ReadValue =
 /**
  * The oracle's session value of the level toy's track value in held-out session `m` (math §3.2, R35, R40): from scratch,
  * `sessionValue` of the fold's learned value, its term variance from the fold's values (`termMembers`, `termVariance`),
- * the fold's τs (else declared), the observations of the held-out unit's sessions of `m`'s round, `m` the target.
+ * the fold's τs (else declared), the observations of the given sessions of `m`'s round (the check: every session of that round), `m` the target.
  */
 function oracleLevel(input: ChainInput, fold: ChainResult | undefined, members: readonly ChainSession[], m: ChainSession): ProfileValue | undefined {
   const read = foldRead(input, fold);
@@ -141,7 +141,8 @@ function oracleLevel(input: ChainInput, fold: ChainResult | undefined, members: 
 const rulingRead = (input: ChainInput) => (e: Estimator<unknown>, fold: ChainResult | undefined, members: readonly ChainSession[], m: ChainSession): ReadValue => {
   const base = foldRead(input, fold);
   if ((e.levelReads ?? []).length === 0) return base;
-  const level = oracleLevel(input, fold, members, m);
+  // every session of m's round, training and held out, as runChain's session values read the round (supervisor ruling Q1 b; C62a "In a run")
+  const level = oracleLevel(input, fold, input.sessions, m);
   return ((p: ProfileId, k: EntryKey, session?: DeepReadonly<SessionRef>) => {
     if (session !== undefined && p === TRACK && k === LEVEL_KEY && heldName(session) === heldName(m.ref) && level !== undefined) return level;
     return base(p, k);
@@ -178,7 +179,7 @@ describe('heldOutChain: a levelReads estimator reads each held-out session at it
       const [, members] = units.find(([, ms]) => ms.some((s) => heldName(s.ref) === HI)) as [string, ChainSession[]];
       const fold = runChain({ ...input, sessions: once.filter((s) => !members.includes(s)) });
       const m = members.find((s) => heldName(s.ref) === HI) as ChainSession;
-      const own = oracleLevel(input, fold, members, m);
+      const own = oracleLevel(input, fold, once, m);
       // the fold's track value sits at the other sessions' level, the session's own value at its own
       expect(Math.abs(value((fold.values[TRACK]?.[LEVEL_KEY] as ProfileValue).value) - 1000)).toBeLessThan(10);
       expect(Math.abs(value((own as ProfileValue).value) - HI_LEVEL)).toBeLessThan(5);
