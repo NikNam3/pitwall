@@ -2,7 +2,8 @@
 // R44, R57, R60–R63, R65, R68, R80; the user's Q9 A, Q10 B; rulings Q1 B, Q4 A, Q5 A, Q6 A, Q7 A, round 2 Q1 c, Q2 a,
 // Q3 a; C3, C8, C31, C62a):
 // - `fresh-offset` → `tyre-pace.freshOffset` and `.freshOffset.spread` (kind 3): the game's `lapDeltaTime` between new
-//   sets, as a fraction of the session's own median clean lap (Q1 B, Q2 a); per session a compound's statement against
+//   sets, ÷ T (the read `session-levels.base` of the session's track, through `subtracts`: the fresh offset enters the
+//   lap formula as T · freshOffset, ruling E11 Q2 b; a session without a T teaches nothing, C3); per session a compound's statement against
 //   the session's others, chained across sessions by one linear solve with C3 = 0 (Q7 A), each compound's statements
 //   scattering between sessions by its learned spread (Q9 A); no lap rule applies (R23);
 // - `loss-curve` → `tyre-pace.lossCurve.<knot>` and `.lossCurve.spread` (kind 3): the game's stated loss of the fitted set
@@ -18,11 +19,11 @@
 // wet values never move, spreads included (R31, R57, round 2 Q3 a). `tyre-pace.lossPerPct` keeps no estimator until
 // Plan 3 (Q6 A). Kind-3 values have no session level, so their estimators observe none (math §3.2: only kind-1 levels
 // move in a run).
-import { currentLaps, type EntryKey, type LapRecord, type ProfileId, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
+import { currentLaps, isPerRaceLength, type EntryKey, type LapRecord, type ProfileId, type ProfileValue, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { perSessionPooled } from '../shared/estimation/index.ts';
 import type { LossCurveMs } from '../shared/lap-formula/index.ts';
-import { medianCleanLapMs } from '../shared/slices/index.ts';
+import { entryOf } from '../shared/entries/index.ts';
 import { isNewSet } from '../shared/tyre-prior.ts';
 import {
   AI_POPULATION,
@@ -97,22 +98,36 @@ const setsOf = (l: DeepReadonly<LapRecord>) => (l.tyreSets.known ? l.tyreSets.va
 // ---------------------------------------------------------------------------------------------------------------------
 // fresh-offset
 
-/** One session: per compound its statement against the session's others (pctLap, an unknown session constant), ± √v. */
-type FreshSession = { ref: SessionRef; tyres: readonly ProfileId[]; y: Readonly<Record<ProfileId, { y: number; v: number }>> };
+/** T, the lap scale every fresh offset converts by (ruling E11 Q2 b): read through `subtracts`, no ordering edge. */
+const BASE: EntryKey = 'session-levels.base';
+
+/**
+ * One session: its track and setting (whose T converts it), per compound its statement against the session's others (ms,
+ * an unknown session constant) ± √v (ms²); raw values only (C31: no read value).
+ */
+type FreshSession = {
+  ref: SessionRef;
+  track: ProfileId | null;
+  raceLength: RaceLength | 'unknown';
+  tyres: readonly ProfileId[];
+  ms: Readonly<Record<ProfileId, { x: number; v: number }>>;
+};
+
+/** A session's statements as fractions of its read T, each with ∂ y / ∂ T, and the ref of that T. */
+type FreshFractions = { ref: SessionRef; tyres: readonly ProfileId[]; baseRef: ValueRef | null; y: Readonly<Record<ProfileId, { y: number; v: number; dT: number }>> };
 
 /**
  * One session's statements (no lap rule, R23): on each lap whose sets the game states, the new sets (unused, not fitted)
- * of each slick the association names, their deltas against the fitted set; per compound `x_k` from the lap-by-lap
- * contrasts (the lap's common part, the fitted set's own loss included, cancels), divided by the session's median clean
- * lap (Q1 B, Q2 a). Its variance: the rounding of the statements plus the scatter of the contrasts between laps.
+ * of each slick the association names, their deltas against the fitted set; per compound `x_k` (ms) from the lap-by-lap
+ * contrasts (the lap's common part, the fitted set's own loss included, cancels). Its variance: the rounding of the
+ * statements plus the scatter of the contrasts between laps. The estimate divides both by the read T (`fractionsOf`).
  */
 function measureFresh(slice: DeepReadonly<SessionSlice>): readonly FreshSession[] {
   if (!teaches(slice, FRESH_OFFSET)) return [];
   const tyres = namedTyres(slice);
   const laps = currentLaps(slice.projection.laps as readonly LapRecord[]);
-  const empty = [{ ref: refOfSlice(slice), tyres, y: {} }];
-  const t = medianCleanLapMs(laps);
-  if (t === null) return empty;
+  const head = { ref: refOfSlice(slice), track: slice.association.track ?? null, raceLength: slice.settings.raceLength, tyres };
+  const empty = [{ ...head, ms: {} }];
   // per lap the new sets' deltas by compound (several sets of one compound: their mean)
   const rows: Map<ProfileId, number>[] = [];
   for (const l of laps) {
@@ -161,16 +176,37 @@ function measureFresh(slice: DeepReadonly<SessionSlice>): readonly FreshSession[
   }
   const df = nObs - rows.length - (n - 1);
   const s2 = df > 0 ? rss / df : 0;
-  const y: Record<ProfileId, { y: number; v: number }> = {};
+  const ms: Record<ProfileId, { x: number; v: number }> = {};
   ks.forEach((k, i) => {
     if (!free[i]) return;
-    y[k] = { y: (x[i] as number) / t, v: (ROUNDING_VAR_MS2 + s2 * ((inv[i] as number[])[i] as number)) / (t * t) };
+    ms[k] = { x: x[i] as number, v: ROUNDING_VAR_MS2 + s2 * ((inv[i] as number[])[i] as number) };
   });
-  return [{ ref: refOfSlice(slice), tyres, y }];
+  return [{ ...head, ms }];
 }
 
+/** The key a session with setting `rl` reads of `key` (R68): `<key>#<rl>` for a per-setting entry at a known setting. */
+const atSettingOf = (key: EntryKey, rl: RaceLength | 'unknown'): EntryKey => {
+  const e = entryOf(key);
+  return e !== undefined && rl !== 'unknown' && isPerRaceLength(e) ? `${key}#${rl}` : key;
+};
+
+/**
+ * Each session's statements ÷ T, the read `session-levels.base` of its track (ruling E11 Q2 b: the fresh offset enters
+ * the lap formula as T · freshOffset), the variance ÷ T², ∂ y / ∂ T = −y / T; a session whose track has no T states
+ * nothing (C3: never a lap time in its place).
+ */
+const fractionsOf = (sessions: readonly FreshSession[], read: ReadValue): FreshFractions[] =>
+  sessions.map((s) => {
+    const key = atSettingOf(BASE, s.raceLength);
+    const t = s.track === null ? undefined : numberOf(read(s.track, key));
+    if (s.track === null || t === undefined || !(t > 0)) return { ref: s.ref, tyres: s.tyres, baseRef: null, y: {} };
+    const y: Record<ProfileId, { y: number; v: number; dT: number }> = {};
+    for (const [k, o] of Object.entries(s.ms)) y[k] = { y: o.x / t, v: o.v / (t * t), dT: -o.x / (t * t) };
+    return { ref: s.ref, tyres: s.tyres, baseRef: refOf(s.track, key), y };
+  });
+
 /** The compounds connected to C3 through the sessions' statements (each session links the compounds it states). */
-const linkedToC3 = (sessions: readonly FreshSession[]): Set<ProfileId> => {
+const linkedToC3 = (sessions: readonly FreshFractions[]): Set<ProfileId> => {
   const linked = new Set<ProfileId>([C3_PROFILE]);
   for (let grew = true; grew; ) {
     grew = false;
@@ -194,9 +230,9 @@ const FIT_TOLERANCE = 1e-13;
  * The one linear solve across sessions (Q7 A, Q9 A): `y_{s,k} = c_s + o_k + u_{s,k}`, `u_{s,k} ~ N(0, spread_k²)`, o_C3 =
  * 0 (zero point `tyre-c3-0`, its statements exact), by weighted least squares; each compound's spread from its
  * residuals about its offset (`ownSpread`), the two iterated to the fixed point. Returns each compound's data-only offset
- * ± se and spread ± se.
+ * ± se (with ∂ offset / ∂ T of each session's track, at the fixed point's weights) and spread ± se.
  */
-function fitFresh(sessions: readonly FreshSession[], prior: ReadValue): { offsets: Map<ProfileId, Own>; spreads: Map<ProfileId, Own> } {
+function fitFresh(sessions: readonly FreshFractions[], prior: ReadValue): { offsets: Map<ProfileId, Own>; spreads: Map<ProfileId, Own> } {
   const offsets = new Map<ProfileId, Own>();
   const spreads = new Map<ProfileId, Own>();
   const linked = linkedToC3(sessions);
@@ -243,7 +279,20 @@ function fitFresh(sessions: readonly FreshSession[], prior: ReadValue): { offset
     const j = ko.get(k) as number;
     const v = (inv[j] as number[])[j] as number;
     const refs = used.filter((s) => s.y[k] !== undefined).map((s) => s.ref);
-    if (v > 0) offsets.set(k, { value: theta[j] as number, se: Math.sqrt(v), sessions: refs });
+    // ∂ θ_j / ∂ T: θ = A⁻¹ b, b linear in the statements, each statement's ∂ y / ∂ T its `dT`
+    const sensitivities: Record<ValueRef, number> = {};
+    used.forEach((s, si) => {
+      if (s.baseRef === null) return;
+      let d = 0;
+      for (const [q, o] of Object.entries(s.y)) {
+        if (!linked.has(q)) continue;
+        const w = 1 / (o.v + (q === C3_PROFILE ? 0 : (tau.get(q) as number) ** 2));
+        const cols = q === C3_PROFILE ? [si] : [si, ko.get(q) as number];
+        for (const i of cols) d += ((inv[j] as number[])[i] as number) * w * o.dT;
+      }
+      if (d !== 0) sensitivities[s.baseRef] = (sensitivities[s.baseRef] ?? 0) + d;
+    });
+    if (v > 0) offsets.set(k, { value: theta[j] as number, se: Math.sqrt(v), sessions: refs, sensitivities });
     const groups = used.flatMap((s, si) => (s.y[k] === undefined ? [] : [{ y: (s.y[k] as { y: number }).y - (theta[si] as number), v: (s.y[k] as { v: number }).v }]));
     const sp = ownSpread(groups, FRESH_SPREAD);
     if (sp !== null) spreads.set(k, { value: sp.value, se: sp.se, sessions: refs });
@@ -261,8 +310,11 @@ function freshOffsetEstimator(): Estimator<readonly FreshSession[]> {
     id: IDS.freshOffset,
     unit: UNIT,
     entries: entries.map((e) => e.key),
-    isolatedBy: "the game's lapDeltaTime between new sets of the slicks the session names, over the session's median clean lap (no lap rule, R23), chained across sessions against C3 = 0",
+    isolatedBy:
+      "the game's lapDeltaTime between new sets of the slicks the session names, ÷ T (the read session-levels.base of the session's track: the fresh offset enters the formula as T · freshOffset; no lap rule, R23), chained across sessions against C3 = 0",
     reads: [],
+    // T read as in driver-pace and car-pace: subtracted, no ordering edge (session-levels subtracts the fresh offset)
+    subtracts: [BASE],
     kind: 'quick',
     version: VERSION,
     parents: parentsOf(entries),
@@ -271,8 +323,9 @@ function freshOffsetEstimator(): Estimator<readonly FreshSession[]> {
     estimate: (s, prior, read, ctx) => {
       const out: ProfileValues = {};
       const named = namedOf(s);
-      const { offsets, spreads } = fitFresh(s, prior);
-      const c3Sessions = s.filter((x) => x.y[C3_PROFILE] !== undefined).map((x) => x.ref);
+      const fractions = fractionsOf(s, read);
+      const { offsets, spreads } = fitFresh(fractions, prior);
+      const c3Sessions = fractions.filter((x) => x.y[C3_PROFILE] !== undefined).map((x) => x.ref);
       const fixed = new Map<ProfileId, ProfileValue>(named.includes(C3_PROFILE) ? [[C3_PROFILE, c3Value(ctx, c3Sessions)]] : []);
       kind3Pool({ key: FRESH_OFFSET, population: TYRE_POPULATION, named, own: offsets, prior, read, ctx, out, fixed });
       kind3Pool({ key: FRESH_SPREAD, population: TYRE_POPULATION, named, own: spreads, prior, read, ctx, out, fixed });
