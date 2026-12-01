@@ -373,7 +373,7 @@ export type ClosureReport = {
  * Statistics in memory (C47; review I11): a diagnostic stores nothing.
  */
 export async function closureAll(o: LearnAllOptions): Promise<ClosureReport> {
-  const [{ memoryStatsCache, sessionName }, { closureFolds }, { closureSummary }] = await Promise.all([
+  const [{ memoryStatsCache, sessionName }, { closureFolds }, { closureSummary, LEVELS_ID }] = await Promise.all([
     import('../../profiles/learn/chain.ts'),
     import('../../profiles/check/closure.ts'),
     import('@pitwall/analysis'),
@@ -381,7 +381,7 @@ export async function closureAll(o: LearnAllOptions): Promise<ClosureReport> {
   const { sessions: read, dataErrors } = await cliStoredSlices((await excludingSlices(o.slices, o.exclude)).slices);
   const names = new Set(read.map((s) => sessionName(s.ref)));
   const rounds = new Set(read.map((s) => s.round));
-  const closed = closureFolds(read, o.chain, memoryStatsCache());
+  const closed = closureFolds(read, o.chain, memoryStatsCache(), [LEVELS_ID]);
   return { sessions: names.size, folds: rounds.size, rows: closed.reduce((n, s) => n + s.rows.length, 0), summary: closureSummary(closed), dataErrors };
 }
 

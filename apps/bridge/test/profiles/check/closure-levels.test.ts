@@ -15,7 +15,7 @@ import type { EntryKey, ProfileId } from '@pitwall/domain';
 import { closureFolds, type ClosureSession } from '../../../src/profiles/check/closure.ts';
 import { memoryStatsCache, runChain, sessionName, type ChainInput, type ChainSession } from '../../../src/profiles/learn/chain.ts';
 import { T_MS } from '../../../../../packages/analysis/test/shared/closure/support.ts';
-import { closureWorld, NOISE_MS, type WorldRound } from './closure-world.ts';
+import { BASE_ID, closureWorld, NOISE_MS, type WorldRound } from './closure-world.ts';
 
 /** The window kinds whose terms the world's model holds exactly (a stop's cost is the declared one, not the simulated one). */
 const EXACT_KINDS: readonly WindowKind[] = ['stint', 'stintStart', 'start'];
@@ -85,7 +85,7 @@ describe('closureFolds: a held round at its own level closes within noise (CLOSU
   });
 
   it("every held session's exact windows close within noise: its level (session-levels.base) at its own session value, round hi's included", () => {
-    const folds = closureFolds(world.sessions, world.chain, memoryStatsCache());
+    const folds = closureFolds(world.sessions, world.chain, memoryStatsCache(), [BASE_ID]);
     expect(folds.map(nameOf)).toEqual(world.sessions.map((s) => sessionName(s.ref)));
     for (const f of folds) {
       for (const kind of EXACT_KINDS) {
@@ -98,7 +98,7 @@ describe('closureFolds: a held round at its own level closes within noise (CLOSU
   });
 
   it("round hi's race, which teaches no base lap, closes through its round's practice (the round level), not its own laps", () => {
-    const folds = closureFolds(world.sessions, world.chain, memoryStatsCache());
+    const folds = closureFolds(world.sessions, world.chain, memoryStatsCache(), [BASE_ID]);
     const race = roundOf(folds, 'hi').find((f) => f.slice.kind === 'race') as ClosureSession;
     expect(race).toBeDefined();
     const r = perLap(ofKind(race.rows, 'stint'));
@@ -110,13 +110,13 @@ describe('closureFolds: a held round at its own level closes within noise (CLOSU
 describe('closureFolds without level differences: today\'s rows (CLOSURELEVEL)', () => {
   it("a chain holding no kind-1 value gives today's rows, deep equal (no session value is computed)", () => {
     const world = closureWorld(LEVEL, { baseKind: 3 });
-    expect(closureFolds(world.sessions, world.chain, memoryStatsCache())).toEqual(todayFolds(world.sessions, world.chain));
+    expect(closureFolds(world.sessions, world.chain, memoryStatsCache(), [BASE_ID])).toEqual(todayFolds(world.sessions, world.chain));
   });
 
   it("a world whose rounds all run at one level gives today's rows within noise, window by window", () => {
     const world = closureWorld(FLAT);
     const today = todayFolds(world.sessions, world.chain);
-    const folds = closureFolds(world.sessions, world.chain, memoryStatsCache());
+    const folds = closureFolds(world.sessions, world.chain, memoryStatsCache(), [BASE_ID]);
     expect(folds.map(nameOf)).toEqual(today.map(nameOf));
     folds.forEach((f, i) => {
       const t = today[i] as ClosureSession;

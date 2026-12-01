@@ -367,14 +367,15 @@ export function heldLevelRead(result: ChainResult, e: Estimator<unknown>, stage:
 
 /**
  * A held session's own value of `profile`'s `key` (CLOSURELEVEL; C62a "In a run"): the human stage's (the stage whose
- * value `values` keeps), else the AI stage's, of whichever estimator holds one; undefined where none does (a value of no
- * kind-1 entry, a population value, a run without held sessions).
+ * value `values` keeps), else the AI stage's, of whichever estimator holds one, of the estimators `ids` names only when
+ * given; undefined where none does (a value of no kind-1 entry, a population value, a run without held sessions).
  */
-export function heldValueOf(result: ChainResult, name: string, profile: ProfileId, key: EntryKey): ProfileValue | undefined {
+export function heldValueOf(result: ChainResult, name: string, profile: ProfileId, key: EntryKey, ids?: readonly string[]): ProfileValue | undefined {
   const held = result.held;
   if (held === undefined) return undefined;
   for (const stage of ['human', 'ai'] as const)
-    for (const byName of Object.values(held[stage])) {
+    for (const [id, byName] of Object.entries(held[stage])) {
+      if (ids !== undefined && !ids.includes(id)) continue;
       const v = byName[name]?.[profile]?.[key];
       if (v !== undefined) return v;
     }

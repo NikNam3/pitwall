@@ -12,12 +12,13 @@ export type ClosureSession = { slice: DeepReadonly<SessionSlice>; rows: ClosureR
  * `profiles closure`'s folds (X1; CLOSURELEVEL): the sessions once (by `sessionName`); per round (in order of first
  * appearance), M7a's chain on every other round's sessions, then each of the round's sessions (in order) closed window
  * by window against `learnedModel` on the fold's values (X1: leave-round-out), the level nuisance excepted (user
- * 2026-12-01, option a): each value of an estimator some `levelReads` names (`session-levels.base`) at the held
+ * 2026-12-01, option a): each value of an estimator `levels` names (the CLI's: `session-levels.levels` only, user
+ * 2026-12-01: the closure holds the base lap time's level, never driver-pace's offset or the pass difficulty) at the held
  * session's own session value (`runChain`'s `sessionValues`, `RunOptions.held`, as the held-out check reads it:
  * from its round's sessions that started before it and its own, ties by the listing's order, CHECKEARLY), every
  * other value at the fold's learned value, else declared, so a window's own terms never absorb its residual.
  */
-export function closureFolds(sessions: readonly ChainSession[], chain: Omit<ChainInput, 'sessions' | 'stats'>, stats: StatsCache): ClosureSession[] {
+export function closureFolds(sessions: readonly ChainSession[], chain: Omit<ChainInput, 'sessions' | 'stats'>, stats: StatsCache, levels: readonly string[]): ClosureSession[] {
   const seen = new Set<string>();
   const once = sessions.filter((s) => {
     const name = sessionName(s.ref);
@@ -35,7 +36,7 @@ export function closureFolds(sessions: readonly ChainSession[], chain: Omit<Chai
     for (const m of members) {
       const name = sessionName(m.ref);
       const read = (profile: ProfileId, key: EntryKey) =>
-        (fold === undefined ? undefined : (heldValueOf(fold, name, profile, key) ?? fold.values[profile]?.[key])) ?? chain.declared(profile, key);
+        (fold === undefined ? undefined : (heldValueOf(fold, name, profile, key, levels) ?? fold.values[profile]?.[key])) ?? chain.declared(profile, key);
       const model = learnedModel(m.slice, read, keys);
       out.push({ slice: m.slice, rows: closure(m.slice, model.values, model.stop, windowsOf(m.slice.projection)) });
     }

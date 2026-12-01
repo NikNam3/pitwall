@@ -23,7 +23,7 @@ export const TAU_ROUND = 0.02;
 export const TAU_SESSION = 0.0005;
 
 /** The estimator that learns T: `session-levels.base`'s, here a toy's. */
-const BASE_ID = 'toy-base';
+export const BASE_ID = 'toy-base';
 
 /** Every declared entry, `session-levels.base` owned by `toy-base`, of `kind` (default its own, 1). */
 export function levelEntries(kind?: EntryDeclaration['kind']): readonly EntryDeclaration[] {
