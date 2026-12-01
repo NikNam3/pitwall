@@ -236,11 +236,12 @@ describe('SessionRunner.finish', () => {
 describe('membership of superseding facts (C25, C26)', () => {
   it('a confirmed lap belongs to the span open at its crossing', () => {
     // frames 0-2 (numbers 1-3) lap 1, frame 3 (number 4) lap 2 begins: the provisional lap 1, under green; the safety
-    // car out from frame 5 (number 6) opens `neutralised`; Session History confirms lap 1 on frame 8 (number 9)
+    // car out from frame 5 (number 6) opens `neutralised`; Session History confirms lap 1 on frame 8 (number 9). A frame
+    // every 30 s: lap 1 spans 90 s on the race clock.
     const history = { carIdx: 0, numLaps: 2, lapHistoryData: [
       { lapTimeInMs: 90_520, sector1TimeMs: 30_000, sector2TimeMs: 31_010, sector3TimeMs: 29_509, lapValidBitFlags: 0b1111 },
       { lapValidBitFlags: 0b1111 }] };
-    const b = new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+    const b = new ScenarioBuilder({ cars: 1, stepMs: 30_000 }).frames(5, (d) => {
       const car = d.lapData.lapData[0]!;
       if (d.index === 1) car.sector1TimeMs = 30_000;
       if (d.index === 2) car.sector2TimeMs = 31_000;

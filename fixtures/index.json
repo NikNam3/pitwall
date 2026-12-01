@@ -990,6 +990,21 @@
         "not in the acceptance gate (a segment)",
         "duration 659127.868 ms (the dropped eighth-run packets arrive 651 s later in the recording)"
       ]
+    },
+    {
+      "file": "race-online-simulated-end.pwrec.gz",
+      "source": "2026-11-25_23-15-53_df4b7f474fa5845b.pwrec.gz (online race, networkGame 1, session 16090094037966881883; not in the recordings list)",
+      "fromS": 585.6,
+      "toS": 588.4,
+      "records": 1002,
+      "features": [
+        "315 195 bytes; sha256 36eec64a468e6cb9e44a01b71eff7651aa75535372f90509e5e3ea135c75933b; context Session and Participants in front (2 context packets); SIMLAPS2",
+        "the session's ninth and last run (weekend 3772971903), lap 6 to the session's end: 165 frames reach the engine (585.609 to 588.307)",
+        "from 586.761 the game simulates the rest of the race: cars 9-13 (at least) jump their lap number by 47 with resultStatus 3; AI cars 0-8 step through their laps in jumps of more than one and in rises of one a frame or up to 16 frames apart (19 to 252 ms), the lap distance standing still (at 0 for most); no lap number falls",
+        "Session History confirms car 17's lap 6 (88 648 ms) at 587.793, after the jump; the segment saw 1.15 s of that lap",
+        "not in the acceptance gate (a segment)",
+        "duration 2698.379 ms"
+      ]
     }
   ]
 }

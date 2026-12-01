@@ -23,6 +23,11 @@ export type LapCursor = LapMark & {
   visualCompound: VisualCompound;
   /** The engine saw the lap from its start; false when it joined the car mid-lap, so ranges and fuel at start would cover part of it only. */
   fromStart: boolean;
+  /**
+   * Rule B (`MIN_SEEN_SHARE_OF_LAP` in `laps.ts`) judges the lap: seen from its start, or begun on a lap-number jump's
+   * frame (which the feed saw, though a feed outage may land it mid-lap, so its start readings stay unknown).
+   */
+  judged: boolean;
   /** Wear and ERS store from the frame that starts the lap; `unknown('notReceived')` when the engine joined the lap after its start. */
   wearAtStartPct: LapRecord['wearAtStartPct'];
   ersStoreAtStartJ: LapRecord['ersStoreAtStartJ'];

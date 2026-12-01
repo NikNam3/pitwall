@@ -176,10 +176,17 @@ type Lap = { lapTimeInMs: number; sector1TimeMs: number; sector2TimeMs: number; 
 type Car = { total: number; lapStart: number; lastLap: number; s1: number; s2: number; done: Lap[] };
 type Tick = { rows: Array<Record<string, number>>; history: Lap[][] | undefined };
 
+/**
+ * The cars' laps from frame `from` to `to`. Every lap is timed as its frames span it on the race clock (16 ms a frame,
+ * the clock continuous over the formation reset and a fall): from its line crossing, or from lights out, where every
+ * car's lap starts over (spec 3.2), to its next crossing.
+ */
 function simulate(p: RaceParams, cars: Car[], from: number, to: number, salt: number): Tick[] {
   const ticks: Tick[] = [];
+  const lightsOut = lightsOutAt(p.phases.start);
   for (let i = from; i < to; i++) {
     const t = i * STEP;
+    if (i === lightsOut) for (const c of cars) Object.assign(c, { lapStart: t, s1: 0, s2: 0 });
     cars.forEach((c, k) => {
       const before = Math.floor(c.total / TRACK);
       c.total += p.speeds[k]! + p.jitter[(i * 7 + k + salt) % p.jitter.length]!;

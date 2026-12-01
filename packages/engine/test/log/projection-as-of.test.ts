@@ -54,14 +54,15 @@ const car = (d: FrameDraft, i: number) => d.lapData.lapData[i]!;
 /**
  * Two cars: car 0 completes lap 1 on frame index 3 (its provisional lap describes that frame), car 1 on index 6, and
  * Session History confirms car 0's lap on index 8 (the confirmed record describes the provisional's crossing, C25, C26).
+ * A frame every 30 s: car 0's lap 1 spans 90 s on the race clock, car 1's 180 s.
  */
 const confirmedLater = () =>
-  new ScenarioBuilder({ cars: 2 })
+  new ScenarioBuilder({ cars: 2, stepMs: 30_000 })
     .frames(9, (d) => {
       if (d.index === 1) car(d, 0).sector1TimeMs = 30_000;
       if (d.index === 2) car(d, 0).sector2TimeMs = 31_000;
       if (d.index === 3) Object.assign(car(d, 0), { currentLapNum: 2, lastLapTimeInMs: 90_500, sector1TimeMs: 0, sector2TimeMs: 0 });
-      if (d.index === 6) Object.assign(car(d, 1), { currentLapNum: 2, lastLapTimeInMs: 91_000 });
+      if (d.index === 6) Object.assign(car(d, 1), { currentLapNum: 2, lastLapTimeInMs: 181_000 });
       if (d.index === 8)
         d.add('sessionHistory', {
           carIdx: 0,
@@ -145,11 +146,12 @@ describe('projectionAsOf: the cut by append frame (P1)', () => {
 
   it('projectionAsOf never shows a hidden fact', () => {
     // a lap crossed in the formation lap (C29): the log keeps it, the projection and every cut of it skip it
-    const formation = new ScenarioBuilder({ cars: 1, stepMs: 1000 })
+    // a frame every 30 s: the lap spans 60 s on the race clock
+    const formation = new ScenarioBuilder({ cars: 1, stepMs: 30_000 })
       .frames(1, () => {})
       .session({ safetyCarStatus: 3 })
       .frames(1, () => {})
-      .frames(2, (d) => Object.assign(car(d, 0), { currentLapNum: 2, lastLapTimeInMs: 90_000 }))
+      .frames(2, (d) => Object.assign(car(d, 0), { currentLapNum: 2, lastLapTimeInMs: 60_000 }))
       .build();
     const { st, numbers } = stepped(formation);
     // the formation lap's record is in the log and hidden: the projection skips it
