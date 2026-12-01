@@ -18,7 +18,8 @@ import { activityOf, finishOpened, lapInvalid, neutralisedBy, recordsNoLap, type
 /**
  * A lap that has a record: its provisional one with the id the log gave it (C21) until Session History confirms it, and
  * whether it is confirmed. `completed: false`: the feed never saw the lap driven (the lap number rose without a crossing
- * of the line, `notCompleted`, or jumped by more than one); it gets no record, neither provisional nor confirmed, unless a
+ * of the line, `notCompleted`, or jumped by more than one, or a lap seen from its start spans too little of the game's
+ * time for it, `notDriven`); it gets no record, neither provisional nor confirmed, unless a
  * rise by one at a crossing completes it later.
  */
 export type RecordedLap = { provisional?: { lap: LapRecord; id: FactRef }; confirmed: boolean; completed?: false };
@@ -84,6 +85,20 @@ const addElapsed = (neutralised: 'SC' | 'VSC' | undefined, cursor: LapCursor, at
 };
 
 const share = (part: number, whole: number): number => (whole > 0 ? part / whole : 0);
+
+/**
+ * A lap the feed saw from its start gets a record only if its frames, start to end as the feed saw them on the race
+ * clock, span at least this share of the game's own lap time for it (LapData's last lap time at the rise of the lap
+ * number, or Session History's time when it confirms the open lap); the reference is never the car's earlier laps
+ * (SIMLAPS2, supervisor ruling, C47). At an online race's simulated end the game steps AI cars through their remaining
+ * laps a frame or a few frames apart, the lap distance standing still: the scan of the 25 Nov online race (9 runs) found
+ * such laps at 13 to 495 ms each, at most 0.52 % of the game's time for them; laps driven span 62 % or more.
+ */
+const MIN_SEEN_SHARE_OF_LAP = 0.25;
+
+/** The lap, seen from its start, spans too little of the game's time `lapTimeMs` for it to have been driven (`MIN_SEEN_SHARE_OF_LAP`). */
+const notDriven = (cursor: LapCursor, at: SessionTime, lapTimeMs: number): boolean =>
+  cursor.fromStart && at - cursor.startedAt < MIN_SEEN_SHARE_OF_LAP * lapTimeMs;
 
 /** A lap of this cursor as the values LapData can give, describing frame `frame`: sector 3 is what is left of the lap time. */
 const lapFromCursor = (car: LiveCar, cursor: LapCursor, lapNumber: number, lapTimeMs: number, at: SessionTime, frame: FrameNumber): LapRecord => {
@@ -186,17 +201,18 @@ const addFrame = (own: LapsOwn, car: LiveCar, cursor: LapCursor, completed: bool
   const lapNumber = timing.lap - 1;
   const recorded = own.recorded[car.id];
   if (lapNumber > cursor.lap) {
-    // A jump of more than one lap: the feed saw none of the laps it skips driven, nor the end of the lap the car was on,
-    // nor the start of the lap it lands on; none gets a record, and Session History confirms none of them. The lap it
-    // lands on gets one only if a rise by one at a crossing completes it later (`addFrame`).
+    // A jump of more than one lap: the feed saw none of the laps it skips driven, nor the end of the lap the car was on;
+    // none gets a record, and Session History confirms none of them. The lap it lands on begins on the jump's frame,
+    // which the feed saw, so it is seen from its start; it gets a record only if a rise by one at a crossing completes
+    // it later and it spans enough of the game's time for it (`notDriven`).
     if (recorded) {
       for (let lap = cursor.lap; lap <= timing.lap; lap++) {
         if (!recorded[lap]?.confirmed) recorded[lap] = { confirmed: false, completed: false };
       }
     }
-    return startLap(own, car, at, false);
+    return startLap(own, car, at, true);
   }
-  if (notCompleted(cursor.lapDistanceM, timing.lapDistanceM, f.trackLengthM)) {
+  if (notCompleted(cursor.lapDistanceM, timing.lapDistanceM, f.trackLengthM) || notDriven(cursor, at, timing.lastLapTimeMs)) {
     if (recorded && !recorded[lapNumber]?.confirmed) recorded[lapNumber] = { confirmed: false, completed: false };
   } else if (!recorded?.[lapNumber]?.confirmed) {
     // Session History may already have confirmed this lap (a final lap the game never rolled over).
@@ -258,9 +274,15 @@ const unconfirmedLap = (
   if (slot?.completed === false) return undefined;
   if (slot?.provisional !== undefined) return { lap: slot.provisional.lap, reported: true, supersedes: slot.provisional.id };
   const cursor = own.cursors[car.id];
+  if (cursor?.lap !== lapNumber) return undefined;
+  // Seen from its start, judged by Session History's time for it on the frame that first lists it; the verdict holds.
+  if (notDriven(cursor, at, entry.lapTimeMs)) {
+    const recorded = own.recorded[car.id];
+    if (recorded) recorded[lapNumber] = { confirmed: false, completed: false };
+    return undefined;
+  }
   // The car is still on the lap: this frame is not its end, so nothing read from it is the lap's end (`unseenLapEnd`).
-  if (cursor?.lap === lapNumber) return { lap: { ...lapFromCursor(car, cursor, lapNumber, entry.lapTimeMs, at, frame), ...unseenLapEnd() }, reported: false };
-  return undefined;
+  return { lap: { ...lapFromCursor(car, cursor, lapNumber, entry.lapTimeMs, at, frame), ...unseenLapEnd() }, reported: false };
 };
 
 /**
