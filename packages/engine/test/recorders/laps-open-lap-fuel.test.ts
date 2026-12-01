@@ -19,7 +19,8 @@ const entry = (lapTimeInMs: number, s1: number, s2: number, s3: number) => ({
 const FUEL = [50, 49.2, 48.5, 47.2, 46.9] as const;
 
 // Lap 2 never rolls over (the game keeps currentLapNum at 2); Session History lists it on frame 4, the car still on it.
-const openLapConfirmed = () => new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+// A frame every 45 s: lap 1 spans 90 s on the race clock, lap 2 90 s up to the frame Session History confirms it.
+const openLapConfirmed = () => new ScenarioBuilder({ cars: 1, stepMs: 45_000 }).frames(5, (d) => {
   d.status.carStatusData[0]!.fuelInTank = FUEL[d.index]!;
   Object.assign(car0(d), { currentLapNum: d.index < 2 ? 1 : 2, lastLapTimeInMs: d.index < 2 ? 0 : 90_000 });
   if (d.index === 4) d.add('sessionHistory', { carIdx: 0, numLaps: 2, lapHistoryData: [entry(90_000, 30_000, 31_000, 29_000), entry(111_000, 37_000, 37_000, 37_000)] });

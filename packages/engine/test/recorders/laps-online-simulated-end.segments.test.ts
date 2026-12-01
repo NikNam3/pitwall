@@ -2,9 +2,11 @@
 // race-online-simulated-end (585.6 s to the session's end at 588.3 s), cut from the last run of the 25 Nov online race.
 // From 586.761 the game simulates the rest of the race: AI cars 0-8 step through their laps in jumps of more than one
 // and in rises of one a frame or up to 16 frames apart, the lap distance standing still. A lap gets a record only if
-// the feed saw it driven over its own frames: no such lap gets one, neither provisional nor confirmed. No lap in the
-// segment is one the feed saw driven from its start, so the rule must judge such a lap without an earlier lap of the
-// session. Every expected frame and lap is read from the segment's own values, never a fact of the recording (C84).
+// the feed saw it driven over its own frames (ruling Q1 B): its frames span under a share of the game's own lap time
+// for it, so none gets one, neither provisional nor confirmed. No lap in the segment is one the feed saw driven, so the
+// rule judges each by the game's time for it, never by an earlier lap of the session. Each such lap here begins on the
+// frame of a jump (open question: a lap a jump lands on counts as seen from its start, the jump's frame). Every
+// expected frame and lap is read from the segment's own values, never a fact of the recording (C84).
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { LapRecord } from '@pitwall/domain';
 import type { StepResult } from '../../src/index.ts';

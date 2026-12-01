@@ -6,6 +6,8 @@ import { ScenarioBuilder, type FrameDraft } from '../builders/index.ts';
 import { initFor, runScenario } from '../support/run.ts';
 
 const car0 = (d: FrameDraft) => d.lapData.lapData[0]!;
+/** A frame every 30 s: a lap of three frames spans 90 s on the race clock, about the lap time the game reports for it. */
+const FRAME_MS = 30_000;
 const val = <T>(v: T) => expect.objectContaining({ known: true, value: v });
 const NO = (reason: string) => expect.objectContaining({ known: false, reason });
 const corners = <T>(v: T) => ({ fl: v, fr: v, rl: v, rr: v });
@@ -29,20 +31,20 @@ const twoLaps = (d: FrameDraft) => {
 
 describe('lap start samples', () => {
   it('a lap that starts at a line crossing samples wear per corner and the ERS store from the frame that crosses the line', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(7, twoLaps));
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(7, twoLaps));
     const lap = st.history.laps.find((l) => l.lapNumber === 2)!;
     expect([lap.wearAtStartPct, lap.ersStoreAtStartJ]).toEqual([wearOf(3), storeOf(3)]);
   });
 
   it('the first lap, seen from before the line, samples the first frame the engine sees of the car', () => {
     // lap distance 0 and the lap timer at 0: the car is on the grid, its lap has not begun
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(4, twoLaps));
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(4, twoLaps));
     const lap = st.history.laps.find((l) => l.lapNumber === 1)!;
     expect([lap.wearAtStartPct, lap.ersStoreAtStartJ]).toEqual([wearOf(0), storeOf(0)]);
   });
 
   it("a lap the engine joined after its start has no start samples: unknown('notReceived')", () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(4, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(4, (d) => {
       twoLaps(d);
       if (d.index === 0) Object.assign(car0(d), { lapDistance: 1_200, currentLapTimeInMs: 20_000 });
     }));
@@ -51,7 +53,7 @@ describe('lap start samples', () => {
   });
 
   it("a rival hidden by realism has unknown('realism') start samples", () => {
-    const frames = new ScenarioBuilder({ cars: 6 }).frames(5, (d) => {
+    const frames = new ScenarioBuilder({ cars: 6, stepMs: FRAME_MS }).frames(5, (d) => {
       d.add('carDamage');
       if (d.index >= 3) Object.assign(d.lapData.lapData[3]!, { currentLapNum: 2, lastLapTimeInMs: 90_000 });
     }).build();
@@ -66,7 +68,7 @@ describe('lap start samples', () => {
       { lapTimeInMs: 90_000, sector1TimeMs: 30_000, sector2TimeMs: 30_000, sector3TimeMs: 30_000, lapValidBitFlags: 0b1111 },
       { lapTimeInMs: 91_000, sector1TimeMs: 30_000, sector2TimeMs: 30_000, sector3TimeMs: 31_000, lapValidBitFlags: 0b1111 },
       { lapValidBitFlags: 0b1111 }] };
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(8, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(8, (d) => {
       twoLaps(d);
       if (d.index === 7) d.add('sessionHistory', history);
     }));

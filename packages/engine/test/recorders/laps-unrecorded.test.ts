@@ -8,13 +8,15 @@ import { ScenarioBuilder, type FrameDraft } from '../builders/index.ts';
 import { runScenario } from '../support/run.ts';
 
 const car0 = (d: FrameDraft) => d.lapData.lapData[0]!;
+/** A frame every 45 s: a lap of one or two frames spans 45 or 90 s on the race clock, about the lap time the game reports. */
+const FRAME_MS = 45_000;
 const entry = (lapTimeInMs: number, s1: number, s2: number, s3: number) => ({
   lapTimeInMs, sector1TimeMs: s1, sector2TimeMs: s2, sector3TimeMs: s3, lapValidBitFlags: 0b1111,
 });
 
 describe('laps that LapData did not record', () => {
   // Lap 2 is the last lap: the game keeps currentLapNum at 2 after the flag, so lap 2 never rolls over.
-  const finalLap = () => new ScenarioBuilder({ cars: 1 }).frames(4, (d) => {
+  const finalLap = () => new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(4, (d) => {
     Object.assign(car0(d), { currentLapNum: d.index === 0 ? 1 : 2, lastLapTimeInMs: d.index === 0 ? 0 : 90_000 });
     if (d.index >= 2) Object.assign(car0(d), { sector1TimeMs: 30_100, sector2TimeMs: 31_200 });
     if (d.index === 3) d.add('sessionHistory', { carIdx: 0, numLaps: 2, lapHistoryData: [entry(90_000, 30_000, 31_000, 29_000), entry(91_000, 30_100, 31_200, 29_700)] });
@@ -34,7 +36,7 @@ describe('laps that LapData did not record', () => {
     expect(runScenario(finalLap()).st.history.stints).toMatchObject([{ firstLap: 1, lastLap: 2 }]);
   });
   it('reports no sector corrections when the provisional sectors were missing', () => {
-    const { results } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(3, (d) => {
+    const { results } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(3, (d) => {
       Object.assign(car0(d), { currentLapNum: d.index === 0 ? 1 : 2, lastLapTimeInMs: 80_000 });
       if (d.index === 2) d.add('sessionHistory', { carIdx: 0, numLaps: 1, lapHistoryData: [entry(80_000, 26_000, 27_000, 27_000)] });
     }));

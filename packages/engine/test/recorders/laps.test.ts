@@ -16,8 +16,9 @@ const lapEnd = { wearAtStartPct: expect.anything(), ersStoreAtStartJ: expect.any
   ersStoreAtEndJ: expect.anything(), ersDeployedJ: expect.anything(), ersHarvestedJ: expect.anything(), damageAtEnd: expect.anything(),
   channelRange: expect.anything(), tyreSets: expect.anything(), carcassMeanC: expect.anything() };
 const car0 = (d: FrameDraft) => d.lapData.lapData[0]!;
-// frames 0–2 = lap 1 (sector 1 at frame 1, sector 2 + fuel 48.5 at frame 2); frame 3 = lap 2 begins; frame 4 = lap 2
-const lapOne = () => new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+// frames 0–2 = lap 1 (sector 1 at frame 1, sector 2 + fuel 48.5 at frame 2); frame 3 = lap 2 begins; frame 4 = lap 2.
+// A frame every 30 s: lap 1 spans 90 s on the race clock, the 90.5 s the game reports for it.
+const lapOne = () => new ScenarioBuilder({ cars: 1, stepMs: 30_000 }).frames(5, (d) => {
   const s = d.status.carStatusData[0]!;
   if (d.index === 0) Object.assign(s, { actualTyreCompound: 18, visualTyreCompound: 17, fuelInTank: 50, tyresAgeLaps: 3 });
   if (d.index === 1) car0(d).sector1TimeMs = 30_000;
@@ -62,8 +63,9 @@ describe('laps', () => {
     expect(st.history.laps[0]).not.toHaveProperty('supersedes');
   });
   it('the confirmed lap names its own car’s provisional, wherever the other cars’ laps put it in the list', () => {
-    // car 1 completes lap 1 on frame 2, car 0 on frame 3: car 0's provisional is the list's second lap (id 1)
-    const b = new ScenarioBuilder({ cars: 2 }).frames(5, (d) => {
+    // car 1 completes lap 1 on frame 2, car 0 on frame 3: car 0's provisional is the list's second lap (id 1); a frame
+    // every 30 s, so the laps span 60 and 90 s on the race clock
+    const b = new ScenarioBuilder({ cars: 2, stepMs: 30_000 }).frames(5, (d) => {
       if (d.index >= 2) Object.assign(d.lapData.lapData[1]!, { currentLapNum: 2, lastLapTimeInMs: 88_000 });
       if (d.index >= 3) Object.assign(car0(d), { currentLapNum: 2, lastLapTimeInMs: 90_500 });
       if (d.index === 4) d.add('sessionHistory', { carIdx: 0, numLaps: 2, lapHistoryData: [{ lapTimeInMs: 90_500, lapValidBitFlags: 0b1111 }, { lapValidBitFlags: 0b1111 }] });
@@ -107,16 +109,18 @@ describe('laps', () => {
   });
   it('in-lap = the car’s pit entry (an inLap span opens) during the lap; out-lap = an outLap span during the lap (from the activity spans)', () => {
     // [lap, pitStatus]: the race joined on lap 2 (racingLap); the entry on lap 3 (inLap), the line in the pit lane, the
-    // box (boxStop) and the pit exit (outLap) on lap 4, racingLap again from the line into lap 5
+    // box (boxStop) and the pit exit (outLap) on lap 4, racingLap again from the line into lap 5; a frame every 40 s, so
+    // laps 2 to 4 span 40, 80 and 120 s on the race clock
     const seq = [[2, 0], [3, 0], [3, 1], [4, 1], [4, 2], [4, 0], [5, 0]] as const;
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(seq.length, (d) =>
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: 40_000 }).frames(seq.length, (d) =>
       Object.assign(car0(d), { currentLapNum: seq[d.index]![0], pitStatus: seq[d.index]![1], lastLapTimeInMs: 80_000 })));
     expect(st.history.spans['car-activity-race']?.map((s) => s.kind)).toEqual(['racingLap', 'inLap', 'boxStop', 'outLap']);
     expect(st.history.laps.map((l) => [l.lapNumber, l.inLap, l.outLap])).toEqual([[2, false, false], [3, true, false], [4, false, true]]);
   });
   it('fuel at lap start/end of a restricted car is unknown("restricted")', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 2 }).participants({ participants: { 1: { aiControlled: 0, networkId: 5, yourTelemetry: 0 } } })
-      .frames(2, (d) => { if (d.index === 1) Object.assign(d.lapData.lapData[1]!, { currentLapNum: 2, lastLapTimeInMs: 80_000 }); }));
+    // lap 1 spans one frame, 40 s on the race clock
+    const { st } = runScenario(new ScenarioBuilder({ cars: 2, stepMs: 40_000 }).participants({ participants: { 1: { aiControlled: 0, networkId: 5, yourTelemetry: 0 } } })
+      .frames(2, (d) => { if (d.index === 1) Object.assign(d.lapData.lapData[1]!, { currentLapNum: 2, lastLapTimeInMs: 40_000 }); }));
     expect(st.history.laps[0]).toMatchObject({ carId: 1, fuelAtStartKg: unknown('restricted'), fuelAtEndKg: unknown('restricted') });
   });
 });
@@ -124,9 +128,10 @@ describe('laps', () => {
 // C29: a lap's provisional describes its crossing; one crossed while the race's formation span is open is hidden.
 describe('a lap crossed in the formation lap', () => {
   it('a lap crossed while the formation span is open is hidden: the log keeps it as recorded, the projection skips it', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: 1000 }).frames(1, () => {})
+    // a frame every 30 s: lap 1 spans 60 s on the race clock
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: 30_000 }).frames(1, () => {})
       .session({ safetyCarStatus: 3 }).frames(1, () => {})                                          // frame 2: formation
-      .frames(2, (d) => Object.assign(car0(d), { currentLapNum: 2, lastLapTimeInMs: 90_000 })));    // frame 3: the crossing
+      .frames(2, (d) => Object.assign(car0(d), { currentLapNum: 2, lastLapTimeInMs: 60_000 })));    // frame 3: the crossing
     expect(st.history.spans['session-phase-race']).toMatchObject([{ kind: 'grid', endFrame: 2 }]);
     expect(st.log.laps.map((l) => [l.lapNumber, l.status, l.frame])).toEqual([[1, 'provisional', 3]]);
     expect(st.history.laps).toEqual([]);
@@ -167,10 +172,11 @@ describe('no lap while the car cools down, competes no more or the session is ov
     expect(st.history.laps.filter((l) => l.carId === 0)).toEqual([]);
   });
   it('a crossing after the session’s end (the postSession span, here the clock’s simulated end) records no lap', () => {
-    // car 0 completes lap 1 at race frame 30; the clock jumps 6000 s ahead at race frame 100 (postSession); lap 2 ends at race frame 120
+    // car 0 completes lap 1 at race frame 30, the game timing it at 496 ms (its frames on the race clock); the clock
+    // jumps 6000 s ahead at race frame 100 (postSession); lap 2 ends at race frame 120
     const { runner } = run(script(gridStart(140, (k) => ({
       ...(k >= 100 && { at: raceAt(k) + 6_000_000 }),
-      cars: (d) => lapOf(d, 0, { currentLapNum: k < 30 ? 1 : k < 120 ? 2 : 3, lastLapTimeInMs: 80_000 }),
+      cars: (d) => lapOf(d, 0, { currentLapNum: k < 30 ? 1 : k < 120 ? 2 : 3, lastLapTimeInMs: k < 120 ? 496 : 80_000 }),
     }))));
     expect(situationOf(runner.state).byMachine['session-phase-race']?.map((s) => s.kind)).toEqual(['postSession']);
     expect(runner.state.history.laps.filter((l) => l.carId === 0).map((l) => [l.lapNumber, l.status])).toEqual([[1, 'provisional']]);
@@ -181,9 +187,10 @@ describe('no lap while the car cools down, competes no more or the session is ov
 // and no lap is an in lap or an out lap: those come from activity spans only.
 describe('laps without activity spans', () => {
   // [lap, pitStatus]: a pit entry on lap 3, the line in the pit lane, the box and the pit exit on lap 4
+  // a frame every 40 s: laps 2 to 4 span 40, 80 and 120 s on the race clock
   const seq = [[2, 0], [3, 0], [3, 1], [4, 1], [4, 2], [4, 0], [5, 0]] as const;
   const visit = (session: Parameters<ScenarioBuilder['session']>[0]) =>
-    runScenario(new ScenarioBuilder({ cars: 1 }).session(session).frames(seq.length, (d) =>
+    runScenario(new ScenarioBuilder({ cars: 1, stepMs: 40_000 }).session(session).frames(seq.length, (d) =>
       Object.assign(car0(d), { currentLapNum: seq[d.index]![0], pitStatus: seq[d.index]![1], lastLapTimeInMs: 80_000 }))).st;
 
   it.each([

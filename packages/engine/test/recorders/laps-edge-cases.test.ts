@@ -13,11 +13,21 @@ type Lap = readonly [lapNumber: number, status: string, lapTimeMs: number];
 const summary = (laps: ReadonlyArray<{ lapNumber: number; status: string; lapTimeMs: number }>): Lap[] =>
   laps.map((l) => [l.lapNumber, l.status, l.lapTimeMs]);
 
-/** Lap 1 over `lapFrames` frames, `script` shapes them; the next frame starts lap 2 with the sectors reset by the game. */
+/**
+ * A frame every 45 s: a lap of one or two frames spans 45 or 90 s on the race clock, about the lap time the game reports
+ * for it (80 to 91 s).
+ */
+const FRAME_MS = 45_000;
+const LAP_MS = 90_000;
+
+/**
+ * Lap 1 over `lapFrames` frames, `script` shapes them; the next frame starts lap 2 with the sectors reset by the game.
+ * The frames are spaced so lap 1 spans its 90 s on the race clock.
+ */
 const firstLap = (lapFrames: number, script: (d: FrameDraft) => void) =>
-  new ScenarioBuilder({ cars: 1 }).frames(lapFrames + 1, (d) => {
+  new ScenarioBuilder({ cars: 1, stepMs: LAP_MS / lapFrames }).frames(lapFrames + 1, (d) => {
     if (d.index < lapFrames) script(d);
-    else Object.assign(car(d), { currentLapNum: 2, lastLapTimeInMs: 90_000, sector1TimeMs: 0, sector2TimeMs: 0 });
+    else Object.assign(car(d), { currentLapNum: 2, lastLapTimeInMs: LAP_MS, sector1TimeMs: 0, sector2TimeMs: 0 });
   });
 
 describe('provisional sector times', () => {
@@ -38,7 +48,7 @@ describe('provisional sector times', () => {
     expect(st.history.laps[0]!.sectorTimesMs).toEqual([30_000, 31_000, 29_000]);
   });
   it('the sectors a lap starts with count when the cursor opens mid-lap', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(2, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(2, (d) => {
       if (d.index === 0) Object.assign(car(d), { sector1TimeMs: 30_000, sector2TimeMs: 31_000 });
       if (d.index === 1) Object.assign(car(d), { currentLapNum: 2, lastLapTimeInMs: 90_000, sector1TimeMs: 0, sector2TimeMs: 0 });
     }));
@@ -48,7 +58,8 @@ describe('provisional sector times', () => {
 
 describe('lap validity', () => {
   it('a lap that turned invalid stays invalid for the rest of the lap, one that started invalid too', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 2 }).frames(4, (d) => {
+    // a frame every 30 s: lap 1 spans 90 s on the race clock
+    const { st } = runScenario(new ScenarioBuilder({ cars: 2, stepMs: 30_000 }).frames(4, (d) => {
       car(d, 0).currentLapInvalid = [0, 1, 0, 0][d.index]!;
       car(d, 1).currentLapInvalid = [1, 0, 0, 0][d.index]!;
       if (d.index === 3) for (const id of [0, 1]) Object.assign(car(d, id), { currentLapNum: 2, lastLapTimeInMs: 90_000, currentLapInvalid: 0 });
@@ -80,17 +91,18 @@ describe('lap validity', () => {
 describe('in-laps and out-laps (from the activity spans)', () => {
   /**
    * `[lap, pitStatus, driverStatus]` per frame of a race (pit status 0 none, 1 pitting, 2 in the box; driver status 2 in
-   * lap, 3 out lap, 4 on track): the race's activity reads no driver status, so a lagging one changes nothing.
+   * lap, 3 out lap, 4 on track): the race's activity reads no driver status, so a lagging one changes nothing. A frame
+   * every 30 s: a lap of two frames spans 60 s on the race clock, an in lap or out lap of four or five 120 or 150 s.
    */
   const statuses = (seq: ReadonlyArray<readonly [number, number, number]>) =>
-    runScenario(new ScenarioBuilder({ cars: 1 }).frames(seq.length, (d) => {
+    runScenario(new ScenarioBuilder({ cars: 1, stepMs: 30_000 }).frames(seq.length, (d) => {
       const [currentLapNum, pitStatus, driverStatus] = seq[d.index]!;
       Object.assign(car(d), { currentLapNum, pitStatus, driverStatus, lastLapTimeInMs: 80_000 });
     })).st.history.laps.map((l) => [l.lapNumber, l.inLap, l.outLap]);
 
   // Practice: the car's first activity span is outLap when its driver status says out lap on track (the timed activity's join).
   it('in practice the first lap the engine sees, its activity joined as outLap (from the garage, on track), is an out-lap', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).session({ sessionType: 1 }).frames(3, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).session({ sessionType: 1 }).frames(3, (d) => {
       Object.assign(car(d), { driverStatus: d.index === 0 ? 3 : 4, pitStatus: 0 });
       if (d.index === 2) Object.assign(car(d), { currentLapNum: 2, lastLapTimeInMs: 90_000 });
     }));
@@ -114,7 +126,7 @@ describe('in-laps and out-laps (from the activity spans)', () => {
     // negative lap distance before the line; the lap number stays 1 at the line, where the activity's out lap ends and
     // the game times lap 1 (a timed session: a race never restarts a lap at the line)
     const seq = [[-1_500, 3, 10_000], [-20, 3, 40_000], [5, 3, 100], [2_500, 1, 45_000]] as const;
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).session({ sessionType: 1 }).frames(seq.length + 1, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).session({ sessionType: 1 }).frames(seq.length + 1, (d) => {
       const [lapDistance, driverStatus, currentLapTimeInMs] = seq[d.index] ?? [5, 1, 100];
       Object.assign(car(d), { lapDistance, driverStatus, currentLapTimeInMs, pitStatus: 0 });
       if (d.index === seq.length) Object.assign(car(d), { currentLapNum: 2, lastLapTimeInMs: 90_000 });
@@ -125,8 +137,9 @@ describe('in-laps and out-laps (from the activity spans)', () => {
 
 describe('time shares', () => {
   it('a lap that spans no session time has a share of 0, not NaN', () => {
+    // the game's lap time as its frames span it: none
     const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: 0 }).frames(2, (d) => {
-      if (d.index === 1) Object.assign(car(d), { currentLapNum: 2, lastLapTimeInMs: 90_000 });
+      if (d.index === 1) Object.assign(car(d), { currentLapNum: 2, lastLapTimeInMs: 0 });
     }));
     expect(st.history.laps[0]).toMatchObject({ scShare: 0, vscShare: 0 });
   });
@@ -135,13 +148,13 @@ describe('time shares', () => {
 describe('a lap number that goes down', () => {
   it('starts over without a lap, and counts the laps from there', () => {
     const lapNumbers = [3, 2, 2, 3];
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(lapNumbers.length, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(lapNumbers.length, (d) => {
       Object.assign(car(d), { currentLapNum: lapNumbers[d.index]!, lastLapTimeInMs: 80_000 });
     }));
     expect(st.history.laps.map((l) => l.lapNumber)).toEqual([2]);
   });
   it('a first frame in a late lap records nothing for the laps before it', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(2, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(2, (d) => {
       Object.assign(car(d), { currentLapNum: 5, lastLapTimeInMs: 80_000 });
       if (d.index === 1) d.add('sessionHistory', { carIdx: 0, numLaps: 5, lapHistoryData: [
         entry(81_000, 27_000, 27_000, 27_000), entry(80_000, 26_000, 27_000, 27_000), entry(80_500, 26_000, 27_000, 27_500), entry(79_000, 26_000, 26_000, 27_000)] });
@@ -153,7 +166,7 @@ describe('a lap number that goes down', () => {
 describe('confirming laps from Session History', () => {
   // Lap 2 is the last lap and the game keeps currentLapNum at 2: its values come from the open lap.
   const finalLap = (history: ReadonlyArray<ReturnType<typeof entry>>, repeat = 1) =>
-    new ScenarioBuilder({ cars: 1 }).frames(2 + repeat, (d) => {
+    new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(2 + repeat, (d) => {
       Object.assign(car(d), { currentLapNum: d.index === 0 ? 1 : 2, lastLapTimeInMs: d.index === 0 ? 0 : 90_000 });
       if (d.index >= 1) Object.assign(car(d), { sector1TimeMs: 30_100, sector2TimeMs: 31_200 });
       if (d.index >= 2) d.add('sessionHistory', { carIdx: 0, numLaps: history.length, lapHistoryData: history });
@@ -168,28 +181,28 @@ describe('confirming laps from Session History', () => {
     expect(results.flatMap((r) => r.corrections)).toEqual([]);
   });
   it('a lap that Session History has confirmed is not appended again when the lap number rolls over', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(3, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(3, (d) => {
       if (d.index === 1) d.add('sessionHistory', { carIdx: 0, numLaps: 1, lapHistoryData: [entry(90_000, 30_000, 31_000, 29_000)] });
       if (d.index === 2) Object.assign(car(d), { currentLapNum: 2, lastLapTimeInMs: 90_000 });
     }));
     expect(summary(st.history.laps)).toEqual([[1, 'confirmed', 90_000]]);
   });
   it('the lap in progress is not confirmed, even when its history slot holds a time', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(3, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(3, (d) => {
       Object.assign(car(d), { currentLapNum: d.index === 0 ? 1 : 2, lastLapTimeInMs: d.index === 0 ? 0 : 90_000 });
       if (d.index === 2) d.add('sessionHistory', { carIdx: 0, numLaps: 1, lapHistoryData: [entry(90_000, 30_000, 31_000, 29_000), entry(12_345, 1, 2, 3)] });
     }));
     expect(summary(st.history.laps)).toEqual([[1, 'provisional', 90_000], [1, 'confirmed', 90_000]]);
   });
   it('a lap the engine never saw is not made up', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(2, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(2, (d) => {
       Object.assign(car(d), { currentLapNum: 3, lastLapTimeInMs: 80_000 });
       if (d.index === 1) d.add('sessionHistory', { carIdx: 0, numLaps: 2, lapHistoryData: [entry(81_000, 27_000, 27_000, 27_000), entry(80_000, 26_000, 27_000, 27_000)] });
     }));
     expect(st.history.laps).toEqual([]);
   });
   it('Session History of a car without LapData, or of a car number beyond the field, adds nothing', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(2, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(2, (d) => {
       if (d.index === 1) for (const carIdx of [3, 40]) d.add('sessionHistory', { carIdx, numLaps: 1, lapHistoryData: [entry(81_000, 27_000, 27_000, 27_000)] });
     }));
     expect(st.history.laps).toEqual([]);
@@ -197,7 +210,7 @@ describe('confirming laps from Session History', () => {
 
   describe('corrections', () => {
     const confirmFirstLap = (provisional: { lastLapTimeInMs: number; sector1TimeMs: number; sector2TimeMs: number }) =>
-      runScenario(new ScenarioBuilder({ cars: 1 }).frames(4, (d) => {
+      runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(4, (d) => {
         if (d.index === 1) Object.assign(car(d), { sector1TimeMs: provisional.sector1TimeMs, sector2TimeMs: provisional.sector2TimeMs });
         if (d.index >= 2) Object.assign(car(d), { currentLapNum: 2, lastLapTimeInMs: provisional.lastLapTimeInMs, sector1TimeMs: 0, sector2TimeMs: 0 });
         if (d.index === 3) d.add('sessionHistory', { carIdx: 0, numLaps: 1, lapHistoryData: [entry(90_000, 30_000, 31_000, 29_000)] });

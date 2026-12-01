@@ -95,7 +95,8 @@ describe('a neutralisation (SC, VSC)', () => {
       50: { events: [scar(1, 0)] },
       60: { session: status(1) },
       100: { events: [scar(1, 1)] },
-      120: { cars: (d) => lap(d, 0, { currentLapNum: 2, lastLapTimeInMs: 100_000 }) },
+      // lap 1 from lights out to race frame 120, timed as its frames span it on the race clock
+      120: { cars: (d) => lap(d, 0, { currentLapNum: 2, lastLapTimeInMs: 121 * STEP }) },
       150: { events: [scar(1, 2)] },
       200: { events: [scar(1, 3)] },
       210: { session: status(0) },
@@ -169,7 +170,8 @@ describe('a neutralisation (SC, VSC)', () => {
     expect(current(runner)).toMatchObject({ kind: 'racing', start: raceAt(100) });
   });
   it('readers get the neutralisation as the span with its stages, and the leader laps from the projection\'s laps between its frames (Task 19, ruling 3)', () => {
-    const { runner } = race(200, { 50: { events: [scar(1, 0)] }, 60: { session: status(1) }, 120: { cars: (d) => lap(d, 0, { currentLapNum: 2, lastLapTimeInMs: 100_000 }) },
+    // lap 1 from lights out to race frame 120, timed as its frames span it on the race clock
+    const { runner } = race(200, { 50: { events: [scar(1, 0)] }, 60: { session: status(1) }, 120: { cars: (d) => lap(d, 0, { currentLapNum: 2, lastLapTimeInMs: 121 * STEP }) },
       150: { events: [scar(1, 3)] }, 160: { session: status(0) } });
     const sc = closed(runner).filter((s) => s.kind === 'neutralised');
     expect(sc).toMatchObject([{ start: raceAt(50), end: raceAt(150), confirmed: true,

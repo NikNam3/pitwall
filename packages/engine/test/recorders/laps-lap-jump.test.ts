@@ -45,7 +45,8 @@ describe('a lap-number jump of more than one', () => {
     expect(results.map((r) => r.changed.has('laps'))).toEqual([false, false, false, false, false]);
   });
   it('a lap number rising by one at a crossing still records the lap, and Session History confirms it', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+    // a frame every 45 s: lap 1 spans 90 s on the race clock
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: 45_000 }).frames(5, (d) => {
       Object.assign(car0(d), { currentLapNum: d.index >= 2 ? 2 : 1, lapDistance: d.index >= 2 ? 10 : 4_800 + d.index, lastLapTimeInMs: d.index >= 2 ? 90_000 : 0 });
       // lap 2 is the partial current lap (time 0)
       if (d.index >= 3) d.add('sessionHistory', { carIdx: 0, numLaps: 2, lapHistoryData: [entry(90_000), { lapValidBitFlags: 0b1111 }] });
@@ -56,8 +57,9 @@ describe('a lap-number jump of more than one', () => {
   /**
    * Car 0 completes lap 1 at frame 2 (rise by one, at the line), drives lap 2, and jumps from 2 to 6 at frame 5;
    * Session History lists laps 1 to 6 from frame 6 on (the simulated laps with their times), and SEND ends the session.
+   * A frame every 45 s: lap 1 spans 90 s on the race clock.
    */
-  const lapThenJump = () => new ScenarioBuilder({ cars: 1 }).frames(8, (d) => {
+  const lapThenJump = () => new ScenarioBuilder({ cars: 1, stepMs: 45_000 }).frames(8, (d) => {
     const lapNum = d.index < 2 ? 1 : d.index < 5 ? 2 : 6;
     const atLine = d.index === 2 || d.index === 5;
     Object.assign(car0(d), { currentLapNum: lapNum, lapDistance: atLine ? 10 : 100 * (d.index + 1), lastLapTimeInMs: lapNum === 1 ? 0 : 90_000 });
