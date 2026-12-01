@@ -98,6 +98,23 @@ describe('a lap completing a frame or a few frames after the lap before it', () 
     const { st } = runScenario(scenario(rows));
     expect(summary(st.history.laps)).toEqual([[0, 1, 'provisional'], [0, 2, 'provisional']]);
   });
+  it('a lap a jump lands on mid-lap (a feed outage) and then driven to the line is judged and recorded, its start readings unknown (the jump frame is not its start)', () => {
+    // lap 2 ends at the line on frame 200; frame 201 on lap 3; the feed loses frames, then lands on lap 7 at 2 500 m
+    // (half a lap: 50 % of the game's time for it, above the 25 %), driven to the line; lap 8 begins there.
+    const rows: Row[] = [
+      ...driven([100, 100]),
+      { lap: 3, distanceM: 10, lastLapMs: CLEAN_LAP_MS },
+      ...Array.from({ length: 50 }, (_, k) => ({ lap: 7, distanceM: 2_500 + k * M_PER_FRAME, lastLapMs: CLEAN_LAP_MS })),
+      { lap: 8, distanceM: 10, lastLapMs: CLEAN_LAP_MS },
+      { lap: 8, distanceM: 60, lastLapMs: CLEAN_LAP_MS },
+    ];
+    const { st } = runScenario(scenario(rows));
+    expect(summary(st.history.laps)).toEqual([[0, 1, 'provisional'], [0, 2, 'provisional'], [0, 7, 'provisional']]);
+    const lap7 = st.history.laps.find((l) => l.lapNumber === 7)!;
+    expect(lap7.fuelAtStartKg).toEqual({ known: false, reason: 'notReceived' });
+    expect(lap7.ersStoreAtStartJ).toEqual({ known: false, reason: 'notReceived' });
+  });
+
   it('with no lap driven before it in the session: the feed joins near the end of lap 3, lap 4 completes one frame after the line', () => {
     // frame 0: lap 3 at 4 900 m, its timer running (the feed joins late); frame 1: the line, lap 4 at 0 m, seen from its
     // start; frame 2: lap 5, the distance at 0. The reference is the game's 100 s for lap 4, not an earlier lap.

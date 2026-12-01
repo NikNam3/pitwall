@@ -50,7 +50,7 @@ const fuelAtStart = (car: LiveCar, at: SessionTime, fromStart: boolean): Known<K
  * A new lap cursor; `fromStart` = the engine sees the lap from its start (the line crossing, or the car before it);
  * `firstLap` = the first lap the engine sees of the car.
  */
-const openCursor = (car: LiveCar, at: SessionTime, fromStart: boolean): LapCursor => {
+const openCursor = (car: LiveCar, at: SessionTime, fromStart: boolean, judged: boolean = fromStart): LapCursor => {
   const { timing, tyres } = car;
   return {
     ...lapMarkOf(car),
@@ -68,6 +68,7 @@ const openCursor = (car: LiveCar, at: SessionTime, fromStart: boolean): LapCurso
     actualCompound: tyres.actualCompound,
     visualCompound: tyres.visualCompound,
     fromStart,
+    judged,
     ...lapStartSamples(car, at, fromStart),
     ...emptyChannels(),
     ersDeployedJ: undefined,
@@ -87,8 +88,8 @@ const addElapsed = (neutralised: 'SC' | 'VSC' | undefined, cursor: LapCursor, at
 const share = (part: number, whole: number): number => (whole > 0 ? part / whole : 0);
 
 /**
- * A lap the feed saw from its start gets a record only if its frames, start to end as the feed saw them on the race
- * clock, span at least this share of the game's own lap time for it (LapData's last lap time at the rise of the lap
+ * A lap rule B judges (`judged`: seen from its start, or begun on a jump's frame) gets a record only if its frames, start
+ * to end as the feed saw them on the race clock, span at least this share of the game's own lap time for it (LapData's last lap time at the rise of the lap
  * number, or Session History's time when it confirms the open lap); the reference is never the car's earlier laps
  * (SIMLAPS2, supervisor ruling, C47). At an online race's simulated end the game steps AI cars through their remaining
  * laps a frame or a few frames apart, the lap distance standing still: the scan of the 25 Nov online race (9 runs) found
@@ -98,7 +99,7 @@ const MIN_SEEN_SHARE_OF_LAP = 0.25;
 
 /** The lap, seen from its start, spans too little of the game's time `lapTimeMs` for it to have been driven (`MIN_SEEN_SHARE_OF_LAP`). */
 const notDriven = (cursor: LapCursor, at: SessionTime, lapTimeMs: number): boolean =>
-  cursor.fromStart && at - cursor.startedAt < MIN_SEEN_SHARE_OF_LAP * lapTimeMs;
+  cursor.judged && at - cursor.startedAt < MIN_SEEN_SHARE_OF_LAP * lapTimeMs;
 
 /** A lap of this cursor as the values LapData can give, describing frame `frame`: sector 3 is what is left of the lap time. */
 const lapFromCursor = (car: LiveCar, cursor: LapCursor, lapNumber: number, lapTimeMs: number, at: SessionTime, frame: FrameNumber): LapRecord => {
@@ -130,8 +131,8 @@ const lapFromCursor = (car: LiveCar, cursor: LapCursor, lapNumber: number, lapTi
 };
 
 /** Opens the car's lap cursor on this frame; the frame is the lap's first. */
-const startLap = (own: LapsOwn, car: LiveCar, at: SessionTime, fromStart: boolean): LapCursor => {
-  const cursor = openCursor(car, at, fromStart);
+const startLap = (own: LapsOwn, car: LiveCar, at: SessionTime, fromStart: boolean, judged: boolean = fromStart): LapCursor => {
+  const cursor = openCursor(car, at, fromStart, judged);
   observeLapFrame(cursor, car);
   own.cursors[car.id] = cursor;
   return cursor;
@@ -202,15 +203,16 @@ const addFrame = (own: LapsOwn, car: LiveCar, cursor: LapCursor, completed: bool
   const recorded = own.recorded[car.id];
   if (lapNumber > cursor.lap) {
     // A jump of more than one lap: the feed saw none of the laps it skips driven, nor the end of the lap the car was on;
-    // none gets a record, and Session History confirms none of them. The lap it lands on begins on the jump's frame,
-    // which the feed saw, so it is seen from its start; it gets a record only if a rise by one at a crossing completes
-    // it later and it spans enough of the game's time for it (`notDriven`).
+    // none gets a record, and Session History confirms none of them. The lap it lands on is judged from the jump's
+    // frame, which the feed saw (`judged`): it gets a record only if a rise by one at a crossing completes it later and
+    // it spans enough of the game's time for it (`notDriven`); a feed outage may land it mid-lap, so it is not seen from
+    // its start and its start readings stay unknown.
     if (recorded) {
       for (let lap = cursor.lap; lap <= timing.lap; lap++) {
         if (!recorded[lap]?.confirmed) recorded[lap] = { confirmed: false, completed: false };
       }
     }
-    return startLap(own, car, at, true);
+    return startLap(own, car, at, false, true);
   }
   if (notCompleted(cursor.lapDistanceM, timing.lapDistanceM, f.trackLengthM) || notDriven(cursor, at, timing.lastLapTimeMs)) {
     if (recorded && !recorded[lapNumber]?.confirmed) recorded[lapNumber] = { confirmed: false, completed: false };
