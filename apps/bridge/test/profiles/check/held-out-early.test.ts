@@ -6,9 +6,9 @@
 // - a round of practice → qualifying → race at 1000, 1050, 1100 (listed race, practice, qualifying): the held practice's
 //   session value ignores the later sessions, the held race reads the practice and the qualifying (oracle: the
 //   from-scratch `sessionValue` over the earlier sessions and the held one, `held-oracle.ts`), for both checks' runs
-//   (`RunOptions.held`, with and without `heldEvery`) and the held-out check's rows (leave session and leave round);
+//   (`RunOptions.held`; read as the held-out check and as the closure check read it) and the held-out check's rows (leave session and leave round);
 // - a tie in start time: the session listed earlier in the check's input counts as before;
-// - learning unchanged: `runChain` without `held` gives today's results (snapshot taken before the change), and every
+// - learning unchanged: holding sessions changes no learned value (supervisor Q2 b: no snapshot), and every
 //   training session's value still reads its whole round.
 // Synthetic sessions only (C84).
 import { describe, expect, it } from 'vitest';
@@ -40,10 +40,10 @@ function withoutDates(x: unknown): unknown {
 }
 
 /** A fold as the checks run it: the chain on every session but the unit's, the unit's sessions held. */
-function foldOf(input: ChainInput, leave: 'session' | 'round', name: string, heldEvery: boolean): { fold: ChainResult; members: ChainSession[]; once: ChainSession[] } {
+function foldOf(input: ChainInput, leave: 'session' | 'round', name: string): { fold: ChainResult; members: ChainSession[]; once: ChainSession[] } {
   const { once, units } = unitsOf(input, leave);
   const [, members] = units.find(([, ms]) => ms.some((s) => heldName(s.ref) === name)) as [string, ChainSession[]];
-  const fold = runChain({ ...input, sessions: once.filter((s) => !members.includes(s)) }, { held: members, ...(heldEvery && { heldEvery: true }) });
+  const fold = runChain({ ...input, sessions: once.filter((s) => !members.includes(s)) }, { held: members });
   return { fold, members, once };
 }
 
@@ -76,7 +76,7 @@ describe('runChain with held sessions: a held session value reads its round\'s e
   for (const leave of LEAVES) {
     it(`the premise: the held practice's value over its whole round sits well above its value over itself alone (leave ${leave})`, () => {
       const input = earlyInput();
-      const { fold, once } = foldOf(input, leave, PRACTICE, false);
+      const { fold, once } = foldOf(input, leave, PRACTICE);
       const m = byName(once, PRACTICE);
       const early = value(oracleLevel(input, fold, earlierOf(once, m), m)?.value);
       const whole = value(oracleLevel(input, fold, roundOf(once, m), m)?.value);
@@ -86,12 +86,12 @@ describe('runChain with held sessions: a held session value reads its round\'s e
       expect(whole, `whole ${whole}`).toBeLessThan(PQR.race);
     });
 
-    for (const heldEvery of [false, true]) {
-      const check = heldEvery ? 'the closure check (heldEvery)' : 'the held-out check';
+    for (const closureRead of [false, true]) {
+      const check = closureRead ? "the closure check's read (heldValueOf)" : 'the held-out check';
       it(`each held session of round pqr: its value = the from-scratch sessionValue over its round's earlier sessions and itself (${check}, leave ${leave})`, () => {
         const input = earlyInput();
         for (const name of [PRACTICE, QUALIFYING, RACE]) {
-          const { fold, once } = foldOf(input, leave, name, heldEvery);
+          const { fold, once } = foldOf(input, leave, name);
           const m = byName(once, name);
           const want = oracleLevel(input, fold, earlierOf(once, m), m);
           const got = heldLevel(fold, name);
@@ -99,7 +99,7 @@ describe('runChain with held sessions: a held session value reads its round\'s e
           expect(got, `${name} held value`).toBeDefined();
           close(value(got?.value), value(want?.value), `${name} held session value`);
           close(got?.total as number, want?.total as number, `${name} held session total`);
-          if (heldEvery) close(value(heldValueOf(fold, name, TRACK, LEVEL_KEY)?.value), value(want?.value), `${name} heldValueOf`);
+          if (closureRead) close(value(heldValueOf(fold, name, TRACK, LEVEL_KEY)?.value), value(want?.value), `${name} heldValueOf`);
         }
       });
     }
@@ -137,10 +137,6 @@ describe('heldOutChain: the downstream reads each held session at its value over
 // 2. Learning unchanged
 
 describe('runChain without held: learning keeps the whole round (CHECKEARLY)', () => {
-  it("its results deep-equal today's (the snapshot taken before the change, learning dates aside)", () => {
-    const r = runChain(earlyInput({ tie: true }));
-    expect(withoutDates({ values: r.values, bySession: r.bySession, noData: r.noData })).toMatchSnapshot();
-  });
 
   it('every training session\'s value is the from-scratch sessionValue over its whole round, later sessions included', () => {
     const input = earlyInput({ tie: true });
@@ -159,10 +155,8 @@ describe('runChain without held: learning keeps the whole round (CHECKEARLY)', (
     const members = (units.find(([round]) => round === 'pqr') as [string, ChainSession[]])[1];
     const training = once.filter((s) => !members.includes(s));
     const plain = runChain({ ...input, sessions: training });
-    for (const heldEvery of [false, true]) {
-      const held = runChain({ ...input, sessions: training }, { held: members, heldEvery });
-      expect(withoutDates(held.values)).toEqual(withoutDates(plain.values));
-      expect(withoutDates(held.bySession)).toEqual(withoutDates(plain.bySession));
-    }
+    const held = runChain({ ...input, sessions: training }, { held: members });
+    expect(withoutDates(held.values)).toEqual(withoutDates(plain.values));
+    expect(withoutDates(held.bySession)).toEqual(withoutDates(plain.bySession));
   });
 });
