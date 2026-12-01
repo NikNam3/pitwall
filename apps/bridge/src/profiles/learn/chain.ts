@@ -982,8 +982,10 @@ function keep(run: Run, e: Estimator<unknown>, stage: Stage, fit: Fit, sensitivi
       if (d === undefined || isDeferred(d, profile, key)) continue;
       const before = raw.source.kind === 'learned' ? raw.source : undefined;
       let noData = before?.noData === true;
-      // a value saved as its parent moves with its parent only (its sensitivity to it), never by a secant of its own
-      let v: ProfileValue = noData ? raw : { ...raw, sensitivities: { ...raw.sensitivities, ...sensitivities.get(refOf(profile, key)) } };
+      // a value saved as its parent moves with its parent only (its sensitivity to it), never by a secant of its own;
+      // the estimator's own (partial) sensitivity wins for every ref it reports, a secant (a total derivative, through
+      // the block's internal links too) fills only the refs it does not, so no path counts twice (math §8.1)
+      let v: ProfileValue = noData ? raw : { ...raw, sensitivities: { ...sensitivities.get(refOf(profile, key)), ...raw.sensitivities } };
       if (identify && !noData) {
         const parent = parentOf(e, root, profile, key, run.i.declared);
         if (parent !== undefined && isNoData(raw, parent) && parent.value.known) {
