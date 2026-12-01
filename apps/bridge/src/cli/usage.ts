@@ -12,7 +12,9 @@ export const USAGE = `usage: pitwall <live|replay|tap|reprocess|import> …
                             replay and restart the bridge at the same moment when its source changes
   tap <topic> [--carId n] [--url ws://…] [--feed id]
                             print the messages of one topic as JSON lines
-  reprocess [--weekend id]  rebuild the database from the recordings (one weekend, or all)
+  reprocess [--weekend id] [--workers n]
+                            rebuild the database from the recordings (one weekend, or all), n at once on worker
+                            threads (a whole number ≥ 1, default 1); the same database at any n
   import <file>             copy a recording into the data directory and process it
   where <unit> | --topic <name> [--catalogue <file>]
                             print the folders, files and links of a unit, or who binds and reads a topic

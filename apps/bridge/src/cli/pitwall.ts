@@ -29,6 +29,7 @@ const OPTIONS = {
   'from-neutral': { type: 'boolean' },
   all: { type: 'boolean' },
   threads: { type: 'string' },
+  workers: { type: 'string' },
   preflight: { type: 'boolean' },
   'max-folds': { type: 'string' },
   exclude: { type: 'string' },
