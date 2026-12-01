@@ -59,4 +59,4 @@ P=$(sbatch --parsable --dependency=afterok:$S --export=ALL,THREADS=48,MODE=plain
 sbatch --dependency=afterok:$P --export=ALL,THREADS=48,MODE=from-neutral ~/pitwall/scripts/euler/check.sbatch
 ```
 
-Every job passes `--exclude <data>/exclude-start-practice.json` when that file is in the data dir.
+Every job passes `--exclude <data>/exclude-start-practice.json` when that file is in the data dir. The rebuild runs `reprocess --workers` with one worker thread per CPU it asks for (32; `--export=ALL,WORKERS=n` to change), about 2.2 GB per worker.
