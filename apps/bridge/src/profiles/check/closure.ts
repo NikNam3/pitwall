@@ -11,9 +11,10 @@ export type ClosureSession = { slice: DeepReadonly<SessionSlice>; rows: ClosureR
 /**
  * `profiles closure`'s folds (X1; CLOSURELEVEL): the sessions once (by `sessionName`); per round (in order of first
  * appearance), M7a's chain on every other round's sessions, then each of the round's sessions (in order) closed window
- * by window against `learnedModel` on the values a live run reads at that session's end (C62a "In a run"): each kind-1
- * value at the held session's own session value (`runChain`'s `sessionValues` over the held round, `RunOptions.held`
- * with `heldEvery`), every other value at the fold's learned value, else declared.
+ * by window against `learnedModel` on the fold's values (X1: leave-round-out), the level nuisance excepted (user
+ * 2026-12-01, option a): each value of an estimator some `levelReads` names (`session-levels.base`) at the held
+ * session's own session value (`runChain`'s `sessionValues`, `RunOptions.held`, as the held-out check reads it), every
+ * other value at the fold's learned value, else declared, so a window's own terms never absorb its residual.
  */
 export function closureFolds(sessions: readonly ChainSession[], chain: Omit<ChainInput, 'sessions' | 'stats'>, stats: StatsCache): ClosureSession[] {
   const seen = new Set<string>();
@@ -29,7 +30,7 @@ export function closureFolds(sessions: readonly ChainSession[], chain: Omit<Chai
   const out: ClosureSession[] = [];
   for (const members of rounds.values()) {
     const training = once.filter((s) => !members.includes(s));
-    const fold = training.some((s) => !s.open) ? runChain({ ...chain, sessions: training, stats }, { held: members, heldEvery: true }) : undefined;
+    const fold = training.some((s) => !s.open) ? runChain({ ...chain, sessions: training, stats }, { held: members }) : undefined;
     for (const m of members) {
       const name = sessionName(m.ref);
       const read = (profile: ProfileId, key: EntryKey) =>

@@ -149,6 +149,33 @@ function baseEstimator(values: (slot: number) => LapValues): Estimator<BaseStat>
   };
 }
 
+/**
+ * `toy-level-reader`: an estimator with no entries of its own that reads `toy-base` through `levelReads`, as the
+ * registry's warm-up and pace estimators read `session-levels.levels`: what makes the chain compute session values of
+ * T (training and held sessions alike; CHECKLEVEL, CLOSURELEVEL as ruled (a): only the level nuisance).
+ */
+function levelReader(): Estimator<never[]> {
+  return {
+    id: 'toy-level-reader',
+    unit: 'toy',
+    entries: [],
+    isolatedBy: 'nothing: it only reads the level',
+    reads: [BASE_ID],
+    levelReads: [BASE_ID],
+    kind: 'quick',
+    version: 1,
+    parents: {},
+    measure: () => [],
+    empty: [],
+    combine: () => [],
+    subtract: () => [],
+    discount: (s) => s,
+    estimate: () => ({}),
+    fromValue: () => [],
+    observe: () => ({ values: {}, blocks: [] }),
+  };
+}
+
 /** A round of the world: its name and its sessions' base lap T (ms). */
 export type WorldRound = { round: string; levelMs: number };
 
@@ -169,7 +196,7 @@ export function closureWorld(rounds: readonly WorldRound[], o: { baseKind?: Entr
   return {
     sessions,
     chain: {
-      estimators: [baseEstimator(values) as Estimator<unknown>],
+      estimators: [baseEstimator(values) as Estimator<unknown>, levelReader() as Estimator<unknown>],
       hyper: LEARN_HYPER_DEFAULTS,
       excluded: () => false,
       declared,

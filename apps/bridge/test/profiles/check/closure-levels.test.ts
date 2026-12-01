@@ -84,7 +84,7 @@ describe('closureFolds: a held round at its own level closes within noise (CLOSU
       }
   });
 
-  it("every held session's exact windows close within noise: its kind-1 values at its own session values, round hi's included", () => {
+  it("every held session's exact windows close within noise: its level (session-levels.base) at its own session value, round hi's included", () => {
     const folds = closureFolds(world.sessions, world.chain, memoryStatsCache());
     expect(folds.map(nameOf)).toEqual(world.sessions.map((s) => sessionName(s.ref)));
     for (const f of folds) {
