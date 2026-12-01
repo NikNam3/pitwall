@@ -67,11 +67,68 @@ export function world(n: number, ones: number, o: { person: boolean }): ChainSes
   return out;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The level world (task CHECKLEVEL: the held-out check reads each held-out session's own level)
+
+/** The level toy's entry: the track's lap level (kind 1, so it holds session values; its range wide enough for lap times). */
+export const LEVEL_KEY = 'toy.base';
+/** The downstream toy's entry: each driver's lap less its session's track level (as tyre-warmup reads session-levels). */
+export const WARM_KEY = 'toy.warm';
+
+/** The track level the downstream toy subtracts: the read at the lap's session (a `levelReads` read, R40). */
+const minusLevel = (read: SessionReadValue, _profile: string, _rl: RaceLength | 'unknown', session: Parameters<SessionReadValue>[2]): number => {
+  const v = read(TRACK, LEVEL_KEY, session);
+  return v !== undefined && v.value.known ? v.value.value : 0;
+};
+
 /**
- * What a fold worker thread builds (`FoldWork.moduleHref`'s export): the chain's input over the toys of `args`, without
- * its sessions (handed over as data) and its statistics cache.
+ * Two toys in chain order: `toy-base`, the track's lap level (kind 1, no reads); `toy-warm`, each driver's lap less the
+ * track level read at its session (`levelReads: ['toy-base']`).
  */
-export function chainWork(args: ToysOptions): Omit<ChainInput, 'sessions' | 'stats'> {
-  const { sessions: _sessions, stats: _stats, ...rest } = chainInput({ ...toys(args), sessions: [] });
+export function levelToys(log: ToyLog = []) {
+  return {
+    log,
+    estimators: [
+      toy({ id: 'toy-base', key: LEVEL_KEY, who: 'track', log, discount: 'identity' }),
+      toy({ id: 'toy-warm', key: WARM_KEY, who: 'driver', log, reads: ['toy-base'], levelReads: ['toy-base'], minus: minusLevel }),
+    ] as Estimator<unknown>[],
+    entries: [entry(LEVEL_KEY, 'track', { estimator: 'toy-base', kind: 1, range: [0, 4000] }), entry(WARM_KEY, 'driver', { estimator: 'toy-warm' })],
+  };
+}
+
+/** The planted driver offsets from their session's track level (AI drivers 1–3; the person). */
+export const PLANTED = { ai: [-20, 0, 20] as const, person: 30 } as const;
+
+/** The one session at its own level: round `hi`'s race, its laps 100 ms above every other session's (its practice's too). */
+export const HI_RACE = 1000 + 92;
+export const HI_LEVEL = 1100;
+
+/**
+ * `n` rounds of a practice and a race at track level ≈ 1000 (a few ms apart), and round `hi`: a practice at 1000 and a
+ * race at `HI_LEVEL` (the track's only session at that level); every AI driver at its planted offset, a person in every
+ * session at its offset (so the human stage reads the AI stage's session values, B13FIX).
+ */
+export function levelWorld(n: number): ChainSession[] {
+  const slots = (base: number) => field({ base, offsets: PLANTED.ai, wobble: 2, person: base + PLANTED.person });
+  const out: ChainSession[] = [];
+  for (let r = 0; r < n; r += 1) {
+    out.push(
+      toySession({ uid: 10 * r + 1, kind: 'practice', round: `r${r}`, daysOld: 7 * r + 3, slots: slots(1000 + 2 * r) }),
+      toySession({ uid: 10 * r + 2, kind: 'race', round: `r${r}`, daysOld: 7 * r, slots: slots(1001 + 2 * r) }),
+    );
+  }
+  out.push(
+    toySession({ uid: 91, kind: 'practice', round: 'hi', daysOld: 2, slots: slots(1000) }),
+    toySession({ uid: 92, kind: 'race', round: 'hi', daysOld: 1, slots: slots(HI_LEVEL) }),
+  );
+  return out;
+}
+
+/**
+ * What a fold worker thread builds (`FoldWork.moduleHref`'s export): the chain's input over the toys of `args` (the
+ * level toys with `level`), without its sessions (handed over as data) and its statistics cache.
+ */
+export function chainWork(args: ToysOptions & { level?: boolean }): Omit<ChainInput, 'sessions' | 'stats'> {
+  const { sessions: _sessions, stats: _stats, ...rest } = chainInput({ ...(args.level === true ? levelToys() : toys(args)), sessions: [] });
   return rest;
 }
