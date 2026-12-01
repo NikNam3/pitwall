@@ -175,8 +175,9 @@ export type FoldRows = Record<EstimatorId, { rows: HeldOutRow[]; settings: (Race
 /**
  * One fold: `runChain` on the training sessions (`once` less the unit's), combined from scratch; each
  * held-out session's `observe` per stage read as `runChain` reads a session it learns from: each `levelReads` entry at
- * that session's own value (`sessionValue` from the fold's learned value and its round's sessions, training and held,
- * computed by the fold, `RunOptions.held`; R40, C62a "In a run"), every other read the fold's learned value (else the
+ * that session's own value (`sessionValue` from the fold's learned value and its round's sessions, training or held,
+ * that started before it, and its own, computed by the fold, `RunOptions.held`, ties by `once`'s order,
+ * `RunOptions.listing`; R40, C62a "In a run", CHECKEARLY), every other read the fold's learned value (else the
  * declared default); a row
  * per value of an estimator's own entries the fold predicts (at the session's setting for a per-setting entry, R68).
  */
@@ -186,7 +187,7 @@ export function foldRows(input: ChainInput, once: readonly ChainSession[], unit:
   const members = once.filter((s) => inUnit.has(heldName(s.ref)));
   const training = once.filter((s) => !inUnit.has(heldName(s.ref)));
   // the held-out sessions' own session values computed by the fold as its training sessions' (R40; CHECKLEVEL)
-  const fold = training.some((s) => !s.open) ? runChain({ ...input, sessions: training }, { held: members }) : undefined;
+  const fold = training.some((s) => !s.open) ? runChain({ ...input, sessions: training }, { held: members, listing: once }) : undefined;
   const base: ReadValue = (profile, key) => fold?.values[profile]?.[key] ?? input.declared(profile, key);
   const entryOf = new Map(input.entries.map((d) => [d.key, d]));
   const out: FoldRows = Object.fromEntries(order.map((e) => [e.id, { rows: [], settings: [], skipped: 0 }]));
