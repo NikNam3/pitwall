@@ -68,7 +68,7 @@ export const USAGE = `usage: pitwall <live|replay|tap|reprocess|import> …
                             --exclude <list.json>: { sessions: [{ sessionUid, weekendId }] } left out, as if not stored
   profiles learn [--from-neutral] [--json <out.json>] [--exclude <list.json>]
                             fit every estimator over the complete stored sessions; saves nothing
-  profiles closure [--track id] [--json <out.json>]   the closure check, leave-round-out, per window kind and track and per race-length setting; stores and publishes nothing
+  profiles closure [--track id] [--json <out.json>] [--exclude <list.json>]   the closure check, leave-round-out, per window kind and track and per race-length setting; stores and publishes nothing
                             the held-out check of one estimator over the complete stored sessions; stores and publishes nothing
   migrate seat-links --data-dir <path> [--apply]
                             turn the person files' seat links into person profiles, one correction per stored session

@@ -5,7 +5,7 @@
 // - every listed session is left out as if not stored: the preflight counts sessions and folds without them (a stale
 //   listed one makes no exit 1) and reports `excluded <n>`;
 // - a listed session not stored: one line on stderr naming it, the run goes on;
-// - the usage lists `--exclude` for `profiles check` and `profiles learn`.
+// - the usage lists `--exclude` for `profiles check`, `profiles learn` and `profiles closure` (closure: supervisor, minor).
 // Synthetic stored rows in a fake repository, and an empty database in a temporary data dir the test made (C84).
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { carId, type SessionRef } from '@pitwall/domain';
-import { checkPreflight, parseCheckArgs, parseLearnArgs, readExcludeFile, type CheckPreflightReport } from '../../src/cli/commands/profiles.ts';
+import { checkPreflight, parseCheckArgs, parseClosureArgs, parseLearnArgs, readExcludeFile, type CheckPreflightReport } from '../../src/cli/commands/profiles.ts';
 import type { CliIo } from '../../src/cli/io.ts';
 import { main } from '../../src/cli/pitwall.ts';
 import { USAGE, UsageError } from '../../src/cli/usage.ts';
@@ -105,6 +105,8 @@ describe('parse: --exclude', () => {
     expect(parseCheckArgs(['check'], { all: true })).not.toHaveProperty('exclude');
     expect(parseLearnArgs(['learn'], { exclude: 'x.json' })).toEqual({ fromNeutral: false, exclude: 'x.json' });
     expect(parseLearnArgs(['learn'], {})).not.toHaveProperty('exclude');
+    expect(parseClosureArgs(['closure'], { exclude: 'x.json' })).toEqual({ exclude: 'x.json' });
+    expect(parseClosureArgs(['closure'], {})).not.toHaveProperty('exclude');
   });
 });
 
@@ -211,5 +213,7 @@ describe('the usage (CHECKSPEED, the exclude list)', () => {
     const learn = lines.filter((l) => l.includes('profiles learn'));
     expect(learn.length, 'a profiles learn line').toBeGreaterThan(0);
     expect(learn.some((l) => l.includes('--exclude'))).toBe(true);
+    const closure = lines.filter((l) => l.includes('profiles closure'));
+    expect(closure.some((l) => l.includes('--exclude')), 'profiles closure lists --exclude').toBe(true);
   });
 });

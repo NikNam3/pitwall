@@ -347,8 +347,8 @@ export async function learnAll(o: LearnAllOptions): Promise<LearnAllReport> {
   };
 }
 
-/** `pitwall profiles closure [--track id] [--json out]` (race model Plan 2 Task X1; R36, R50, R56). */
-export type ClosureOptions = { track?: number; json?: string };
+/** `pitwall profiles closure [--track id] [--json out] [--exclude <file>]` (race model Plan 2 Task X1; R36, R50, R56). */
+export type ClosureOptions = { track?: number; json?: string; exclude?: string };
 
 /**
  * `profiles closure`'s report (X1): per window kind and track, and per window kind and race-length setting pooled across
@@ -368,7 +368,8 @@ export type ClosureReport = {
  * `profiles closure` over the stored sessions (X1): per round, M7a's chain on every other round's sessions
  * (leave-round-out; a value the fold holds none of is its declared default, as `heldOutChain` reads it), then each of
  * the round's sessions closed against those values (`learnedModel`: C1's lap values, C2's stop cost) window by window,
- * each kind-1 value at the session's own session value (`closureFolds`; CLOSURELEVEL, C62a "In a run").
+ * the level nuisance (`session-levels.base`) at the session's own value over its round's earlier sessions and itself,
+ * every term a window tests at the fold's value (`closureFolds`; CLOSURELEVEL option a, CHECKEARLY).
  * Statistics in memory (C47; review I11): a diagnostic stores nothing.
  */
 export async function closureAll(o: LearnAllOptions): Promise<ClosureReport> {
@@ -390,7 +391,11 @@ export function parseClosureArgs(positionals: readonly string[], values: Profile
   if (verb !== 'closure') throw new UsageError(`expected profiles closure, got "${verb ?? ''}"`);
   if (extra.length > 0) throw new UsageError(`profiles closure takes no argument, got "${extra.join(' ')}"`);
   if (values.track !== undefined && !/^\d+$/.test(values.track)) throw new UsageError(`--track is a track id (a whole number), got "${values.track}"`);
-  return { ...(values.track !== undefined && { track: Number(values.track) }), ...(values.json !== undefined && { json: values.json }) };
+  return {
+    ...(values.track !== undefined && { track: Number(values.track) }),
+    ...(values.json !== undefined && { json: values.json }),
+    ...(values.exclude !== undefined && { exclude: values.exclude }),
+  };
 }
 
 /** `learn` with its flags; a usage error for any other. */
@@ -554,7 +559,8 @@ const cellText = (c: ClosureStat): string =>
  * sidecar; beside a bridge it rebuilds nothing (`cliStoredSlices`).
  */
 async function closureRun(o: ClosureOptions, io: CliIo): Promise<number> {
-  return overStored({ fromNeutral: false, ...(o.track !== undefined && { track: o.track }) }, io, async (input) => {
+  const exclude = excludeListOf(o.exclude);
+  return overStored({ fromNeutral: false, ...(o.track !== undefined && { track: o.track }), ...(exclude !== undefined && { exclude }) }, io, async (input) => {
     const report = await closureAll(input);
     io.out(`${report.sessions} stored sessions read${o.track === undefined ? '' : ` on track ${o.track}`}, ${report.folds} rounds held out, ${report.rows} windows closed`);
     io.out('by window kind and track:');
