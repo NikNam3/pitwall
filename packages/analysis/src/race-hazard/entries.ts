@@ -84,8 +84,8 @@ export const RACE_HAZARD_ENTRIES: readonly EntryDeclaration[] = withTau([
 ]);
 
 export const RACE_HAZARD_NEUTRAL: NeutralValues = neutralWithTau(RACE_HAZARD_ENTRIES, {
-  'race-hazard.sc': { value: 0, spread: 0.025, note: 'a rate: 0' },
-  'race-hazard.vsc': { value: 0, spread: 0.025, note: 'a rate: 0' },
+  'race-hazard.sc': { value: 0.05, spread: 0.025, note: 'a count rate: the middle of the range' },
+  'race-hazard.vsc': { value: 0.05, spread: 0.025, note: 'a count rate: the middle of the range' },
   'race-hazard.scLaps': { value: 8, spread: 3.5, note: 'the middle of the range' },
   'race-hazard.vscLaps': { value: 8, spread: 3.5, note: 'the middle of the range' },
   'race-hazard.scLaps.noise': { value: 1.25, spread: 1.25, note: 'the middle of the range' },
