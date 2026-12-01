@@ -94,7 +94,23 @@ export type ChainResult = {
   noData: ValueRef[];
   newestSession: SessionRef;
   gameVersion: string | null;
+  /**
+   * With `RunOptions.held` only: each held session's own values of every `levelReads` estimator's kind-1 values, per
+   * stage and estimator, by `heldName` (the held-out check's reads, `heldLevelRead`; CHECKLEVEL).
+   */
+  held?: SessionLevels;
 };
+
+/** Session values per stage, per estimator, by session name. */
+export type SessionLevels = Record<Stage, Record<EstimatorId, Record<string, ProfileValues>>>;
+
+/**
+ * `runChain`'s options. `held`: sessions the run never learns from whose own session values it computes as it computes
+ * a training session's (`sessionValues`: the run's learned value updated by the observations of every session of that
+ * session's round, training and held, R35, R40; C62a "In a run"); a held session's own data enters only the held
+ * sessions' values, never a training session's or a fit (the held-out check, CHECKLEVEL).
+ */
+export type RunOptions = { held?: readonly ChainSession[] };
 
 /** The two stages (math §9.4, R44): AI-driven frames first, then human-driven ones with every AI-stage value fixed. */
 export type Stage = 'ai' | 'human';
@@ -275,6 +291,10 @@ type Run = {
   provenance: Map<ValueRef, { sessions: readonly ChainSession[]; used: Set<ValueRef>; estimator: Estimator<unknown>; stage: Stage }>;
   /** Each estimator's session values per stage, by session name. */
   bySession: Record<Stage, Map<EstimatorId, Map<string, ProfileValues>>>;
+  /** The held sessions (`RunOptions.held`), learned from by no fit. */
+  held: readonly ChainSession[];
+  /** Each estimator's session values of the held sessions per stage, by session name. */
+  heldBySession: Record<Stage, Map<EstimatorId, Map<string, ProfileValues>>>;
   /** The statistics read, per estimator and session name. */
   statsRead: Map<string, { ai?: unknown; human?: unknown }>;
   /** The estimators some estimator's `levelReads` names: only theirs get session values (user 2026-11-28 Q3). */
@@ -303,27 +323,48 @@ const declOf = (run: Run, key: EntryKey): EntryDeclaration | undefined => run.by
  * estimator's `levelReads` entries (their `sessionValue`, by `heldName`), else `base`'s learned value; a call naming
  * none, or a key no `levelReads` estimator holds a session value of, `base`'s.
  */
-const levelRead = (run: Run, e: Estimator<unknown>, stage: Stage, base: ReadValue): ReadValue => {
+const levelRead = (run: Run, e: Estimator<unknown>, stage: Stage, base: ReadValue): ReadValue => levelReadOf((s, id, name) => runSessionValues(run, s, id, name), e, stage, base);
+
+/** One stage's session values of estimator `id` in session `name`, if it holds any. */
+type SessionValuesAt = (stage: Stage, id: EstimatorId, name: string) => ProfileValues | undefined;
+
+/** A run's session values: the training sessions', else the held sessions' (their names never meet). */
+const runSessionValues = (run: Run, stage: Stage, id: EstimatorId, name: string): ProfileValues | undefined =>
+  run.bySession[stage].get(id)?.get(name) ?? run.heldBySession[stage].get(id)?.get(name);
+
+/** `levelRead` over session values `at`: a call naming a session gives its `levelReads` values, else `base`'s. */
+function levelReadOf(at: SessionValuesAt, e: Estimator<unknown>, stage: Stage, base: ReadValue): ReadValue {
   const levelReads = e.levelReads ?? [];
   if (levelReads.length === 0) return base;
   return (profile, key, session) => {
     if (session !== undefined) {
       const name = sessionName(session);
       for (const id of levelReads) {
-        const v = sessionValueOf(run, stage, id, name, profile, key);
+        const v = sessionValueOf(at, stage, id, name, profile, key);
         if (v !== undefined) return v;
       }
     }
     return base(profile, key);
   };
-};
+}
+
+/**
+ * The held-out check's read of a held session (CHECKLEVEL; R40, C62a "In a run"): `levelRead` over the run's held
+ * session values (`RunOptions.held`), each other read `base`'s; `base` itself for an estimator without `levelReads`
+ * or a run without held sessions.
+ */
+export function heldLevelRead(result: ChainResult, e: Estimator<unknown>, stage: Stage, base: ReadValue): ReadValue {
+  const held = result.held;
+  if (held === undefined) return base;
+  return levelReadOf((s, id, name) => held[s][id]?.[name], e, stage, base);
+}
 
 /**
  * A `levelReads` estimator's session value in `stage` (R40): the stage's own; in the human stage else the AI stage's,
  * the AI values the cut keeps fixed (spec §2), so a person's race mode reads T's round level as in a run (B13FIX).
  */
-const sessionValueOf = (run: Run, stage: Stage, id: string, name: string, profile: ProfileId, key: EntryKey): ProfileValue | undefined =>
-  run.bySession[stage].get(id)?.get(name)?.[profile]?.[key] ?? (stage === 'human' ? run.bySession.ai.get(id)?.get(name)?.[profile]?.[key] : undefined);
+const sessionValueOf = (at: SessionValuesAt, stage: Stage, id: string, name: string, profile: ProfileId, key: EntryKey): ProfileValue | undefined =>
+  at(stage, id, name)?.[profile]?.[key] ?? (stage === 'human' ? at('ai', id, name)?.[profile]?.[key] : undefined);
 
 /** Whether session `s` may teach entry `d` (design §9; R6, R58; C62a): of a kind it teaches, a closed round, equal cars only for driver values. */
 const teaches = (d: EntryDeclaration, s: ChainSession): boolean => {
@@ -334,7 +375,7 @@ const teaches = (d: EntryDeclaration, s: ChainSession): boolean => {
 };
 
 /** One chain run over `i.sessions`, every profile (R33). */
-export function runChain(i: ChainInput): ChainResult {
+export function runChain(i: ChainInput, o: RunOptions = {}): ChainResult {
   if (i.sessions.length === 0) throw new Error('runChain: no session');
   const seen = new Set<string>();
   const once = i.sessions.filter((s) => {
@@ -355,12 +396,19 @@ export function runChain(i: ChainInput): ChainResult {
     learned: { ai: new Map(), human: new Map() },
     provenance: new Map(),
     bySession: { ai: new Map(), human: new Map() },
+    // a held session once, never one the run learns from or lists
+    held: (o.held ?? []).filter((s) => !seen.has(sessionName(s.ref)) && seen.add(sessionName(s.ref)) !== undefined),
+    heldBySession: { ai: new Map(), human: new Map() },
     statsRead: new Map(),
     levelRead: new Set(i.estimators.flatMap((e) => e.levelReads ?? [])),
   };
   const order = chainOrder(i.estimators);
   for (const stage of STAGES) for (const e of order) runEstimator(run, e, stage);
-  return finish(run);
+  const result = finish(run);
+  if (o.held === undefined) return result;
+  const plainOf = (m: Map<EstimatorId, Map<string, ProfileValues>>): Record<EstimatorId, Record<string, ProfileValues>> =>
+    Object.fromEntries([...m].map(([id, byName]) => [id, Object.fromEntries(byName)]));
+  return { ...result, held: { ai: plainOf(run.heldBySession.ai), human: plainOf(run.heldBySession.human) } };
 }
 
 /** The age weight of session `s` in `stage` (R16, R26; math §9.6): by the days to the run's newest session. */
@@ -402,7 +450,11 @@ function runEstimator(run: Run, e: Estimator<unknown>, stage: Stage): void {
     keep(run, e, stage, fit, sensitivities, owned, !g.perSetting);
   }
   // session values only where an estimator's levelReads reads them (user 2026-11-28 Q3)
-  if (run.levelRead.has(e.id)) sessionValues(run, e, stage, roots, read);
+  if (run.levelRead.has(e.id)) {
+    run.bySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, run.learnable, run.learnable));
+    // the held sessions' own values, from the observations of their rounds' training sessions and of the held ones (CHECKLEVEL)
+    if (run.held.length > 0) run.heldBySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, [...run.learnable, ...run.held], run.held));
+  }
 }
 
 /** A group's combines (C31: `combine` reads no value, so one combine per list serves every fit and secant of the group). */
@@ -953,47 +1005,58 @@ const isPopulation = (profile: ProfileId): boolean => {
 };
 
 /**
- * Each session's own value of the estimator's kind-1 values (`sessionValue`, the same function as in a run; R35, R40):
- * observations from the sessions each entry learned from, each `observe` reading its `levelReads`' values of that
- * session (race mode: the round level given the round's push sessions, review I5) and every other read's learned value.
+ * Each target session's own value of the estimator's kind-1 values (`sessionValue`, the same function as in a run; R35,
+ * R40): observations from `observed`, the sessions each entry learned from (and, for held sessions, the held ones:
+ * `RunOptions.held`), each `observe` reading its `levelReads`' values of that session (race mode: the round level given
+ * the round's push sessions, review I5) and every other read's learned value; each target's from its round's.
  */
-function sessionValues(run: Run, e: Estimator<unknown>, stage: Stage, roots: readonly EntryDeclaration[], read: ReadValue): void {
+function sessionValues(
+  run: Run,
+  e: Estimator<unknown>,
+  stage: Stage,
+  roots: readonly EntryDeclaration[],
+  read: ReadValue,
+  observed: readonly ChainSession[],
+  targets: readonly ChainSession[],
+): Map<string, ProfileValues> {
+  const out = new Map<string, ProfileValues>();
   const kind1 = roots.filter((d) => d.kind === 1);
-  if (kind1.length === 0) return;
+  if (kind1.length === 0) return out;
   const levelReads = e.levelReads ?? [];
   const readIn = (name: string): ReadValue => (profile, key) => {
     for (const id of levelReads) {
-      const v = sessionValueOf(run, stage, id, name, profile, key);
+      const v = sessionValueOf((s, x, n) => runSessionValues(run, s, x, n), stage, id, name, profile, key);
       if (v !== undefined) return v;
     }
     return read(profile, key);
   };
+  // a held session observes itself as the session a live run runs (its round open or not, C62a "In a run"); every other
+  // session only where it teaches
+  const held = new Set(run.held);
+  const observes = (d: EntryDeclaration, s: ChainSession): boolean => (held.has(s) ? teaches(d, { ...s, open: false }) : teaches(d, s));
   // the observations, each mapped to the setting's key (R68), by ref
   const byRef = new Map<ValueRef, (RoundObservation & { round: string })[]>();
-  const observedSessions = new Set<string>();
-  for (const s of run.learnable) {
-    if (!kind1.some((d) => teaches(d, s))) continue;
+  for (const s of observed) {
+    if (!kind1.some((d) => observes(d, s))) continue;
     const raw = statOf(e, s, stage, run.i);
     if (raw === undefined) continue;
     const name = sessionName(s.ref);
-    observedSessions.add(name);
     const rl = s.slice.settings.raceLength;
     const o = e.observe(raw, readIn(name), run.i.ctx);
     const all: [ValueRef, Observation][] = [...(Object.entries(o.values) as [ValueRef, Observation][]), ...normalObservations({ values: {}, blocks: o.blocks })];
     for (const [ref, obs] of all) {
       const [profile, key] = splitRef(ref);
       const d = kind1.find((x) => x.key === key);
-      if (d === undefined || !teaches(d, s)) continue;
+      if (d === undefined || !observes(d, s)) continue;
       const at = isPerRaceLength(d) && rl !== 'unknown' ? `${key}#${rl}` : key;
       const target = refOf(profile, at);
       byRef.set(target, [...(byRef.get(target) ?? []), { session: name, obs, round: s.round }]);
     }
   }
   const current = (p: ProfileId, k: EntryKey): ProfileValue | undefined => read(p, k);
-  const out = new Map<string, ProfileValues>();
   const learned = run.learned[stage];
   const terms = new Map<string, number>();
-  for (const t of run.learnable) {
+  for (const t of targets) {
     const name = sessionName(t.ref);
     const values: ProfileValues = {};
     const rlT = t.slice.settings.raceLength;
@@ -1039,7 +1102,7 @@ function sessionValues(run: Run, e: Estimator<unknown>, stage: Stage, roots: rea
     }
     out.set(name, values);
   }
-  run.bySession[stage].set(e.id, out);
+  return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

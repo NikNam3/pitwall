@@ -8,7 +8,7 @@
 import { isPerRaceLength, known, RACE_LENGTHS, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { Neutral } from '@pitwall/analysis';
 import { chainOrder, type DeepReadonly, type Estimator, type EstimatorCtx, type EstimatorId, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
-import { isHumanProfile, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainResult, type ChainSession } from '../learn/chain.ts';
+import { heldLevelRead, isHumanProfile, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainResult, type ChainSession } from '../learn/chain.ts';
 import type { Worker as FoldThread } from 'node:worker_threads';
 import type { ResolvedValue } from '../resolve.ts';
 
@@ -134,7 +134,8 @@ export type HeldOutChainResult = { byEstimator: Record<EstimatorId, HeldOutResul
 /**
  * The held-out check onto the chain (M7a): per fold `runChain` on the training sessions (every estimator in chain
  * order; statistics measured once, through `input.stats`, whatever the folds); each held-out session's `measured` its
- * `observe` of its statistic, per stage, with the fold's learned values as reads (else the declared defaults); a row
+ * `observe` of its statistic, per stage, with the fold's learned values as reads (else the declared defaults), each
+ * `levelReads` entry at the session's own value (`foldRows`); a row
  * per value of the estimator's own entries the fold predicts (at the session's setting for a per-setting entry, R68).
  */
 export function heldOutChain(input: ChainInput, leave: 'session' | 'round'): HeldOutChainResult {
@@ -173,7 +174,10 @@ export type FoldRows = Record<EstimatorId, { rows: HeldOutRow[]; settings: (Race
 
 /**
  * One fold: `runChain` on the training sessions (`once` less the unit's), combined from scratch; each
- * held-out session's `observe` per stage, with the fold's learned values as reads (else the declared defaults); a row
+ * held-out session's `observe` per stage read as `runChain` reads a session it learns from: each `levelReads` entry at
+ * that session's own value (`sessionValue` from the fold's learned value and its round's sessions, training and held,
+ * computed by the fold, `RunOptions.held`; R40, C62a "In a run"), every other read the fold's learned value (else the
+ * declared default); a row
  * per value of an estimator's own entries the fold predicts (at the session's setting for a per-setting entry, R68).
  */
 export function foldRows(input: ChainInput, once: readonly ChainSession[], unit: FoldUnit): FoldRows {
@@ -181,8 +185,9 @@ export function foldRows(input: ChainInput, once: readonly ChainSession[], unit:
   const inUnit = new Set(unit.members);
   const members = once.filter((s) => inUnit.has(heldName(s.ref)));
   const training = once.filter((s) => !inUnit.has(heldName(s.ref)));
-  const fold = training.some((s) => !s.open) ? runChain({ ...input, sessions: training }) : undefined;
-  const read: ReadValue = (profile, key) => fold?.values[profile]?.[key] ?? input.declared(profile, key);
+  // the held-out sessions' own session values computed by the fold as its training sessions' (R40; CHECKLEVEL)
+  const fold = training.some((s) => !s.open) ? runChain({ ...input, sessions: training }, { held: members }) : undefined;
+  const base: ReadValue = (profile, key) => fold?.values[profile]?.[key] ?? input.declared(profile, key);
   const entryOf = new Map(input.entries.map((d) => [d.key, d]));
   const out: FoldRows = Object.fromEntries(order.map((e) => [e.id, { rows: [], settings: [], skipped: 0 }]));
   for (const m of members) {
@@ -193,6 +198,8 @@ export function foldRows(input: ChainInput, once: readonly ChainSession[], unit:
       for (const stage of STAGES) {
         const stat = statOf(e, m, stage, input);
         if (stat === undefined) continue;
+        // each levelReads entry at the held-out session's own value, every other read the fold's (else declared)
+        const read = fold === undefined ? base : heldLevelRead(fold, e, stage, base);
         for (const { profile, key, observation } of observedValues(e.observe(stat, read, input.ctx))) {
           if (!own.has(key) || (stage === 'human') !== isHumanProfile(profile)) continue;
           const d = entryOf.get(key);
