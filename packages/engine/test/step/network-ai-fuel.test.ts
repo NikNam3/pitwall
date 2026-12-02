@@ -1,29 +1,33 @@
-// An AI car's fuel in a networked session (contract C3, C8, C12, C13; MEASUREQ round 2, cause A; user decision
-// 2026-12-01, rule (a)): in an online session the game sends Car Status for every car, but an AI car's fuel there is not
-// its tank (the 25 Nov online race: several AI cars hold one fuel reading for minutes while their remaining laps climb).
-// No game field marks which AI cars, so in a networked session (Session `networkGame`, a value) step 1 writes every
-// AI-driven car's fuel as `unknown('notReceived')`; a human-driven car's fuel stays as received (the player's and every
-// other human's). AI-driven = the car's `aiControlled` as step 1 knows it this frame (C8), followed frame by frame.
-// Only the fuel: ERS and power stay as received.
+// An AI car's live fuel in a networked session (contract C3, C8, C11, C12, C13; AIFUEL round 2, user decision
+// 2026-12-02, option a): step 1 writes every car's Car Status fuel as received, AI-driven or human-driven, online or
+// offline; MEASUREQ round 2's step-1 rule (an AI-driven car's fuel unknown in a networked session) is removed. Whether an
+// online AI lap's fuel is its tank is the laps recorder's judgement, per lap (laps-online-ai-fuel.test.ts). Realism and
+// a human's restricted telemetry still mask as before (realism.test.ts). The readings here include a rise of 5 kg and a
+// fall of 40 kg between two frames on track: a networked AI car's fuel stays as received through them.
 import { describe, expect, it } from 'vitest';
-import { known, unknown, type CarState } from '@pitwall/domain';
+import { known, type CarState } from '@pitwall/domain';
 import { initialState, step, type Frame } from '../../src/index.ts';
 import { STATE_UPDATE } from '../../src/step/step.ts';
 import { ScenarioBuilder, type FrameDraft } from '../builders/index.ts';
 import { inOrder } from '../support/module-order.ts';
 import { initFor } from '../support/run.ts';
 
-const NOT_RECEIVED = unknown('notReceived');
 /** Car 0 the player, car 2 another human (public telemetry), cars 1 and 3 AI (the builder's default). */
 const CARS = 4;
 const HUMAN_RIVAL = 2;
-const AI = [1, 3] as const;
-const HUMANS = [0, HUMAN_RIVAL] as const;
-/** Each car's tank on frame `k`: distinct per car and per frame. */
-const fuelOf = (car: number, k: number): number => 100 - 10 * car - 0.25 * k;
+/** Kilograms a car's reading falls per frame. */
+const BURN = 0.0005;
+const RISE = 5;
+const DROP = 40;
+
+/** Car `car`'s reading on frame `k`: a steady fall, AI car 1 up by 5 kg and AI car 3 down by 40 kg from frame 5 on. */
+const fuelOf = (car: number, k: number): number => 100 - 10 * car - BURN * k + (k >= 5 ? (car === 1 ? RISE : car === 3 ? -DROP : 0) : 0);
 
 const withFuel = (d: FrameDraft): void => {
-  for (let car = 0; car < CARS; car++) d.status.carStatusData[car]!.fuelInTank = fuelOf(car, d.index);
+  for (let car = 0; car < CARS; car++) {
+    Object.assign(d.status.carStatusData[car]!, { fuelInTank: fuelOf(car, d.index), fuelCapacity: 110, fuelRemainingLaps: 20 - car, fuelMix: 1 });
+    Object.assign(d.lapData.lapData[car]!, { pitStatus: 0, driverStatus: 4 });
+  }
 };
 
 const session = (networkGame: 0 | 1) =>
@@ -38,57 +42,41 @@ const energyPerFrame = (frames: Frame[]): Array<Array<CarState['energy']>> => {
   });
 };
 
-const kgOf = (fuel: CarState['energy']['fuel']): number | undefined => (fuel.known ? fuel.value.kg : undefined);
+/** Every car's fuel on every frame as received: the whole object (kg as the decoder reads it, capacity, remaining laps, mix). */
+const expectAsReceived = (frames: Frame[], energy: Array<Array<CarState['energy']>>): void => {
+  for (const [k, cars] of energy.entries()) {
+    for (let car = 0; car < CARS; car++) {
+      expect([k, car, cars[car]!.fuel]).toEqual([k, car, known({ kg: Math.fround(fuelOf(car, k)), capacityKg: 110, remainingLaps: 20 - car, mix: 'standard' }, frames[k]!.sessionTime)]);
+    }
+  }
+};
 
-describe('step 1: an AI car\'s fuel in a networked session', () => {
-  it('the scenario: Session says networkGame 1 on the first frame', () => {
+describe('step 1: every car\'s fuel as received, online and offline', () => {
+  it('the scenario: Session says networkGame 1 on the first frame; cars 1 and 3 are AI-driven, 0 and 2 human-driven', () => {
     const frames = session(1).frames(3, withFuel).build();
     expect(frames[0]!.session?.networkGame).toBe(1);
+    expect(frames[0]!.participants?.participants.slice(0, CARS).map((p) => p.aiControlled)).toEqual([0, 1, 0, 1]);
   });
 
-  it('networked: every AI car\'s fuel is unknown(notReceived) on every frame, the first included', () => {
-    const energy = energyPerFrame(session(1).frames(5, withFuel).build());
-    for (const [k, cars] of energy.entries()) for (const car of AI) expect([k, car, cars[car]!.fuel]).toEqual([k, car, NOT_RECEIVED]);
+  it('networked: every car\'s fuel is known as received on every frame, the AI cars\' rise and fall included', () => {
+    const frames = session(1).frames(12, withFuel).build();
+    expectAsReceived(frames, energyPerFrame(frames));
   });
 
-  it('networked: the player\'s and the other human\'s fuel stay as received', () => {
-    const frames = session(1).frames(5, withFuel).build();
-    const energy = energyPerFrame(frames);
-    for (const [k, cars] of energy.entries()) {
-      for (const car of HUMANS) expect([k, car, kgOf(cars[car]!.fuel)]).toEqual([k, car, Math.fround(fuelOf(car, k))]);
-    }
+  it('offline (networkGame 0): every car\'s fuel is known as received on every frame', () => {
+    const frames = session(0).frames(12, withFuel).build();
+    expectAsReceived(frames, energyPerFrame(frames));
   });
 
-  it('networked: an AI car\'s ERS and power stay as received (only the fuel is withheld)', () => {
-    const energy = energyPerFrame(session(1).frames(3, withFuel).build());
-    for (const cars of energy) for (const car of AI) expect([car, cars[car]!.ers.known, cars[car]!.power.known]).toEqual([car, true, true]);
-  });
-
-  it('offline (networkGame 0): every car\'s fuel stays as received, AI and human', () => {
-    const frames = session(0).frames(5, withFuel).build();
-    const energy = energyPerFrame(frames);
-    for (const [k, cars] of energy.entries()) {
-      for (let car = 0; car < CARS; car++) expect([k, car, cars[car]!.fuel]).toEqual([k, car, known(expect.objectContaining({ kg: Math.fround(fuelOf(car, k)) }), frames[k]!.sessionTime)]);
-    }
-  });
-
-  it('a car whose driver changes mid-session follows the change frame by frame: AI, then human, then AI again', () => {
-    // car 1: AI on frames 0-2, a human takes it over on frame 3 (Participants aiControlled 0), the AI again from frame 6
-    const frames = session(1).frames(3, withFuel)
-      .participants({ participants: { 1: { aiControlled: 0, networkId: 4 }, [HUMAN_RIVAL]: { aiControlled: 0, networkId: 3 } } }).frames(3, withFuel)
-      .participants({ participants: { 1: { aiControlled: 1, networkId: 255 }, [HUMAN_RIVAL]: { aiControlled: 0, networkId: 3 } } }).frames(3, withFuel)
-      .build();
-    expect(frames.map((f) => f.participants?.participants[1]!.aiControlled)).toEqual([1, undefined, undefined, 0, undefined, undefined, 1, undefined, undefined]);
-    const car1 = energyPerFrame(frames).map((cars) => kgOf(cars[1]!.fuel));
-    expect(car1).toEqual([undefined, undefined, undefined, ...[3, 4, 5].map((k) => Math.fround(fuelOf(1, k))), undefined, undefined, undefined]);
+  it('a networked AI car\'s ERS and power stay as received', () => {
+    const energy = energyPerFrame(session(1).frames(6, withFuel).build());
+    for (const [k, cars] of energy.entries()) expect([k, cars[1]!.ers.known, cars[1]!.power.known, cars[3]!.ers.known, cars[3]!.power.known]).toEqual([k, true, true, true, true]);
   });
 
   it('whatever order the step-1 modules run in (here reversed, C11)', () => {
-    const frames = session(1).frames(3, withFuel).build();
-    const energy = inOrder(STATE_UPDATE, [...STATE_UPDATE].reverse(), () => energyPerFrame(frames));
-    for (const cars of energy) {
-      for (const car of AI) expect(cars[car]!.fuel).toEqual(NOT_RECEIVED);
-      for (const car of HUMANS) expect(cars[car]!.fuel.known).toBe(true);
-    }
+    const frames = session(1).frames(12, withFuel).build();
+    const reversed = inOrder(STATE_UPDATE, [...STATE_UPDATE].reverse(), () => energyPerFrame(frames));
+    expect(reversed).toEqual(energyPerFrame(frames));
+    expectAsReceived(frames, reversed);
   });
 });

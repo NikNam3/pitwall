@@ -3,17 +3,17 @@
 // 446.5-453.5 s, the lap 5 to 6 crossings of the session's seventh run (a later run's packets of the same window follow
 // in the file; frame assembly drops them, their frame ids restart lower). In it some AI cars' Car Status fuel stays at
 // one reading while their remaining laps change (not their tank), and a human car and several AI cars cross the line.
-// Step 1 writes every AI-driven car's fuel as unknown('notReceived') in a networked session, so no lap record carries it;
-// a human-driven car's fuel stays as received. Which cars the AI drives is read from the segment's own Participants
+// Step 1 writes every car's fuel as received; the laps recorder judges each AI-driven lap of a networked session, known
+// only if plausible (AIFUEL round 2, user decision 2026-12-02, option a); a human-driven car's fuel stays as received.
+// Which cars the AI drives is read from the segment's own Participants
 // packets, never a fact of the recording. One replay, from the first frame that carries a Session packet.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { feedId, unknown, type LapRecord } from '@pitwall/domain';
+import { feedId, type LapRecord } from '@pitwall/domain';
 import { SessionRunner, SessionTracker, type Frame } from '../../src/index.ts';
 import type { DeepReadonly } from '../../src/util/deep-readonly.ts';
 import { segmentPackets } from '../../../../test-support/segments.ts';
 
 const FILE = 'race-online-ai-fuel.pwrec.gz';
-const NOT_RECEIVED = unknown('notReceived');
 
 type Replay = {
   frames: Frame[];
@@ -92,24 +92,26 @@ describe('race-online-ai-fuel: an AI car\'s fuel in a networked race', () => {
     });
   });
 
-  it('on every frame every AI car\'s fuel is unknown(notReceived)', () => {
+  // AIFUEL round 2: step 1 writes every car's fuel as received, the AI cars' whose readings are not their tank (0-8)
+  // included; the laps recorder judges each online AI lap. The window is 7 s: every lap it records is one the engine
+  // joined mid-way (its fuel at start unknown), so no AI lap of it is plausible (start and end known) and each gets both
+  // readings unknown(notReceived); a human car's lap keeps its fuel at end as received.
+  it('on every frame every car\'s fuel is known, AI and human (cars 0-8, whose readings are not their tank, included)', () => {
     for (const [k, cars] of run.fuel.entries()) {
-      for (const car of run.ai) expect([k, car, cars[car]]).toEqual([k, car, { known: false, reason: 'notReceived' }]);
+      for (const car of [...run.ai, ...run.humans]) expect([k, car, cars[car]]).toEqual([k, car, { known: true }]);
     }
   });
 
-  it('on every frame every human car\'s fuel is known (the player\'s and the other human\'s)', () => {
-    for (const [k, cars] of run.fuel.entries()) {
-      for (const car of run.humans) expect([k, car, cars[car]]).toEqual([k, car, { known: true }]);
-    }
+  it('every lap the run records is one the engine joined mid-way: its fuel at start unknown(notReceived)', () => {
+    expect(run.laps.length).toBeGreaterThan(0);
+    for (const l of run.laps) expect([l.carId, l.lapNumber, l.status, l.fuelAtStartKg]).toEqual([l.carId, l.lapNumber, l.status, { known: false, reason: 'notReceived' }]);
   });
 
-  it('every lap record of an AI car has its fuel at end unknown(notReceived) and no fuel at start', () => {
+  it('every lap record of an AI car has both readings unknown(notReceived): a lap without a known start is not plausible', () => {
     const laps = run.laps.filter((l) => run.ai.has(l.carId));
     expect(laps.length).toBeGreaterThan(0);
     for (const l of laps) {
-      expect([l.carId, l.lapNumber, l.status, l.fuelAtEndKg]).toEqual([l.carId, l.lapNumber, l.status, NOT_RECEIVED]);
-      expect([l.carId, l.lapNumber, l.status, l.fuelAtStartKg.known]).toEqual([l.carId, l.lapNumber, l.status, false]);
+      expect([l.carId, l.lapNumber, l.status, l.fuelAtStartKg, l.fuelAtEndKg]).toEqual([l.carId, l.lapNumber, l.status, { known: false, reason: 'notReceived' }, { known: false, reason: 'notReceived' }]);
     }
   });
 

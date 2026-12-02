@@ -33,7 +33,9 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
 // E11 (2026-11-26): the `driver-pace` feature registers DRIVER_PACE_CONFIG (`fieldWindowMs`, C47), so the effective config carries a `driver-pace` key.
 // Recomputed at MEASUREQ (race-model/euler d0a5a48c): a lap Session History confirms from the open lap has its end readings
 // unknown, and online AI fuel is unknown, so the segment's lap records changed (a ruled change, not a regression).
-const REFERENCE = 'b0cb616b137a24b06cec2f48c47629c412acf26e8015e3bef8cc455e139732e0';
+// Recomputed at AIFUEL round 2 (race-model/aifuel c4fb8ea0): online AI fuel is as received again in live state and
+// judged per lap by the laps recorder, so the segment's lap records changed again (ruled, user 2026-12-02).
+const REFERENCE = '80808cebf307e3a3dbccc036cd76e5336c99458f1350e058d2ba044cef305826';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */
