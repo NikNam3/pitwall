@@ -11,9 +11,10 @@ import { carsInSession, carsWithLapData, type LiveCar } from './cars.ts';
 import { lapMarkOf, lapNotBegun, lapStepOf, markActivity } from './lap-boundary.ts';
 import type { LapCursor } from './lap-cursor.ts';
 import { crossesLine } from './line-crossing.ts';
+import { judgedLapFuel, lapEndFuel, type LapEndFuel } from './lap-fuel.ts';
 import { emptyChannels, lapEndSamples, lapStartSamples, observeLapFrame, unseenLapEnd } from './lap-samples.ts';
 import { initialRaceStartMark, raceStartStep, type RaceStartMark } from './race-start.ts';
-import { activityOf, finishOpened, lapInvalid, neutralisedBy, recordsNoLap, type SituationSpan } from './spans.ts';
+import { activityOf, aiDriven, finishOpened, inRace, lapInvalid, neutralisedBy, recordsNoLap, type SituationSpan } from './spans.ts';
 
 /**
  * A lap that has a record: its provisional one with the id the log gave it (C21) until Session History confirms it, and
@@ -37,6 +38,8 @@ export type LapsOwn = {
   crossings: Array<LapRecord | undefined>;
   /** Where the race start is (its own copy, C11). */
   raceStart: RaceStartMark;
+  /** Per car: the fuel at the end of its newest provisional lap as received, for the next lap's chain (`lap-fuel.ts`). */
+  lapEnds: Array<LapEndFuel | undefined>;
 };
 
 const fuelAt = (car: LiveCar, at: SessionTime): Known<Kg> =>
@@ -69,6 +72,7 @@ const openCursor = (car: LiveCar, at: SessionTime, fromStart: boolean, judged: b
     visualCompound: tyres.visualCompound,
     fromStart,
     judged,
+    aiDriven: false,
     ...lapStartSamples(car, at, fromStart),
     ...emptyChannels(),
     ersDeployedJ: undefined,
@@ -130,6 +134,16 @@ const lapFromCursor = (car: LiveCar, cursor: LapCursor, lapNumber: number, lapTi
   };
 };
 
+/**
+ * The lap with its fuel judged (`judgedLapFuel`): in a networked session an AI-driven lap keeps its fuel at start and
+ * end only if plausible; the chain reads the car's previous provisional lap's end as received (own state, C10, C11).
+ */
+const withJudgedFuel = (own: LapsOwn, cursor: LapCursor, lap: LapRecord, f: LapsPass): LapRecord => {
+  const judged = f.networked && cursor.aiDriven;
+  if (!judged) return lap;
+  return { ...lap, ...judgedLapFuel(lap, { judged, race: f.race, previous: own.lapEnds[lap.carId] }) };
+};
+
 /** Opens the car's lap cursor on this frame; the frame is the lap's first. */
 const startLap = (own: LapsOwn, car: LiveCar, at: SessionTime, fromStart: boolean, judged: boolean = fromStart): LapCursor => {
   const cursor = openCursor(car, at, fromStart, judged);
@@ -157,6 +171,10 @@ type LapsPass = {
   appended: boolean;
   /** The session's track length (live state), for the crossing of the line. */
   trackLengthM: Metres;
+  /** The session is networked (live state, Session `networkGame`). */
+  networked: boolean;
+  /** The session is a race (`inRace`). */
+  race: boolean;
 };
 
 /**
@@ -170,9 +188,10 @@ const notCompleted = (beforeM: Metres, nowM: Metres, trackLengthM: Metres): bool
 /**
  * The car's lap on this frame, with its activity span (`activity`, none without an activity sub-machine) and whether its
  * lap-validity span is `invalid`: the lap it is on takes the frame, or the lap completes and the next one begins on it.
- * The activity marks the lap the frame belongs to as in lap or out lap; an invalid frame makes the lap invalid.
+ * The activity marks the lap the frame belongs to as in lap or out lap; an invalid frame makes the lap invalid; a frame
+ * the AI drives (`ai`) makes the lap AI-driven.
  */
-const trackLap = (own: LapsOwn, car: LiveCar, activity: SituationSpan | undefined, invalid: boolean, f: LapsPass): void => {
+const trackLap = (own: LapsOwn, car: LiveCar, activity: SituationSpan | undefined, invalid: boolean, ai: boolean, f: LapsPass): void => {
   const cursor = own.cursors[car.id];
   const lapStep = lapStepOf(cursor, car, activity, f.frameNumber);
   // The first lap seen, or the out lap's end at the line (practice, qualifying): what the game times from there is the
@@ -182,6 +201,7 @@ const trackLap = (own: LapsOwn, car: LiveCar, activity: SituationSpan | undefine
     : addFrame(own, car, cursor, lapStep === 'next', f);
   markActivity(lap, activity, f.frameNumber);
   lap.invalid ||= invalid;
+  lap.aiDriven ||= ai;
 };
 
 /** Adds the frame to the car's lap and returns it, or completes the lap (`completed`) and returns the next one, which the frame begins. */
@@ -191,7 +211,9 @@ const addFrame = (own: LapsOwn, car: LiveCar, cursor: LapCursor, completed: bool
   addElapsed(f.neutralised, cursor, at);
   if (!completed) {
     // A crossing on the same lap number: the lap as it ends here, kept in case it is the final lap (`finishLap`).
-    if (timing.lapDistanceM < cursor.lapDistanceM) own.crossings[car.id] = lapFromCursor(car, cursor, cursor.lap, timing.lastLapTimeMs, at, f.frameNumber);
+    if (timing.lapDistanceM < cursor.lapDistanceM) {
+      own.crossings[car.id] = withJudgedFuel(own, cursor, lapFromCursor(car, cursor, cursor.lap, timing.lastLapTimeMs, at, f.frameNumber), f);
+    }
     cursor.lapDistanceM = timing.lapDistanceM;
     // The game resets the sectors at the line, so the last non-zero value is the lap's.
     if (timing.sector1TimeMs > 0) cursor.sector1Ms = timing.sector1TimeMs;
@@ -218,7 +240,9 @@ const addFrame = (own: LapsOwn, car: LiveCar, cursor: LapCursor, completed: bool
     if (recorded && !recorded[lapNumber]?.confirmed) recorded[lapNumber] = { confirmed: false, completed: false };
   } else if (!recorded?.[lapNumber]?.confirmed) {
     // Session History may already have confirmed this lap (a final lap the game never rolled over).
-    const provisional = lapFromCursor(car, cursor, lapNumber, timing.lastLapTimeMs, at, f.frameNumber);
+    const received = lapFromCursor(car, cursor, lapNumber, timing.lastLapTimeMs, at, f.frameNumber);
+    const provisional = withJudgedFuel(own, cursor, received, f);
+    own.lapEnds[car.id] = lapEndFuel(lapNumber, received.fuelAtEndKg);
     const id = f.log.append('laps', provisional);
     f.appended = true;
     if (recorded) recorded[lapNumber] = { provisional: { lap: provisional, id }, confirmed: false };
@@ -268,10 +292,10 @@ const unconfirmedLap = (
   own: LapsOwn,
   car: LiveCar,
   entry: DeepReadonly<ConfirmedLap>,
-  at: SessionTime,
-  frame: FrameNumber,
+  f: LapsPass,
 ): { lap: LapRecord; reported: boolean; supersedes?: FactRef } | undefined => {
   const { lapNumber } = entry;
+  const { at, frameNumber: frame } = f;
   const slot = own.recorded[car.id]?.[lapNumber];
   if (slot?.completed === false) return undefined;
   if (slot?.provisional !== undefined) return { lap: slot.provisional.lap, reported: true, supersedes: slot.provisional.id };
@@ -284,7 +308,8 @@ const unconfirmedLap = (
     return undefined;
   }
   // The car is still on the lap: this frame is not its end, so nothing read from it is the lap's end (`unseenLapEnd`).
-  return { lap: { ...lapFromCursor(car, cursor, lapNumber, entry.lapTimeMs, at, frame), ...unseenLapEnd() }, reported: false };
+  const lap = { ...lapFromCursor(car, cursor, lapNumber, entry.lapTimeMs, at, frame), ...unseenLapEnd() };
+  return { lap: withJudgedFuel(own, cursor, lap, f), reported: false };
 };
 
 /**
@@ -298,7 +323,7 @@ const confirmLaps = (own: LapsOwn, car: LiveCar, f: LapsPass): void => {
   for (const entry of car.timing.confirmedLaps) {
     const { lapNumber } = entry;
     if (recorded[lapNumber]?.confirmed) continue;
-    const before = unconfirmedLap(own, car, entry, f.at, f.frameNumber);
+    const before = unconfirmedLap(own, car, entry, f);
     if (!before) continue;
     const { supersedes } = before;
     const confirmed: LapRecord = {
@@ -338,6 +363,7 @@ export const lapsRecorder: Recorder<LapsOwn> = {
     recorded: Array.from({ length: MAX_CARS }, () => ({})),
     crossings: Array.from({ length: MAX_CARS }, () => undefined),
     raceStart: initialRaceStartMark(),
+    lapEnds: Array.from({ length: MAX_CARS }, () => undefined),
   }),
   apply(input, own, log, out) {
     const { at, live, situation } = input;
@@ -345,12 +371,20 @@ export const lapsRecorder: Recorder<LapsOwn> = {
     own.raceStart = start.mark;
     if (start.started) restartLaps(own, input);
     const f: LapsPass = {
-      at, frameNumber: input.frameNumber, neutralised: neutralisedBy(situation), log, out, appended: false, trackLengthM: live.session.trackLengthM,
+      at,
+      frameNumber: input.frameNumber,
+      neutralised: neutralisedBy(situation),
+      log,
+      out,
+      appended: false,
+      trackLengthM: live.session.trackLengthM,
+      networked: live.session.networkGame,
+      race: inRace(situation),
     };
     for (const car of carsWithLapData(input)) {
       if (recordsNoLap(situation, car.id, input.frameNumber)) continue;
       const activity = activityOf(situation, car.id);
-      trackLap(own, car, activity, lapInvalid(situation, car.id), f);
+      trackLap(own, car, activity, lapInvalid(situation, car.id), aiDriven(situation, car.id), f);
       finishLap(own, car, activity, f);
     }
     for (const car of live.cars) if (car.updatedAt.sessionHistory === at) confirmLaps(own, car, f);
