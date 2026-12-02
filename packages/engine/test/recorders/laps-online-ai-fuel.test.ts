@@ -81,7 +81,7 @@ const raceFrames = ({ networkGame = 1, laps = 5, plans = {}, sc = {} }: Race = {
     b.frame((d) => {
       for (let car = 0; car < CARS; car++) {
         d.status.carStatusData[car]!.fuelInTank = fuelAt(car, k, plans);
-        Object.assign(d.lapData.lapData[car]!, { currentLapNum: lap, lastLapTimeInMs: LAP_MS, currentLapTimeInMs: 30_000, pitStatus: pitStatusAt(car, k, plans) });
+        Object.assign(d.lapData.lapData[car]!, { currentLapNum: lap, lastLapTimeInMs: LAP_MS, currentLapTimeInMs: 30_000, lapDistance: 100 + 10 * (k % F), pitStatus: pitStatusAt(car, k, plans) });
       }
     });
   }
@@ -224,7 +224,7 @@ function raceFramesWithHistory(race: Race, history: Record<string, unknown>): Fr
     b.frame((d) => {
       for (let car = 0; car < CARS; car++) {
         d.status.carStatusData[car]!.fuelInTank = fuelAt(car, Math.min(k, laps * F), plans);
-        Object.assign(d.lapData.lapData[car]!, { currentLapNum: lap, lastLapTimeInMs: LAP_MS, currentLapTimeInMs: 30_000, pitStatus: pitStatusAt(car, k, plans) });
+        Object.assign(d.lapData.lapData[car]!, { currentLapNum: lap, lastLapTimeInMs: LAP_MS, currentLapTimeInMs: 30_000, lapDistance: 100 + 10 * (k % F), pitStatus: pitStatusAt(car, k, plans) });
       }
       if (k === laps * F + 1) d.add('sessionHistory', history);
     });
@@ -236,12 +236,12 @@ function raceFramesWithHistory(race: Race, history: Record<string, unknown>): Fr
 // they differ where a lap starts on another frame than the previous one ended: at the race start every car's lap starts
 // over (lights out, `restartLaps`), after the lap the grid saw. Car 1 (AI) drives its lap 1 on the grid, burning 1.8 kg
 // to the line on grid frame 30 (a plausible lap whichever way it is judged), then its lap 2 starts at lights out from a
-// reading `gridDrop` below lap 1's end and burns 1.8 kg to its line 50 race frames later.
+// reading `gridDrop` below lap 1's end (the drop on the lights-out frame, after lap 1's line) and burns 1.8 kg to its line 50 race frames later.
 describe('laps: an AI-driven race lap that does not start at the previous lap\'s end', () => {
   const GRID_LINE = 30;
   const gridCar = (i: number, gridDrop: number) => (d: FrameDraft) => {
     lapOf(d, AI, { currentLapNum: i < GRID_LINE ? 1 : 2, lastLapTimeInMs: 0 });
-    d.status.carStatusData[AI]!.fuelInTank = i < GRID_LINE ? 80 - (BURN * i) / GRID_LINE : 80 - BURN - gridDrop;
+    d.status.carStatusData[AI]!.fuelInTank = i < GRID_LINE ? 80 - (BURN * i) / GRID_LINE : i < LIGHTS_OUT ? 80 - BURN : 80 - BURN - gridDrop;
   };
   const chained = (gridDrop: number, networkGame: 0 | 1 = 1) => script(gridStart(F + 5, (k) => ({
     cars: (d) => {
