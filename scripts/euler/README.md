@@ -6,6 +6,8 @@ Commit to copy: `f8943677` (race-model/integ, CHECKSPEED merged and reviewed 202
 
 ## 1. Laptop: copy code and data
 
+First `scripts/euler/local-smoke.sh <checkout>` (~12 min): the chain on 14 small recordings (rebuild with 4 workers, check plain and from-neutral with 2 folds each, closure, one thread), so a crash every dataset hits shows before Euler. A failure only the full data reaches still needs the Euler smoke.
+
 ```sh
 scripts/euler/pack.sh <ethz-user> <commit>     # git archive of that commit + the check data without the recordings (~230 MB: the stored logs and the sidecars) to ~/pitwall-data
 ```
