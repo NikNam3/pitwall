@@ -37,7 +37,9 @@ export const chainCovariance = (values: readonly ChainedValue[], levels: readonl
   const b = Array.from({ length: nv }, () => Array.from({ length: nv }, () => 0));
   const noise = Array.from({ length: n }, () => Array.from({ length: n }, () => 0));
   values.forEach((v, i) => {
+    if (!Number.isFinite(v.own)) throw new Error(`chainCovariance: ${v.ref}'s own spread is ${v.own}`);
     for (const [ref, s] of Object.entries(v.sensitivities) as [ValueRef, number][]) {
+      if (!Number.isFinite(s)) throw new Error(`chainCovariance: ${v.ref}'s sensitivity to ${ref} is ${s}`);
       const j = valueIndex.get(ref);
       if (j !== undefined && j !== i) (b[i] as number[])[j] = ((b[i] as number[])[j] as number) + s;
     }

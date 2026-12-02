@@ -654,7 +654,7 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
       const rv = read(profile, rk);
       const x = numberOf(rv);
       if (rv === undefined || x === undefined) continue;
-      const step = rv.own > 0 ? rv.own : 1e-6 * Math.max(1, Math.abs(x));
+      const step = rv.own > 0 ? Math.min(rv.own, 0.5 * Math.abs(x) || rv.own) : 1e-6 * Math.max(1, Math.abs(x));
       const shifted = (by: number): number => {
         const moved: ReadValue = (pp, kk) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : read(pp, kk));
         const groupsAt = trackData(spec, sessionsOf, moved).data.get(id);

@@ -495,7 +495,7 @@ function estimateStage(spec: Spec, s: PitStopStat, role: Role, prior: ReadValue,
       const rv = read(profile, rk);
       const x = numberOf(rv);
       if (rv === undefined || x === undefined) continue;
-      const step = rv.own > 0 ? rv.own : 1e-6 * Math.max(1, Math.abs(x));
+      const step = rv.own > 0 ? Math.min(rv.own, 0.5 * Math.abs(x) || rv.own) : 1e-6 * Math.max(1, Math.abs(x));
       const at = (by: number): number => {
         const moved: ReadValue = (pp, kk) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : read(pp, kk));
         const groupsAt = stageData(spec, s.map((session) => ({ ...session, roles: session.roles.filter((r) => r.profile === id && r.role === role) })), role, moved).data.get(id);
