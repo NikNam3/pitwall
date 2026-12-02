@@ -3,9 +3,9 @@
 // 446.5-453.5 s, the lap 5 to 6 crossings of the session's seventh run (a later run's packets of the same window follow
 // in the file; frame assembly drops them, their frame ids restart lower). In it some AI cars' Car Status fuel stays at
 // one reading while their remaining laps change (not their tank), and a human car and several AI cars cross the line.
-// In a networked session step 1 writes an AI-driven car's fuel as received while its readings behave and as
-// unknown('notReceived') from its first bad reading on (AIFUEL, user decision 2026-12-02, option a); a human-driven car's
-// fuel stays as received. Which cars the AI drives is read from the segment's own Participants
+// Step 1 writes every car's fuel as received; the laps recorder judges each AI-driven lap of a networked session, known
+// only if plausible (AIFUEL round 2, user decision 2026-12-02, option a); a human-driven car's fuel stays as received.
+// Which cars the AI drives is read from the segment's own Participants
 // packets, never a fact of the recording. One replay, from the first frame that carries a Session packet.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { feedId, type LapRecord } from '@pitwall/domain';
@@ -92,33 +92,26 @@ describe('race-online-ai-fuel: an AI car\'s fuel in a networked race', () => {
     });
   });
 
-  // AIFUEL: an AI car's fuel is known while its readings behave and unknown(notReceived) from its first bad one on. Cars
-  // 9-17 fall steadily (at most 0.016 kg per packet, no rise): known on every frame, so are their lap records' fuel.
-  // Which of cars 0-8 turn unknown in this window waits on the supervisor's answer to the thresholds question (AIFUEL
-  // test report: car 1 holds 110.00, car 4's rises lie inside a clean feed's noise).
-  const STEADY_AI = [9, 10, 11, 12, 13, 14, 15, 16, 17] as const;
-
-  it('cars 9-17 are AI cars of the run', () => {
-    for (const car of STEADY_AI) expect([car, run.ai.has(car)]).toEqual([car, true]);
-  });
-
-  it('on every frame the fuel of every AI car whose readings fall steadily (cars 9-17) is known', () => {
+  // AIFUEL round 2: step 1 writes every car's fuel as received, the AI cars' whose readings are not their tank (0-8)
+  // included; the laps recorder judges each online AI lap. The window is 7 s: every lap it records is one the engine
+  // joined mid-way (its fuel at start unknown), so no AI lap of it is plausible (start and end known) and each gets both
+  // readings unknown(notReceived); a human car's lap keeps its fuel at end as received.
+  it('on every frame every car\'s fuel is known, AI and human (cars 0-8, whose readings are not their tank, included)', () => {
     for (const [k, cars] of run.fuel.entries()) {
-      for (const car of STEADY_AI) expect([k, car, cars[car]]).toEqual([k, car, { known: true }]);
+      for (const car of [...run.ai, ...run.humans]) expect([k, car, cars[car]]).toEqual([k, car, { known: true }]);
     }
   });
 
-  it('every lap record of cars 9-17 the run records has its fuel at end known', () => {
-    for (const l of run.laps.filter((x) => (STEADY_AI as readonly number[]).includes(x.carId))) {
-      expect([l.carId, l.lapNumber, l.status, l.fuelAtEndKg.known]).toEqual([l.carId, l.lapNumber, l.status, true]);
-    }
+  it('every lap the run records is one the engine joined mid-way: its fuel at start unknown(notReceived)', () => {
+    expect(run.laps.length).toBeGreaterThan(0);
+    for (const l of run.laps) expect([l.carId, l.lapNumber, l.status, l.fuelAtStartKg]).toEqual([l.carId, l.lapNumber, l.status, { known: false, reason: 'notReceived' }]);
   });
 
-  it.todo('cars 0-8 (readings not their tank): unknown(notReceived) from their first bad reading in the window (waits on the thresholds question)');
-
-  it('on every frame every human car\'s fuel is known (the player\'s and the other human\'s)', () => {
-    for (const [k, cars] of run.fuel.entries()) {
-      for (const car of run.humans) expect([k, car, cars[car]]).toEqual([k, car, { known: true }]);
+  it('every lap record of an AI car has both readings unknown(notReceived): a lap without a known start is not plausible', () => {
+    const laps = run.laps.filter((l) => run.ai.has(l.carId));
+    expect(laps.length).toBeGreaterThan(0);
+    for (const l of laps) {
+      expect([l.carId, l.lapNumber, l.status, l.fuelAtStartKg, l.fuelAtEndKg]).toEqual([l.carId, l.lapNumber, l.status, { known: false, reason: 'notReceived' }, { known: false, reason: 'notReceived' }]);
     }
   });
 
