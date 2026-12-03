@@ -57,9 +57,9 @@ WITH_RECORDINGS=1 scripts/euler/pack.sh <ethz-user> <commit>     # laptop: sends
 tar xzf pitwall-<sha>.tar.gz && bash pitwall-<sha>/scripts/euler/setup.sh <sha>
 R=$(sbatch --parsable ~/pitwall/scripts/euler/rebuild.sbatch)
 S=$(sbatch --parsable --dependency=afterok:$R ~/pitwall/scripts/euler/smoke.sbatch)
-P=$(sbatch --parsable --dependency=afterok:$S --export=ALL,THREADS=48,MODE=plain ~/pitwall/scripts/euler/check.sbatch)
-sbatch --dependency=afterok:$P --export=ALL,THREADS=48,MODE=from-neutral ~/pitwall/scripts/euler/check.sbatch
-sbatch --dependency=afterok:$S ~/pitwall/scripts/euler/closure.sbatch    # the closure check, in parallel with the held-out checks
+P=$(sbatch --parsable --dependency=afterok:$S --export=ALL,THREADS=46,MODE=plain ~/pitwall/scripts/euler/check.sbatch)
+sbatch --dependency=afterok:$P --export=ALL,THREADS=46,MODE=from-neutral ~/pitwall/scripts/euler/check.sbatch
+sbatch --dependency=afterok:$S ~/pitwall/scripts/euler/closure.sbatch    # the closure check, in parallel with the held-out checks (2 CPUs: the checks take 46, the student share's 48 in all)
 ```
 
 Every job passes `--exclude <data>/exclude-start-practice.json` when that file is in the data dir. The rebuild runs `reprocess --workers` with one worker thread per CPU it asks for (32; `--export=ALL,WORKERS=n` to change), about 2.2 GB per worker.
