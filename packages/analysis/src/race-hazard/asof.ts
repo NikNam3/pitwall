@@ -3,7 +3,7 @@
 // `byFraction` bin whose `upTo` is at or above (n − 0.5) / totalLaps (ruling R22), times the lobby factor. No start while
 // a neutralisation is out and on the lap after it ends: under an open one the current lap and the next are 0 and a later
 // lap's chance is the table's times the chance it has ended at least one lap before (its laps-left pmf).
-import { known, unknown, type FrameNumber, type MachineId, type OpenSpan, type RaceHazard, type Span, type TrackHazard } from '@pitwall/domain';
+import { known, unknown, type FrameNumber, type Known, type MachineId, type OpenSpan, type RaceHazard, type Span, type TrackHazard } from '@pitwall/domain';
 import type { AsOfView, DeepReadonly } from '@pitwall/engine/readers';
 import { GAPS, leaderLapAt, type GapsOutput } from '../gaps/index.ts';
 import { isEnding, lastNeutralisation, openNeutralisation } from '../shared/neutralised.ts';
@@ -15,7 +15,7 @@ const PHASES: MachineId = 'session-phase-race';
 type Value = Extract<RaceHazard, { known: true }>['value'];
 
 /** The table's start chances of lap `lap` of a `total`-lap race (ruling R22); the last bin past a malformed table. */
-function chancesOn(hazard: DeepReadonly<TrackHazard>, lap: number, total: number): { sc: number; vsc: number } {
+export function chancesOn(hazard: DeepReadonly<TrackHazard>, lap: number, total: number): { sc: number; vsc: number } {
   if (lap === 1) return hazard.lapOne;
   const fraction = (lap - 0.5) / total;
   return hazard.byFraction.find((b) => b.upTo >= fraction) ?? hazard.byFraction.at(-1) ?? { sc: 0, vsc: 0 };
@@ -65,13 +65,24 @@ function leaderLaps(
 
 /** The remaining race's SC and VSC chances per lap, their durations and the one out now, as of `view`'s frame. */
 export function raceHazardAsOf(view: AsOfView): RaceHazard {
+  return raceHazardWith(view, (file) => known(file, 0));
+}
+
+/**
+ * The hazard table the remaining race uses, from the track file's (`file`) of a `total`-lap race: the file's own
+ * (`raceHazardAsOf`), or one on the profiles (`raceHazardFromProfiles`, Plan 2 task C4); unknown → the output unknown.
+ */
+export type HazardTable = (file: DeepReadonly<TrackHazard>, total: number) => Known<DeepReadonly<TrackHazard>>;
+
+/** `raceHazardAsOf`'s rule over the hazard table `table` makes of the track file's. */
+export function raceHazardWith(view: AsOfView, table: HazardTable): RaceHazard {
   const notApplicable = unknown('notApplicable');
   const weekendPhase = view.situation.weekendPhase.kind;
   const phaseEffect = weekendPhase === 'pending' ? 'notApplicable' : rowOf('weekend-phase', weekendPhase);
   if (phaseEffect === 'notApplicable') return notApplicable;
   const track = view.track;
   if (!track.known || !track.value.defaults.hazard.known) return notApplicable;
-  const hazard = track.value.defaults.hazard.value.value;
+  const file = track.value.defaults.hazard.value.value;
 
   // qualifying's row (the planning view, C62d): the race from lap 1, its session phase not the race's; in the race one
   // open span per session-scoped machine (C15), none yet reads as on the grid (C14)
@@ -82,6 +93,9 @@ export function raceHazardAsOf(view: AsOfView): RaceHazard {
   const totalLaps = view.fixed.totalLaps;
   if (!totalLaps.known || totalLaps.value <= 0) return unknown('insufficientData');
   const total = totalLaps.value;
+  const chosen = table(file, total);
+  if (!chosen.known) return chosen;
+  const hazard = chosen.value;
   const lobby = view.fixed.safetyCar ?? unknown('notReceived');
   if (!lobby.known) return unknown('insufficientData');
   const config = RACE_HAZARD_CONFIG.read(view);

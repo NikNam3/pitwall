@@ -1,6 +1,9 @@
 // Protocol-free (C6): recorders and the bridge import these types; `StateUpdate` (`state-update/types.ts`) holds the
 // frame.
-import type { CarId, FrameNumber, GivenDecision, MachineId, Ms, SessionTime, Span } from '@pitwall/domain';
+import type { FrameNumber, MachineId, Span } from '@pitwall/domain/facts';
+import type { CarId, SessionTime } from '@pitwall/domain/ids';
+import type { GivenDecision } from '@pitwall/domain/records';
+import type { Ms } from '@pitwall/domain/units';
 import type { LogWriter } from '../log/types.ts';
 import { SPAN_TAGS } from '../situations/span-tags.generated.ts';
 import type { Situation } from '../situations/situation.ts';
@@ -29,6 +32,8 @@ export const CHANGE_TAGS = [
   'penalties',
   /** The decision recorder appended a decision the user committed (C76). */
   'decisions',
+  /** The weather recorder appended a weather record (race model Plan 2 P0, W1). */
+  'weather',
   /** Step 0 appended a clock fact (`clock`: a fall, a jump, the simulated end). */
   'clock',
   /** The clock's open spans changed (a pause opened, its wall time so far grew) or a paused span closed. */

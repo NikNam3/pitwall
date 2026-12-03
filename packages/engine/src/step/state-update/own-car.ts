@@ -1,4 +1,4 @@
-import type { CarSetup, OwnCarMotionEx } from '@pitwall/domain';
+import type { CarSetup, OwnCarMotionEx } from '@pitwall/domain/car';
 import { known } from '../../util/hot-domain.ts';
 import type { CarSetupsPacket, MotionExPacket } from '@pitwall/protocol';
 import { cornersOf, mapCorners } from '../corners.ts';

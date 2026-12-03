@@ -39,7 +39,7 @@ describe('decodeUiAction plans.round.open', () => {
 
 describe('decodeUiAction plans.race.set', () => {
   it.each(['carried', 'fresh'])('decodes sets %s', (sets) => {
-    const action = { kind: 'plans.race.set', feedId: 'f1', race: { laps: 28, sets, conditions: { kind: 'imported' } } };
+    const action = { kind: 'plans.race.set', feedId: 'f1', race: { laps: 28, sets, conditions: { kind: 'imported' }, raceLength: null } };
     expect(decodeUiAction(action)).toEqual(action);
   });
   it('rejects unknown sets', () => expect(decodeUiAction({ kind: 'plans.race.set', feedId: 'f1', race: { laps: 28, sets: 'new', conditions: { kind: 'imported' } } })).toBeUndefined());

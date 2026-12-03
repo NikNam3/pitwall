@@ -10,6 +10,7 @@ export { CalculatorRegistry, RegistryError, type RegistryErrorReason } from './c
 export { defineConfig, type ConfigKey, type ConfigShape, type ConfigValue } from './calc/config.ts';
 export { definePriors, priorsOf, type FallbackCtx, type PriorDecl, type PriorsCtx, type PriorsDecl, type StoredSource } from './calc/priors.ts';
 export { defineProfiles, driversOf, type ProfileCtx, type ProfileEntryDecl, type ProfilesDecl, type StoredDriverSession } from './calc/profiles.ts';
+export type { BlockObservation, Estimator, EstimatorCtx, EstimatorId, FrameRange, Observation, ProfileValues, ReadValue, SessionSlice } from './calc/estimator-types.ts';
 export { asOfEnded, asOfNow, asOfStored, runAsOf, situationAtEnd, type AsOfUnit, type AsOfView } from './calc/as-of.ts';
 export { defineSimulator, type SimulatorMarker } from './calc/simulator.ts';
 export { openSpansOf } from './calc/situation.ts';
@@ -36,3 +37,8 @@ export type { HistoryDelta, LogLengths, Projection, ProjectedList, ProjectionSta
 export { unknownLapEnd, type LapEndSamples } from './recorders/lap-samples.ts';
 export { CAR_STATUS, carsInSessionOf } from './situations/car-status/in-session.ts';
 export type { Situation } from './situations/situation.ts';
+// The race model on profiles (C39, C62a, C62c): the estimator registry, the profiles a unit sees, and the one reader
+// helper of the driver roles (no other code derives roles from the car-driver spans).
+export { chainOrder, defineEstimator } from './calc/estimators.ts';
+export { profilesOf, valueOf } from './calc/run-snapshot.ts';
+export { driverRoleAt, driverRoleNow, profileFor, roleFramesOf } from './calc/roles.ts';

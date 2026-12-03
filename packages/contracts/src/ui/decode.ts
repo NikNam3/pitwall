@@ -1,6 +1,15 @@
 // Structural validation of UI state (spec 7.2). Input is untrusted: decoders return `undefined`, never throw,
 // and rebuild values from the known fields only. Widget names and option values are the UI's business.
-import { NOISE_COMPOUNDS, PLAN_SLOTS, type Slot, type CalibrationSource, type CarId, type FeedId, type EnteredSample, type InsightCategory, type NoiseCompound, type Policy, type RaceAssumptions, type RaceConditions, type RoundRace, type SessionBasis, type SessionRef, type StoredSessionRef, type SessionUid } from '@pitwall/domain';
+import type { NoiseCompound } from '@pitwall/domain/analyses/driver-noise';
+import type { EnteredSample, RaceConditions, RoundRace, SessionBasis, SessionRef } from '@pitwall/domain/basis';
+import type { CalibrationSource } from '@pitwall/domain/calibration';
+import type { StoredSessionRef } from '@pitwall/domain/drivers';
+import type { CarId, FeedId, SessionUid } from '@pitwall/domain/ids';
+import type { InsightCategory } from '@pitwall/domain/insight';
+import { RACE_LENGTHS, type RaceLength } from '@pitwall/domain/session';
+import { PLAN_SLOTS, type Slot } from '@pitwall/domain/plan-slots';
+import { NOISE_COMPOUNDS, type Policy } from '@pitwall/domain/policy';
+import type { LearnHyper, ProfileRole } from '@pitwall/domain/profile-refs';
 import type { CarRef, Geometry, LinkGroup, PanelSpec, TimeWindow, UiAction, Workbook, WorkbookWindow } from './types.ts';
 
 type Json = Record<string, unknown>;
@@ -222,7 +231,8 @@ export const decodeUiAction = (raw: unknown): UiAction | undefined => {
       return action;
     }
     case 'plans.race.set': {
-      const race = decodeRaceAssumptions(raw.race);
+      // contract change 10: a `RoundRace`, so laps and the setting may still be unentered (R73)
+      const race = decodeRoundRace(raw.race);
       return isString(raw.feedId) && race !== undefined ? { kind: raw.kind, feedId: raw.feedId as FeedId, race } : undefined;
     }
     case 'plans.save': {
@@ -242,6 +252,67 @@ export const decodeUiAction = (raw: unknown): UiAction | undefined => {
       return isString(raw.feedId) && isString(raw.id) && isString(raw.name) ? { kind: raw.kind, feedId: raw.feedId as FeedId, id: raw.id, name: raw.name } : undefined;
     case 'plans.delete':
       return isString(raw.feedId) && isString(raw.id) ? { kind: raw.kind, feedId: raw.feedId as FeedId, id: raw.id } : undefined;
+    // The profile actions (C62a, C62c, C73, C76): only their shape; the bridge's profile store checks profiles, keys,
+    // ranges and sessions.
+    case 'profiles.person.create':
+      return isString(raw.name) ? { kind: raw.kind, name: raw.name } : undefined;
+    case 'profiles.override.set': {
+      if (!isString(raw.profile) || !isString(raw.key) || !isString(raw.note)) return undefined;
+      const action: Extract<UiAction, { kind: 'profiles.override.set' }> = { kind: raw.kind, profile: raw.profile, key: raw.key, note: raw.note };
+      if (raw.value !== undefined) {
+        if (!isNumber(raw.value)) return undefined;
+        action.value = raw.value;
+      }
+      if (raw.total !== undefined) {
+        if (!isNumber(raw.total)) return undefined;
+        action.total = raw.total;
+      }
+      return action;
+    }
+    case 'profiles.override.clear':
+      return isString(raw.profile) && isString(raw.key) ? { kind: raw.kind, profile: raw.profile, key: raw.key } : undefined;
+    case 'profiles.exclude':
+    case 'profiles.include': {
+      const session = decodeBasisRef(raw.session);
+      return isString(raw.profile) && session !== undefined ? { kind: raw.kind, profile: raw.profile, session } : undefined;
+    }
+    case 'profiles.learn.preview': {
+      const sessions = mapAll(raw.sessions, decodeBasisRef);
+      const hyper = decodeLearnHyper(raw.hyper);
+      return sessions !== undefined && hyper !== undefined ? { kind: raw.kind, sessions, hyper } : undefined;
+    }
+    case 'profiles.learn.save':
+      return isString(raw.preview) ? { kind: raw.kind, preview: raw.preview } : undefined;
+    case 'profiles.association.set': {
+      const role = decodeProfileRole(raw.role);
+      return isString(raw.feedId) && role !== undefined && (raw.profile === null || isString(raw.profile))
+        ? { kind: raw.kind, feedId: raw.feedId as FeedId, role, profile: raw.profile }
+        : undefined;
+    }
+    case 'profiles.association.correct': {
+      const session = decodeBasisRef(raw.session);
+      const role = decodeProfileRole(raw.role);
+      return session !== undefined && role !== undefined && (raw.profile === null || isString(raw.profile))
+        ? { kind: raw.kind, session, role, profile: raw.profile }
+        : undefined;
+    }
+    default:
+      return undefined;
+  }
+};
+
+/** A profile role (C62c): the track, or a car slot's car, AI driver or human driver, or an actual compound (a game id). */
+const decodeProfileRole = (raw: unknown): ProfileRole | undefined => {
+  if (!isObject(raw)) return undefined;
+  switch (raw.kind) {
+    case 'track':
+      return { kind: 'track' };
+    case 'car':
+    case 'aiDriver':
+    case 'humanDriver':
+      return isCarSlot(raw.car) ? { kind: raw.kind, car: raw.car as CarId } : undefined;
+    case 'tyre':
+      return isInteger(raw.compound) && raw.compound >= 0 ? { kind: 'tyre', compound: raw.compound } : undefined;
     default:
       return undefined;
   }
@@ -287,19 +358,27 @@ const decodeRaceConditions = (raw: unknown): RaceConditions | undefined => {
   return samples.every((sample, i) => i === 0 || sample.offsetMs > (samples[i - 1]?.offsetMs ?? 0)) ? { kind: 'entered', samples } : undefined;
 };
 
-/** The race assumptions (C62d): laps a whole number of at least 1, sets `carried` or `fresh`, the conditions. */
-const decodeRaceAssumptions = (raw: unknown): RaceAssumptions | undefined => {
-  if (!isObject(raw) || !isInteger(raw.laps) || raw.laps < 1 || (raw.sets !== 'carried' && raw.sets !== 'fresh')) return undefined;
-  const conditions = decodeRaceConditions(raw.conditions);
-  return conditions === undefined ? undefined : { laps: raw.laps, sets: raw.sets, conditions };
-};
-
-/** A round's race (C62d): laps a whole number of at least 1 or `null` (none suggested, none entered), sets, the conditions. */
+/**
+ * A round's race (C62d): laps a whole number of at least 1 or `null` (none suggested, none entered), sets, the
+ * conditions, and the race-length setting (contract change 10, R56): one of the six or `null`, not entered yet (R73);
+ * `'unknown'` belongs only to a live race's assumptions and is rejected.
+ */
 const decodeRoundRace = (raw: unknown): RoundRace | undefined => {
   if (!isObject(raw) || (raw.sets !== 'carried' && raw.sets !== 'fresh')) return undefined;
   if (raw.laps !== null && !(isInteger(raw.laps) && raw.laps >= 1)) return undefined;
+  const raceLength = raw.raceLength;
+  if (raceLength !== null && !isRaceLength(raceLength)) return undefined;
   const conditions = decodeRaceConditions(raw.conditions);
-  return conditions === undefined ? undefined : { laps: raw.laps as number | null, sets: raw.sets, conditions };
+  return conditions === undefined ? undefined : { laps: raw.laps as number | null, sets: raw.sets, conditions, raceLength };
+};
+
+const isRaceLength = (value: unknown): value is RaceLength => (RACE_LENGTHS as readonly unknown[]).includes(value);
+
+/** The learning pipeline's hyperparameters (R16, R25; C73): half-lives in days above 0, ν above 2 (a finite predictive variance). */
+const decodeLearnHyper = (raw: unknown): LearnHyper | undefined => {
+  if (!isObject(raw) || !isNumber(raw.halfLifeAiDays) || !isNumber(raw.halfLifeHumanDays) || !isNumber(raw.nu)) return undefined;
+  if (!(raw.halfLifeAiDays > 0) || !(raw.halfLifeHumanDays > 0) || !(raw.nu > 2)) return undefined;
+  return { halfLifeAiDays: raw.halfLifeAiDays, halfLifeHumanDays: raw.halfLifeHumanDays, nu: raw.nu };
 };
 
 const isInteger = (value: unknown): value is number => Number.isInteger(value);

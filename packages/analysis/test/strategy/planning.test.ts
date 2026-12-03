@@ -60,7 +60,7 @@ function entryOf(out: StrategyOutput, car: CarId): CarRows {
 
 /** The planning input on the qualifying view with `prepared` (default: none). */
 const inputOf = (prepared: PreparedRound = NO_PLANS(OURS), asOf = QUALIFYING(), sets: 'carried' | 'fresh' = 'carried'): StrategyInput =>
-  planningInputFrom(asOf, { laps: LAPS, race: { laps: LAPS, sets, conditions: IMPORTED }, prepared });
+  planningInputFrom(asOf, { laps: LAPS, race: { laps: LAPS, raceLength: 'unknown', sets, conditions: IMPORTED }, prepared });
 
 /** The grid place of car `car` on the qualifying view: its index in `gridOf` plus 1. */
 function gridPlaceOf(car: CarId): number {

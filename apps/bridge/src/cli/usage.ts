@@ -12,7 +12,9 @@ export const USAGE = `usage: pitwall <live|replay|tap|reprocess|import> …
                             replay and restart the bridge at the same moment when its source changes
   tap <topic> [--carId n] [--url ws://…] [--feed id]
                             print the messages of one topic as JSON lines
-  reprocess [--weekend id]  rebuild the database from the recordings (one weekend, or all)
+  reprocess [--weekend id] [--workers n]
+                            rebuild the database from the recordings (one weekend, or all), n at once on worker
+                            threads (a whole number ≥ 1, default 1); the same database at any n
   import <file>             copy a recording into the data directory and process it
   where <unit> | --topic <name> [--catalogue <file>]
                             print the folders, files and links of a unit, or who binds and reads a topic
@@ -21,10 +23,16 @@ export const USAGE = `usage: pitwall <live|replay|tap|reprocess|import> …
                             sub-machine's transitions with their counts, the declared ones never seen and the undeclared
                             ones (exit code 1 on those); with --warnings: each penalty of the player car with the
                             warnings count and corner-cutting count of its warned span
-  score <file> [--json <out.json>] [--compare <old.json>]
+  score <file> [--json <out.json>] [--compare <old.json>] [--profiles <snapshots.json>]
+        [--defaults <estimatorId>[,…]] [--leave-out-learn]
                             reprocess a recording (its sidecars included) and print the forecast-score tables: each
                             experiment and each forecast horizon, AI and human; --json writes the report without its
-                            cases, --compare prints each number beside the old one with its change; stores nothing
+                            cases, --compare prints each number beside the old one with its change; --profiles runs
+                            the file's run snapshots in place of the recording's, from where its slots are known;
+                            --defaults sets the named estimators' entries back to their declared defaults;
+                            --leave-out-learn learns from every other round's stored sessions first and runs on that;
+                            the session's final association (its correction) applies; recorded association
+                            decisions still apply from their frame on; stores nothing
   strategy <file> --at-lap n [--car id] [--runs n] [--json <out.json>]
                             reprocess a recording up to the frame the car (default: the player car) completes lap n
                             and print per our car the strategy job's ranked plans with their metadata; --runs n runs
@@ -49,9 +57,24 @@ export const USAGE = `usage: pitwall <live|replay|tap|reprocess|import> …
   basis choose --practice <session>|none [--practice <session> …] --qualifying <session>|none [--plan <id|name>|none]
                             choose the feed's basis (and its plan; without --plan the plan stays)
   plans [--feed id]         list the team's saved plans of a running bridge's open planning round
-  plans open --qualifying <session> [--team n] [--practice <session>|none …] [--laps n --sets carried|fresh]
-                            open a planning round on a qualifying and a practice basis, with its race assumptions
+  plans open --qualifying <session> [--team n] [--practice <session>|none …] [--laps n --sets carried|fresh [--race-length <setting>]]
+                            open a planning round on a qualifying and a practice basis, with its race assumptions;
+                            <setting> is veryShort, short, medium, mediumLong, long or full (without it: not entered)
                             <session> is <sessionUid>/<weekendId>; --feed defaults to the bridge's only feed
+  profiles check <estimatorId> [--leave session|round] [--track id] [--from-neutral] [--json <out.json>] [--against <today.json>] [--preflight] [--exclude <list.json>]
+  profiles check --all [--leave session|round] [--track id] [--from-neutral] [--json <out.json>] [--threads n] [--max-folds n] [--preflight] [--exclude <list.json>]
+                            --threads n: the folds on n worker threads (default 1); --max-folds n: the full chain, then the first n folds;
+                            --preflight: no fit, what it would read and run; exit 1 when a session is stale or none is complete;
+                            --exclude <list.json>: { sessions: [{ sessionUid, weekendId }] } left out, as if not stored
+  profiles learn [--from-neutral] [--json <out.json>] [--exclude <list.json>]
+                            fit every estimator over the complete stored sessions; saves nothing
+  profiles closure [--track id] [--json <out.json>] [--exclude <list.json>]   the closure check, leave-round-out, per window kind and track and per race-length setting; stores and publishes nothing
+                            the held-out check of one estimator over the complete stored sessions; stores and publishes nothing
+  migrate seat-links --data-dir <path> [--apply]
+                            turn the person files' seat links into person profiles, one correction per stored session
+                            and linked human seat, and per-profile exclusions; without --apply it prints the plan and
+                            writes nothing; takes only a check copy (check-data.marker), never PITWALL_DATA_DIR or the
+                            default data dir, and never beside a running bridge
 
 The WebSocket server listens on 127.0.0.1 only. Ports, the UDP bind address and the data directory
 come from PITWALL_WS_PORT, PITWALL_UDP_PORT, PITWALL_UDP_HOST (default 0.0.0.0) and PITWALL_DATA_DIR.`;

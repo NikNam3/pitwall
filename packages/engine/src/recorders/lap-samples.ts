@@ -1,4 +1,8 @@
-import type { ChannelRange, DamageParts, Known, LapRecord, SessionTime, TyreSet } from '@pitwall/domain';
+import type { DamageParts } from '@pitwall/domain/analyses/damage';
+import type { TyreSet } from '@pitwall/domain/car';
+import type { SessionTime } from '@pitwall/domain/ids';
+import type { Known } from '@pitwall/domain/known';
+import type { ChannelRange, LapRecord } from '@pitwall/domain/records';
 import { known, unknown } from '../util/hot-domain.ts';
 import { CORNER_NAMES, mapCorners, type CornerName } from '../step/corners.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';
@@ -145,6 +149,24 @@ export const lapEndSamples = (cursor: LapCursor, car: LiveCar, at: SessionTime):
   tyreSets: tyreSetsOf(car, at),
   carcassMeanC: carcassMean(cursor, car, at),
 });
+
+/**
+ * The end readings of a lap whose end the feed never saw (Session History confirmed it while the car was still on it):
+ * every sample read from the car state of one frame, which is not the lap's end, is `notReceived` (C3); the ranges and
+ * the carcass mean, folded over the lap's frames, stay.
+ */
+export const unseenLapEnd = (): Pick<LapRecord, 'fuelAtEndKg' | 'wearAtEndPct' | 'ersStoreAtEndJ' | 'ersDeployedJ' | 'ersHarvestedJ' | 'damageAtEnd' | 'tyreSets'> => {
+  const none = unknown('notReceived');
+  return {
+    fuelAtEndKg: none,
+    wearAtEndPct: mapCorners(() => none),
+    ersStoreAtEndJ: none,
+    ersDeployedJ: none,
+    ersHarvestedJ: none,
+    damageAtEnd: none,
+    tyreSets: none,
+  };
+};
 
 /**
  * The lap-start and lap-end samples of a lap they were never taken for (the engine never saw it, or it was stored before

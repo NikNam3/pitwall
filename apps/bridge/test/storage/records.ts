@@ -1,7 +1,7 @@
 // Facts, logs and session rows for the storage tests (Task 27: storage holds each session's log, C24, C60).
 import { ActualCompound, VisualCompound, known, unknown, type CarId, type CarKey, type LapRecord, type MachineId, type PitStopRecord, type RaceEvent, type SessionUid, type Span, type StintRecord, type VoidFact } from '@pitwall/domain';
 import type { EngineState, Projection } from '@pitwall/engine';
-import type { Db, SessionKey, SessionRow } from '../../src/storage/db.ts';
+import type { Db, SessionKey, SessionRow, StoredCar, StoredSessionRow } from '../../src/storage/db.ts';
 
 /** The log as the engine keeps it (C21): one list per fact type, the void facts and one span list per sub-machine. */
 export type Log = EngineState['log'];
@@ -27,7 +27,7 @@ export const span = (machine: MachineId, kind: string, o: Partial<Span> = {}): S
   confirmed: true, detail: {}, startFrame: 1, endFrame: 10, ...o });
 
 /** A log with every list empty, `o`'s lists in place (arrays the test may push to: the log only grows, C24). */
-export const log = (o: Partial<Log> = {}): Log => ({ laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], voids: [], spans: {}, ...o });
+export const log = (o: Partial<Log> = {}): Log => ({ laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], voids: [], spans: {}, ...o });
 
 /** A flashback's void fact (C27): the frame restored to and, per list, the log positions that never happened. */
 export const voidFact = (ranges: VoidFact['ranges'], frame = 5): VoidFact => ({ target: { frameId: frame, at: frame * 100 }, ranges, frame });
@@ -36,7 +36,7 @@ export const voidFact = (ranges: VoidFact['ranges'], frame = 5): VoidFact => ({ 
 export const projected = ({ voids: _voids, ...lists }: Log): Projection => ({ ...lists, appendedAt: {} });
 
 /** A projection with every list empty, `o`'s lists in place. */
-export const history = (o: Partial<Projection> = {}): Projection => ({ laps: [], stints: [], pitStops: [], events: [], crossings: [], penalties: [], decisions: [], clock: [], spans: {}, appendedAt: {}, ...o });
+export const history = (o: Partial<Projection> = {}): Projection => ({ laps: [], stints: [], pitStops: [], events: [], crossings: [], penalties: [], decisions: [], clock: [], weather: [], spans: {}, appendedAt: {}, ...o });
 
 /** Cars by team and race number (C62); no driver name, no network id (user, 2026-11-04). */
 export const MERCEDES_44: CarKey = { teamId: 0, raceNumber: 44 };
@@ -49,8 +49,8 @@ export const ASTON_14: CarKey = { teamId: 4, raceNumber: 14 };
  * and a missing one as NULL, read back as `known(name, 0)` and `unknown('notReceived')`, so a row written with `slot`
  * reads back equal.
  */
-export const slot = (c: number, carKey: CarKey, driver?: string) =>
-  ({ carId: car(c), carKey, driver: driver === undefined ? unknown('notReceived') : known(driver, 0) });
+export const slot = (c: number, carKey: CarKey, driver?: string, driverId: number | null = null): StoredCar =>
+  ({ carId: car(c), carKey, driver: driver === undefined ? unknown('notReceived') : known(driver, 0), driverId });
 
 /** The default cars of `session`: car 0 MERCEDES_44 and car 1 FERRARI_16, each with its driver name. */
 const CARS = [slot(0, MERCEDES_44, 'Driver Zero'), slot(1, FERRARI_16, 'Driver One')];
@@ -67,8 +67,12 @@ export const session = (uid: string, o: Partial<SessionRow> = {}): SessionRow =>
 export const key = (uid: string, weekendId = 'W1', playerCar = car(1)): SessionKey => ({ sessionUid: uid as SessionUid, weekendId, playerCar });
 export const keyOf = (row: SessionRow): SessionKey => ({ sessionUid: row.sessionUid, weekendId: row.weekendId, playerCar: row.playerCar });
 
-/** A row as `sessionsOf` returns it: the row written, its rules version and whether its log is complete. */
-export const stored = (row: SessionRow, complete: boolean, rulesVersion = 'unversioned') => ({ ...row, rulesVersion, complete });
+/**
+ * A row as `sessionsOf` returns it: the row written, its rules version, whether its log is complete and its start basis
+ * (F2, C62: from its recording's basis sidecar; `null` without one, as every `session` row's `/rec/…` recording has).
+ */
+export const stored = (row: SessionRow, complete: boolean, rulesVersion = 'unversioned', startBasis: StoredSessionRow['startBasis'] = null): StoredSessionRow =>
+  ({ ...row, rulesVersion, complete, startBasis });
 
 /** The fact rows of a session as stored, in list and position order, each record parsed. */
 export const factRows = (db: Db, k: SessionKey): Array<{ list: string; seq: number; carId: number | null; record: unknown }> =>

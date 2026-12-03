@@ -1,4 +1,4 @@
-import type { GameSettings, Insight, ProfileSnapshot, RunPriors, SessionTime } from '@pitwall/domain';
+import { unknown, type GameSettings, type Insight, type ProfileSnapshot, type RunPriors, type RunSnapshots, type SessionTime } from '@pitwall/domain';
 import type { HistoryDelta } from '../log/types.ts';
 import type { Snapshotable } from '../runner/snapshotable.ts';
 import type { ChangeTag } from '../step/types.ts';
@@ -6,6 +6,7 @@ import type { DeepReadonly } from '../util/deep-readonly.ts';
 import { deepFreeze } from '../util/deep-freeze.ts';
 import { InsightBook, type InsightBookState } from './insight-book.ts';
 import { priorsOf } from './priors.ts';
+import { profilesOf } from './run-snapshot.ts';
 import { driversOf } from './profiles.ts';
 import { RegistryError, type CalculatorRegistry } from './registry.ts';
 import type { Cadence, Calculator, CalculatorId, ChangeTrigger, EngineView, InsightChange } from './types.ts';
@@ -14,11 +15,13 @@ import type { Cadence, Calculator, CalculatorId, ChangeTrigger, EngineView, Insi
  * What the scheduler is given per frame: an `EngineView` without the calculator outputs, which it keeps itself, with
  * the run's priors (C62a: the session-start snapshot and every picked one) instead of the view's snapshot, which it
  * picks from the projection's decisions, and with the run's profile snapshot (C62c; `null` without one) instead of the
- * view's per-slot profiles, which it builds with `driversOf`.
+ * view's per-slot profiles, which it builds with `driversOf`, and with the run's snapshots (C62a: the snapshot sidecar;
+ * `null` without one) instead of the view's snapshot in force, which it picks with `profilesOf`.
  */
-export type SchedulerInput = Omit<EngineView, 'outputs' | 'priors' | 'drivers'> & {
+export type SchedulerInput = Omit<EngineView, 'outputs' | 'priors' | 'drivers' | 'profiles'> & {
   priors: DeepReadonly<RunPriors>;
   drivers: DeepReadonly<ProfileSnapshot> | null;
+  profiles: DeepReadonly<RunSnapshots> | null;
 };
 
 export type SchedulerResult = {
@@ -43,6 +46,9 @@ type Slot = {
   prevOutput: { value: unknown } | undefined;
   /** The session's game settings at the last successful run, kept for an `onChange` cadence on `sessionSettings` only. */
   settingsAtRun: DeepReadonly<GameSettings> | undefined;
+  /** The basis (`basisKey`) and the profiles in force (`profilesKey`) at the last successful run (race model M8, review B1). */
+  basisAtRun: string | undefined;
+  profilesAtRun: string | undefined;
 };
 
 type Entry = { calc: Calculator; slot: Slot };
@@ -56,6 +62,8 @@ const freshSlot = (): Slot => ({
   acc: undefined,
   prevOutput: undefined,
   settingsAtRun: undefined,
+  basisAtRun: undefined,
+  profilesAtRun: undefined,
 });
 
 type Rewound = NonNullable<HistoryDelta['rewound']>;
@@ -79,7 +87,7 @@ const absorb = (pending: Pending | undefined, input: SchedulerInput): Pending =>
 const copyPending = (pending: Pending | undefined): Pending | undefined => pending && { changed: new Set(pending.changed), delta: pending.delta };
 
 /** A calculator's slot as a snapshot keeps it: no accumulator (a rewind rebuilds it with `init`, C30), the previous output shared. */
-type SlotBookkeeping = Pick<Slot, 'lastRunAt' | 'pending' | 'ranDependencies' | 'prevOutput' | 'settingsAtRun'>;
+type SlotBookkeeping = Pick<Slot, 'lastRunAt' | 'pending' | 'ranDependencies' | 'prevOutput' | 'settingsAtRun' | 'basisAtRun' | 'profilesAtRun'>;
 
 /**
  * What the scheduler knows of the frames it ran on (`Scheduler.snapshot`): per calculator its last run, what is pending
@@ -142,25 +150,44 @@ const settingsDiffer = (a: DeepReadonly<GameSettings>, b: DeepReadonly<GameSetti
 /** Whether the cadence runs on a change of the session's game settings (so the slot keeps the settings it last ran on). */
 const watchesSettings = (cadence: Cadence): boolean => typeof cadence === 'object' && 'onChange' in cadence && cadence.onChange.includes('sessionSettings');
 
+/** What the `basis` and `profiles` triggers compare between passes (race model M8, review B1). */
+type PassKeys = { basis: string; profiles: string };
+
+/** The basis in the input as a key: the sessions it names and the stored sessions loaded for it (none: `''`). */
+const basisKey = (basis: SchedulerInput['basis']): string =>
+  basis === undefined ? '' : JSON.stringify([basis.basis, basis.sessions.map((s) => `${s.sessionUid}@${s.weekendId}`)]);
+
+/** The profiles in force as a key: the run snapshot's fingerprint and the association (none: `''`). */
+const profilesKey = (profiles: EngineView['profiles']): string => (profiles.known ? JSON.stringify([profiles.value.snapshot, profiles.value.association]) : '');
+
+/** Whether the basis or the profiles in force differ from those at the calculator's last run. */
+const triggerChanged = (trigger: 'basis' | 'profiles', slot: Slot, keys: PassKeys): boolean =>
+  trigger === 'basis' ? slot.basisAtRun !== keys.basis : slot.profilesAtRun !== keys.profiles;
+
+/** The `basis` and `profiles` triggers of a cadence. */
+const passTriggers = (cadence: Cadence): ('basis' | 'profiles')[] =>
+  typeof cadence === 'object' && 'onChange' in cadence ? cadence.onChange.filter((t): t is 'basis' | 'profiles' => t === 'basis' || t === 'profiles') : [];
+
 /** Whether a change `trigger` of an `onChange` cadence happened since the calculator's last run. */
-const hasChange = (trigger: ChangeTrigger, slot: Slot, pending: Pending, input: SchedulerInput): boolean => {
+const hasChange = (trigger: ChangeTrigger, slot: Slot, pending: Pending, input: SchedulerInput, keys: PassKeys): boolean => {
   if (trigger === 'leaderLap') return hasLeaderLap(input, pending);
   if (trigger === 'ourLap') return hasOurLap(input, pending);
   if (trigger === 'sessionSettings') {
     return pending.changed.has('session') && (slot.settingsAtRun === undefined || settingsDiffer(slot.settingsAtRun, input.live.session.settings));
   }
+  if (trigger === 'basis' || trigger === 'profiles') return triggerChanged(trigger, slot, keys);
   return pending.changed.has(trigger);
 };
 
 /** Whether a calculator's cadence asks for a run, given its slot and when it last ran. */
-const isDue = (cadence: Cadence, lastRunAt: SessionTime, slot: Slot, pending: Pending, input: SchedulerInput): boolean => {
+const isDue = (cadence: Cadence, lastRunAt: SessionTime, slot: Slot, pending: Pending, input: SchedulerInput, keys: PassKeys): boolean => {
   const now = input.live.sessionTime;
   if (cadence === 'frame') return true;
   const { before, after, rewound } = pending.delta;
   if (typeof cadence === 'object') {
     const rateDue = (hz: number | undefined): boolean => hz !== undefined && (now < lastRunAt || now - lastRunAt >= 1000 / hz);
     if (!('onChange' in cadence)) return rateDue(cadence.hz);
-    return rewound !== undefined || cadence.onChange.some((trigger) => hasChange(trigger, slot, pending, input)) || rateDue(cadence.hz);
+    return rewound !== undefined || cadence.onChange.some((trigger) => hasChange(trigger, slot, pending, input, keys)) || rateDue(cadence.hz);
   }
   // A rewind discards history, so event calculators run again to catch up with it.
   switch (cadence) {
@@ -177,7 +204,9 @@ const isDue = (cadence: Cadence, lastRunAt: SessionTime, slot: Slot, pending: Pe
   }
 };
 
-const isAffected = (calc: Calculator, slot: Slot, pending: Pending): boolean =>
+/** Whether what the calculator reads changed since its last run; a `basis` or `profiles` trigger that fired counts whatever it reads (M8). */
+const isAffected = (calc: Calculator, slot: Slot, pending: Pending, keys: PassKeys): boolean =>
+  passTriggers(calc.cadence).some((t) => triggerChanged(t, slot, keys)) ||
   calc.reads.some((read) => {
     if (read === 'feed') return true;
     // Fixed for the run (C62c): the profiles never change, so they never make a unit run again.
@@ -285,8 +314,8 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
   snapshot(): SchedulerBookkeeping {
     const slots = new Map<CalculatorId, SlotBookkeeping>();
     for (const { calc, slot } of this.#entries) {
-      const { lastRunAt, pending, ranDependencies, prevOutput, settingsAtRun } = slot;
-      slots.set(calc.id, { lastRunAt, pending: copyPending(pending), ranDependencies: new Set(ranDependencies), prevOutput, settingsAtRun });
+      const { lastRunAt, pending, ranDependencies, prevOutput, settingsAtRun, basisAtRun, profilesAtRun } = slot;
+      slots.set(calc.id, { lastRunAt, pending: copyPending(pending), ranDependencies: new Set(ranDependencies), prevOutput, settingsAtRun, basisAtRun, profilesAtRun });
     }
     return { slots, outputs: new Map(this.#outputs), insights: this.#book.snapshot(), failed: new Set(this.#failed) };
   }
@@ -304,6 +333,8 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
       slot.ranDependencies = new Set(saved.ranDependencies);
       slot.prevOutput = saved.prevOutput;
       slot.settingsAtRun = saved.settingsAtRun;
+      slot.basisAtRun = saved.basisAtRun;
+      slot.profilesAtRun = saved.profilesAtRun;
     }
     this.#outputs.clear();
     for (const [id, output] of s.outputs) this.#outputs.set(id, output);
@@ -321,8 +352,10 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
   /**
    * One pass over the needed calculators, in dependency order. With `only`, the other calculators are left untouched:
    * they neither run nor note what they missed (for a pass that adds nothing, like a demand change between frames).
+   * With `force` (R78's planning pass; race model M8, review O1, P1), exactly the given calculators run, in dependency
+   * order, whether needed, due or affected or not; one that reads a calculator that failed is still skipped (C48).
    */
-  run(input: SchedulerInput, opts: { only?: ReadonlySet<CalculatorId> } = {}): SchedulerResult {
+  run(input: SchedulerInput, opts: { only?: ReadonlySet<CalculatorId>; force?: Iterable<CalculatorId> } = {}): SchedulerResult {
     const now = input.live.sessionTime;
     const ran = new Set<CalculatorId>();
     const errors: SchedulerResult['errors'] = [];
@@ -331,19 +364,25 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
     const priors = priorsOf(input.history.decisions, input.priors);
     // Once per pass (C62c): per car slot its linked driver's profile from the run's snapshot.
     const drivers = driversOf(input.drivers, input.live.cars.length);
+    // Once per pass (C39, C62a, C62c): the run snapshot in force and the association the decisions give; none without the run's snapshots.
+    const profiles = input.profiles === null ? unknown('notApplicable') : profilesOf(input.history.decisions, input.profiles);
+    const keys: PassKeys = { basis: basisKey(input.basis), profiles: profilesKey(profiles) };
+    const force = opts.force === undefined ? undefined : new Set(opts.force);
 
     for (const { calc, slot } of this.#entries) {
       if (opts.only !== undefined && !opts.only.has(calc.id)) continue;
       // Every calculator keeps track of what it missed, needed or not, so an accumulator never skips history.
       const pending = absorb(slot.pending, input);
       slot.pending = pending;
-      if (!this.#needed.has(calc.id)) continue;
+      if (force !== undefined ? !force.has(calc.id) : !this.#needed.has(calc.id)) continue;
       if (calc.reads.some((read) => typeof read === 'object' && this.#failed.has(read.calculator))) {
         this.#failed.add(calc.id);
         continue;
       }
-      const due = slot.lastRunAt === undefined || isDue(calc.cadence, slot.lastRunAt, slot, pending, input);
-      if (!due || (slot.lastRunAt !== undefined && !isAffected(calc, slot, pending))) continue;
+      if (force === undefined) {
+        const due = slot.lastRunAt === undefined || isDue(calc.cadence, slot.lastRunAt, slot, pending, input, keys);
+        if (!due || (slot.lastRunAt !== undefined && !isAffected(calc, slot, pending, keys))) continue;
+      }
 
       const view: EngineView = {
         live: input.live,
@@ -356,6 +395,7 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
         priors,
         track: input.track,
         drivers,
+        profiles,
         feed: input.feed,
         outputs: this.#outputs,
       };
@@ -374,6 +414,8 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
       slot.prevOutput = { value: evaluation.output };
       slot.lastRunAt = now;
       if (watchesSettings(calc.cadence)) slot.settingsAtRun = { ...input.live.session.settings };
+      slot.basisAtRun = keys.basis;
+      slot.profilesAtRun = keys.profiles;
       slot.pending = undefined;
       slot.ranDependencies.clear();
       this.#outputs.set(calc.id, evaluation.output);

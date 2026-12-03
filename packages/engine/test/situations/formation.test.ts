@@ -172,10 +172,11 @@ describe('a lap crossed in the formation lap and confirmed after lights out', ()
     events: [...LIGHTS_AT.flatMap((at, i) => (k === at ? [stlg(i + 1)] : [])), ...(k === OUT ? [LGOT] : [])],
     cars: (d) => {
       if (k >= FORMATION && k < 20) lap(d, 0, { currentLapNum: 1, lapDistance: 3000 + (k - FORMATION) * 100 });
-      else if (k >= 20 && k < RESET_AT) lap(d, 0, { currentLapNum: 2, lapDistance: (k - 20) * 100 + 10, lastLapTimeInMs: 50_000 });
+      // the game times lap 1 as its frames span it on the race clock (frames 0 to 20)
+      else if (k >= 20 && k < RESET_AT) lap(d, 0, { currentLapNum: 2, lapDistance: (k - 20) * 100 + 10, lastLapTimeInMs: 20 * STEP });
       else if (k >= RESET_AT) lap(d, 0, { currentLapNum: 1, lapDistance: -6 });
       if (k === CONFIRMED) {
-        d.add('sessionHistory', { carIdx: 0, numLaps: 1, lapHistoryData: [{ lapTimeInMs: 50_100, sector1TimeMs: 16_000, sector2TimeMs: 17_000, sector3TimeMs: 17_100, lapValidBitFlags: 0b1111 }] });
+        d.add('sessionHistory', { carIdx: 0, numLaps: 1, lapHistoryData: [{ lapTimeInMs: 20 * STEP + 1, sector1TimeMs: 100, sector2TimeMs: 110, sector3TimeMs: 20 * STEP - 209, lapValidBitFlags: 0b1111 }] });
       }
     },
   })));

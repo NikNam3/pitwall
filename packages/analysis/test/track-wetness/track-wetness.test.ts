@@ -139,6 +139,7 @@ describe('track-wetness (spec 5.1)', () => {
         config: view.config,
         priors: view.priors,
         drivers: view.drivers,
+        profiles: view.profiles,
         track: view.track,
         basis: view.basis,
         outputs: view.outputs,

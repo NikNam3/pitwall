@@ -1,0 +1,71 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Race model · garage panel · association in a running session · top bar</title><style>
+@font-face { font-family:'JetBrains Mono'; src:url('../../../apps/ui/src/theme/font/JetBrainsMono%5Bwght%5D.woff2') format('woff2'); font-weight:100 800; font-display:block; }
+:root { --pw-text:#d9dbe0; --pw-textDim:#8d9199; --pw-textFaint:#5c6068; --pw-ownCar:#ffffff; --pw-bg:#000000; --pw-bgPanel:#000000; --pw-bgBand:#141416; --pw-bgRowBand:#0d0d0f; --pw-border:#25272c; --pw-grid:#1c1d21; --pw-dropTarget:#5c606859; --pw-focus:#8d9199; --pw-critical:#ff5c5c; --pw-warning:#f0b429; --pw-best:#b06cff; --pw-personalBest:#3fcf70; --pw-flagYellow:#ffd23f; --pw-flagGreen:#3fcf70; --pw-flagRed:#ff5c5c; --pw-flagBlue:#5ca8ff; --pw-compoundSoft:#d9dbe0; --pw-compoundMedium:#d9dbe0; --pw-compoundHard:#d9dbe0; --pw-series1:oklch(0.72 0.09 250); --pw-series2:oklch(0.72 0.09 40); --pw-series3:oklch(0.72 0.09 150); --pw-series4:oklch(0.72 0.09 310); --pw-series5:oklch(0.72 0.09 95); --pw-series6:oklch(0.72 0.09 200); --pw-font:'JetBrains Mono', monospace; --pw-font-px:14px; --pw-line:1.4; }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { background:var(--pw-bg); color:var(--pw-text); font-family:var(--pw-font); font-size:var(--pw-font-px); line-height:var(--pw-line); font-variant-ligatures:none; padding:24px 28px 56px; }
+h1 { font-size:var(--pw-font-px); font-weight:600; margin-bottom:4px; }
+h2 { font-size:var(--pw-font-px); font-weight:500; color:var(--pw-textDim); margin:26px 0 8px; }
+.note { color:var(--pw-textDim); max-width:150ch; margin-bottom:10px; }
+.note b { color:var(--pw-text); font-weight:500; }
+.row { display:flex; gap:24px; align-items:flex-start; flex-wrap:wrap; } .row > div { width:min-content; }
+.panel { background:var(--pw-bgPanel); display:inline-block; vertical-align:top; outline:1px dashed var(--pw-border); }
+.ph { display:flex; gap:1ch; padding:0 1ch; background:var(--pw-bgBand); white-space:nowrap; color:var(--pw-textFaint); }
+.ph .t { color:var(--pw-textDim); } .ph .sp { flex:1; } .ph .lk { color:var(--pw-text); }
+pre { font-family:inherit; font-size:inherit; line-height:inherit; padding:0 1ch; white-space:pre; }
+pre svg { display:inline-block; vertical-align:top; }
+.cap { color:var(--pw-textFaint); margin:4px 0 0; min-width:44ch; }
+.t { color:var(--pw-text); } .d { color:var(--pw-textDim); } .f { color:var(--pw-textFaint); } .w { color:var(--pw-warning); } .cr { color:var(--pw-critical); }
+.hi { color:var(--pw-ownCar); font-weight:700; }
+.me { color:var(--pw-ownCar); font-weight:700; box-shadow:inset 2px 0 0 var(--pw-text); }
+.sel { background:var(--pw-bgBand); }
+.tip { text-decoration:underline dotted var(--pw-textFaint); }
+.fld { box-shadow:inset 0 0 0 1px var(--pw-border); color:var(--pw-text); }
+.fld.on { box-shadow:inset 0 0 0 1px var(--pw-focus); color:var(--pw-ownCar); }
+.fld.bad { box-shadow:inset 0 0 0 1px var(--pw-warning); color:var(--pw-warning); }
+.btn { color:var(--pw-textDim); }
+.tab { color:var(--pw-textDim); } .tab.on { color:var(--pw-text); box-shadow:inset 0 -2px 0 var(--pw-text); }
+.topbar { display:flex; justify-content:space-between; background:var(--pw-bgBand); padding:0 1ch; white-space:nowrap; width:150ch; color:var(--pw-textDim); }
+.topbar .side { display:flex; gap:2ch; } .topbar .t { color:var(--pw-text); }
+.layer { position:relative; }
+.overlay { background:var(--pw-bgPanel); outline:1px solid var(--pw-border); position:absolute; }
+</style></head><body><h1>Race model · garage panel · association in a running session · top bar</h1>
+<div class="note">Sample: Suzuka race, L23/53. Our car Mercedes #12 (Kuhnlein, white); #63 Asymetrisch assigned by an association decision at L3; two guests unassigned (<span class="w">amber</span>; they read driver defaults). The picker is open on Williams #55; a pick commits <code>profiles.association.set</code> (an association decision, every feed of the session). SET: <code>start</code> = start association, <code>L3</code> = the lap of the decision.</div>
+<h2>The session tab (only while a session runs)</h2><div class="row"><div><div class="panel" style="width:76ch"><div class="ph"><span class="t">Garage</span><span class="sp"></span><span>Suzuka · R · L23/53</span><span><svg width="14" height="14" viewBox="0 0 14 14" style="display:inline;vertical-align:-2px"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-dasharray="2 1.4"/><circle cx="7" cy="7" r="2.1" fill="none" stroke="currentColor" stroke-width="1.1"/></svg></span></div><div class="layer"><pre> <span class="tab">track</span> <span class="f">27</span>   <span class="tab">car</span> <span class="f">11</span>   <span class="tab">tyre</span> <span class="f">10</span>   <span class="tab">driver</span> <span class="f">26</span>   <span class="tab on">session</span>   <span class="tab">stored</span>
+
+<span class="f"> ROLE           PROFILE     </span>
+ <span class="d">track         </span> Suzuka       <span class="d">start</span>
+ <span class="d">tyre 20       </span> C1           <span class="d">start</span>
+ <span class="d">tyre 19       </span> C2           <span class="d">start</span>
+ <span class="d">tyre 18       </span> C3           <span class="d">start</span>
+ <span class="d">tyre 7        </span> inter        <span class="d">start</span>
+ <span class="d">tyre 8        </span> wet          <span class="d">start</span>
+
+<span class="f">   # TEAM         CAR          AI DRIVER   PERSON       NOW    SET      </span>
+   1 Red Bull     Red Bull     Verstappen  <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+  22 Red Bull     Red Bull     Tsunoda     <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+<span class="me">  12 Mercedes     Mercedes     <span class="f">–          </span> Kuhnlein     <span class="d">human </span> <span class="d">start</span></span>
+  63 Mercedes     Mercedes     <span class="f">–          </span> Asymetrisch  <span class="d">human </span> <span class="d">L3</span>
+  16 Ferrari      Ferrari      <span class="f">–          </span> DR           <span class="d">human </span> <span class="d">start</span>
+  44 Ferrari      Ferrari      Hamilton    <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+   4 McLaren      McLaren      Norris      <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+  81 McLaren      McLaren      <span class="f">–          </span> <span class="w">unassigned  </span> <span class="d">human </span> <span class="d">start</span>
+  23 Williams     Williams     Albon       <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+<span class="sel">  55 Williams     Williams     <span class="f">–          </span> <span class="w">unassigned  </span> <span class="d">human </span> <span class="d">start</span></span>
+  14 Aston Martin Aston Martin Alonso      <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+  18 Aston Martin Aston Martin Stroll      <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+  10 Alpine       Alpine       Gasly       <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+  43 Alpine       Alpine       Colapinto   <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+   6 Racing Bulls Racing Bulls Hadjar      <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+  30 Racing Bulls Racing Bulls Lawson      <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+  31 Haas         Haas         Ocon        <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+  87 Haas         Haas         Bearman     <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+  27 Sauber       Sauber       Hülkenberg  <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span>
+   5 Sauber       Sauber       Bortoleto   <span class="f">–           </span> <span class="d">AI    </span> <span class="d">start</span></pre><div class="overlay" style="left:44ch;top:29.4em;width:14ch"><pre style="padding:0"><span class="sel"> none         </span>
+ Asymetrisch
+ DR
+ Kuhnlein
+<span class="btn"> + person</span></pre></div></div></div></div></div>
+<h2>Top bar · two human roles unassigned (a click opens the session tab)</h2><div class="topbar"><div class="side"><span class="t">race</span><span>Suzuka race</span><span class="t">RACE</span><span class="t">L23/53</span><span>0:41:12</span><span>green</span><span>unassigned <span class="t">2</span></span></div><div class="side"><span>feed ok · 0.1 % loss</span><span>realism on</span></div></div>
+<h2>Top bar · every human role assigned: no segment</h2><div class="topbar"><div class="side"><span class="t">race</span><span>Suzuka race</span><span class="t">RACE</span><span class="t">L23/53</span><span>0:41:12</span><span>green</span></div><div class="side"><span>feed ok · 0.1 % loss</span><span>realism on</span></div></div>
+<h2>Top bar · a profile edited during the session (a new run snapshot from L12)</h2><div class="topbar"><div class="side"><span class="t">race</span><span>Suzuka race</span><span class="t">RACE</span><span class="t">L23/53</span><span>0:41:12</span><span>green</span><span>profiles <span class="t">L12</span></span><span>unassigned <span class="t">1</span></span></div><div class="side"><span>feed ok · 0.1 % loss</span><span>realism on</span></div></div>
+</body></html>

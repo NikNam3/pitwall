@@ -19,7 +19,10 @@
 //   to finished mid-lap is not finished by that alone: its push ends, `inLap`.
 // Every `finished` transition and every return from `notCompeting` is not yet seen (C19). The facts behind each rule:
 // docs/research/09-situations-inventory.md §1.9, §2.1-2.4, §2.10.
-import { carId as toCarId, type FrameNumber, type Metres, type MachineId, type OpenSpan, type SessionTime, type SpanDeclaration, type WeekendPhaseKind } from '@pitwall/domain';
+import type { FrameNumber, MachineId, OpenSpan, SpanDeclaration } from '@pitwall/domain/facts';
+import { carId as toCarId, type SessionTime } from '@pitwall/domain/ids';
+import type { Metres } from '@pitwall/domain/units';
+import type { WeekendPhaseKind } from '@pitwall/domain/weekend-phase';
 import type { CarSignals } from '../../signals/types.ts';
 import type { DeepReadonly } from '../../util/deep-readonly.ts';
 import { CAR_STATUS } from '../car-status/in-session.ts';

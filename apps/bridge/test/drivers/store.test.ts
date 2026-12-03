@@ -68,7 +68,7 @@ function driverSession(uid: string, o: { startedAt: string; slots: SlotSpec[]; w
   const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
   const projection: ProjectionState = {
     laps: o.slots.flatMap((s) => range(s.laps ?? 5).map((n) => lap(s.car, n, { lapTimeMs: 90_000 + n, frame: frameOf(n) }))),
-    stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [],
+    stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [],
     spans: {
       [CAR_DRIVER]: o.slots.flatMap(driverSpans),
       'weekend-phase': [span('weekend-phase', phaseKind, { detail: phaseDetail, startFrame: 0, endFrame: frameOf(99) })],
@@ -78,8 +78,8 @@ function driverSession(uid: string, o: { startedAt: string; slots: SlotSpec[]; w
   const row: DriverSessionRow = {
     sessionUid: uid as SessionUid, weekendId: o.weekendId ?? 'W1', seasonId: 'S1', playerCar: car(0), teammateCar: null,
     trackId: o.trackId ?? TRACK, startedAt: o.startedAt, pwrecPath: null, settings: { aiDifficulty: 90 }, kind: phaseKind === 'pending' ? 'none' : phaseKind,
-    cars: o.slots.map((s) => ({ carId: car(s.car), carKey: { teamId: s.team, raceNumber: s.number }, driver: s.name === null ? unknown('notReceived') : known(s.name, 0) })),
-    rulesVersion: o.rulesVersion ?? 'current', complete: true, track: unknown('notApplicable'), aiDifficulty: known(90, 0),
+    cars: o.slots.map((s) => ({ carId: car(s.car), carKey: { teamId: s.team, raceNumber: s.number }, driver: s.name === null ? unknown('notReceived') : known(s.name, 0), driverId: null })),
+    rulesVersion: o.rulesVersion ?? 'current', complete: true, track: unknown('notApplicable'), aiDifficulty: known(90, 0), startBasis: null,
     stale: false, phase, projection,
   };
   return o.stale === true ? staleOf(row) : row;
@@ -90,7 +90,7 @@ function staleOf(s: DriverSessionRow): DriverSessionRow {
   return {
     sessionUid: s.sessionUid, weekendId: s.weekendId, seasonId: s.seasonId, playerCar: s.playerCar, teammateCar: s.teammateCar, trackId: s.trackId,
     startedAt: s.startedAt, pwrecPath: s.pwrecPath, settings: s.settings, kind: s.kind, cars: s.cars, rulesVersion: 'old', complete: s.complete, track: s.track,
-    aiDifficulty: s.aiDifficulty, stale: true, projection: undefined,
+    startBasis: s.startBasis, aiDifficulty: s.aiDifficulty, stale: true, projection: undefined,
   };
 }
 

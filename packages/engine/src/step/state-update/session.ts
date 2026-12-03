@@ -1,4 +1,5 @@
-import { toSessionTime, type ForecastSample, type GameSettings, type SessionState } from '@pitwall/domain';
+import { toSessionTime } from '@pitwall/domain/ids';
+import type { ForecastSample, GameSettings, RaceLength, SessionState } from '@pitwall/domain/session';
 import type { SessionPacket } from '@pitwall/protocol';
 import type { SessionSignals } from '../../signals/types.ts';
 import { pick } from '../pick.ts';
@@ -49,7 +50,12 @@ const settingsFrom = (p: SessionPacket): GameSettings => ({
   formationLap: p.formationLap === 1,
   aiDifficulty: p.aiDifficulty,
   gameMode: p.gameMode,
+  raceLength: raceLengthOf(p.sessionLength),
 });
+
+/** R56: `m_sessionLength` 2 very short … 7 full; 0 (none), 1 and any code the spec does not list read as 'unknown'. */
+const RACE_LENGTH: Readonly<Record<number, RaceLength>> = { 2: 'veryShort', 3: 'short', 4: 'medium', 5: 'mediumLong', 6: 'long', 7: 'full' };
+const raceLengthOf = (code: number): RaceLength | 'unknown' => (Object.hasOwn(RACE_LENGTH, code) ? RACE_LENGTH[code] : undefined) ?? 'unknown';
 
 /**
  * The forecast of this session: the game sends the samples of every session of the weekend, each with its session type

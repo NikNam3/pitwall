@@ -1,4 +1,4 @@
-import type { DriverProfile, Insight, Known, PriorsSnapshot, SessionTime, TrackData } from '@pitwall/domain';
+import type { DriverProfile, Insight, Known, PriorsSnapshot, ProfilesView, SessionTime, TrackData } from '@pitwall/domain';
 import type { FrameMetrics } from '../frame/metrics.ts';
 import type { HistoryDelta, Projection } from '../log/types.ts';
 import type { Situation } from '../situations/situation.ts';
@@ -22,9 +22,13 @@ export type Cadence = 'frame' | { hz: number } | 'lapCompleted' | 'pitStop' | 's
  * A change an `onChange` cadence runs on: a change tag (C40); `leaderLap`, a lap record with `positionAtEnd` 1 appended;
  * `ourLap`, a lap record (any status) of one of our cars (the player's or the teammate's) appended (SP4.3b spec §8.1);
  * `sessionSettings`, the session's game settings differ from those at the unit's last run (the `session` tag alone
- * also marks every other Session packet value).
+ * also marks every other Session packet value); `basis`, the basis in `view.basis` differs from the one at the unit's
+ * last run (a `basisChosen` decision, or the session-start basis entering); `profiles`, `view.profiles`' snapshot
+ * fingerprint or association differs from the one at the unit's last run (the start snapshot entering at `startAt`, a
+ * `snapshotChosen`, an `association` decision; race model M8, review B1). Both are scheduler-derived, not change tags
+ * (C40), and count as affecting the unit whatever it reads.
  */
-export type ChangeTrigger = ChangeTag | 'leaderLap' | 'ourLap' | 'sessionSettings';
+export type ChangeTrigger = ChangeTag | 'leaderLap' | 'ourLap' | 'sessionSettings' | 'basis' | 'profiles';
 
 /**
  * What a calculator reads: a part of the engine state, the feed health, the run's driver profiles (`view.drivers`,
@@ -50,7 +54,7 @@ export type FeedMetricsView = FrameMetrics & {
  * Everything a calculator or analysis may see (C39), read-only: the live state, the situation (the machine's open spans
  * and the weekend phase, C20), the history (the projection, C28; with `situation` it answers membership, so the view is
  * a `MembershipSource`, C26), the delta and change tags, the basis's sessions, the config, the priors, the
- * track, the driver profiles, the feed health and the outputs of the units it reads.
+ * track, the driver profiles, the run snapshot (`profiles`), the feed health and the outputs of the units it reads.
  */
 export type EngineView = {
   /** The live state (C8): values only; no open trackers, log, signals (C13), projection or frame number. */
@@ -82,6 +86,13 @@ export type EngineView = {
    * it applies to is the car-driver sub-machine's (C17). A unit that reads it declares `drivers` in its `reads`.
    */
   drivers: readonly Known<DeepReadonly<DriverProfile>>[];
+  /**
+   * The profiles a unit may see (C39, C62a, C62c): from the run snapshot in force (the one the projection's newest
+   * `snapshotChosen` decision names, else the session-start one), the association at the frame and the values of every
+   * profile it names for a role plus every population profile's; `notApplicable` without a snapshot. A unit that reads
+   * it declares `decisions` in its `reads`.
+   */
+  profiles: Known<DeepReadonly<ProfilesView>>;
   feed: FeedMetricsView;
   /** Outputs of the calculators run before this one in the same pass. */
   outputs: ReadonlyMap<CalculatorId, unknown>;

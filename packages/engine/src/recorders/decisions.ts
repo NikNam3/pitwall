@@ -2,7 +2,7 @@
 // frame it was committed at (`RecorderInput.decisions`), and the recorder appends it as a `decisions` fact describing
 // that frame. It reads nothing else and keeps no open state. A flashback voids a decision like any fact (C27a); the
 // runner gives a kept frame's decisions again when a rewind replays it.
-import type { DecisionRecord } from '@pitwall/domain';
+import type { DecisionRecord } from '@pitwall/domain/records';
 import type { Recorder } from '../step/types.ts';
 
 export const decisionsRecorder: Recorder<Record<string, never>> = {

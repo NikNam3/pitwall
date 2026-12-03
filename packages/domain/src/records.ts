@@ -1,14 +1,16 @@
 // History entries (spec 6.3): append-only facts about the session.
 import type { DamageParts } from './analyses/damage.ts';
 import type { SessionBasis } from './basis.ts';
+import type { ProfileId, ProfileRole } from './profile-refs.ts';
 import type { ActualCompound, VisualCompound } from './compounds.ts';
 import type { TyreSet } from './car.ts';
 import type { Corners } from './corners.ts';
 import type { FactRef, FrameNumber } from './facts.ts';
-import type { Policy } from './forecast.ts';
+import type { Policy } from './policy.ts';
 import type { Slot } from './plan-slots.ts';
 import type { CarId, SessionTime } from './ids.ts';
 import type { Known } from './known.ts';
+import type { Weather } from './session.ts';
 import type { Celsius, Joules, Kg, Ms, Percent, Ratio } from './units.ts';
 
 /** The lowest and highest value a channel had over a span, e.g. one lap. */
@@ -107,6 +109,13 @@ export type PenaltyRecord = {
   frame: FrameNumber;
 };
 
+/**
+ * The track's weather as live state holds it (race model Plan 2 P0; W1's recorder appends one at the first frame with
+ * the weather known, at every change of one of its three fields and at the first frame after formation, C29): the
+ * current weather, the track's and the air's temperature. No forecast field (R19: the forecast's rain chance is not rain).
+ */
+export type WeatherRecord = { frame: FrameNumber; at: Ms; weather: Known<Weather>; trackTempC: Known<number>; airTempC: Known<number> };
+
 export type RaceEventKind =
   | 'overtake'
   | 'collision'
@@ -164,7 +173,8 @@ export type MiniSectorCrossing = {
  * priors snapshot it chose (`null` without one, C62a); the snapshot's entries live in the priors sidecar.
  * `planCommitted` carries the whole policy the user chose for one of our cars, thresholds included, as they saw it
  * (SP4.3b spec §8.2): followed exactly until replaced or cleared; `planCleared` drops the car's plan. `basisChosen`
- * names the basis the user chose (C62): its sessions, never their data.
+ * names the basis the user chose (C62): its sessions, never their data. `snapshotChosen` names the run snapshot in force
+ * from then on by its fingerprint (C62a), `association` the profile (or none) one profile role names from then on (C62c).
  */
 export type DecisionRecord =
   | { kind: 'calibrationChosen'; setId: string | null; snapshot: string | null; frame: FrameNumber }
@@ -172,7 +182,9 @@ export type DecisionRecord =
   | { kind: 'planSaved'; carId: CarId; slot: Slot; policy: Policy; frame: FrameNumber }
   | { kind: 'planRemoved'; carId: CarId; slot: Slot; frame: FrameNumber }
   | { kind: 'planCleared'; carId: CarId; frame: FrameNumber }
-  | { kind: 'basisChosen'; basis: SessionBasis; frame: FrameNumber };
+  | { kind: 'basisChosen'; basis: SessionBasis; frame: FrameNumber }
+  | { kind: 'snapshotChosen'; snapshot: string; frame: FrameNumber }
+  | { kind: 'association'; role: ProfileRole; profile: ProfileId | null; frame: FrameNumber };
 
 /** A decision as it enters the engine, before the recorder gives it its frame (C10): one kind at a time. */
 export type GivenDecision = DecisionRecord extends infer D ? (D extends DecisionRecord ? Omit<D, 'frame'> : never) : never;

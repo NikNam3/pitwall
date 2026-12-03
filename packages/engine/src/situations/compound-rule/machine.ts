@@ -3,7 +3,9 @@
 // formation and startLights), which waives the rule (`waived`, C17); waived is final. Whether a car met the rule by running
 // two dry compounds is a judgement for an analysis (C43). Every car slot has a span from the first frame on, joined
 // (nothing tells whether the race is under way, as in car-flags).
-import { compoundRuleSpans, type FrameNumber, carId as toCarId, type OpenSpan, type SessionTime } from '@pitwall/domain';
+import type { FrameNumber, OpenSpan } from '@pitwall/domain/facts';
+import { carId as toCarId, type SessionTime } from '@pitwall/domain/ids';
+import { spans as compoundRuleSpans } from '@pitwall/domain/situations/compound-rule';
 import type { MachineStep, SubMachine } from '../machine.ts';
 import { sameEntries } from '../same-entries.ts';
 

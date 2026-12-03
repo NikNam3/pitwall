@@ -10,6 +10,8 @@ import { initFor, runScenario } from '../support/run.ts';
 import { after, runAll, STEP, timeline } from '../support/runner.ts';
 
 const car0 = (d: FrameDraft) => d.lapData.lapData[0]!;
+/** A frame every 30 s: a lap of three frames spans 90 s on the race clock, the lap time the game reports for it. */
+const FRAME_MS = 30_000;
 const val = <T>(v: T) => expect.objectContaining({ known: true, value: v });
 const NO = (reason: string) => expect.objectContaining({ known: false, reason });
 /** Frames 0–2 are lap 1, frame 3 completes it (lap 2 begins), frame 4 is lap 2. */
@@ -18,7 +20,7 @@ const complete = (d: FrameDraft) => { if (d.index >= 3) Object.assign(car0(d), {
 describe('lap end samples', () => {
   // The protocol order is RL, RR, FL, FR.
   it('lap end samples wear per corner from the completing frame', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(5, (d) => {
       complete(d);
       if (d.index === 2) d.add('carDamage', { carDamageData: { 0: { tyresWear: [9, 9, 9, 9] } } });
       if (d.index === 3) d.add('carDamage', { carDamageData: { 0: { tyresWear: [1, 2, 3, 4] } } });
@@ -29,7 +31,7 @@ describe('lap end samples', () => {
   });
 
   it('ers deployed is the value before the per-lap reset', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(5, (d) => {
       complete(d);
       const s = d.status.carStatusData[0]!;
       if (d.index === 1) Object.assign(s, { ersDeployedThisLap: 1_000_000, ersHarvestedThisLapMguk: 400_000, ersHarvestedThisLapMguh: 100_000 });
@@ -42,7 +44,7 @@ describe('lap end samples', () => {
   });
 
   it('a rival hidden by realism has unknown(\'realism\') samples', () => {
-    const frames = new ScenarioBuilder({ cars: 6 }).frames(5, (d) => {
+    const frames = new ScenarioBuilder({ cars: 6, stepMs: FRAME_MS }).frames(5, (d) => {
       d.add('carDamage');
       if (d.index >= 3) Object.assign(d.lapData.lapData[3]!, { currentLapNum: 2, lastLapTimeInMs: 90_000 });
     }).build();
@@ -58,7 +60,7 @@ describe('lap end samples', () => {
   it('confirmed record keeps the provisional samples', () => {
     const history = { carIdx: 0, numLaps: 2, lapHistoryData: [
       { lapTimeInMs: 90_000, sector1TimeMs: 30_000, sector2TimeMs: 30_000, sector3TimeMs: 30_000, lapValidBitFlags: 0b1111 }, { lapValidBitFlags: 0b1111 }] };
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(5, (d) => {
       complete(d);
       if (d.index === 3) d.add('carDamage', { carDamageData: { 0: { tyresWear: [1, 2, 3, 4], frontLeftWingDamage: 7 } } });
       if (d.index === 3) Object.assign(d.status.carStatusData[0]!, { ersStoreEnergy: 2_000_000 });
@@ -77,7 +79,7 @@ describe('lap end samples', () => {
     // Front-left surface per frame 0–4: 80, 95, 70 (lap 1), 85 (the completing frame, after the line: lap 2), 200 (lap 2).
     const surface = [80, 95, 70, 85, 200];
     const pressure = [23, 24, 22, 23, 30];
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(5, (d) => {
       complete(d);
       const t = d.telemetry.carTelemetryData[0]!;
       Object.assign(t, { tyresSurfaceTemperature: [60, 60, surface[d.index]!, 60], tyresPressure: [21, 21, pressure[d.index]!, 21],
@@ -93,7 +95,7 @@ describe('lap end samples', () => {
 
   it('a channel no frame of the lap had is unknown in channelRange', () => {
     // A surface-only session (tyreTemperature 0) has no carcass temperature.
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).session({ tyreTemperature: 0 }).frames(5, complete));
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).session({ tyreTemperature: 0 }).frames(5, complete));
     expect(st.history.laps[0]!.channelRange.tyres.fl.carcassC.known).toBe(false);
   });
 });
@@ -107,7 +109,7 @@ describe('lap end tyre sets and carcass mean', () => {
   const corners = <T>(v: T) => ({ fl: v, fr: v, rl: v, rr: v });
 
   it('a lap end records every set as the live state has it at the lap end: the game order, every field, the fitted flag', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(5, (d) => {
       complete(d);
       // an earlier packet during the lap; the completing frame's packet is the one the record carries
       if (d.index === 1) d.add('tyreSets', tyreSetsOf(0, { 0: setData(18, 16, 1, 1, 20) }));
@@ -127,7 +129,7 @@ describe('lap end tyre sets and carcass mean', () => {
   });
 
   it("a rival hidden by realism has unknown('realism') sets and carcass mean", () => {
-    const frames = new ScenarioBuilder({ cars: 6 }).frames(5, (d) => {
+    const frames = new ScenarioBuilder({ cars: 6, stepMs: FRAME_MS }).frames(5, (d) => {
       d.add('carDamage');
       d.add('tyreSets', { carIdx: 3, fittedIdx: 0, tyreSetData: { 0: setData(18, 16, 5, 1, 20) } });
       if (d.index >= 3) Object.assign(d.lapData.lapData[3]!, { currentLapNum: 2, lastLapTimeInMs: 90_000 });
@@ -142,7 +144,7 @@ describe('lap end tyre sets and carcass mean', () => {
   it("the carcass mean is the mean of the lap's carcass samples per corner; the completing frame belongs to the next lap", () => {
     // Inner temperature per frame 0–4 (protocol order RL, RR, FL, FR): lap 1 is frames 0–2; frames 3–4 (200) are lap 2.
     const inner = [[90, 80, 100, 70], [93, 80, 103, 72], [96, 80, 106, 74], [200, 200, 200, 200], [200, 200, 200, 200]];
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(5, (d) => {
       complete(d);
       Object.assign(d.telemetry.carTelemetryData[0]!, { tyresInnerTemperature: inner[d.index]! });
     }));
@@ -152,7 +154,7 @@ describe('lap end tyre sets and carcass mean', () => {
   it("a lap the engine joined after its start has the carcass mean of the samples it saw, and the sets as at the lap end", () => {
     // joined at 1200 m of lap 1: frames 0–2 are what the engine saw of it
     const inner = [[90, 90, 90, 90], [100, 100, 100, 100], [110, 110, 110, 110], [200, 200, 200, 200]];
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(4, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(4, (d) => {
       complete(d);
       if (d.index === 0) Object.assign(car0(d), { lapDistance: 1_200, currentLapTimeInMs: 20_000 });
       Object.assign(d.telemetry.carTelemetryData[0]!, { tyresInnerTemperature: inner[d.index]! });
@@ -164,12 +166,12 @@ describe('lap end tyre sets and carcass mean', () => {
   });
 
   it("surface only (no carcass temperature from the game): the carcass mean is unknown('notApplicable')", () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).session({ tyreTemperature: 0 }).frames(5, complete));
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).session({ tyreTemperature: 0 }).frames(5, complete));
     expect(st.history.laps[0]!.carcassMeanC).toEqual(corners(NO('notApplicable')));
   });
 
   it("a corner with no carcass sample in the lap is unknown('insufficientData'), even when the completing frame has one", () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(5, (d) => {
       complete(d);
       if (d.index < 3) d.drop('telemetry');
       else Object.assign(d.telemetry.carTelemetryData[0]!, { tyresInnerTemperature: [100, 100, 100, 100] });
@@ -178,14 +180,14 @@ describe('lap end tyre sets and carcass mean', () => {
   });
 
   it('a car whose sets never arrived has its live reason: notReceived', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(5, complete));
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(5, complete));
     expect(st.history.laps[0]!.tyreSets).toEqual(NO('notReceived'));
   });
 
   it('the confirmed record keeps the provisional sets and carcass mean', () => {
     const history = { carIdx: 0, numLaps: 2, lapHistoryData: [
       { lapTimeInMs: 90_000, sector1TimeMs: 30_000, sector2TimeMs: 30_000, sector3TimeMs: 30_000, lapValidBitFlags: 0b1111 }, { lapValidBitFlags: 0b1111 }] };
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(5, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(5, (d) => {
       complete(d);
       Object.assign(d.telemetry.carTelemetryData[0]!, { tyresInnerTemperature: d.index < 3 ? [90, 90, 100, 100] : [200, 200, 200, 200] });
       if (d.index === 3) d.add('tyreSets', tyreSetsOf(0, { 0: setData(18, 16, 30, 1, 20) }));
@@ -206,7 +208,7 @@ describe('damageChange events', () => {
   const wing = (pct: number) => (d: FrameDraft) => { d.add('carDamage', { carDamageData: { 0: { frontLeftWingDamage: pct } } }); };
 
   /** Runs one car whose front-left wing reads `plan[i]` % in frame i. */
-  const wingPlan = (plan: number[]) => runScenario(new ScenarioBuilder({ cars: 1 }).frames(plan.length, (d) => wing(plan[d.index]!)(d)));
+  const wingPlan = (plan: number[]) => runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(plan.length, (d) => wing(plan[d.index]!)(d)));
   /** The damageChange of frame `i` of `frames`: at its time, describing its frame number `i + 1` (C26). */
   const wingChange = (frames: readonly Frame[], i: number, fromPct: number, toPct: number) =>
     ({ at: frames[i]!.sessionTime, kind: 'damageChange', carId: 0, params: { part: 'frontLeftWingPct', fromPct, toPct }, frame: i + 1 });
@@ -235,7 +237,7 @@ describe('damageChange events', () => {
   });
 
   it('every rising part is one event of its own, named as in DamageParts', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(2, (d) => {
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(2, (d) => {
       d.add('carDamage', { carDamageData: { 0: d.index === 0 ? {} : { gearBoxDamage: 5, engineDamage: 8 } } });
     }));
     const params = st.history.events.filter((e) => e.kind === 'damageChange').map((e) => e.params);
@@ -248,7 +250,7 @@ describe('damageChange events', () => {
    * applied at 9 s with or without a Car Damage reading: a reading is a car whose condition Car Damage updated at that
    * time (`updatedAt.damage`), since a recorder reads the live state, not the frame (C10).
    */
-  const baseline = () => runScenario(new ScenarioBuilder({ cars: 1 }).frames(1, wing(0))).st;
+  const baseline = () => runScenario(new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).frames(1, wing(0))).st;
   const AT = 9000;
   /** Appends to the state's log as the engine's writer does (only the log's own tests import `log/log.ts`, C28). */
   const writerOf = (st: EngineState): LogWriter => ({

@@ -19,7 +19,7 @@
 import { carId, type CarId, type FrameNumber, type LapRecord, type McRow, type NoiseCompound, type Policy, type Slot, type Span, type StrategyOutput, type TyreSet } from '@pitwall/domain';
 import { createRng, type EngineView, type StoredSession, type BasisContext } from '@pitwall/engine/readers';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { history, lap } from '../../../../test-support/builders/index.ts';
+import { history, lap, storedBasisFields } from '../../../../test-support/builders/index.ts';
 import type * as mc from '../../src/race-monte-carlo/index.ts';
 import type { McInput, McResult } from '../../src/race-monte-carlo/index.ts';
 import { prefillOf, prepareStrategy, runStrategy } from '../../src/strategy/index.ts';
@@ -87,6 +87,7 @@ function qualifyingBefore(view: EngineView): BasisContext {
     playerCar: carId(view.live.playerCar),
     cars: seated.map((c) => ({ carId: c.id, carKey: { teamId: c.identity.teamId, raceNumber: c.identity.raceNumber } })),
     projection: history({ laps, spans }),
+    ...storedBasisFields(),
   };
   const player = seated.find((c) => c.id === view.live.playerCar)!;
   return { basis: { practice: [], qualifying: null }, player: { teamId: player.identity.teamId, raceNumber: player.identity.raceNumber }, sessions: [session] };

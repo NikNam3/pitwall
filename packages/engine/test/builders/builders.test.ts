@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decode, PACKET_SIZES, type PacketName } from '@pitwall/protocol';
-import { buildPacket, headerFor, packetBytes, ScenarioBuilder } from './index.ts';
+import { buildPacket, headerFor, packetBytes, ScenarioBuilder, spannedLapTimes } from './index.ts';
 
 describe('buildPacket', () => {
   it.each(Object.keys(PACKET_SIZES) as PacketName[])('%s encodes to its spec size and decodes back equal', (name) => {
@@ -56,5 +56,11 @@ describe('ScenarioBuilder', () => {
     expect(ps[0]!.packet).toMatchObject({ packetId: 1, header: { sessionUid: 42n } });
     expect(ps.every((p, i) => i === 0 || p.receivedAtMs >= ps[i - 1]!.receivedAtMs)).toBe(true);
     expect(ps.at(-1)!.receivedAtMs).toBe(48);
+  });
+});
+
+describe('spannedLapTimes', () => {
+  it('reports on each frame the last lap as its frames span it, `before` until the first change', () => {
+    expect(spannedLapTimes([1, 1, 2, 2, 2, 3, 2, 2, 3], 10, 80)).toEqual([80, 80, 20, 20, 20, 30, 10, 10, 20]);
   });
 });

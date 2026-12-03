@@ -3,7 +3,9 @@
 // `notEnabledYet` and DRSE and DRSD do not count. After it, DRSE opens `drsOn` and a DRSD opens `drsOff` with its reason
 // (a new span when the reason changes). A race joined after the lights out opens `drsOff` with reason `safetyCar` while
 // neutralised, `redFlag` while suspended, and `drsOn` otherwise (supervisor rulings). Inventory 1.4 and 4.
-import { raceControlRaceSpans, type FrameNumber, type DrsOffReason, type OpenSpan, type SessionTime } from '@pitwall/domain';
+import type { FrameNumber, OpenSpan } from '@pitwall/domain/facts';
+import type { SessionTime } from '@pitwall/domain/ids';
+import { spans as raceControlRaceSpans, type DrsOffReason } from '@pitwall/domain/situations/race-control-race';
 import type { SituationEvent } from '../../signals/types.ts';
 import type { MachineInput, MachineStep, SubMachine } from '../machine.ts';
 

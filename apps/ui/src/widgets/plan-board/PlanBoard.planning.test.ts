@@ -182,12 +182,15 @@ describe('plan board: the planning round per the mockup', () => {
 });
 
 describe('plan board: the planning inputs as two lines (SP4.3f Task 11, mockup round 2)', () => {
-  it('line 1 holds GRID, LAPS, SETS and nothing else', () => {
+  // Ported by race model Plan 2, U1 (contract change 10, R73): LENGTH, the race-length select, after LAPS
+  // (PlanBoard.race-length.test.ts).
+  it('line 1 holds GRID, LAPS, LENGTH, SETS and nothing else', () => {
     const { container: c } = mount(cases.planningRound);
     const set = get(get(c, 'inputs'), 'inputs-set');
     expect(set.matches('div.line')).toBe(true);
-    expect(textOf(set)).toMatch(/^GRID\s+P8\s+LAPS\s+SETS\b/);
-    expect(idsIn(set)).toEqual(['laps', 'sets']);
+    expect(textOf(set)).toMatch(/^GRID\s+P8\s+LAPS\s+LENGTH\b/);
+    expect(textOf(set)).toMatch(/\bSETS\b/);
+    expect(idsIn(set)).toEqual(['laps', 'length', 'sets']);
     expect(set.querySelectorAll('button')).toHaveLength(0);
     for (const part of ['RAIN', 'imported', 'save']) expect(textOf(set), part).not.toContain(part);
     expect(textOf(set)).not.toMatch(/\bN\b/);
@@ -311,7 +314,7 @@ describe('plan board: the planning controls invoke commands (C72–C74)', () => 
     await fireEvent.input(laps);
     expect(mocks.invoke).not.toHaveBeenCalled();
     await fireEvent.change(laps);
-    expect(mocks.invoke.mock.calls).toEqual([['plans.race.set', { feedId: LINK.feedId, race: { laps: 52, sets: 'carried', conditions: { kind: 'imported' } } }]]);
+    expect(mocks.invoke.mock.calls).toEqual([['plans.race.set', { feedId: LINK.feedId, race: { laps: 52, sets: 'carried', conditions: { kind: 'imported' }, raceLength: null } }]]);
     expect(sent).toEqual([]);
   });
 

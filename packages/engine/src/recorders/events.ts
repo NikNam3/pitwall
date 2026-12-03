@@ -1,4 +1,4 @@
-import { MAX_CARS } from '@pitwall/domain';
+import { MAX_CARS } from '@pitwall/domain/ids';
 import type { Recorder } from '../step/types.ts';
 import { recordDamageChanges, type DamageReadings } from './damage-changes.ts';
 

@@ -16,8 +16,8 @@
   // is imported or computed), the last line (`save` with a rejection, or the actions or the picker) is pinned at the
   // bottom, spare rows are blank lines above it; DP lines that do not fit are dropped, bottom up (layout.ts).
   import type { ActionOutcome } from '@pitwall/contracts';
-  import type { NoiseCompound, RaceAssumptions, Slot, Weather } from '@pitwall/domain';
-  import { IMPORTED, PLAN_SLOTS } from '@pitwall/domain';
+  import type { NoiseCompound, RaceAssumptions, RaceLength, Slot, Weather } from '@pitwall/domain';
+  import { IMPORTED, PLAN_SLOTS, RACE_LENGTHS } from '@pitwall/domain';
   import { getUiActions } from '../../kit/actions.ts';
   import { getWidgetCommands } from '../../kit/commands.ts';
   import { COMPOUND_MARK } from '../../kit/compound/compound-mark.ts';
@@ -30,7 +30,7 @@
   import { anyOverridden, changeRow, conditionRows, draftOf, enteredFrom, WEATHERS, withAdded, type DraftRow, type RowChange } from './conditions.ts';
   import * as draftOps from './draft.ts';
   import { changedFields, COMPOUNDS, draftOf as slotDraftOf, entryOf, NEW_START, policyOfDraft, type Changed, type Draft } from './draft.ts';
-  import { dimRole, headerRole, lineRole, rejectedRole } from './emphasis.ts';
+  import { dimRole, headerRole, lineRole, noPlanRole, rejectedRole } from './emphasis.ts';
   import { addRowFits, beforeSave, columnsOf, CONDITIONS_COLS, dpLinesFit, GAME_SLOTS, GAP, INPUTS_LINES, LEAD, widthOf } from './layout.ts';
   import { actionsShown, conditionShown, variantOf } from './presentation.ts';
   import { boardRows, freeSlot, type BoardTable, type DpLine, type SlotLine, type StopCount } from './rows.ts';
@@ -57,6 +57,7 @@
   let lapsDraft = $state<string | null>(null);
   let lapsRejected = $state<string | null>(null);
   let setsRejected = $state<string | null>(null);
+  let lengthRejected = $state<string | null>(null);
   let entries = $state<Partial<Record<Slot, Draft>>>({});
   let entryRejected = $state<Partial<Record<Slot, Rejection>>>({});
   /** The bridge's message of the last rejected command or action that marks no field (C73). */
@@ -74,7 +75,12 @@
   const job = $derived(planning ? (data.preview as typeof data.preview | undefined) : (data.plan as typeof data.plan | undefined));
   const reason = $derived(planning && round === undefined ? 'notApplicable' : job !== undefined && !job.value.known ? job.value.reason : undefined);
   const value = $derived<BoardTable | undefined>(reason === undefined && job?.value.known === true ? job.value.value : undefined);
-  const view = $derived(value === undefined ? undefined : boardRows(value, mode));
+  /**
+   * Race model Plan 2, U1 (contract change 10, R73): while the round's race-length setting is not set no planning job
+   * runs: the board draws `no plan · LENGTH` in place of the plan (an earlier result included) and N the absent mark.
+   */
+  const noLength = $derived(round !== undefined && round.race.raceLength === null);
+  const view = $derived(value === undefined || noLength ? undefined : boardRows(value, mode));
   const places = $derived(view === undefined ? 0 : (view.slots.find((l) => l.pmf.length > 0)?.pmf.length ?? view.dp[0]?.pmf.length ?? 0));
   const cols = $derived(columnsOf(variant, mode));
   const width = $derived(widthOf(cols, mode, places));
@@ -215,7 +221,7 @@
       lapsDraft = null;
       return;
     }
-    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps: Number(typed.trim()), sets: round.race.sets, conditions: round.race.conditions } });
+    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps: Number(typed.trim()), sets: round.race.sets, conditions: round.race.conditions, raceLength: round.race.raceLength } });
     if (lapsDraft !== typed) return;
     if (outcome.ok) {
       lapsDraft = null;
@@ -227,8 +233,18 @@
     const laps = round?.race.laps ?? null;
     if (round === undefined || laps === null) return;
     setsRejected = null;
-    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets, conditions: round.race.conditions } });
+    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets, conditions: round.race.conditions, raceLength: round.race.raceLength } });
     setsRejected = outcome.ok ? null : (outcome.message ?? text.rejectedNoReason);
+  }
+  /**
+   * Commits the race-length setting (R73): one command with the round's other inputs as they are, laps `null` included;
+   * the bridge validates it (C73).
+   */
+  async function commitLength(raceLength: RaceLength): Promise<void> {
+    if (round === undefined) return;
+    lengthRejected = null;
+    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps: round.race.laps, sets: round.race.sets, conditions: round.race.conditions, raceLength } });
+    lengthRejected = outcome.ok ? null : (outcome.message ?? text.rejectedNoReason);
   }
   /** The round's race laps: the bridge's suggestion until entered; `null` while neither is known. */
   const entered = $derived(round?.race.laps ?? null);
@@ -265,7 +281,7 @@
   const bodyLines = $derived(
     editing
       ? 1 + drafts.length + (addShown ? 1 : 0)
-      : reason !== undefined
+      : noLength || reason !== undefined
         ? 1
         : view === undefined
           ? 0
@@ -302,7 +318,7 @@
     actionRejected = null;
     const edit = ++conditionsEdit;
     if (conditions === null || laps === null) return;
-    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets: round.race.sets, conditions } });
+    const outcome = await commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets: round.race.sets, conditions, raceLength: round.race.raceLength } });
     // a later edit (or closing the editor) supersedes this outcome
     if (edit !== conditionsEdit) return;
     if (outcome.ok) {
@@ -332,7 +348,7 @@
     conditionsDraft = null;
     rainTyped = {};
     conditionRejected = null;
-    void outcomeOf(commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets: round.race.sets, conditions: IMPORTED } }));
+    void outcomeOf(commands.invoke('plans.race.set', { feedId: link.feedId, race: { laps, sets: round.race.sets, conditions: IMPORTED, raceLength: round.race.raceLength } }));
   }
 </script>
 
@@ -461,7 +477,7 @@
       >{/if}</div>
 {/snippet}
 
-<!-- The inputs (mockup round 2 `inputsLines`): line 1 what the user sets (GRID, LAPS, SETS); line 2 what is imported or
+<!-- The inputs (mockup round 2 `inputsLines`): line 1 what the user sets (GRID, LAPS, LENGTH, SETS); line 2 what is imported or
      computed (the conditions' source label, N, RAIN with its button, `computing` while the job runs). -->
 {#snippet inputsLines()}
   <div class="block" data-testid="inputs">
@@ -481,7 +497,18 @@
       value={lapsDraft ?? (entered === null ? '' : formatWhole(entered))}
       oninput={(e) => typeLaps(e.currentTarget.value)}
       onchange={() => void commitLaps()}
-    />{GAP}{GAP}{GAP}<span style:color={role(headerRole)}>{text.inputs.sets}</span> <select
+    />{GAP}{GAP}{GAP}<span style:color={role(headerRole)}>{text.inputs.length}</span> <select
+      class="pw-input fld"
+      data-testid="length"
+      data-role={lengthRejected !== null ? rejectedRole : undefined}
+      title={lengthRejected ?? text.commandHover.laps}
+      style:color={lengthRejected !== null ? role(rejectedRole) : undefined}
+      value={round?.race.raceLength ?? ''}
+      onchange={(e) => void commitLength(e.currentTarget.value as RaceLength)}
+    >
+      {#if round?.race.raceLength === null}<option value="" disabled>{text.notSet}</option>{/if}
+      {#each RACE_LENGTHS as rl (rl)}<option value={rl}>{text.raceLength[rl]}</option>{/each}
+    </select>{GAP}{GAP}{GAP}<span style:color={role(headerRole)}>{text.inputs.sets}</span> <select
       class="pw-input fld"
       data-testid="sets"
       data-role={setsRejected !== null ? rejectedRole : undefined}
@@ -494,7 +521,7 @@
     </select></div>
   <div class="line" data-testid="inputs-imported">{LEAD}{#if sourceLabel !== null}<span data-testid="conditions-source" style:color={role(dimRole)}
         >{sourceLabel}</span
-      >{GAP}{GAP}{GAP}{/if}<span style:color={role(headerRole)}>{text.inputs.n}</span> {#if value !== undefined}{formatCount(
+      >{GAP}{GAP}{GAP}{/if}<span style:color={role(headerRole)}>{text.inputs.n}</span> {#if noLength}<TextCell text="" reason="notApplicable" />{:else if value !== undefined}{formatCount(
         value.scenarios,
       )}{/if}{GAP}{GAP}{GAP}<span style:color={role(headerRole)}>{text.inputs.rain}</span> <button
       type="button"
@@ -611,6 +638,8 @@
 {/if}
 {#if editing}
   {@render conditionsEditor()}
+{:else if noLength}
+  <div class="line">{LEAD}<span data-testid="no-plan" data-role={noPlanRole} style:color={role(noPlanRole)}>{text.noPlan}</span></div>
 {:else if reason !== undefined}
   <div class="line"><TextCell text="" {reason} /></div>
 {:else}

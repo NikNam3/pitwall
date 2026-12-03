@@ -1,4 +1,6 @@
-import { MAX_CARS, type ActualCompound, type CarId, type FrameNumber, type VisualCompound } from '@pitwall/domain';
+import type { ActualCompound, VisualCompound } from '@pitwall/domain/compounds';
+import type { FrameNumber } from '@pitwall/domain/facts';
+import { MAX_CARS, type CarId } from '@pitwall/domain/ids';
 import type { LogWriter } from '../log/types.ts';
 import type { Recorder, RecorderInput } from '../step/types.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';

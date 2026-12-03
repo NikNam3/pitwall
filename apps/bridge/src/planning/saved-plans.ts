@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { decodeUiAction } from '@pitwall/contracts';
-import { IMPORTED, PLAN_SLOTS, type EnteredSample, type ForecastSample, type Policy, type PreparedCar, type RaceAssumptions, type RaceConditions, type SavedPlan, type SessionBasis, type SessionRef, type Slot, type TeamId, type TrackId } from '@pitwall/domain';
+import { IMPORTED, PLAN_SLOTS, RACE_LENGTHS, type EnteredSample, type ForecastSample, type Policy, type PreparedCar, type RaceAssumptions, type RaceConditions, type RaceLength, type SavedPlan, type SessionBasis, type SessionRef, type Slot, type TeamId, type TrackId } from '@pitwall/domain';
 import type { Logger } from '../log.ts';
 import { parseJson, readText, writeAtomic } from '../ui-state/ui-files.ts';
 
@@ -74,12 +74,19 @@ function conditionsOf(raw: unknown): RaceConditions | undefined {
   return { kind: 'entered', samples: structuredClone(raw.samples as EnteredSample[]) };
 }
 
+/** The race-length setting a plan was computed on (contract change 10); a file from before Plan 2 without one reads as not set, `'unknown'` (R73). */
+function raceLengthOf(raw: unknown): RaceLength | 'unknown' | undefined {
+  if (raw === undefined || raw === 'unknown') return 'unknown';
+  return (RACE_LENGTHS as readonly unknown[]).includes(raw) ? (raw as RaceLength) : undefined;
+}
+
 function raceOf(raw: unknown): RaceAssumptions | undefined {
   if (!isObject(raw)) return undefined;
   const { laps, sets } = raw;
   if (!Number.isInteger(laps) || (laps as number) < 1 || (laps as number) > MAX_RACE_LAPS) return undefined;
   const conditions = conditionsOf(raw.conditions);
-  return (sets === 'carried' || sets === 'fresh') && conditions !== undefined ? { laps: laps as number, sets, conditions } : undefined;
+  const raceLength = raceLengthOf(raw.raceLength);
+  return (sets === 'carried' || sets === 'fresh') && conditions !== undefined && raceLength !== undefined ? { laps: laps as number, raceLength, sets, conditions } : undefined;
 }
 
 /** The samples a plan was computed with; an SP4.3e file without any reads as `[]`. */

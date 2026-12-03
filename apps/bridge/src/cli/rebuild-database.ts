@@ -8,6 +8,7 @@ import { openDatabase, SCHEMA_VERSION, SchemaVersionError, type Db, type Session
 import { createRebuildService } from '../storage/rebuild-service.ts';
 import type { RebuildService } from '../storage/rebuild-service-types.ts';
 import { cliLogger, type CliIo } from './io.ts';
+import { replayInWorkers } from './parallel-reprocess.ts';
 import { processRecording } from './process-recording.ts';
 
 const RECORDING_SUFFIX = '.pwrec.gz';
@@ -33,6 +34,8 @@ export function recordingJobs(files: readonly string[], dirs: DataDir, log: Logg
 }
 
 const INCOMPLETE = 'pitwall: interrupted; the database is incomplete, run "pitwall reprocess" again';
+/** The interruption of a reprocess into a database of the current schema (nothing deleted, C24). */
+export const KEPT = 'pitwall: interrupted; the sessions not reprocessed keep their stored logs';
 
 /** A rebuild's progress: `done` of `total` recordings finished. */
 export type RebuildProgress = (done: number, total: number) => void;
@@ -40,7 +43,8 @@ export type RebuildProgress = (done: number, total: number) => void;
 /**
  * Runs `jobs` in order into `db`, reporting `onProgress` before the first and after each recording. False when
  * `io.signal` stopped it, and the user has been told so (`interrupted`; by default: the database is incomplete, run
- * `pitwall reprocess` again).
+ * `pitwall reprocess` again). `workers` > 1 (`pitwall reprocess --workers n` only, C61): up to that many recordings
+ * replayed at once on worker threads (`replayInWorkers`), with the same database and report as one at a time.
  */
 export async function processRecordings(
   jobs: readonly RecordingJob[],
@@ -49,17 +53,25 @@ export async function processRecordings(
   rulesVersion: string,
   interrupted = INCOMPLETE,
   onProgress?: RebuildProgress,
+  workers = 1,
 ): Promise<boolean> {
   const log = cliLogger(io, 'warn');
-  onProgress?.(0, jobs.length);
-  for (const [i, { file, config }] of jobs.entries()) {
+  /** One recording processed into `db` on this thread; false when `io.signal` stopped it (the user has been told). */
+  const inThread = async ({ file, config }: RecordingJob): Promise<boolean> => {
     try {
       await processRecording(file, db, log, io.signal, config, rulesVersion);
+      return true;
     } catch (error) {
       if (!io.signal.aborted) throw error;
       io.err(interrupted);
       return false;
     }
+  };
+  // A database in memory cannot be read by another thread: one recording at a time.
+  if (workers > 1 && jobs.length > 1 && db.name !== ':memory:') return replayInWorkers(jobs, db, io, rulesVersion, interrupted, workers, inThread, onProgress);
+  onProgress?.(0, jobs.length);
+  for (const [i, job] of jobs.entries()) {
+    if (!(await inThread(job))) return false;
     onProgress?.(i + 1, jobs.length);
   }
   return true;
@@ -71,13 +83,15 @@ export async function processRecordings(
  *
  * Until the last recording is in, the database is marked with `user_version` 0: a rebuild stopped by a signal, an
  * error or a crash leaves an outdated database, which `openDatabase` refuses and the next `live` rebuilds again.
- * `onProgress` reports the recordings finished (`processRecordings`).
+ * `onProgress` reports the recordings finished (`processRecordings`); `workers`: `pitwall reprocess --workers` only (the
+ * live bridge's startup rebuild runs one recording at a time, C61).
  */
 export async function rebuildDatabase(
   dirs: DataDir,
   io: CliIo,
   rulesVersion: string,
   onProgress?: RebuildProgress,
+  workers = 1,
 ): Promise<{ db: Db; recordings: number } | undefined> {
   const files = allRecordings(dirs.recordings);
   const jobs = recordingJobs(files, dirs, cliLogger(io, 'warn'));
@@ -85,7 +99,7 @@ export async function rebuildDatabase(
   const db = openDatabase(dirs.dbPath);
   try {
     db.pragma('user_version = 0');
-    if (!(await processRecordings(jobs, db, io, rulesVersion, INCOMPLETE, onProgress))) {
+    if (!(await processRecordings(jobs, db, io, rulesVersion, INCOMPLETE, onProgress, workers))) {
       db.close();
       return undefined;
     }
@@ -102,19 +116,19 @@ export async function rebuildDatabase(
  * runs into the open database, each session's log replaced in one transaction, so an interrupted run leaves the
  * sessions it did not reach as they were, and a session without a recording is kept. Only a missing database or one of
  * an older schema (which cannot be read) is rebuilt from scratch (`rebuildDatabase`). Returns the number of recordings,
- * or undefined when `io.signal` stopped it (the user has been told).
+ * or undefined when `io.signal` stopped it (the user has been told). `workers`: recordings replayed at once (C61).
  */
-export async function reprocessAll(dirs: DataDir, io: CliIo, rulesVersion: string): Promise<number | undefined> {
+export async function reprocessAll(dirs: DataDir, io: CliIo, rulesVersion: string, workers = 1): Promise<number | undefined> {
   const current = existsSync(dirs.dbPath) ? openCurrent(dirs.dbPath) : undefined;
   if (current === undefined) {
-    const rebuilt = await rebuildDatabase(dirs, io, rulesVersion);
+    const rebuilt = await rebuildDatabase(dirs, io, rulesVersion, undefined, workers);
     rebuilt?.db.close();
     return rebuilt?.recordings;
   }
   try {
     const files = allRecordings(dirs.recordings);
     const jobs = recordingJobs(files, dirs, cliLogger(io, 'warn'));
-    const done = await processRecordings(jobs, current, io, rulesVersion, 'pitwall: interrupted; the sessions not reprocessed keep their stored logs');
+    const done = await processRecordings(jobs, current, io, rulesVersion, KEPT, undefined, workers);
     return done ? files.length : undefined;
   } finally {
     current.close();

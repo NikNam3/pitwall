@@ -1,4 +1,6 @@
-import type { CarState, Known, SessionTime, Visibility } from '@pitwall/domain';
+import type { CarState, Visibility } from '@pitwall/domain/car';
+import type { SessionTime } from '@pitwall/domain/ids';
+import type { Known } from '@pitwall/domain/known';
 import { known, unknown } from '../../util/hot-domain.ts';
 import { CORNER_NAMES } from '../corners.ts';
 

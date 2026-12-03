@@ -24,6 +24,8 @@ export { lapOverviewCalculator } from './lap-overview/calculator.ts';
 export * from './lap-times/index.ts';
 export { lapTimesCalculator } from './lap-times/calculator.ts';
 export { boardFor } from './lap-times/lap-times.ts';
+export * from './mistakes/index.ts';
+export { mistakesCalculator } from './mistakes/calculator.ts';
 export { fuelCalculator } from './fuel/calculator.ts';
 export * from './pace-delta/index.ts';
 export * from './per-lap-rate/index.ts';
@@ -117,4 +119,64 @@ export * from './strategy/index.ts';
 export * from './undercut/index.ts';
 export * from './pit-sweep/index.ts';
 export { FORECAST_FIELD_CONFIG } from './shared/forecast-field/config.ts';
+export { FORECAST_UNITS } from './shared/forecast-field/index.ts';
 export { planningInputFrom } from './shared/strategy-input/index.ts';
+// The race model's entry catalogue and the owner units' refined-output skeletons (Plan 1 F8, C62a).
+export { ALL_ENTRIES, entryOf, neutralOf, F1_25_TEAMS, ZERO_POINTS, type Neutral, type NeutralValues, type RefinedValues } from './shared/entries/index.ts';
+export * from './car-pace/index.ts';
+export * from './driver-pace/index.ts';
+export * from './imperfection/index.ts';
+export * from './incident-rates/index.ts';
+export * from './pit-stop/index.ts';
+export * from './stop-cost/index.ts';
+export * from './ratings/index.ts';
+export * from './session-levels/index.ts';
+export * from './track-evolution/index.ts';
+export * from './tyre-pace/index.ts';
+export * from './tyre-warmup/index.ts';
+export * from './wear-factors/index.ts';
+export * from './wear-terms/index.ts';
+export * from './wet-pace/index.ts';
+export {
+  cleanLap,
+  dryLap,
+  feedOf,
+  finalBasis,
+  isDriven,
+  rounds,
+  sliceOf,
+  stopClasses,
+  stopCondition,
+  type DoubleStack,
+  type DriverRole,
+  type EarlierSession,
+  type Round,
+  type RoundSession,
+  type SliceInput,
+  type StopClasses,
+  type StopCondition,
+} from './shared/slices/index.ts';
+export { FIELD_WINDOW_DEFAULT_MS, fieldReference, type LapResidual } from './shared/field-reference/index.ts';
+export { fullResidualMs, lapFormulaMs, progressLapsAt, progressLapsIndex, statePartMs, warmupWindow, type LapState, type LapValues, type LossCurveMs } from './shared/lap-formula/index.ts';
+// The statistic families, levels, age weights and the chain covariance every estimator builds on (race model Plan 2 M2b,
+// review B5).
+export * from './shared/estimation/index.ts';
+// Refinement through the levels: session values, the round and refined calculators (race model Plan 2 M8, review B5).
+export * from './shared/refine/index.ts';
+// The closure check: per window, what happened minus the model's terms (race model Plan 2 X1; R36, R50, R56).
+export {
+  closure,
+  closureSummary,
+  WINDOW_KINDS,
+  windowsOf,
+  type ClosureRow,
+  type ClosureSettingCell,
+  type ClosureStat,
+  type ClosureSummary,
+  type ClosureTrackCell,
+  type Window,
+  type WindowKind,
+} from './shared/closure/index.ts';
+export { learnedModel, type ClosureModel } from './shared/closure/learned.ts';
+// The AI drivers' rating default β_guess · (pace − r_ref), its one owner (R60, R70; C43; B11FIX).
+export { aiRatingDefault } from './shared/rating-default.ts';

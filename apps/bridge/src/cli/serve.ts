@@ -1,6 +1,6 @@
 import type { FeedInfo, ReplayControl } from '@pitwall/contracts';
 import type { FeedId, StrategyOutput } from '@pitwall/domain';
-import { PLANNING_JOB, type StrategyInput } from '@pitwall/analysis';
+import { ALL_ENTRIES, PLANNING_JOB, ZERO_POINTS, type StrategyInput } from '@pitwall/analysis';
 import type { Job } from '@pitwall/engine/readers';
 import { dirname } from 'node:path';
 import { Planning, type PlanningAction } from '../planning/planning.ts';
@@ -25,7 +25,9 @@ import { BasisRouting, type BasisAction } from '../pipeline/basis-routing.ts';
 import { recordingBasis } from '../pipeline/basis-sidecar.ts';
 import { createLastChoiceStore } from '../pipeline/last-choice.ts';
 import type { LastChoiceStore, PlanChoice } from '../pipeline/last-choice-types.ts';
-import type { RebuildService } from '../storage/rebuild-service-types.ts';
+import type { RebuildEvents, RebuildService } from '../storage/rebuild-service-types.ts';
+import { LearnService, publishPreview } from '../profiles/learn/service.ts';
+import { workerRunner } from '../profiles/learn/worker.ts';
 import { StaleSweep } from '../pipeline/stale-sweep.ts';
 import { TeamFeeds } from '../pipeline/team-feeds.ts';
 import type { StorageMode } from '../pipeline/session-storage.ts';
@@ -35,12 +37,23 @@ import { pruneEndedAcknowledgements } from '../ui-state/ack-pruning.ts';
 import { DEFAULT_WORKBOOKS_DIR, seedDefaultWorkbooks } from '../ui-state/default-workbooks.ts';
 import { UiState } from '../ui-state/ui-state.ts';
 import { StartupError } from '../startup-error.ts';
+import { holdBridgeLock } from '../profiles/data-lock.ts';
 import type { Db, SessionKey, StoredSessionRow } from '../storage/db.ts';
 import { isStale, WeekendRepository } from '../storage/weekend-repository.ts';
 import { WsServer, type ActionOutcome, type ChooseAction, type EndSessionAction } from '../ws/server.ts';
 import { recordingDecisions } from '../pipeline/decision-sidecars.ts';
 import { recordingProfiles } from '../pipeline/profile-sidecar.ts';
 import { ProfileStore } from '../drivers/store.ts';
+import { ProfileStore as ProfilesStore } from '../profiles/store.ts';
+import { seatNamings } from '../profiles/association/namings.ts';
+import { AssociationRouting } from '../profiles/association/routing.ts';
+import { SessionFeeds } from '../profiles/association/session-feeds.ts';
+import { storedAssociation } from '../profiles/basis/stored-association.ts';
+import { committedTrackFiles } from '../profiles/defaults.ts';
+import { recordedSnapshotOf } from '../profiles/snapshot/recorded.ts';
+import { publishProfiles } from '../profiles/publish.ts';
+import { storedIds } from '../profiles/stored-ids.ts';
+import { ratingsFor } from '../ratings-files/load.ts';
 import { cliLogger, whenAborted, type CliIo } from './io.ts';
 import type { RebuildProgress } from './rebuild-database.ts';
 
@@ -90,7 +103,7 @@ type ServeBase = {
      * before `firstRead`, C61). Without it the basis goes through `rebuild`'s queue, one row at a time, and the planning
      * round through a rebuild service of its own.
      */
-    rebuildService?: Pick<RebuildService, 'ensureCurrent'> & Partial<Pick<RebuildService, 'replayToEnd'>>;
+    rebuildService?: Pick<RebuildService, 'ensureCurrent'> & Partial<Pick<RebuildService, 'replayToEnd'>> & Partial<RebuildEvents>;
     /**
      * Handed, once the pipelines' map exists, the sessions the feeds run now (read at every call): the rebuild service
      * behind `rebuild` checks them when a rebuild is asked for, when it starts and at its swap (C24, C59).
@@ -165,6 +178,15 @@ export async function serve(opts: ServeOptions): Promise<number> {
       undo.push(() => {
         storage.db.close();
       });
+    }
+    // A run that stores holds its data dir (`<data dir>/bridge.lock`, beside the drivers store's `drivers/.lock`): a
+    // second bridge on it refuses to start, and the diagnostic CLIs rebuild nothing beside it (C61; handoff Q6 b).
+    if (storage !== undefined && (storage.mode ?? 'append') === 'append' && opts.uiDir !== undefined) {
+      try {
+        undo.push(holdBridgeLock(dirname(opts.uiDir)));
+      } catch (error) {
+        throw new StartupError(error instanceof Error ? error.message : String(error));
+      }
     }
     // The hub's one callback tells a feed's pipeline which calculators its subscribers need. A change before the pipeline
     // exists has none to reach; the pipeline reads the demand itself when a session starts.
@@ -252,6 +274,43 @@ export async function serve(opts: ServeOptions): Promise<number> {
       })
       : undefined;
     if (profiles) undo.push(() => profiles.close());
+    // The race model's profile store (C62a): the profiles in `<data dir>/profiles/`, every one a stored session names
+    // created on open, published as `profiles.list` and `profiles.values` (C54, C55); every unit's declared entries (the
+    // generated catalogue, C63) and the zero points learned values are checked against (stale on another version).
+    const profileStore = stores && storage && opts.uiDir !== undefined
+      ? ProfilesStore.open(dirname(opts.uiDir), {
+        entries: ALL_ENTRIES,
+        zeroPoints: ZERO_POINTS,
+        tracks: committedTrackFiles(TRACKS_DIR, (trackId, dir) => loadTrackFile(trackId, dir, calibrationLog)),
+        ratings: ratingsFor(null).file,
+        stored: () => storedIds(storage.db),
+        log: calibrationLog,
+      })
+      : undefined;
+    if (profileStore) {
+      undo.push(() => profileStore.close());
+      undo.push(publishProfiles(profileStore, hub));
+    }
+    // The association (C62c, C76): a set is a decision of every feed of the feed's session (`SessionFeeds`), a correction a
+    // stored session's file; the profile store checks each and hands it on. Live sessions start from the namings by seat.
+    const sessionFeeds = new SessionFeeds();
+    const associationNamings = storage && opts.uiDir !== undefined
+      ? { dataDir: dirname(opts.uiDir), recordingsDir: storage.recordingsDir }
+      : undefined;
+    if (profileStore && associationNamings) {
+      const routing = new AssociationRouting({
+        feeds: sessionFeeds,
+        sessionOf: (feed) => pipelines.get(feed)?.runningSession()?.sessionUid,
+        dataDir: associationNamings.dataDir,
+        seatOf: (ref, car) => calibrationRepo?.sessionsOf(ref.weekendId).find((row) => row.sessionUid === ref.sessionUid)?.cars.find((c) => c.carId === car)?.carKey ?? null,
+        now: () => new Date().toISOString(),
+        markStale: (ref) => profileStore.markStaleFrom(ref),
+        // C62c: a correction only after the session: storage has its row and no feed runs it (by session uid)
+        stored: (ref) => calibrationRepo?.sessionsOf(ref.weekendId).some((row) => row.sessionUid === ref.sessionUid) ?? false,
+        running: (ref) => [...pipelines.values()].some((p) => p.runningSession()?.sessionUid === ref.sessionUid),
+      });
+      profileStore.routeAssociations((action) => routing.apply(action));
+    }
     // A rebuild changes the stored projections the sets' sources and the persons' links rest on (C61).
     const rebuildThenRecompute = checkedRebuild && (async (row: StoredSessionRow) => {
       await checkedRebuild(row);
@@ -281,6 +340,22 @@ export async function serve(opts: ServeOptions): Promise<number> {
         o?.onProgress?.(++done, stale.length);
       }
     };
+    // Learning (C58, C62a; M7): a learn runs in its own worker thread over the stored sessions, its stale chosen sessions
+    // through the one rebuild service first (C61), its preview published as `profiles.preview`; a session's completed
+    // rebuild checks the values resting on it (math §9.3). Only a run that stores, over a database on disk.
+    if (profileStore && storage && calibrationRepo && opts.uiDir !== undefined && !storage.db.memory) {
+      const learning = new LearnService({
+        dataDir: dirname(opts.uiDir),
+        store: profileStore,
+        repo: calibrationRepo,
+        rebuild: { ensureCurrent, onRebuilt: (listener) => service?.onRebuilt?.(listener) ?? (() => {}) },
+        rulesVersion: storage.rulesVersion,
+        runner: workerRunner({ dbPath: storage.db.name, dataDir: dirname(opts.uiDir), rulesVersion: storage.rulesVersion }),
+        log: calibrationLog,
+      });
+      undo.push(() => learning.close());
+      undo.push(publishPreview(learning, hub));
+    }
     // The team's last confirmed choices (C62): bridge user state in `<data dir>/basis/`, so only a run with a data dir keeps them.
     const lastChoiceStore: LastChoiceStore | undefined = opts.uiDir === undefined ? undefined : createLastChoiceStore(dirname(opts.uiDir), cliLogger(io, 'warn'));
     const lastChoice: Pick<LastChoiceStore, 'read' | 'write'> = lastChoiceStore ?? { read: () => undefined, write: () => {} };
@@ -334,6 +409,8 @@ export async function serve(opts: ServeOptions): Promise<number> {
         }),
         // A driver-profile edit takes effect at the next session start (C62c, C75).
         ...(profiles && { drivers: profiles }),
+        // The profile actions are the race model's profile store's (C62a, C62c, C73).
+        ...(profileStore && { profiles: profileStore }),
         // A pick is a decision of the feed's running session (C76): the pipeline takes it.
         choose: (action: ChooseAction): ActionOutcome => {
           if (!feedIds.includes(action.feedId)) return { ok: false, reason: 'invalid', message: `no feed ${action.feedId}` };
@@ -424,6 +501,8 @@ export async function serve(opts: ServeOptions): Promise<number> {
         sessions: calibrationRepo,
         // The round's profile snapshot: the same profile store the pipelines start their sessions on (C62c, C62d).
         profiles,
+        // The round's run snapshot and its sessions' final associations (C62d, contract change 9; review H1, I2).
+        ...(profileStore && associationNamings && { runSnapshot: { store: profileStore, association: storedAssociation(associationNamings.dataDir) } }),
         log: pipelineLog,
       });
       planning = new Planning({
@@ -474,7 +553,8 @@ export async function serve(opts: ServeOptions): Promise<number> {
       ...(opts.replay && { recordedProfiles: recordingProfiles(opts.replay.path, pipelineLog) }),
       // Live: each session preselects its basis (C62); a replay starts on its basis sidecar (C38), whose sessions are
       // made current before its first frame (C61).
-      ...(opts.storage && { basis: { rebuild: { ensureCurrent }, lastChoice } }),
+      // Each basis session enters with its final association, recorded in the basis sidecar (contract change 8).
+      ...(opts.storage && { basis: { rebuild: { ensureCurrent }, lastChoice, ...(associationNamings && { association: storedAssociation(associationNamings.dataDir) }) } }),
       ...(opts.replay && { recordedBasis: recordingBasis(opts.replay.path, pipelineLog) }),
       ...(opts.staleCheck && { staleCheck: opts.staleCheck }),
       ...(staleSweep && { staleSweep }),
@@ -485,6 +565,14 @@ export async function serve(opts: ServeOptions): Promise<number> {
       // A replay (and dev) runs with the track file its recording was made with (C62b); live loads the committed file.
       ...(opts.replay && { tracks: (trackId: number) => recordingTrack(opts.replay.path, trackId, TRACKS_DIR, pipelineLog) }),
       ...(planning && { planning }),
+      // Live: each session's association starts from the namings by seat and takes the session's association decisions (C62c, C76).
+      ...(profileStore && associationNamings && isLive && {
+        association: { feeds: sessionFeeds, namings: () => seatNamings(associationNamings.dataDir, associationNamings.recordingsDir) },
+      }),
+      // Live: each session's run snapshot from the race model's store (C62a, C76; review H1); a replay on its snapshot
+      // sidecar, never the store (C38, C59; review C1, I12).
+      ...(profileStore && isLive && { runSnapshot: { store: profileStore, ratingsFor, feeds: sessionFeeds } }),
+      ...(opts.replay && { recordedSnapshot: recordedSnapshotOf(opts.replay.path, pipelineLog) }),
       });
       // A replay's backward jump builds the feed's pipeline anew; the newest one takes the feed's demand and picks.
       pipelines.set(source.feedId, pipeline);

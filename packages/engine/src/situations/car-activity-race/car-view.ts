@@ -2,7 +2,10 @@
 // car-status, penalties), its signals (pitStatus, resultStatus) and its timing values, gathered once per car. Holds the
 // two choices of a kind that need no history: the activity at the lights out and the current activity (a join, a return
 // from notCompeting). Facts: docs/research/09-situations-inventory.md §2.5, §2.7, §2.10.
-import { carId as toCarId, type CarId, type OpenSpan,type PitStatus, type ResultStatus, type ServingPenaltyDetail } from '@pitwall/domain';
+import type { PitStatus, ResultStatus } from '@pitwall/domain/car';
+import type { OpenSpan } from '@pitwall/domain/facts';
+import { carId as toCarId, type CarId } from '@pitwall/domain/ids';
+import type { ServingPenaltyDetail } from '@pitwall/domain/situations/car-activity-race';
 import type { CarSignals } from '../../signals/types.ts';
 import { carSpanIn } from '../../util/car-span.ts';
 import type { DeepReadonly } from '../../util/deep-readonly.ts';

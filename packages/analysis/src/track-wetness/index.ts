@@ -13,3 +13,5 @@ export const TRACK_WETNESS = 'track-wetness';
 
 /** The output: the common mode per completed leader lap and the wetness state. */
 export type TrackWetnessOutput = TrackWetness;
+export * from './entries.ts';
+export * from './refined.ts';

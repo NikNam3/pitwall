@@ -1,4 +1,4 @@
-import type { FeedId } from '@pitwall/domain';
+import type { FeedId } from '@pitwall/domain/ids';
 import { PacketId, type Packet, type SessionPacket } from '@pitwall/protocol';
 import { FrameAssembler } from './assembler.ts';
 import type { Frame } from './frame.ts';

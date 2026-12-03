@@ -1,7 +1,10 @@
 // The machine's open spans as the recorders read them (contract C10, C13, C20, C43): a car's activity (the weekend
 // phase's activity sub-machine), location and lap validity, the session's neutralisation and its end. Each reader takes the frame's
 // situation and decides nothing again: the kinds are the machine's. Protocol-free and signal-free (C6, C13).
-import type { CarId, NeutralisedDetail, OpenSpan } from '@pitwall/domain';
+import type { OpenSpan } from '@pitwall/domain/facts';
+import type { CarId } from '@pitwall/domain/ids';
+import { spans as carDriver } from '@pitwall/domain/situations/car-driver';
+import type { NeutralisedDetail } from '@pitwall/domain/situations/session-phase-race';
 import type { Situation } from '../situations/situation.ts';
 import { carSpanIn } from '../util/car-span.ts';
 import type { DeepReadonly } from '../util/deep-readonly.ts';
@@ -29,6 +32,12 @@ export const activityOf = (situation: Situation, carId: CarId): SituationSpan | 
   }
   return undefined;
 };
+
+/** The AI drives the car on this frame: its open car-driver span is `ai` (C17). */
+export const aiDriven = (situation: Situation, carId: CarId): boolean => carSpan(situation, carDriver.machine, carId)?.kind === 'ai';
+
+/** The session is a race (or sprint): the race's session-phase sub-machine runs (C14, C17). */
+export const inRace = (situation: Situation): boolean => situation.byMachine[RACE_PHASES] !== undefined;
 
 /** The car's lap does not count on this frame: its lap-validity span is `invalid`. */
 export const lapInvalid = (situation: Situation, carId: CarId): boolean => carSpan(situation, LAP_VALIDITY, carId)?.kind === 'invalid';

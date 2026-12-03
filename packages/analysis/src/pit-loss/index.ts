@@ -14,3 +14,6 @@ export const PIT_LOSS = 'pit-loss';
 
 /** The output: per condition the loss with its source, and every car's stops of the session in lap order. */
 export type PitLossOutput = PitLosses;
+export * from './entries.ts';
+export * from './estimators.ts';
+export * from './refined.ts';

@@ -1,4 +1,4 @@
-import type { CarDynamics } from '@pitwall/domain';
+import type { CarDynamics } from '@pitwall/domain/car';
 import { known } from '../../util/hot-domain.ts';
 import { maskForRealism } from './realism.ts';
 import type { StateUpdate } from './types.ts';

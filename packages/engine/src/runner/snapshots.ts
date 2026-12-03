@@ -1,4 +1,4 @@
-import type { SessionTime } from '@pitwall/domain';
+import type { SessionTime } from '@pitwall/domain/ids';
 import { logLengths } from '../log/log.ts';
 import type { LogLengths } from '../log/types.ts';
 import type { EngineState } from '../state/engine-state.ts';

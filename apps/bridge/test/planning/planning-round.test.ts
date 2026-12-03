@@ -214,7 +214,8 @@ const roundSettles = async (b: Bridge, feed: FeedId = A): Promise<Open> => {
 const POLICY_A: Policy = { startCompound: 'medium', stops: [{ lap: 20, compound: 'hard' }] };
 const POLICY_B: Policy = { startCompound: 'soft', stops: [{ lap: 12, compound: 'medium' }, { lap: 30, compound: 'hard' }] };
 const save = (feed: FeedId, c: number, slot: string, policy: Policy) => ({ kind: 'plans.prepare.save', feedId: feed, carId: c, slot, policy });
-const raceSet = (feed: FeedId, laps: number, sets: 'carried' | 'fresh' = 'carried') => ({ kind: 'plans.race.set', feedId: feed, race: { laps, sets, conditions: IMPORTED } });
+/** The race assumptions with the setting entered (`'full'`): without it no job runs and no save is accepted (R73). */
+const raceSet = (feed: FeedId, laps: number, sets: 'carried' | 'fresh' = 'carried') => ({ kind: 'plans.race.set', feedId: feed, race: { laps, sets, conditions: IMPORTED, raceLength: 'full' } });
 
 /** The rows of the newest preview of `feed`'s car `c` (known). */
 const rowsOf = (b: Bridge, c: number, feed: FeedId = A) => {
@@ -319,7 +320,7 @@ describe('the planning round (Task 7b, ported from SP4.3d2 Task 10; C62d, C54, C
     // the race assumptions re-run the job (C73: one uiAction, validated)
     const before = b.preview(0).length;
     expect(await b.send(raceSet(A, 44, 'fresh'))).toEqual({ ok: true });
-    await vi.waitFor(() => expect(b.round().race).toEqual({ laps: 44, sets: 'fresh', conditions: IMPORTED }));
+    await vi.waitFor(() => expect(b.round().race).toEqual({ laps: 44, sets: 'fresh', conditions: IMPORTED, raceLength: 'full' }));
     await vi.waitFor(() => expect(b.preview(0).length).toBeGreaterThan(before), { timeout: 60_000 });
 
     // a slot save re-runs it: the preview's rows carry the saved slot
@@ -336,7 +337,7 @@ describe('the planning round (Task 7b, ported from SP4.3d2 Task 10; C62d, C54, C
     await q3(b);
     await roundSettles(b);
     expect(await b.send(raceSet(A, 44))).toEqual({ ok: true });
-    await vi.waitFor(() => expect(b.round().race).toEqual({ laps: 44, sets: 'carried', conditions: IMPORTED }));
+    await vi.waitFor(() => expect(b.round().race).toEqual({ laps: 44, sets: 'carried', conditions: IMPORTED, raceLength: 'full' }));
     await vi.waitFor(() => expect(b.round().running).toBe(false), { timeout: 60_000 });
     const rejected = async (action: Record<string, unknown>): Promise<void> => {
       const round = b.round();
@@ -406,8 +407,9 @@ describe('the planning round (Task 7b, ported from SP4.3d2 Task 10; C62d, C54, C
       trackId: TRACK,
       // the basis and race assumptions it was computed on, for display only
       // the builder sessions carry no race samples: no effective conditions; the profile snapshot is the bridge's
-      // profile store's (SP4.3f Task 3: its fingerprint), its value the store's
-      computedOn: { basis: { practice: [ref(69n)], qualifying: ref(70n) }, race: { laps: 44, sets: 'fresh', conditions: IMPORTED }, forecast: [], profiles: expect.any(String) },
+      // profile store's (SP4.3f Task 3: its fingerprint), its value the store's; the race-length setting the one entered
+      // (a round without one cannot be saved, R73)
+      computedOn: { basis: { practice: [ref(69n)], qualifying: ref(70n) }, race: { laps: 44, raceLength: 'full', sets: 'fresh', conditions: IMPORTED }, forecast: [], profiles: expect.any(String) },
     });
     expect(typeof saved!.savedAt).toBe('string');
     // the round's slot choices per car, by race number (C62)
@@ -521,7 +523,7 @@ describe('the planning round (Task 7b, ported from SP4.3d2 Task 10; C62d, C54, C
     await b.ended(2);
     await q3(b, 3);
     // the round's laps default to the suggestion, its sets carried (its live end)
-    expect((await roundSettles(b)).race).toEqual({ laps: 44, sets: 'carried', conditions: IMPORTED });
+    expect((await roundSettles(b)).race).toEqual({ laps: 44, sets: 'carried', conditions: IMPORTED, raceLength: null });
   });
 });
 

@@ -2,7 +2,7 @@
 // weekend (C62), qualifying laps, and the current session's view with `view.basis` and degradation's output on it.
 import { carId, unknown, type CarId, type CarKey, type FrameNumber, type Known, type LapRecord, type Span, type WeekendPace, type WeekendPhase } from '@pitwall/domain';
 import type { BasisContext, EngineView, Projection, QuickCalculator, StoredSession } from '@pitwall/engine/readers';
-import { carState, history, lap } from '../../../../test-support/builders/index.ts';
+import { carState, history, lap, storedBasisFields } from '../../../../test-support/builders/index.ts';
 import { degradationCalculator, DEGRADATION, weekendPaceCalculator } from '../../src/index.ts';
 import { guardedQuick, RACE, situatedView } from '../situated.ts';
 
@@ -52,6 +52,7 @@ export function stored(uid: string, phase: WeekendPhase, seatsOf: Record<number,
     playerCar: carId(0),
     cars: slots.map((s) => ({ carId: carId(s), carKey: seatsOf[s]! })),
     projection: history({ ...lists, spans: { ...lists.spans, ...spans } }),
+    ...storedBasisFields(),
   };
 }
 

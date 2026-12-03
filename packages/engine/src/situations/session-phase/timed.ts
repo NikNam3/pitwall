@@ -5,7 +5,9 @@
 // over, SgQ), `postSession` on SEND or the clock's simulated end (ZvP, ZvP2, MiP). A session joined in progress (the
 // time left below the duration, MiP at 121.6 s) opens `running` with `joinedAt`. The session's end is a signal, never
 // the final classification's arrival (user ruling, Task 9).
-import { unknown, type SpanDeclaration, type WeekendPhaseKind } from '@pitwall/domain';
+import type { SpanDeclaration } from '@pitwall/domain/facts';
+import { unknown } from '@pitwall/domain/known';
+import type { WeekendPhaseKind } from '@pitwall/domain/weekend-phase';
 import { CAR_STATUS } from '../car-status/in-session.ts';
 import type { SubMachine } from '../machine.ts';
 import { draftOf, enter, eventsOf, everyCarFinished, initialPhaseOpen, isPostSession, kindOf, simulatedEnd, stepOf, type PhaseDraft, type PhaseOpen } from './phases.ts';

@@ -8,6 +8,8 @@ import { runScenario } from '../support/run.ts';
 describe('confirmed laps', () => {
   it("a Session History packet fills the car's confirmedLaps with its completed laps, in ms, with their validity", () => {
     const { st } = runScenario(new ScenarioBuilder({ cars: 2 }).frames(2, (d) => {
+      // car 1 on lap 3, the lap in progress: laps 1 and 2 completed before the feed saw the car
+      d.lapData.lapData[1]!.currentLapNum = 3;
       if (d.index !== 1) return;
       d.add('sessionHistory', {
         carIdx: 1,
@@ -28,6 +30,8 @@ describe('confirmed laps', () => {
 
   it('a car without Session History keeps none', () => {
     const { st } = runScenario(new ScenarioBuilder({ cars: 2 }).frames(2, (d) => {
+      // car 1 on lap 2: lap 1 completed before the feed saw the car
+      d.lapData.lapData[1]!.currentLapNum = 2;
       if (d.index === 1) d.add('sessionHistory', { carIdx: 1, numLaps: 1, lapHistoryData: { 0: { lapTimeInMs: 90_000 } } });
     }));
     expect(st.cars[0]!.timing.confirmedLaps).toEqual([]);

@@ -2,7 +2,11 @@
 // or transition. Step 1 writes them and the machine reads them; step 1 may read the signals it writes, to shape the
 // values it writes; it decides no situation (C8). No signal reaches the live state, a fact or a topic.
 // Protocol-free and in domain units (C4): step 1 converts the packets into these.
-import type { CarId, DriverStatus, FiaFlag, Ms, NeutralisedStage, PitStatus, Ratio, ResultStatus, SessionTime, ZoneFlag } from '@pitwall/domain';
+import type { DriverStatus, FiaFlag, PitStatus, ResultStatus } from '@pitwall/domain/car';
+import type { CarId, SessionTime } from '@pitwall/domain/ids';
+import type { ZoneFlag } from '@pitwall/domain/session';
+import type { NeutralisedStage } from '@pitwall/domain/situations/session-phase-race';
+import type { Ms, Ratio } from '@pitwall/domain/units';
 
 /** From `safetyCarStatus`. A red flag is a `suspended` span of a session-phase sub-machine, not a session flag. */
 export type SessionFlag = 'green' | 'sc' | 'vsc' | 'formation';

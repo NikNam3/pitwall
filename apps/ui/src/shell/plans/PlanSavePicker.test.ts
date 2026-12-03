@@ -37,7 +37,7 @@ const open = (saved: PlanningRoundState['saved']): PlanningRoundState => ({
   open: true,
   qualifying: QUALIFYING,
   practice: [],
-  race: { laps: 56, sets: 'fresh', conditions: { kind: 'imported' } },
+  race: { laps: 56, sets: 'fresh', conditions: { kind: 'imported' }, raceLength: 'full' },
   team: 0,
   trackId: TEXAS,
   playerCar: carId(0),

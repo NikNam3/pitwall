@@ -157,7 +157,7 @@ export function buildStartingPoint(view: AsOfView, outputs: ReadonlyMap<Calculat
     const grid = Array.from(order).filter((k) => retired[k] === 0) as CarId[];
     const fittedCompound = (car: CarId): Known<NoiseCompound> => (tyreModel[car]?.fittedCompound as Known<NoiseCompound> | undefined) ?? unknown('notReceived');
     const laps = fixed.totalLaps.value;
-    return buildGridStart(view, outputs, { laps, grid, fittedCompound, race: { laps, sets: 'carried', conditions: IMPORTED } });
+    return buildGridStart(view, outputs, { laps, grid, fittedCompound, race: { laps, raceLength: fixed.raceLength, sets: 'carried', conditions: IMPORTED } });
   }
 
   const laps = view.history.laps as readonly LapRecord[];

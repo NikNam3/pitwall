@@ -26,6 +26,9 @@ const CATALOGUE_FILE = join(ROOT, 'catalogue.generated.json');
 type UnitDecl = { unit: string; folder: string | undefined; reads: readonly string[]; imports: readonly string[] };
 
 /** One owner of a judgement: `source` says whether a unit reads the judgement's raw source; only `owner` and `allowed` may. */
+/** A rating difference multiplied in code: `β * (pace - paceRef)` or `(r - rRef)` against a reference rating (B11FIX). */
+const RATING_DEFAULT_FORMULA = /\*\s*\(\s*[\w.]+\s*-\s*[\w.()]*[Rr]ef\b/;
+
 type OwnerRow = { judgement: string; owner: string; source: (unit: UnitDecl) => boolean; allowed: readonly string[] };
 
 /** `text` without its comments (line and block), so a doc comment that names a field is no read of it. */
@@ -169,6 +172,18 @@ const WORST_CORNER_RATE = /\{\s*fl\s*,\s*fr\s*,\s*rl\s*,\s*rr\s*\}\s*=\s*[\w?.]*
 /** `gaps`' leader lap re-exported by a unit other than its owner (SP4.3c Task 25g: `shared/neutralised.ts`' re-export is deleted). */
 const LEADER_LAP_REEXPORT = /\bexport\s*\{[^}]*\bleaderLapAt\b[^}]*\}\s*from\b/;
 
+/**
+ * A crossing's share of its lap: a ratio over `(<lap>.completedAt - …)`, the lap's time from its line crossing
+ * (`(ak - start) / (l.completedAt - start)`, or its complement `(l.completedAt - ak) / (l.completedAt - start)`).
+ */
+const CROSSING_LAP_SHARE = /\)\s*\/\s*\(\s*[\w.]+\.completedAt\s*-/;
+
+/**
+ * The pit-exit boundary search: the car's pit-lane or garage coverage (`pitAwayCoverage`) read to find the out-lap's
+ * first crossing after pit exit.
+ */
+const PIT_EXIT_SEARCH = ['pitAwayCoverage'];
+
 /** `code` without its string and template literals (a note that quotes "70" is no literal of the limit). */
 const withoutStrings = (code: string): string => code.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''");
 
@@ -197,7 +212,10 @@ const OWNERS: OwnerRow[] = [
     source: (u) => codeNames(u, ['tyreSets', 'fittedIdx', 'usableLifeLaps', 'lapDeltaMs', 'lifeSpanLaps', 'tyres\\.sets', 'setsNow']),
     // `forecast-score` only writes `setsNow: null` into the past views it builds (a past frame has no sets now).
     // `shared/tyre-prior.ts` holds the shared rules over the sets (fix round 2: the fresh-set pick, the game's loss).
-    allowed: ['track-wetness', 'degradation', 'forecast-score', 'shared/tyre-prior.ts'],
+    // race model E12 (math §2.2), E3 (math §3.2): `wear-factors` measures wear against the fitted set's 70 / usableLife,
+    // `tyre-pace` the game's stated deltas of the sets (the race model's
+    // replacement of tyre-model's rates; contract preface: the replaced code stays until the migration).
+    allowed: ['track-wetness', 'degradation', 'forecast-score', 'shared/tyre-prior.ts', 'wear-factors', 'tyre-pace'],
   },
   // SP4.3c Task 12 fix round 2 (C43): `degradation` reads the game's sets only through `shared/tyre-prior.ts`: it hands
   // a lap record's `tyreSets` over and names no field of a set (its usable life, its delta, the fitted index).
@@ -205,7 +223,7 @@ const OWNERS: OwnerRow[] = [
     judgement: "the game's set fields (degradation through shared/tyre-prior)",
     owner: 'tyre-model',
     source: (u) => codeNames(u, ['usableLifeLaps', 'lapDeltaMs', 'fittedIdx', 'lifeSpanLaps']),
-    allowed: ['shared/tyre-prior.ts', 'track-wetness'],
+    allowed: ['shared/tyre-prior.ts', 'track-wetness', 'wear-factors', 'tyre-pace'],
   },
   // SP4.3c Task 12 fix round 2 (C43): which set is fresh (new, `wearPct === 0`) is decided by `tyre-model` and the shared
   // pick `bestFreshSet` of `shared/tyre-prior.ts` alone.
@@ -215,7 +233,9 @@ const OWNERS: OwnerRow[] = [
   { judgement: 'laps to the limit', owner: 'shared/tyre-prior.ts', source: (u) => codeMatches(u, LAPS_TO_LIMIT), allowed: [] },
   // SP4.3c Task 12 fix round 2 (C47, C3): the wear limit 70 % is `tyre-model`'s config key `limitPct` alone; no other
   // unit has a literal 70 in its code (strings and comments left out).
-  { judgement: 'the wear limit literal', owner: 'tyre-model', source: (u) => literalMatches(u, LITERAL_70), allowed: [] },
+  // race model E12: `shared/tyre-prior.ts` holds the game's usable-life wear % (`GAME_USABLE_LIFE_WEAR_PCT`), the one
+  // literal beside tyre-model's config key; `wear-factors` imports it.
+  { judgement: 'the wear limit literal', owner: 'tyre-model', source: (u) => literalMatches(u, LITERAL_70), allowed: ['shared/tyre-prior.ts'] },
   // SP4.3c Task 13 (O2, spec §5.3): a car's pace (the fuel-corrected base pace, its line, the residuals) is
   // `degradation`'s; no other unit takes a pace from lap times less fuel or less a field median of the laps
   // (`forecast-field`'s raw-lap fallback and `race-interaction`'s own residuals are deleted).
@@ -273,10 +293,16 @@ const OWNERS: OwnerRow[] = [
   { judgement: 'the time-loss exclusion', owner: 'shared/neutralised.ts', source: (u) => codeMatches(u, TIME_LOSS_EXCLUSION), allowed: [] },
   // SP4.3c Task 7 (O11, B4): whether a car owes a second dry compound is `shared/compound-rule.ts`'
   // (`owesSecondDryCompound`); `pit-window` and `rival-stops` call it.
+  // B11FIX (batch 11 review, C43/C62a): the AI drivers' rating default `driver-pace.ratingGuess · (ratings.pace −
+  // ratings.paceRef)` (R60, R70) is `shared/rating-default.ts`' `aiRatingDefault`; car-pace, driver-pace and the bridge's
+  // declared default call it, none multiplies a rating difference itself.
+  { judgement: "the AI drivers' rating default", owner: 'shared/rating-default.ts', source: (u) => codeMatches(u, RATING_DEFAULT_FORMULA), allowed: [] },
   { judgement: 'owes a second dry compound', owner: 'shared/compound-rule.ts', source: (u) => codeMatches(u, SECOND_DRY_COMPOUND), allowed: [] },
   // SP4.3c Task 7 (O12, B11): the reference pace before an event (its window of pace laps) is `pace-delta`'s
   // (`referencePaceMs`, `paceDeltaAround`); `pit-loss/loss.ts`' own median reference is deleted, it calls `referencePaceMs`.
-  { judgement: 'the reference pace before an event', owner: 'pace-delta', source: (u) => codeMatches(u, REFERENCE_PACE), allowed: [] },
+  // Race model F6: `mistakes`' per-mini-sector reference (the 20th percentile of a car's own segment times over its last
+  // clean green laps) is its own judgement, not a lap pace around an event; its output names it `referenceLaps`.
+  { judgement: 'the reference pace before an event', owner: 'pace-delta', source: (u) => codeMatches(u, REFERENCE_PACE), allowed: ['mistakes'] },
   // SP4.3c Task 7 (O14): personal and session bests are `lap-times`' (`bestsOf`, `sessionBestsOf`); `lap-overview` calls
   // them. `lap-classes` writes `forBest` (which laps count, O7).
   { judgement: 'personal and session bests', owner: 'lap-times', source: (u) => codeNames(u, BEST_NAMES), allowed: ['lap-classes'] },
@@ -294,6 +320,17 @@ const OWNERS: OwnerRow[] = [
   // SP4.3c Task 25g: the leader's lap at a frame is `gaps`' (`leaderLapAt`, O10); no other unit re-exports it
   // (`shared/neutralised.ts`' re-export "only for the tests" is deleted; the tests import it from `gaps`).
   { judgement: "the leader's lap at a frame (re-export)", owner: 'gaps', source: (u) => codeMatches(u, LEADER_LAP_REEXPORT), allowed: [] },
+  // Race model B15FIX (C43; X1 round 2 ruling Q1 b; design §8): the out-lap's pit-exit boundary and its lap share are
+  // `shared/pit-stretch`'s (`pitExitSegmentOf`, `lapSharesBefore`); no unit searches crossings for the first boundary
+  // after pit exit itself (the lane coverage read for it) or takes a crossing's share of its lap itself. tyre-warmup
+  // calls the helper (taking `1 − share`); its `exitBoundaries` and `sharesOf` are deleted. `shared/neutralised.ts`
+  // defines `pitAwayCoverage`.
+  {
+    judgement: "the out-lap's pit-exit boundary and its lap share",
+    owner: 'shared/pit-stretch',
+    source: (u) => codeNames(u, PIT_EXIT_SEARCH) || codeMatches(u, CROSSING_LAP_SHARE),
+    allowed: ['shared/neutralised.ts'],
+  },
   // Out of this guard's scope (it sees the analysis units only): O1a, the lap record's tyre fields, is the engine
   // recorder's (`engine/src/recorders`, step 3, its own tests); O17's bridge side (the bridge's `humanLapCount` deleted,
   // the bridge shows `driver-noise`'s `samples`) is `apps/bridge`'s (`bridge/test/drivers`).
@@ -554,6 +591,18 @@ describe('owners guard (spec §5.8)', () => {
         const u = unit(name);
         expect(u !== undefined && codeNames(u, ['timeLossExcludedOf']), `${name} calls timeLossExcludedOf`).toBe(true);
       }
+    });
+
+    it('B15FIX patterns: a crossing’s lap share either way round, in code only; the pit-exit search by its lane coverage; tyre-warmup calls the owner', () => {
+      expect(CROSSING_LAP_SHARE.test(codeOf('ratios.push((ak - start) / (l.completedAt - start));'))).toBe(true);
+      expect(CROSSING_LAP_SHARE.test(codeOf('ratios.push((l.completedAt - ak) / (l.completedAt - start));'))).toBe(true);
+      expect(CROSSING_LAP_SHARE.test(codeOf('// (completion − crossing k) / (l.completedAt - start)'))).toBe(false);
+      expect(CROSSING_LAP_SHARE.test(codeOf('const ms = r.lap.completedAt - exitAt;'))).toBe(false);
+      const owner = unit('shared/pit-stretch');
+      expect(owner !== undefined && codeNames(owner, PIT_EXIT_SEARCH) && codeMatches(owner, CROSSING_LAP_SHARE), 'shared/pit-stretch holds the search and the share').toBe(true);
+      const warmup = unit('tyre-warmup');
+      for (const name of ['pitExitSegmentOf', 'lapSharesBefore']) expect(warmup !== undefined && codeNames(warmup, [name]), `tyre-warmup calls ${name}`).toBe(true);
+      expect(warmup !== undefined && codeNames(warmup, ['exitBoundaries', 'sharesOf']), 'tyre-warmup keeps no copy').toBe(false);
     });
 
     it("no file of the analysis package (sources and tests) imports gaps' leaderLapAt from shared/neutralised.ts", () => {

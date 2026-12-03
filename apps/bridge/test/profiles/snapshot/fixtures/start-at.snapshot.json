@@ -1,0 +1,15 @@
+{
+  "start": "fp-start",
+  "startAt": 17,
+  "snapshots": {
+    "fp-start": {
+      "fingerprint": "fp-start",
+      "start": { "track": "track:26", "car": ["car:3", null], "tyre": { "18": "tyre:18" }, "aiDriver": [null, null], "humanDriver": [null, null] },
+      "values": {
+        "car:3": {
+          "car-pace.offset": { "value": { "known": true, "value": 0.002, "at": 0 }, "total": 0.001, "own": 0.0008, "df": 4, "spreadKind": "parameter", "sensitivities": {}, "source": { "kind": "override", "note": "committed fixture" }, "stale": false }
+        }
+      }
+    }
+  }
+}

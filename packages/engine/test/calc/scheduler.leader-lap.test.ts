@@ -3,7 +3,7 @@
 // make it due.
 import { describe, expect, it } from 'vitest';
 import { carId, unknown, type LapRecord } from '@pitwall/domain';
-import { lap, NO_DRIVERS, NO_PRIORS } from '../../../../test-support/builders/index.ts';
+import { lap, NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../test-support/builders/index.ts';
 import type { SchedulerInput } from '../../src/index.ts';
 import { feed, len, quick, RACING, sched } from '../support/scheduler.ts';
 
@@ -32,7 +32,7 @@ const feedOf = () => {
       feed,
       config: {},
       priors: NO_PRIORS,
-      drivers: NO_DRIVERS,
+      drivers: NO_DRIVERS, profiles: NO_PROFILES,
       track: unknown('notApplicable'),
     };
   };

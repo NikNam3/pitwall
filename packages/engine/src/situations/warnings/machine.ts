@@ -4,7 +4,10 @@
 // it waits in the open state until the rise takes it (used once). A span is never withdrawn or rewritten (C18).
 // `cornerCuttingWarnings` is an input: the game counts those warnings inside `totalWarnings`; every `warned` span records it
 // (`cornerCutting`) on the frame it opens.
-import { known, unknown, warningsSpans, type CarId, type FrameNumber, type Known, type OpenSpan, type SessionTime, type WarnedDetail } from '@pitwall/domain';
+import type { FrameNumber, OpenSpan } from '@pitwall/domain/facts';
+import type { CarId, SessionTime } from '@pitwall/domain/ids';
+import { known, unknown, type Known } from '@pitwall/domain/known';
+import { spans as warningsSpans, type WarnedDetail } from '@pitwall/domain/situations/warnings';
 import type { MachineStep, SubMachine } from '../machine.ts';
 import { sameEntries } from '../same-entries.ts';
 

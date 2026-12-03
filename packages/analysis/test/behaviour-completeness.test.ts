@@ -7,6 +7,7 @@ import { SPAN_DECLARATIONS, type SpanDeclaration } from '@pitwall/domain';
 import type { Calculator } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import type { BehaviourTable } from '../src/shared/behaviour.ts';
+import { REFINE_BEHAVIOUR } from '../src/shared/refine/index.ts';
 import { behaviourExport, CALCULATORS, JOB_UNITS, JOBS, loadUnitFolders, PENDING_JOBS } from './units.ts';
 
 /** The sub-machines a unit declares in `reads` (`spans:<machine>`). */
@@ -47,17 +48,58 @@ function tableProblems(
 const folders = await loadUnitFolders();
 
 /** The calculators and analyses, and every job as its unit (its reads and `prepare`, SP4.3b 4.3b2 precondition 7). */
-const UNITS: readonly Calculator[] = [...CALCULATORS, ...JOB_UNITS];
+/** M8's round and refined calculators (`round:<estimator>`, `refined:<estimator>`): one table for all of them, in `shared/refine` (C44). */
+const REFINED = /^(round|refined):/;
+const UNITS: readonly Calculator[] = [...CALCULATORS, ...JOB_UNITS].filter((c) => !REFINED.test(c.id));
+const REFINE_CALCS: readonly Calculator[] = CALCULATORS.filter((c) => REFINED.test(c.id));
+/** The unit a round or refined calculator belongs to: its estimator id's unit (`refined:pit-stop.stop-time` → `pit-stop`). */
+const unitOf = (c: Calculator): string => c.id.replace(REFINED, '').split('.')[0] ?? '';
+
+/**
+ * The reads a unit's own table answers for: its plain calculator's, and, when the unit also has round or refined
+ * calculators, every machine they read that shared/refine's table does not cover (E2 request 1: `pit-loss`).
+ */
+/**
+ * The unit folder a calculator id belongs to: the folder of that name, else the longest folder name it starts with
+ * followed by `-` (a unit's second calculator, E17's `race-interaction-zones`).
+ */
+const folderOf = (id: string): string =>
+  folders.some((f) => f.unit === id) ? id : (folders.map((f) => f.unit).filter((u) => id.startsWith(`${u}-`)).sort((a, b) => b.length - a.length)[0] ?? id);
+
+function ownReads(unit: string): Calculator | undefined {
+  const plain = UNITS.find((c) => c.id === unit);
+  const sibling = UNITS.filter((c) => c.id !== unit && folderOf(c.id) === unit);
+  if (plain === undefined && sibling.length === 0) return undefined;
+  const notRefine = (read: unknown): boolean => typeof read === 'string' && read.startsWith('spans:') && !Object.hasOwn(REFINE_BEHAVIOUR, read.slice('spans:'.length));
+  const refined = REFINE_CALCS.filter((c) => unitOf(c) === unit).flatMap((c) => c.reads.filter(notRefine));
+  // a folder's other calculators (E17's `race-interaction-zones`, E12's `wear-factors-live`; E12: a folder with no plain
+  // calculator is checked against them too); the refine path's own machines stay shared/refine's table's
+  const siblings = sibling.flatMap((c) => c.reads.filter(notRefine));
+  const base = plain ?? ({ kind: 'quick', id: unit, reads: [], cadence: 'frame', compute: () => 0 } as unknown as Calculator);
+  return { ...base, reads: [...new Set([...base.reads, ...refined, ...siblings])] } as Calculator;
+}
 
 describe('behaviour tables (C44)', () => {
   it('every exported table covers every kind of every sub-machine its unit reads, and nothing else', () => {
-    const problems = folders.flatMap(({ unit, table }) => (table === undefined ? [] : tableProblems(unit, table, UNITS.find((c) => c.id === unit))));
+    const problems = folders.flatMap(({ unit, table }) =>
+      table === undefined ? [] : UNITS.some((c) => c.id === unit || folderOf(c.id) === unit) || !REFINE_CALCS.some((c) => unitOf(c) === unit) ? tableProblems(unit, table, ownReads(unit)) : [],
+    );
+    expect(problems).toEqual([]);
+  });
+
+  it("M8's round and refined calculators are covered by shared/refine's one table (C44)", () => {
+    // the refine path's own machines from REFINE_BEHAVIOUR; every machine the estimator's own measure reads (its live tags) from its unit's table
+    const problems = REFINE_CALCS.flatMap((calc) => {
+      const own = folders.find((f) => f.unit === unitOf(calc))?.table ?? {};
+      const table = { ...own, ...REFINE_BEHAVIOUR } as BehaviourTable<unknown>;
+      return tableProblems(calc.id, table, calc).filter((p) => !p.includes('which it does not read'));
+    });
     expect(problems).toEqual([]);
   });
 
   it('every unit that reads a sub-machine exports its behaviour table', () => {
     const withTable = new Set(folders.filter((f) => f.table !== undefined).map((f) => f.unit));
-    const missing = UNITS.filter((calc) => machinesRead(calc).length > 0 && !withTable.has(calc.id)).map(
+    const missing = UNITS.filter((calc) => machinesRead(calc).length > 0 && !withTable.has(folderOf(calc.id))).map(
       (calc) => `${calc.id}: reads ${machinesRead(calc).join(', ')} but its index.ts does not export ${behaviourExport(calc.id)}`,
     );
     expect(missing).toEqual([]);

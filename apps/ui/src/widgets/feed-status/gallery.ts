@@ -56,6 +56,7 @@ const session: SessionState = {
     formationLap: true,
     aiDifficulty: 90,
     gameMode: 0,
+    raceLength: 'full',
   },
   networkGame: false,
   link: { season: 1, weekend: 1, session: 1 },

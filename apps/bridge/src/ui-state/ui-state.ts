@@ -168,6 +168,17 @@ export class UiState {
       case 'plans.delete':
         // The basis routing and the saved plans (C62, C62d, SP4.3e), not UI state.
         return INVALID;
+      case 'profiles.person.create':
+      case 'profiles.override.set':
+      case 'profiles.override.clear':
+      case 'profiles.exclude':
+      case 'profiles.include':
+      case 'profiles.learn.preview':
+      case 'profiles.learn.save':
+      case 'profiles.association.set':
+      case 'profiles.association.correct':
+        // The profile store's (C62a, C62c), not UI state.
+        return INVALID;
     }
   }
 

@@ -175,6 +175,25 @@ module.exports = {
       },
       to: { path: '^packages/engine/src/signals/' },
     },
+    {
+      name: 'ratings-files-not-in-the-log-path',
+      comment:
+        'C62b: no module that can change the log (protocol decoding, frame assembly, the four steps, log, runner: packages/protocol and packages/engine) reads a ratings file or imports its loader.',
+      severity: 'error',
+      from: { path: '^packages/(protocol|engine)/src/' },
+      to: { path: '^apps/bridge/src/ratings-files/' },
+    },
+    {
+      name: 'log-path-imports-domain-by-subpath',
+      comment:
+        "R0, C90: the rules version hashes the import walk of every module that can change the log (apps/bridge/src/storage/rules-version.ts), so the log path imports the domain by subpath (`@pitwall/domain/records`, …), never its index, which would pull all of domain (profiles.ts, forecast.ts) into the walk. The log path: protocol, the engine beside its reader entries and the scheduler and calculator side (calc/), the bridge's decision placement, decisions sidecars and logger, and the UI decoder with its types. The rules-version test checks the walk's exact file list.",
+      severity: 'error',
+      from: {
+        path: '^packages/(protocol|engine)/src/|^apps/bridge/src/(pipeline/decision-(placement|sidecars)|log)\\.ts$|^packages/contracts/src/ui/(decode|types)\\.ts$',
+        pathNot: '^packages/engine/src/(calc/|(index|readers|log-entry)\\.ts$)',
+      },
+      to: { path: '^packages/domain/src/index\\.ts$' },
+    },
     ...simulatorRules(),
     { name: 'no-circular', severity: 'error', from: {}, to: { circular: true } },
     {

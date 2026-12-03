@@ -54,6 +54,7 @@ async function endedView(file: string): Promise<EngineView> {
     config: {},
     priors: known(priors(), 0),
     drivers: state.cars.map(() => unknown('notApplicable')),
+    profiles: unknown('notApplicable'),
     track: texasTrack(),
     outputs: new Map(),
   };
@@ -78,7 +79,7 @@ describe('the grid start on the qualifying-texas-send segment (SP4.3d2 Task 7)',
     const fixed = view.fixed;
     const ours = new Set<number>([fixed.playerCar.known ? fixed.playerCar.value : -1, fixed.teammateCar.known ? fixed.teammateCar.value : -1]);
     const outputs = runAsOf(FORECAST_UNITS, view);
-    const sp = buildGridStart(view, outputs, { laps: RACE_LAPS, grid: [...grid.value], fittedCompound: (car: CarId): Known<NoiseCompound> | 'free' => (ours.has(car) ? 'free' : unknown('notApplicable')), race: { laps: RACE_LAPS, sets: 'carried', conditions: IMPORTED } });
+    const sp = buildGridStart(view, outputs, { laps: RACE_LAPS, grid: [...grid.value], fittedCompound: (car: CarId): Known<NoiseCompound> | 'free' => (ours.has(car) ? 'free' : unknown('notApplicable')), race: { laps: RACE_LAPS, raceLength: 'unknown', sets: 'carried', conditions: IMPORTED } });
     expect(sp.known, sp.known ? '' : sp.reason).toBe(true);
     if (!sp.known) return;
     const s = sp.value;

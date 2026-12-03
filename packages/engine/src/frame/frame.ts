@@ -1,4 +1,4 @@
-import type { FeedId, SessionTime } from '@pitwall/domain';
+import type { FeedId, SessionTime } from '@pitwall/domain/ids';
 import type {
   CarDamagePacket,
   CarSetupsPacket,

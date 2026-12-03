@@ -14,14 +14,14 @@ import { viewOf } from '../support/scheduler.ts';
 
 /** An as-of view of an empty race, with `outputs` before the units. */
 const viewWith = (outputs: AsOfView['outputs'] = new Map()): AsOfView => ({
-  fixed: { totalLaps: unknown('notReceived'), playerCar: unknown('notReceived'), teammateCar: unknown('notReceived'), aiDifficulty: unknown('notReceived'), safetyCar: unknown('notReceived'), carKeys: unknown('notReceived'), setsNow: null, weatherNow: null },
+  fixed: { totalLaps: unknown('notReceived'), playerCar: unknown('notReceived'), teammateCar: unknown('notReceived'), aiDifficulty: unknown('notReceived'), safetyCar: unknown('notReceived'), raceLength: 'unknown', carKeys: unknown('notReceived'), setsNow: null, weatherNow: null },
   history: history(),
   situation: { weekendPhase: { kind: 'race', format: 'grandPrix' }, byMachine: {} },
   frame: 'now',
   at: 0,
   config: {},
   priors: unknown('notApplicable'),
-  drivers: [],
+  drivers: [], profiles: unknown('notApplicable'),
   track: unknown('notApplicable'),
   basis: undefined,
   outputs,

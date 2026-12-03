@@ -40,6 +40,50 @@ export function currentCrossings(list: readonly MiniSectorCrossing[]): MiniSecto
   return list.filter((_, position) => !superseded.has(position));
 }
 
+/**
+ * The windowed form of `currentCrossings` (C25): the positions in `[from, to)` of `list` whose crossings
+ * `currentCrossings(list)` keeps, ascending; with `segments`, only crossings of those segments.
+ *
+ * The mini-sector recorder's rule, stated here once: a crossing supersedes only the newest earlier crossing of its car,
+ * lap and segment within the car's current lap, and a crossing of another lap begins the car's current lap. So no
+ * crossing after a car has begun another lap supersedes one of that car's earlier ones: the helper reads past `to` only
+ * until every car seen in the window has begun another lap.
+ */
+export function currentCrossingPositions(list: readonly MiniSectorCrossing[], from: number, to: number, segments?: ReadonlySet<number>): number[] {
+  const lo = Math.max(0, from);
+  const hi = Math.min(to, list.length);
+  if (lo >= hi) return [];
+  // the segments as a mask by segment number (speed only: one array read per crossing)
+  let mask: Uint8Array | undefined;
+  if (segments !== undefined) {
+    mask = new Uint8Array(Math.max(0, ...segments) + 1);
+    for (const s of segments) if (s >= 0) mask[s] = 1;
+  }
+  const kept: number[] = [];
+  let superseded: Set<number> | undefined;
+  // each car seen in the window, by car id: the lap of its last crossing there (NaN once a later crossing begins
+  // another lap); `pending` the cars still on that lap
+  const lapOf: number[] = [];
+  let pending = 0;
+  for (let i = lo; i < hi; i++) {
+    const c = list[i] as MiniSectorCrossing;
+    if (mask === undefined || mask[c.segment] === 1) kept.push(i);
+    if (c.supersedes !== undefined) (superseded ??= new Set()).add(c.supersedes.index);
+    if (lapOf[c.carId] === undefined) pending += 1;
+    lapOf[c.carId] = c.lap;
+  }
+  for (let i = hi; i < list.length && pending > 0; i++) {
+    const c = list[i] as MiniSectorCrossing;
+    const lap = lapOf[c.carId];
+    if (lap === undefined || Number.isNaN(lap)) continue;
+    if (lap !== c.lap) {
+      lapOf[c.carId] = Number.NaN;
+      pending -= 1;
+    } else if (c.supersedes !== undefined) (superseded ??= new Set()).add(c.supersedes.index);
+  }
+  return superseded === undefined ? kept : kept.filter((p) => !(superseded as Set<number>).has(p));
+}
+
 /** The current crossings by car id, then lap number, then segment; slots may be empty. */
 export type CrossingIndex = Map<CarId, Map<number, (MiniSectorCrossing | undefined)[]>>;
 

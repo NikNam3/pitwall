@@ -1,7 +1,7 @@
 // Where a car's lap begins and what it is, the one rule for every recorder that needs it (contract C10, C11, C13: each
 // keeps its own `LapMark`; the laps recorder's cursor is one). The lap number is a value; the in lap, the out lap and
 // the restart at the line come from the car's activity spans (`spans.ts`), never from a signal.
-import type { FrameNumber } from '@pitwall/domain';
+import type { FrameNumber } from '@pitwall/domain/facts';
 import type { LiveCar } from './cars.ts';
 import { pitEntryOpened, pushOpened, type SituationSpan } from './spans.ts';
 

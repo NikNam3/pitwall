@@ -1,4 +1,6 @@
-import { carId, carKeyOf, MAX_CARS, unknown, type CarIdentity, type CarState, type OwnCarState, type ParticipantsValues, type Visibility } from '@pitwall/domain';
+import type { CarIdentity, CarState, OwnCarState, ParticipantsValues, Visibility } from '@pitwall/domain/car';
+import { carId, carKeyOf, MAX_CARS } from '@pitwall/domain/ids';
+import { unknown } from '@pitwall/domain/known';
 import type { ParticipantsPacket } from '@pitwall/protocol';
 import type { Frame } from '../../frame/frame.ts';
 import type { LiveState } from '../../state/live-state.ts';

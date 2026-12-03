@@ -7,7 +7,10 @@
 // the infringement of a PENA of type 4 the same way; a `timePenalty` span names it while that total stands. DTSV and SGSV are never read: they open, close and rewrite nothing (C18).
 // It reads the weekend phase as upstream (C14): it runs from the frame the phase is decided on.
 // Stop-gos and both kinds at once are not yet seen in any recording (C19): implemented from the game's spec.
-import { known, unknown, type CarId, type FrameNumber, type Known, type OpenSpan, type PendingPenaltyDetail, penaltiesSpans, type SessionTime, type TimePenaltyDetail } from '@pitwall/domain';
+import type { FrameNumber, OpenSpan } from '@pitwall/domain/facts';
+import type { CarId, SessionTime } from '@pitwall/domain/ids';
+import { known, unknown, type Known } from '@pitwall/domain/known';
+import { type PendingPenaltyDetail, spans as penaltiesSpans, type TimePenaltyDetail } from '@pitwall/domain/situations/penalties';
 import type { MachineStep, SubMachine } from '../machine.ts';
 import { sameEntries } from '../same-entries.ts';
 

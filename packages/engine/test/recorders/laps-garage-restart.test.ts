@@ -17,7 +17,8 @@ const OLD = { actualTyreCompound: 18, visualTyreCompound: 17, tyresAgeLaps: 3 },
 
 type Row = [lap: number, distanceM: number, lapTimeMs: number, pitStatus: number, driverStatus: number];
 /**
- * Practice on a 5000 m track, one frame per second. Pit status 0 none, 1 pitting; driver status 0 garage, 1 flying,
+ * Practice on a 5000 m track, one frame every 30 s (`FRAME_MS`: the timed lap 3, frames 11 to 14, spans 90 s on the race
+ * clock, about the 90.5 s the game reports for it). Pit status 0 none, 1 pitting; driver status 0 garage, 1 flying,
  * 2 in lap, 3 out lap. The pit lane passes the line, so the distance wraps in it (frame 4) without the lap number going up;
  * the out lap reaches the line as a wrap with the lap timer reset (frame 11), and the game times lap 3 from there.
  */
@@ -40,13 +41,14 @@ const GARAGE: readonly Row[] = [
   [4, 2_500, 45_000, 0, 1],  // 15
 ];
 const RESTART = 11;
+const FRAME_MS = 30_000;
 
 /**
  * `rows` as frames of a session of `sessionType` (1 practice, 5 qualifying, 10 a sprint shootout, 15 a race); frame `i`
  * has fuel `60 - i` kg, wear RL/RR/FL/FR `i`..`i + 3` % and an ERS store of `1 MJ + i * 0.1 MJ`.
  */
 const scenario = (sessionType: number, rows: readonly Row[], o: { newSetAt?: number } = {}) =>
-  new ScenarioBuilder({ cars: 1, stepMs: 1000 }).session({ sessionType }).frames(rows.length, (d) => {
+  new ScenarioBuilder({ cars: 1, stepMs: FRAME_MS }).session({ sessionType }).frames(rows.length, (d) => {
     const [lap, lapDistance, currentLapTimeInMs, pitStatus, driverStatus] = rows[d.index]!;
     Object.assign(car0(d), { currentLapNum: lap, lapDistance, currentLapTimeInMs, pitStatus, driverStatus, lastLapTimeInMs: lap === 4 ? 90_500 : 90_000 });
     const i = d.index;

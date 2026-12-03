@@ -2,9 +2,9 @@
 // with the feed's health, its session files and its storage alongside.
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { ConfigEffectiveValue } from '@pitwall/contracts';
-import { CAR_STATUS, carsInSessionOf, copyPlain, type BasisContext, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
-import { carId, carKeyOf, sessionUidString, toSessionTime, type CalibrationActiveValue, type CarId, type CarKey, type DecisionRecord, type FeedId, type Known, type LiveSeat, type PriorsSnapshot, type ProfileSnapshot, type RunPriors, type SavedPlan, type SessionBasis, type StoredSessionRef, type SessionTime, type TeamId, type TrackFile, type TrackId, type WeekendPhase } from '@pitwall/domain';
+import type { ConfigEffectiveValue, ProfilesActive, ProfilesAssociation } from '@pitwall/contracts';
+import { CAR_STATUS, carsInSessionOf, copyPlain, driverRoleNow, type BasisContext, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import { carId, carKeyOf, sessionUidString, toSessionTime, type Association, type RunSnapshots, type CalibrationActiveValue, type CarId, type CarKey, type DecisionRecord, type FeedId, type Known, type LiveSeat, type PriorsSnapshot, type ProfileSnapshot, type RunPriors, type SavedPlan, type SessionBasis, type SessionUid, type StoredSessionRef, type SessionTime, type TeamId, type TrackFile, type TrackId, type WeekendPhase } from '@pitwall/domain';
 import type { CalibrationStore } from '../calibration/store.ts';
 import type { ProfileStore, SlotIdentity } from '../drivers/store.ts';
 import { profilesSidecarPath, recordingProfiles } from './profile-sidecar.ts';
@@ -25,6 +25,7 @@ import { readPwrec, readPwrecMeta } from '../pwrec/reader.ts';
 import { PwrecWriter } from '../pwrec/writer.ts';
 import type { Db, SessionKey, SessionRow, StoredSessionRow } from '../storage/db.ts';
 import { SessionFile, sessionRecordingName } from '../storage/session-files.ts';
+import type { ReplacedLog } from '../storage/storage-writer.ts';
 import { isStale, WeekendRepository } from '../storage/weekend-repository.ts';
 import { loadTrackFile, recordingTrack, TRACKS_DIR, trackSidecarPath } from '../track-files/load.ts';
 import { decisionsSidecarPath, noRunPriors, priorsSidecarPath, readSidecar, recordingDecisions, writeSidecar, type GivenDecision, type RecordedDecision, type RecordedRun } from './decision-sidecars.ts';
@@ -35,10 +36,39 @@ import type { CalcStats } from '../dev/calc-stats.ts';
 import { FeedMonitor } from './feed-monitor.ts';
 import { sessionClock, type SessionClock } from './session-clock.ts';
 import { playerCarOf, SessionProcessor } from './session-processor.ts';
-import { SessionStorage, type StorageMode } from './session-storage.ts';
+import { SessionStorage, type SessionStorageOptions, type StorageMode } from './session-storage.ts';
 import { StaleSweep } from './stale-sweep.ts';
 import type { PlanDecision, TeamFeeds } from './team-feeds.ts';
 import { TopicPublisher } from './topic-publisher.ts';
+import { finalAssociation, namingsBefore, startAssociation, type SeatNaming, type StartSlots } from '../profiles/association/association.ts';
+import type { SessionDecision, SessionFeeds } from '../profiles/association/session-feeds.ts';
+import { compoundCode } from '../profiles/basis/slots-association.ts';
+import { decodedSnapshots, gameVersionOf, readSnapshotSidecar, type LiveSnapshot, type RecordedSnapshot } from '../profiles/snapshot/index.ts';
+import { SnapshotRun, type SlotsKnown } from '../profiles/snapshot/run.ts';
+
+/** The game's driver id of a human driver's slot (Participants): it names no AI driver (C62c). */
+const HUMAN_DRIVER_ID = 255;
+
+/** `profiles.active`'s last sent value of a run that publishes none (a replay of a recording without a snapshot sidecar). */
+const NOT_PUBLISHED = '\0not published';
+
+/**
+ * Each actual compound of the session as known now (C62c; supervisor ruling Q3): every compound a car in the session runs
+ * and the compounds of the player car's tyre sets (the weekend's allocation, once known), as game codes in code order.
+ */
+function compoundsOf(view: EngineView, inSession: readonly boolean[], player: CarId): number[] {
+  const codes = new Set<number>();
+  const add = (compound: Parameters<typeof compoundCode>[0]): void => {
+    const code = compoundCode(compound);
+    if (code !== undefined) codes.add(code);
+  };
+  view.live.cars.forEach((car, slot) => {
+    if (inSession[slot] === true) add(car.tyres.actualCompound);
+  });
+  const sets = view.live.cars[player]?.tyres.sets;
+  if (sets?.known === true) for (const set of sets.value.sets) add(set.actualCompound);
+  return [...codes].sort((a, b) => a - b);
+}
 
 export type FeedPipelineOptions = {
   feedId: FeedId;
@@ -92,6 +122,11 @@ export type FeedPipelineOptions = {
     keepUnendedOpen?: boolean;
     /** Live: called once a session's log is stored complete (`serve` recomputes the calibration store, ruling R14). */
     onStored?: () => void;
+    /** A rebuild (`replace`): called with each log it replaced, as written (the offline rebuild's worker threads, C61). */
+    onReplaced?: (replaced: ReplacedLog) => void;
+    /** The database the sessions' reads go to, when not `db`, and the hook on each read (`SessionStorageOptions`). */
+    readDb?: Db;
+    onRead?: SessionStorageOptions['onRead'];
   };
   /**
    * Live: the calibration store's slice a run uses (C62a, spec 3.3). A session starts on the track's preselection
@@ -159,6 +194,35 @@ export type FeedPipelineOptions = {
    */
   teams?: TeamFeeds;
   /**
+   * Live: the session's association (C62c, C76; race model Plan 2 Task M6). At the session's first frame with its slots
+   * known the pipeline builds the start association from the `namings()` made before the session started (its first
+   * run's start for a continued recording; `namingsBefore`, `startAssociation`), publishes it as
+   * `profiles.association`, and joins `feeds` with its session uid: every `association` decision of the session reaches
+   * its engine with the next frame and its decisions sidecar with its record index, a human role's entry with the role's
+   * seat (team + race number) and the time it was committed (`RecordedDecision.seat`, `.committedAt`; R27); the newest
+   * per role committed before it joined is handed to it then. `profiles.association` follows each decision. It leaves
+   * at the session's end.
+   */
+  association?: { feeds: SessionFeeds; namings: () => readonly SeatNaming[] };
+  /**
+   * Live: the run snapshot (C62a as changed by contract changes 5 and 7, C76; race model Plan 2 Task M5). Once the
+   * session's slots are known: `store.ensureFor` (track, teams, AI driver ids only, compounds), `ratingsFor(gameVersion)`,
+   * the start association and the start snapshot of `store.resolvedAll()`, reading no stored session (a later feed of
+   * the session starts on the session's start snapshot); the sidecar `<file>.snapshot.json` with `startAt` the record
+   * index of the next record; `SchedulerInput.profiles` from that frame on, `profiles.active` published. On a store
+   * change whose resolved values' fingerprint differs from the newest snapshot of the session: a snapshot appended to the
+   * sidecar and `snapshotChosen` committed on every feed of the session through `feeds`, once. A continued recording
+   * keeps its sidecar's `start` and `startAt`. Ignored by a replay (`recorded` or `recordedSnapshot`).
+   */
+  runSnapshot?: LiveSnapshot;
+  /**
+   * A replay, reprocess or rebuild: the recording's snapshot sidecar and its decoding (C38). The start snapshot enters at
+   * its `startAt` (a sidecar without one: at the frame its slots are known); a recording without one runs on declared
+   * defaults from the frame its slots are known, built in memory. Nothing is written beside the recording and the store
+   * is never touched (C59). `profiles.active` and `profiles.association` are published as the live run published them.
+   */
+  recordedSnapshot?: RecordedSnapshot;
+  /**
    * Live: the run's sweep of stale stored sessions (C59, C1a), shared by every feed of the run: the pipeline tells it its
    * first Session packet and asks it to sweep when a session starts that continues nothing. Unset, a pipeline that
    * continues recordings and has `storage.rebuild` sweeps on its own, as the run's one feed.
@@ -184,8 +248,14 @@ export type FeedPipelineOptions = {
    * The planning replay (C62d): each session that ends (`finish` applied; not when the pipeline is stopped) is handed
    * over once, its run as of its end, before the next one starts. Nothing keeps it for planning.
    */
-  onEnded?: (ended: EndedSession & { view: EngineView }) => void;
+  onEnded?: (ended: EndedSession & { view: EngineView; finalPass: FinalPass }) => void;
 };
+
+/**
+ * R78's final pass of an ended session (`SessionProcessor.finalPass`), handed only to `onEnded` (the planning replay's
+ * hook), never to a live feed's ended session.
+ */
+export type FinalPass = SessionProcessor['finalPass'];
 
 /**
  * A session of the feed that ended, as the planning module is told it: its key, its track, its weekend phase, the basis
@@ -289,6 +359,8 @@ type Continuation = {
   profiles: ProfileSnapshot | null;
   /** The first run's basis sidecar (C62); `null` for a recording without one. */
   basis: RecordedBasis | null;
+  /** The first run's snapshot sidecar (C59, C62a): its `start` and `startAt` are kept; `null` for a recording without one. */
+  snapshots: RunSnapshots | null;
 };
 
 /**
@@ -304,7 +376,7 @@ function withRecordedRealism(config: FeatureConfig, recordingPath: string, log: 
   return typeof enabled === 'boolean' ? { ...config, realism: { ...config.realism, enabled } } : config;
 }
 
-/** A projected decision as the plan decision it was given as (without its frame); `undefined` for a calibration choice. */
+/** A projected decision as the plan decision it was given as (without its frame); `undefined` for any other decision. */
 const planDecisionOf = (record: DecisionRecord): PlanDecision | undefined => {
   switch (record.kind) {
     case 'calibrationChosen':
@@ -318,6 +390,8 @@ const planDecisionOf = (record: DecisionRecord): PlanDecision | undefined => {
     case 'planCleared':
       return { kind: record.kind, carId: record.carId };
     case 'basisChosen':
+    case 'snapshotChosen':
+    case 'association':
       return undefined;
   }
 };
@@ -444,6 +518,27 @@ export class FeedPipeline {
   #sawSession = false;
   /** How the newest session that ended ended, as frame assembly split it (`sessionEnded`'s reason). */
   #newestEnd: SessionEndReason | undefined;
+  /**
+   * The running session's association (C62c; `association`): `joined` once its slots are known (the leave of
+   * `SessionFeeds`), `start` its start association once built, `published` the `profiles.association` value last sent.
+   */
+  #association: { session: SessionProcessor; startedAt: string; start: { association: Association; human: readonly boolean[] } | undefined; published: string | undefined } | undefined;
+  /** The running session's membership of `SessionFeeds` (C76): the leave once its slots are known, live only. */
+  #scope: { session: SessionProcessor; leave: (() => void) | undefined } | undefined;
+  /**
+   * The running session's run snapshot (`runSnapshot`, `recordedSnapshot`; a replay's wins) and the `profiles.active`
+   * value last sent; `undefined` without either.
+   */
+  #snapshotRun: { session: SessionProcessor; run: SnapshotRun; published: string | undefined } | undefined;
+  /** The game version (`<major>.<minor>`) of the newest decoded packet's header; `null` before any. */
+  #gameVersion: string | null = null;
+  /** The records the source delivered so far, and the index of the one being delivered (a replay's record index, C76). */
+  #delivered = 0;
+  #delivering = 0;
+  /** A replay's snapshot sidecar decoded against today's entries (C62a); `null` without one (declared defaults). */
+  readonly #recordedSnapshots: RunSnapshots | null;
+  /** A replay's start snapshot by the record index it entered the live run at (`startAt`, C38). */
+  readonly #recordedStart: RecordedPlacement<RunSnapshots>;
 
   constructor(opts: FeedPipelineOptions) {
     this.#o = opts;
@@ -466,6 +561,9 @@ export class FeedPipeline {
     this.#sessionClock = sessionClock({ sourcePath: opts.storage?.sourcePath, wallClock: this.#wallClock, log: opts.log });
     this.#recorded = new RecordedPlacement(opts.recorded?.decisions ?? []);
     this.#recordedPlans = new RecordedPlacement(placedPlans(opts.recordedBasis));
+    this.#recordedSnapshots = this.#decodeRecordedSnapshots();
+    const startAt = this.#recordedSnapshots?.startAt ?? null;
+    this.#recordedStart = new RecordedPlacement(startAt === null || this.#recordedSnapshots === null ? [] : [{ recordIndex: startAt, decision: this.#recordedSnapshots }]);
     this.#sweep = this.#ownSweep();
     this.done = this.#done.promise;
     this.done.catch(() => {});
@@ -814,16 +912,39 @@ export class FeedPipeline {
   }
 
   #deliver(packet: RawPacket): void {
+    // The index of the record being delivered: a replay's record index, as the live run placed it in the session file.
+    this.#delivering = this.#delivered++;
     // A replay's decisions go to the running session before the record they were committed at (C76): the frame they
     // land on is the one their live pick landed on. The placement module owns that order.
-    // The recorded plan choices likewise go before the record they reached the live feed at (R20).
-    this.#recordedPlans.deliver(packet, {
-      decide: (plan) => this.#guarded('recorded plan', () => this.#basisRun?.showRecorded(plan)),
-      process: (record) => this.#recorded.deliver(record, {
-        decide: (decision) => this.#guarded('recorded decision', () => this.#session?.decide(decision)),
-        process: (r) => this.#process(r),
+    // The recorded plan choices likewise go before the record they reached the live feed at (R20), and the recorded
+    // start snapshot before the record it entered the live run at (`startAt`, C38).
+    this.#recordedStart.deliver(packet, {
+      decide: (snapshots) => this.#guarded('recorded snapshot', () => this.#session?.setSnapshots(snapshots)),
+      process: (rec) => this.#recordedPlans.deliver(rec, {
+        decide: (plan) => this.#guarded('recorded plan', () => this.#basisRun?.showRecorded(plan)),
+        process: (record) => this.#recorded.deliver(record, {
+          decide: (decision) => this.#guarded('recorded decision', () => this.#session?.decide(decision)),
+          process: (r) => this.#process(r),
+        }),
       }),
     });
+  }
+
+  /** A replay: the recording's snapshot sidecar decoded against today's entries (C62a); a malformed one is none (logged). */
+  #decodeRecordedSnapshots(): RunSnapshots | null {
+    const recorded = this.#o.recordedSnapshot;
+    if (recorded?.sidecar == null) return null;
+    try {
+      return decodedSnapshots(recorded.sidecar, recorded.entries, recorded.declared);
+    } catch (error) {
+      this.#log.warn({ feedId: this.#feedId, err: error }, 'snapshot sidecar not decoded: the replay runs on declared defaults');
+      return null;
+    }
+  }
+
+  /** A replay (`recorded` or `recordedSnapshot`): it reads its sidecars, never the store, and writes nothing (C38, C59). */
+  get #replays(): boolean {
+    return this.#o.recorded !== undefined || this.#o.recordedSnapshot !== undefined;
   }
 
   /**
@@ -1001,6 +1122,7 @@ export class FeedPipeline {
       decisions: recorded.decisions,
       profiles: recordingProfiles(path, log),
       basis: recordingBasis(path, log),
+      snapshots: readSnapshotSidecar(path, log),
     };
     const placement = new RecordedPlacement(recorded.decisions);
     const recordedPlans = placedPlans(this.#continuation.basis);
@@ -1069,6 +1191,7 @@ export class FeedPipeline {
     this.#guarded('datagram', () => {
       const decoded = decode(bytes);
       if (decoded.ok) {
+        this.#gameVersion = gameVersionOf(decoded.packet.header);
         for (const event of this.#tracker.push(decoded.packet, receivedAtMs)) this.#handle(event, receivedAtMs);
         this.#noticeSeat(decoded.packet);
       } else {
@@ -1103,7 +1226,13 @@ export class FeedPipeline {
         this.#updateTeam(event.frame);
         // Before the frame, like the late join's: the frame carries the commit, and a replay places it on the same frame (C76).
         this.#raceStart();
+        // The session's slots are known with its Participants: the newest association per role joins this frame (C76).
+        if (event.frame.participants !== undefined) this.#joinSessionFeeds(event.frame.participants);
+        // A store change since the last frame: a new snapshot is committed on every feed of the session (C62a, C76).
+        if (!this.#replaying) this.#guarded('run snapshot', () => this.#snapshotRun?.run.beforeFrame());
         this.#session?.push(event.frame);
+        this.#publishAssociation();
+        this.#publishActive();
         return;
       case 'sessionEnded':
         this.#newestEnd = event.reason;
@@ -1161,6 +1290,133 @@ export class FeedPipeline {
     this.#noticedSeat = seat;
     const { trackId } = session;
     this.#guarded('planning', () => this.#o.planning?.seatKnown?.(this.#feedId, seat, trackId));
+  }
+
+  /**
+   * The running session's slots are known (C62c, C76): live, the feed joins `SessionFeeds` with its session uid, so every
+   * association decision of the session reaches it, the newest per role committed before at once (with this frame). A
+   * replay, also a continued recording's (C59), has them in its decisions sidecar and joins nothing.
+   */
+  #joinSessionFeeds(participants: NonNullable<Frame['participants']>): void {
+    const scope = this.#scope;
+    // the session scope of C76: the association's, else the run snapshot's (one `SessionFeeds` per bridge)
+    const feeds = this.#o.association?.feeds ?? this.#o.runSnapshot?.feeds;
+    const session = this.#session;
+    if (scope === undefined || feeds === undefined || session === undefined || scope.session !== session || scope.leave !== undefined) return;
+    if (this.#replays || this.#replaying) return;
+    // the seats of this frame's Participants: the live state has them only once this frame is applied
+    const seatOf = (car: CarId): CarKey | undefined => {
+      const live = session.view.live.cars[car];
+      if (live !== undefined && live.updatedAt.participants !== undefined) return carKeyOf(live.identity);
+      const p = participants.participants[car];
+      return p === undefined ? undefined : carKeyOf(p);
+    };
+    scope.leave = feeds.join(this.#feedId, session.key.sessionUid, (decision) => this.#guarded('session decision', () => this.#commitSessionDecision(session, decision, seatOf)));
+  }
+
+  /**
+   * A session-scoped decision (C76) for the running session: it goes to the runner with the next frame and, placed at the
+   * session's record index, to the decisions sidecar; a human role's association entry with its seat (team + race
+   * number, the slot's live identity) and the time it was committed (C62c, R27). A session that ended takes none.
+   */
+  #commitSessionDecision(session: SessionProcessor, decision: SessionDecision, seatOf: (car: CarId) => CarKey | undefined): void {
+    const run = this.#decisions;
+    if (this.#session !== session || run === undefined) return;
+    // the snapshot a `snapshotChosen` names joins the run's snapshots and the sidecar first (C59, C62a)
+    if (decision.kind === 'snapshotChosen' && this.#snapshotRun?.session === session) {
+      const snapshots = this.#snapshotRun.run.chosen(decision.snapshot);
+      if (snapshots !== null) session.setSnapshots(snapshots);
+    }
+    session.decide(decision);
+    const placed: RecordedDecision = session.place(decision);
+    if (decision.kind === 'association' && decision.role.kind === 'humanDriver') {
+      const seat = seatOf(decision.role.car);
+      if (seat !== undefined) placed.seat = seat;
+      placed.committedAt = this.#now();
+    }
+    run.decisions.push(placed);
+    if (run.file !== undefined) this.#writeSidecar(decisionsSidecarPath(run.file), run.decisions);
+  }
+
+  /**
+   * `profiles.association` (C54, C62c): `null` until the running session's slots are known; then its start association
+   * (the run snapshot's start, else `startAssociation` over the slots and the namings by seat) with the projection's
+   * association decisions over it (`finalAssociation`), and how many human roles name no person. Sent when it changes. A
+   * replay publishes it as its live run did (C38): the snapshot sidecar's start, else the slots with every human none.
+   */
+  #publishAssociation(): void {
+    const run = this.#association;
+    const session = this.#session;
+    if (run === undefined || session === undefined || run.session !== session) return;
+    if (run.start === undefined) {
+      if (this.#snapshotRun?.session === session) return;
+      const view = session.view;
+      if (!view.live.cars.some((car) => car.updatedAt.participants !== undefined)) return;
+      const { association, human } = this.#slotsKnown(view, session, run.startedAt);
+      run.start = { association, human };
+    }
+    const association = finalAssociation(run.start.association, session.decisions, null);
+    const human = run.start.human;
+    const value: ProfilesAssociation = { association, unassigned: association.humanDriver.filter((p, slot) => human[slot] === true && p === null).length };
+    const json = JSON.stringify(value);
+    if (json === run.published) return;
+    run.published = json;
+    this.#o.hub.publishState(this.#feedId, 'profiles.association', () => value);
+  }
+
+  /** `profiles.active` (C54, C62a): the run snapshot in force and the frame of the decision that named it. Sent when it changes. */
+  #publishActive(): void {
+    const run = this.#snapshotRun;
+    if (run === undefined || run.session !== this.#session || run.published === NOT_PUBLISHED) return;
+    const value: ProfilesActive = run.session.profilesActive;
+    const json = JSON.stringify(value);
+    if (json === run.published) return;
+    run.published = json;
+    this.#o.hub.publishState(this.#feedId, 'profiles.active', () => value);
+  }
+
+  /**
+   * The running session at its first frame with slots known (C62c): its start association, its slots from the live
+   * identity (a human slot's driver id, the game's 255, is none), each slot's frames human while its open car-driver span
+   * is (`driverRoleNow`, C39), each actual compound of the session (every compound a car runs and the player's tyre sets'), and
+   * the namings made before `startedAt`, the session's start (C62c): never one of the session's own. With what
+   * `ensureFor` makes sure exists (AI driver ids only), the record index and the game version for the run snapshot.
+   */
+  #slotsKnown(view: EngineView, session: SessionProcessor, startedAt: string): SlotsKnown & { human: boolean[] } {
+    // the slots up to the last one car-status has in the session (C43); a slot between that is not, or that Participants
+    // has not filled, holds no car
+    const inSession = new Set<number>(carsInSessionOf(view.situation.byMachine[CAR_STATUS]));
+    const cars = view.live.cars.slice(0, Math.max(-1, ...inSession) + 1);
+    const known = cars.map((car, slot) => inSession.has(slot) && car.updatedAt.participants !== undefined);
+    const human = cars.map((car) => driverRoleNow(view, car.id) === 'human');
+    const slotCars = cars.map((car, slot) => (known[slot] ? { teamId: car.identity.teamId, driverId: car.identity.driverId === HUMAN_DRIVER_ID ? null : car.identity.driverId } : null));
+    const slots: StartSlots = {
+      trackId: session.trackId,
+      cars: slotCars,
+      compounds: compoundsOf(view, known, session.key.playerCar),
+      aiSlots: human.map((h) => !h),
+      carKeys: cars.map((car) => carKeyOf(car.identity)),
+    };
+    let namings: readonly SeatNaming[] = [];
+    try {
+      namings = namingsBefore(this.#o.association?.namings() ?? [], startedAt);
+    } catch (error) {
+      this.#log.error({ feedId: this.#feedId, err: error }, 'namings not read: every human role starts unassigned');
+    }
+    const present = slotCars.flatMap((car, slot) => (car === null ? [] : [{ ...car, ai: human[slot] !== true }]));
+    return {
+      association: startAssociation(slots, namings),
+      human,
+      profiles: {
+        trackId: session.trackId,
+        teamIds: [...new Set(present.map((car) => car.teamId))],
+        // an AI driver's profile only (M4 review note 2): a human slot names none
+        aiDriverIds: [...new Set(present.flatMap((car) => (car.ai && car.driverId !== null ? [car.driverId] : [])))],
+        compounds: slots.compounds,
+      },
+      recordIndex: this.#recordIndex(),
+      gameVersion: this.#gameVersion,
+    };
   }
 
   #reportSeat(seat: Seat): void {
@@ -1227,7 +1483,8 @@ export class FeedPipeline {
     const pwrecPath = sourcePath !== undefined ? resolve(sourcePath) : (continued?.pwrecPath ?? file?.path ?? null);
     const basis = this.#basisRunOf(storage, continued, file?.path);
     this.#basisRun = basis;
-    const session = new SessionProcessor({
+    const snapshotRun = this.#snapshotRunOf(String(event.sessionUid), continued, file?.path);
+    const session: SessionProcessor = new SessionProcessor({
       feedId,
       sessionUid: event.sessionUid,
       session: event.session,
@@ -1251,11 +1508,63 @@ export class FeedPipeline {
       ...(file && { file }),
       ...(dumpsDir !== undefined && { dumpsDir }),
       ...(this.#o.calcStats && { calcStats: this.#o.calcStats }),
+      ...(snapshotRun && { snapshots: { atSlots: (view: EngineView, placed: RunSnapshots | null) => this.#snapshotsAtSlots(session, snapshotRun, view, placed, startedAt) } }),
     });
     this.#session = session;
+    // The session's membership of `SessionFeeds` (C76): none until its slots are known.
+    this.#scope?.leave?.();
+    this.#scope = { session, leave: undefined };
+    // The session's run snapshot (C62a): none until its slots are known; a sidecar without `startAt` waits for them.
+    this.#snapshotRun?.run.close();
+    this.#snapshotRun = undefined;
+    // The run inputs `profiles.active` and `profiles.association` are published as the live run published them (C38):
+    // live with the store; a replay only when its recording has a snapshot sidecar (a live run with the store wrote it).
+    const publishes = snapshotRun !== undefined && (this.#o.recordedSnapshot === undefined || this.#recordedSnapshots !== null);
+    if (snapshotRun !== undefined) {
+      this.#snapshotRun = { session, run: snapshotRun, published: publishes ? undefined : NOT_PUBLISHED };
+      const early = snapshotRun.recordedWithoutStartAt;
+      if (early !== null) session.setSnapshots(early);
+      this.#publishActive();
+    }
+    // The session's association (C62c): none until its slots are known.
+    this.#association = undefined;
+    if (this.#o.association !== undefined || publishes) {
+      this.#association = { session, startedAt, start: undefined, published: undefined };
+      const none: ProfilesAssociation = { association: null, unassigned: 0 };
+      hub.publishState(feedId, 'profiles.association', () => none);
+    }
     // A live session that continues nothing (C59): every other stored session nobody continues is finished from its
     // recording, in the background, once every feed of the run has received its first Session packet (C1a).
     if (continued === undefined && this.#continuesRecordings) this.#sweep?.request();
+  }
+
+  /**
+   * A new session's run snapshot (C38, C59, C62a): a replay's from its sidecar (`recordedSnapshot`, which wins over
+   * `runSnapshot`: the store is never touched); live from the store, a continued recording on its first run's sidecar;
+   * `undefined` without either.
+   */
+  #snapshotRunOf(sessionUid: SessionUid, continued: Continuation | undefined, file: string | undefined): SnapshotRun | undefined {
+    const { recordedSnapshot, runSnapshot } = this.#o;
+    const common = { feedId: this.#feedId, sessionUid, log: this.#log, writeSidecar: (path: string, value: unknown) => this.#writeSidecar(path, value) };
+    if (recordedSnapshot !== undefined) return new SnapshotRun({ ...common, recorded: { snapshots: this.#recordedSnapshots, decode: recordedSnapshot } });
+    if (runSnapshot === undefined || this.#o.recorded !== undefined) return undefined;
+    const recorded = continued?.snapshots ?? null;
+    return new SnapshotRun({ ...common, live: runSnapshot, ...(recorded !== null && { continued: recorded }), ...(file !== undefined && { file }) });
+  }
+
+  /**
+   * The running session's first frame with slots known (C62a, C62c): the run's snapshots enter, and the association's
+   * start is the start snapshot's (a replay's from its sidecar, C38).
+   */
+  #snapshotsAtSlots(session: SessionProcessor, run: SnapshotRun, view: EngineView, placed: RunSnapshots | null, startedAt: string): RunSnapshots | null {
+    const known = this.#slotsKnown(view, session, startedAt);
+    const snapshots = run.atSlots(known, placed);
+    const association = this.#association;
+    if (association?.session === session) {
+      const start = snapshots === null ? undefined : snapshots.snapshots[snapshots.start]?.start;
+      association.start = { association: start === undefined ? known.association : structuredClone(start), human: known.human };
+    }
+    return snapshots;
   }
 
   /**
@@ -1281,9 +1590,18 @@ export class FeedPipeline {
         if (!result.ok) this.#log.warn({ feedId: this.#feedId, reason: result.reason, message: result.message }, 'a basis was not committed');
       },
       chosen: () => this.#basisRun === run && this.#session?.hasBasisChoice === true,
+      recordIndex: () => this.#recordIndex(),
       ...(continued !== undefined && { recordedChoice: continued.decisions.some(({ decision }) => decision.kind === 'basisChosen') }),
     });
     return run;
+  }
+
+  /**
+   * The record index of the record being processed (C76): live, the next record the session file keeps; a replay, the
+   * index of the record its source is delivering (its session file's, as the live run placed it).
+   */
+  #recordIndex(): number {
+    return this.#replays ? this.#delivering : (this.#session?.place(null).recordIndex ?? 0);
   }
 
   /** A new session's storage, if the pipeline stores. */
@@ -1296,6 +1614,9 @@ export class FeedPipeline {
       rulesVersion: storage.rulesVersion,
       mode: storage.mode ?? 'append',
       ...(storage.onStored && { onStored: storage.onStored }),
+      ...(storage.onReplaced && { onReplaced: storage.onReplaced }),
+      ...(storage.readDb && { readDb: storage.readDb }),
+      ...(storage.onRead && { onRead: storage.onRead }),
     };
     const { basisOverride } = this.#o;
     return basisOverride === undefined ? new SessionStorage(storage.db, opts) : new OverriddenBasisStorage(storage.db, opts, basisOverride);
@@ -1404,6 +1725,11 @@ export class FeedPipeline {
     this.#session = undefined;
     this.#basisRun?.close();
     this.#basisRun = undefined;
+    // A session that ended takes no session-scoped decision any more (C76).
+    this.#scope?.leave?.();
+    this.#scope = undefined;
+    // nor a store change (C62a)
+    this.#snapshotRun?.run.close();
     this.#ended = session;
     this.#betweenSessions = true;
     // A session that ended runs no seat any more (C62c).
@@ -1425,7 +1751,7 @@ export class FeedPipeline {
       seat: player !== undefined && player.updatedAt.participants !== undefined ? carKeyOf(player.identity) : undefined,
       closed: closing.catch(() => {}),
     };
-    if (onEnded !== undefined) this.#guarded('ended session', () => onEnded({ ...ended, view }));
+    if (onEnded !== undefined) this.#guarded('ended session', () => onEnded({ ...ended, view, finalPass: (o) => session.finalPass(o) }));
     this.#guarded('planning', () => planning?.sessionEnded(this.#feedId, ended));
   }
 

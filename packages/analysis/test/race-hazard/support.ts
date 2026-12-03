@@ -5,7 +5,7 @@
 import { known, type Known, type TrackData, type TrackDefault, type TrackHazard } from '@pitwall/domain';
 import { asOfNow, type Calculator, type Dependency, type EngineView, type SchedulerInput } from '@pitwall/engine/readers';
 import { expect } from 'vitest';
-import { NO_DRIVERS, NO_PRIORS } from '../../../../test-support/builders/index.ts';
+import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../test-support/builders/index.ts';
 import { zandvoortTrack } from '../../../../test-support/track.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
 import { RACE_HAZARD, raceHazardAsOf, type RaceHazardOutput } from '../../src/race-hazard/index.ts';
@@ -91,7 +91,7 @@ export function hazardOf(given: EngineView): RaceHazardOutput {
 export const inputOfView = ({ outputs: _outputs, priors: _priors, drivers: _drivers, ...rest }: EngineView): SchedulerInput => ({
   ...rest,
   priors: NO_PRIORS,
-  drivers: NO_DRIVERS,
+  drivers: NO_DRIVERS, profiles: NO_PROFILES,
 });
 
 /** `view` with the lobby's SC setting `level` and `track`. */

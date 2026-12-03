@@ -5,8 +5,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { expect } from 'vitest';
 import { unknown } from '@pitwall/domain';
-import { NO_DRIVERS, NO_PRIORS } from '../../../../test-support/builders/index.ts';
+import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../test-support/builders/index.ts';
 import { priorsOf } from '../../src/calc/priors.ts';
+import { profilesOf } from '../../src/calc/run-snapshot.ts';
 import {
   CalculatorRegistry,
   driversOf,
@@ -61,7 +62,7 @@ export const input = (t: number, changed: ChangeTag[] = ['timing'], d = delta(),
   basis: undefined,
   feed,
   config,
-  priors: NO_PRIORS, drivers: NO_DRIVERS,
+  priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES,
   track: unknown('notApplicable'),
 });
 
@@ -72,7 +73,7 @@ export const input = (t: number, changed: ChangeTag[] = ['timing'], d = delta(),
  */
 export const inputOf = (
   { state, changed, delta: d }: Pick<StepResult, 'state' | 'changed' | 'delta'>,
-  o: { feed?: FeedMetricsView; config?: SchedulerInput['config']; priors?: SchedulerInput['priors'] } = {},
+  o: { feed?: FeedMetricsView; config?: SchedulerInput['config']; priors?: SchedulerInput['priors']; profiles?: SchedulerInput['profiles'] } = {},
 ): SchedulerInput => ({
   live: state,
   situation: situationOf(state),
@@ -84,17 +85,20 @@ export const inputOf = (
   config: o.config ?? {},
   priors: o.priors ?? NO_PRIORS,
   drivers: NO_DRIVERS,
+  profiles: o.profiles ?? NO_PROFILES,
   track: unknown('notApplicable'),
 });
 
 /**
  * The view of a scheduler input with `outputs` before the unit, as the scheduler builds it: `view.priors` is the snapshot
- * the projection's decisions name (`priorsOf`, C62a).
+ * the projection's decisions name (`priorsOf`, C62a); `view.profiles` what the run snapshot in force and the association
+ * show (`profilesOf`, C39, C62a, C62c), `notApplicable` without the run's snapshots.
  */
 export const viewOfInput = (input: SchedulerInput, outputs: EngineView['outputs'] = new Map()): EngineView => ({
   ...input,
   priors: priorsOf(input.history.decisions, input.priors),
   drivers: driversOfInput(input),
+  profiles: input.profiles === null ? unknown('notApplicable') : profilesOf(input.history.decisions, input.profiles),
   outputs,
 });
 
@@ -122,6 +126,7 @@ const LIST_TAGS: Readonly<Record<string, ChangeTag>> = {
   penalties: 'penalties',
   decisions: 'decisions',
   clock: 'clock',
+  weather: 'weather',
 };
 
 /** The live state's fields every unit may read: which feed and session, the race clock's time, the last frame id, realism. */
@@ -230,6 +235,8 @@ const refuseWrites = <T extends object>(path: string): ProxyHandler<T> => ({
  * - `outputs`: the declared calculators' outputs only (`get`, `has`), never the whole map;
  * - `feed` only with `feed`;
  * - `priors` only with `decisions` (C41, C62a), so a unit that reads the priors runs again on a pick and on its void;
+ * - `profiles` only with `decisions` (C39, C41, C62a), for the same reason: a snapshot or an association decision and
+ *   its void change it;
  * - `drivers` only with `drivers` (C41, C62c);
  * - `delta`, `changed`, `weekend`, `config` and `track` always.
  * The situation is deep-frozen where it is (its spans are step 2's own, ruling 6); the projection's lists are handed out
@@ -400,6 +407,10 @@ export function guardedView(view: EngineView, reads: readonly Dependency[], { un
       if (key === 'priors') {
         onRead?.('priors');
         if (!tags.has('decisions')) throw new UndeclaredReadError(unit, 'priors', 'C41');
+      }
+      if (key === 'profiles') {
+        onRead?.('profiles');
+        if (!tags.has('decisions')) throw new UndeclaredReadError(unit, 'profiles', 'C41');
       }
       if (key === 'drivers') {
         onRead?.('drivers');
@@ -636,7 +647,7 @@ export function projectionStep(r: Pick<StepResult, 'state' | 'changed' | 'delta'
     basis: undefined,
     feed: throwing('feed') as SchedulerInput['feed'],
     config: {},
-    priors: NO_PRIORS, drivers: NO_DRIVERS,
+    priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES,
     track: unknown('notApplicable'),
   });
 }

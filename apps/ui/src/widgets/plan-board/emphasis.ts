@@ -20,6 +20,9 @@ export function deltaRole(places: number): Role | undefined {
 /** A field of a rejected draft (C73). */
 export const rejectedRole: Role = 'warning';
 
+/** Race model Plan 2, U1 (R73): `no plan · LENGTH`, while the round's race-length setting is not set, is amber. */
+export const noPlanRole: Role = 'warning';
+
 /** The dim parts: the `L` before a lap field, `= A`. */
 export const dimRole: Role = 'textDim';
 

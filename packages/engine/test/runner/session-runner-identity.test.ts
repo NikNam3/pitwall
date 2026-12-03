@@ -8,11 +8,12 @@ import { IDENTITY_WAIT_FRAMES, SessionRunner, type Frame, type BasisContext } fr
 import { ScenarioBuilder } from '../builders/index.ts';
 import { initFor } from '../support/run.ts';
 import { applyOne, timeline } from '../support/runner.ts';
+import { storedBasisFields } from '../../../../test-support/builders/index.ts';
 
 const player = { teamId: 0, raceNumber: 1 };
 /** One earlier session (Task 27: its projection and the car key of each slot, C62); empty, the runner never reads it. */
 const WEEKEND: BasisContext = { basis: { practice: [], qualifying: null }, player, sessions: [{ sessionUid: '1' as SessionUid, weekendId: 'w', playerCar: carId(0),
-  cars: [{ carId: carId(0), carKey: player }], projection: { laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], spans: {}, appendedAt: {} } }] };
+  cars: [{ carId: carId(0), carKey: player }], projection: { laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], spans: {}, appendedAt: {} }, ...storedBasisFields() }] };
 
 /** The frame without its Participants packet. */
 const withoutParticipants = ({ participants: _participants, ...frame }: Frame): Frame => frame;

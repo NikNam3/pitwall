@@ -1,4 +1,4 @@
-import type { TyreSet } from '@pitwall/domain';
+import type { TyreSet } from '@pitwall/domain/car';
 import { actualCompoundFromCode, known, unknown, visualCompoundFromCode } from '../../util/hot-domain.ts';
 import type { TyreSetsPacket } from '@pitwall/protocol';
 import { CORNER_SLOTS } from '../corners.ts';

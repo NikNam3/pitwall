@@ -60,5 +60,16 @@ describe('asOfEnded (Task 10, plan call 1)', () => {
     expect(v.fixed.setsNow).toEqual(now.fixed.setsNow);
     expect(v.fixed.weatherNow).toEqual(now.fixed.weatherNow);
     expect(v.fixed.totalLaps).toMatchObject({ known: true, value: 44 });
+    // without an entered setting, the session's own race-length setting (contract change 10)
+    expect(v.fixed.raceLength).toBe(now.fixed.raceLength);
+    expect(now.fixed.raceLength).toBe(view.live.session.settings.raceLength);
+  });
+
+  it('asOfEnded: fixed.raceLength the entered race-length setting, as fixed.totalLaps takes the entered laps (contract change 10; review M8, M9, O1)', () => {
+    const { view } = ended();
+    const v = asOfEnded(view, { laps: 44, raceLength: 'short' });
+    expect(v.fixed.raceLength).toBe('short');
+    expect(view.live.session.settings.raceLength).not.toBe('short');
+    expect(asOfEnded(view, { laps: 44, raceLength: 'unknown' }).fixed.raceLength).toBe('unknown');
   });
 });

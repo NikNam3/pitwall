@@ -10,6 +10,10 @@ import {
   type InsightEntry,
   type MachineSpans,
   type PitStopCounts,
+  type ProfilesActive,
+  type ProfilesAssociation,
+  type ProfilesList,
+  type ProfilesValues,
   type ReplayJump,
   type ReplayStatus,
   type ReservedCommand,
@@ -24,7 +28,7 @@ import carDetail from '../src/topics/car.detail.ts';
 import laps from '../src/topics/laps.ts';
 
 describe('TOPICS', () => {
-  it('has exactly the 16 feed topics besides the situation topics (spec 8.4, replay.status of 8.5, calibration.active of SP4.1a, config.effective of SP4.3b, plans.prepared and plans.preview of SP4.3d2, basis.active of SP4.3e) with their modes and rates', () => {
+  it('has exactly the 18 feed topics besides the situation topics (spec 8.4, replay.status of 8.5, calibration.active of SP4.1a, config.effective of SP4.3b, plans.prepared and plans.preview of SP4.3d2, basis.active of SP4.3e, profiles.active and profiles.association of the race model) with their modes and rates', () => {
     const table = Object.entries(TOPICS)
       .filter(([key, d]) => d.scope === 'feed' && d.owner === 'core' && !key.startsWith('situation.'))
       .map(([key, d]) => [key, d.name, d.mode, d.maxHz] as const)
@@ -43,6 +47,8 @@ describe('TOPICS', () => {
       ['pitStops', 'pitStops', 'append', Infinity],
       ['plans.prepared', 'plans.prepared', 'state', Infinity],
       ['plans.preview', 'plans.preview', 'state', 1],
+      ['profiles.active', 'profiles.active', 'state', Infinity],
+      ['profiles.association', 'profiles.association', 'state', Infinity],
       ['replay.status', 'replay.status', 'state', 4],
       ['session.info', 'session.info', 'state', 2],
       ['stints', 'stints', 'append', Infinity],
@@ -61,13 +67,19 @@ describe('TOPICS', () => {
     );
     expect(table).toHaveLength(20);
   });
-  it('gives every core topic outside dev, ui, the calibration store\'s and the profile module\'s scope feed', () => {
-    const core = Object.entries(TOPICS).filter(([name, d]) => d.owner === 'core' && !/^(dev|ui)\./.test(name) && !['calibration.sets', 'calibration.values', 'calibration.candidates', 'drivers.profiles', 'drivers.links', 'plans.sessions'].includes(name));
-    expect(core).toHaveLength(16 + 20);
+  it('gives every core topic outside dev, ui, the calibration store\'s, the driver-profile module\'s and the profile store\'s scope feed', () => {
+    const core = Object.entries(TOPICS).filter(([name, d]) => d.owner === 'core' && !/^(dev|ui)\./.test(name) && !['calibration.sets', 'calibration.values', 'calibration.candidates', 'drivers.profiles', 'drivers.links', 'plans.sessions', 'profiles.list', 'profiles.values', 'profiles.preview', 'profiles.sessions'].includes(name));
+    expect(core).toHaveLength(18 + 20);
     for (const [, d] of core) expect(d.scope).toBe('feed');
   });
   it('has the global topic plans.sessions (C54, C62d): owner core, state', () => {
     expect(TOPICS['plans.sessions']).toMatchObject({ name: 'plans.sessions', owner: 'core', scope: 'global', mode: 'state', maxHz: Infinity });
+  });
+  it.each(['profiles.list', 'profiles.values', 'profiles.preview', 'profiles.sessions'] as const)('has the global topic %s of the profile store (C54, C62a): owner core, state', (name) => {
+    expect(TOPICS[name]).toMatchObject({ name, owner: 'core', scope: 'global', mode: 'state', maxHz: Infinity });
+  });
+  it.each(['profiles.active', 'profiles.association'] as const)('has the feed topic %s of the feed\'s run inputs (C54, C62a, C62c): owner core, state', (name) => {
+    expect(TOPICS[name]).toMatchObject({ name, owner: 'core', scope: 'feed', mode: 'state', maxHz: Infinity });
   });
   it.each(['calibration.sets', 'calibration.values', 'calibration.candidates'] as const)('has the global topic %s of the calibration store (C54, C62a): owner core, state', (name) => {
     expect(TOPICS[name]).toMatchObject({ name, owner: 'core', scope: 'global', mode: 'state', maxHz: Infinity });
@@ -128,7 +140,7 @@ describe('TOPICS', () => {
   });
   // M7-R: cars.overview lost `stops`, pitStopCount.byCar is new
   // SP4.3e Task 7b: plans.prepared publishes PlanningRoundState, plans.prepare.laps gives way to plans.race.set
-  it('exports the contract version', () => { expect(CONTRACT_VERSION).toBe(15); });
+  it('exports the contract version', () => { expect(CONTRACT_VERSION).toBe(17); });
 });
 
 describe('defineTopic', () => {
@@ -176,6 +188,7 @@ describe('topic types', () => {
       | 'calibration.sets' | 'calibration.values' | 'calibration.candidates' | 'calibration.active'
       | 'drivers.profiles' | 'drivers.links' | 'forecastScore.report' | 'config.effective' | 'strategy.plans' | 'strategyOverview.car' | 'circle.car'
       | 'strategy.car' | 'undercut.car' | 'pitSweep.car' | 'plans.prepared' | 'plans.preview' | 'plans.sessions' | 'basis.active'
+      | 'profiles.list' | 'profiles.values' | 'profiles.preview' | 'profiles.sessions' | 'profiles.active' | 'profiles.association'
       | 'situation.carActivityPractice' | 'situation.carActivityQualifying' | 'situation.carActivityRace' | 'situation.carFlags'
       | 'situation.carDriver' | 'situation.carLocation' | 'situation.carStatus' | 'situation.clock' | 'situation.compoundRule' | 'situation.lapValidity'
       | 'situation.penalties' | 'situation.raceControlPractice' | 'situation.raceControlQualifying' | 'situation.raceControlRace'
@@ -183,6 +196,11 @@ describe('topic types', () => {
       | 'situation.weekendPhase' | 'situation.zoneFlags'
     >();
     expectTypeOf<MachineSpans>().toEqualTypeOf<{ open: OpenSpan[] }>();
+    expectTypeOf<TopicValue<'profiles.list'>>().toEqualTypeOf<ProfilesList>();
+    expectTypeOf<TopicValue<'profiles.values'>>().toEqualTypeOf<ProfilesValues>();
+    expectTypeOf<TopicValue<'profiles.active'>>().toEqualTypeOf<ProfilesActive>();
+    expectTypeOf<TopicValue<'profiles.association'>>().toEqualTypeOf<ProfilesAssociation>();
+    expectTypeOf<TopicParams<'profiles.association'>>().toEqualTypeOf<Record<string, never>>();
     expectTypeOf<TopicValue<'situation.clock'>>().toEqualTypeOf<MachineSpans>();
     expectTypeOf<TopicValue<'situation.carActivityRace'>>().toEqualTypeOf<MachineSpans>();
     expectTypeOf<TopicParams<'situation.clock'>>().toEqualTypeOf<Record<string, never>>();

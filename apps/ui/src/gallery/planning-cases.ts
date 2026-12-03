@@ -47,7 +47,7 @@ const round = (over: Partial<OpenRound> = {}): OpenRound => ({
   open: true,
   qualifying: Q17,
   practice: [P17],
-  race: { laps: 56, sets: 'fresh', conditions: { kind: 'imported' } },
+  race: { laps: 56, sets: 'fresh', conditions: { kind: 'imported' }, raceLength: 'full' },
   team: 0,
   trackId: TEXAS,
   playerCar: carId(19),

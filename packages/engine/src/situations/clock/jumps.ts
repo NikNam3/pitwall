@@ -1,7 +1,8 @@
 // The jumps of the session time (spec docs/history/specs/2026-10-30-situations-design.md 3.3, contract C36): session
 // time is not a timeline. It resets, holds, runs ahead of wall time in the garage and jumps into the post-session
 // simulation. A flashback is the runner's (C27), never read here.
-import type { Ms, SessionTime } from '@pitwall/domain';
+import type { SessionTime } from '@pitwall/domain/ids';
+import type { Ms } from '@pitwall/domain/units';
 
 /**
  * A forward jump of more than this from one frame to the next is the game simulating the rest of an online session

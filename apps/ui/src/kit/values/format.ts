@@ -1,8 +1,8 @@
 // The only place numbers become text (spec 5): every value cell formats through one of these.
 import {
-  carCode, trackName, type Celsius, type CarId, type Kg, type Ms, type Percent, type Psi, type QualifyingFormat, type WeekendPhase,
+  carCode, trackName, type Celsius, type CarId, type EntryUnit, type Kg, type Ms, type Percent, type Psi, type QualifyingFormat, type RaceLength, type WeekendPhase,
 } from '@pitwall/domain';
-import { unknownMark } from '../text.ts';
+import { raceLengthLabel, unknownMark } from '../text.ts';
 
 /** The one minus glyph of every signed value (U+2212): as wide as `+` in the mono font. */
 export const MINUS = '−';
@@ -343,3 +343,69 @@ export const formatShare = (p: number): string => (Number.isFinite(p) ? `${forma
 
 /** Points to one decimal, `6.25` -> `6.3`. */
 export const formatPoints = (x: number): string => fixed(x, 1);
+
+// ---------------------------------------------------------------- a profile entry's unit as shown (race model, garage)
+
+/** How a unit shows: the factor from the stored unit to the shown one, its mark, whether a positive value carries `+`, whole numbers. */
+type EntryUnitShown = { scale: number; mark: string; signed: boolean; whole?: true };
+
+/** Every entry unit as the mockups show it: fractions of the lap and shares in %, times in s. */
+const ENTRY_UNITS = {
+  ms: { scale: 0.001, mark: 's', signed: false },
+  pctLap: { scale: 100, mark: '%', signed: true },
+  share: { scale: 100, mark: '%', signed: false },
+  factor: { scale: 1, mark: '×', signed: false },
+  logFactor: { scale: 1, mark: '', signed: true },
+  msPerPct: { scale: 1, mark: 'ms/%', signed: false },
+  msPerMs: { scale: 1, mark: '×', signed: false },
+  kgPerLap: { scale: 1, mark: 'kg/lap', signed: false },
+  perLap: { scale: 1, mark: '/lap', signed: false },
+  perPoint: { scale: 100, mark: '%/pt', signed: true },
+  count: { scale: 1, mark: '', signed: false },
+  pctLapPerLap: { scale: 100, mark: '%/lap', signed: true },
+  msPerKg: { scale: 1, mark: 'ms/kg', signed: false },
+  msPerLap: { scale: 1, mark: 'ms/lap', signed: false },
+  perS: { scale: 1, mark: '/s', signed: false },
+  pctPerLapPerC: { scale: 1, mark: 'pp/°C', signed: true },
+  logOdds: { scale: 1, mark: '', signed: true },
+  laps: { scale: 1, mark: 'laps', signed: false },
+  points: { scale: 1, mark: '', signed: false, whole: true },
+  dimensionless: { scale: 1, mark: '', signed: false },
+} as const satisfies Record<EntryUnit, EntryUnitShown>;
+
+const entryShownOf = (unit: EntryUnit | undefined): EntryUnitShown => (unit === undefined ? ENTRY_UNITS.dimensionless : ENTRY_UNITS[unit]);
+
+/** The unit's mark (`%`, `s`, `×`, …). */
+export const entryUnitMark = (unit: EntryUnit | undefined): string => entryShownOf(unit).mark;
+
+/** The decimals of a shown value: two significant digits of its spread, else three of the value; 0 to 4. */
+function entryDecimalsOf(shownValue: number, shownSpread: number, u: EntryUnitShown): number {
+  if (u.whole === true) return 0;
+  const ref = shownSpread > 0 ? shownSpread : Math.abs(shownValue);
+  if (!Number.isFinite(ref) || ref <= 0) return 2;
+  const digits = (shownSpread > 0 ? 1 : 2) - Math.floor(Math.log10(ref));
+  return Math.max(0, Math.min(4, digits));
+}
+
+/** A value and its spread in the entry's shown unit, with the same decimals: `{ value: '−0.41', spread: '0.12' }`. */
+export function formatEntryValue(value: number, spread: number, unit: EntryUnit | undefined): { value: string; spread: string } {
+  const u = entryShownOf(unit);
+  const v = value * u.scale;
+  const s = spread * u.scale;
+  const d = entryDecimalsOf(v, s, u);
+  const t = fixed(v, d);
+  return { value: u.signed && v > 0 && t !== fixed(0, d) ? `+${t}` : t, spread: s > 0 ? fixed(s, d) : '' };
+}
+
+/** A spread alone in the entry's shown unit (the provenance's `own`). */
+export const formatEntrySpread = (spread: number, unit: EntryUnit | undefined): string => formatEntryValue(0, spread, unit).spread;
+
+/** A typed number in the entry's shown unit as the stored value; `undefined` for an empty field. */
+export function parseEntryValue(typed: string, unit: EntryUnit | undefined): number | undefined {
+  const t = typed.trim();
+  if (t === '') return undefined;
+  return Number(t.replace('−', '-')) / entryShownOf(unit).scale;
+}
+
+/** A race-length setting's name (R68): `mediumLong` → `medium long`. */
+export const formatRaceLength = (rl: RaceLength): string => raceLengthLabel[rl];

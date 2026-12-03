@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IMPORTED, type RoundRace } from '@pitwall/domain';
 import { MAX_RACE_LAPS } from '../../src/planning/saved-plans.ts';
 import {
-  cleanUp, newPlace, OTHER_TEAM, OTHER_TRACK, planningOf, rowsOf, samplesOf, serveBridge, storePractice, storeQualifying, SUGGESTED, TEAM, TRACK,
+  cleanUp, newPlace, OTHER_TEAM, OTHER_TRACK, planningOf, RACE, rowsOf, samplesOf, serveBridge, storePractice, storeQualifying, SUGGESTED, TEAM, TRACK,
 } from './round-harness.ts';
 
 afterEach(cleanUp);
@@ -33,7 +33,7 @@ describe('the round from the picks (SP4.3f Task 3; C62d, C73)', { timeout: 180_0
     const practice = await storePractice(place);
     const p = planningOf(place);
 
-    expect(p.open({ qualifying: qualifying.ref, team: TEAM, practice: [practice.ref] })).toEqual({ ok: true });
+    expect(p.open({ qualifying: qualifying.ref, team: TEAM, practice: [practice.ref], race: RACE })).toEqual({ ok: true });
     const round = await p.settled(1);
 
     expect(round).toMatchObject({
@@ -67,7 +67,7 @@ describe('the round from the picks (SP4.3f Task 3; C62d, C73)', { timeout: 180_0
     const first = rows[0]!;
     const p = planningOf(place);
 
-    expect(p.open({ qualifying: { sessionUid: first.sessionUid, weekendId: first.weekendId }, team: TEAM })).toEqual({ ok: true });
+    expect(p.open({ qualifying: { sessionUid: first.sessionUid, weekendId: first.weekendId }, team: TEAM, race: RACE })).toEqual({ ok: true });
     const round = await p.settled(1);
 
     expect(p.replays()).toHaveLength(1);
@@ -127,7 +127,7 @@ describe('the round from the picks (SP4.3f Task 3; C62d, C73)', { timeout: 180_0
     const place = newPlace();
     const qualifying = await storeQualifying(place);
     const p = planningOf(place);
-    const race: RoundRace = { laps: MAX_RACE_LAPS + 1, sets: 'carried', conditions: IMPORTED };
+    const race: RoundRace = { laps: MAX_RACE_LAPS + 1, sets: 'carried', conditions: IMPORTED, raceLength: 'full' };
 
     expect(p.open({ qualifying: qualifying.ref, team: TEAM, race })).toMatchObject({ ok: false, reason: 'invalid' });
     await new Promise((r) => setTimeout(r, 300));
@@ -162,13 +162,13 @@ describe('determinism of the round (C38; spec §4.5)', { timeout: 180_000 }, () 
       const qualifying = await storeQualifying(place);
       const practice = await storePractice(place);
       const p = planningOf(place);
-      expect(p.open({ qualifying: qualifying.ref, team: TEAM, practice: [practice.ref] })).toEqual({ ok: true });
+      expect(p.open({ qualifying: qualifying.ref, team: TEAM, practice: [practice.ref], race: RACE })).toEqual({ ok: true });
       const opened = await p.settled(1);
       const [first, second] = samplesOf(opened);
       const conditions = { kind: 'entered' as const, samples: [first!, { ...second!, rainPct: 80 }] };
-      expect(p.setRace({ laps: SUGGESTED, sets: 'fresh', conditions })).toEqual({ ok: true });
+      expect(p.setRace({ laps: SUGGESTED, sets: 'fresh', raceLength: 'full', conditions })).toEqual({ ok: true });
       await p.settled(2);
-      await vi.waitFor(() => expect(p.round().race).toEqual({ laps: SUGGESTED, sets: 'fresh', conditions }));
+      await vi.waitFor(() => expect(p.round().race).toEqual({ laps: SUGGESTED, sets: 'fresh', raceLength: 'full', conditions }));
       return p.jobInputs().at(-1);
     };
     const one = await race();

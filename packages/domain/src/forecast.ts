@@ -6,10 +6,11 @@ import type { RaceInteraction } from './analyses/race-interaction.ts';
 import type { TyreType } from './analyses/crossover.ts';
 import type { CarId } from './ids.ts';
 import type { Known } from './known.ts';
+import type { ValueRef } from './profile-refs.ts';
 import type { Ms } from './units.ts';
+import { NOISE_COMPOUNDS } from './policy.ts';
 
-/** The compounds in `StartingPoint.compound`'s index order. */
-export const NOISE_COMPOUNDS = ['soft', 'medium', 'hard', 'inter', 'wet'] as const satisfies readonly NoiseCompound[];
+export { NOISE_COMPOUNDS, type Policy } from './policy.ts';
 
 /**
  * The index of car `car`'s terms on compound `compound` (an index into `NOISE_COMPOUNDS`) in `StartingPoint.tyre`'s
@@ -84,6 +85,32 @@ export type StartingPoint = {
    * (`null`: neither, the car keeps `compound[k]`).
    */
   start: null | { freeCompound: Uint8Array; odds: (StartOption[] | null)[] };
+  /** The two-layer draw's inputs (math §12, R39): the learned values with their own spreads and sensitivities, then the levels. */
+  profileDraws?: { values: ChainedValue[]; levels: LevelDraw[] };
+};
+
+/** One learned value of the chained draw (math §8.1, §12): its value, own spread, degrees of freedom and sensitivities by `ValueRef`. */
+export type ChainedValue = { ref: ValueRef; value: number; own: number; df: number; sensitivities: Record<ValueRef, number>; block?: { id: string; covariance: Record<ValueRef, number> } };
+
+/**
+ * One level of the chained draw (math §3.2, §12; R25, R43): drawn from its posterior given the values' draws; `target`
+ * the session it is drawn for, `'new'` the next session (planning, review P3); `rate` a count level on the log-rate.
+ */
+export type LevelDraw = {
+  ref: ValueRef;
+  target: string | 'new';
+  tauRound: number;
+  tauSession: number;
+  nu: number;
+  rate: boolean;
+  observations: { session: string; value: number; variance: number; events?: number; exposure?: number; sensitivities: Record<ValueRef, number> }[];
+  /**
+   * The term's members (R45; math §12 as amended, R81): its level's own value first at `c` 1, then every kind-2 value
+   * inside it at its coefficient relative to that value's; absent: the level's value alone. The term's deviation is drawn
+   * from R35's posterior, its prior the members' chain covariance widened by τ_round and τ_session; the level is that
+   * deviation minus the members' drawn deviations.
+   */
+  members?: { ref: ValueRef; c: number }[];
 };
 
 /** One drawn start option of a rival on the grid: its compound, its chance and its stop laps on it (SP4.3d spec §7.2). */
@@ -121,11 +148,6 @@ export type LapInput = {
   mistakeMs: number;
 };
 
-/**
- * One car's stops to the flag (SP4.3d spec §5.1): a plan is a stop list. `startCompound` only before the start (the
- * planning round).
- */
-export type Policy = { startCompound?: NoiseCompound; stops: { lap: number; compound: NoiseCompound }[] };
 
 /**
  * One scenario: its id (the draws' stream key), whether it draws nothing (`plain`), and its neutralisations.

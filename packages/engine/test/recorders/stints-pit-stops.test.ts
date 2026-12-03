@@ -12,13 +12,15 @@ import { describe, expect, it } from 'vitest';
 import type { EventDetails, SessionPacket } from '@pitwall/protocol';
 import { membershipOf } from '../../src/readers.ts';
 import { situationOf } from '../../src/situations/run.ts';
-import { ScenarioBuilder, type FrameDraft } from '../builders/index.ts';
+import { ScenarioBuilder, spannedLapTimes, type FrameDraft } from '../builders/index.ts';
 import type { DeepPartial } from '../builders/packet.ts';
 import { gridStart, lap, LIGHTS_OUT, raceAt, run, script, type Beat } from '../situations/script.ts';
 import { runScenario } from '../support/run.ts';
 import { after } from '../support/runner.ts';
 
 const car0 = (d: FrameDraft) => d.lapData.lapData[0]!;
+/** The frames of the stints' scenarios, 16 ms apart; each lap reports the time its frames span (`spannedLapTimes`). */
+const STEP_MS = 16;
 const OLD = { actualTyreCompound: 18, visualTyreCompound: 17, tyresAgeLaps: 3 }, NEW = { actualTyreCompound: 19, visualTyreCompound: 18, tyresAgeLaps: 0 };
 
 describe('stints', () => {
@@ -29,9 +31,10 @@ describe('stints', () => {
     ['line in the pit lane before the box', [[1, 0, 0], [2, 0, 0], [3, 0, 0], [4, 0, 0], [5, 0, 0], [5, 1, 0], [6, 1, 0], [6, 2, 1], [6, 0, 1], [7, 0, 1]], 9],
     ['box before the line', [[1, 0, 0], [2, 0, 0], [3, 0, 0], [4, 0, 0], [5, 0, 0], [5, 1, 0], [5, 2, 1], [6, 1, 1], [6, 0, 1], [7, 0, 1]], 8],
   ] as const)('closes when the box stop ends on a new set (%s); the post-session (SEND) closes the open stint on the frame it opens', (_, seq, closedAt) => {
-    const { st, results } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(seq.length, (d) => {
+    const lapTimes = spannedLapTimes(seq.map(([lap]) => lap), STEP_MS, 80_000);
+    const { st, results } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: STEP_MS }).frames(seq.length, (d) => {
       const [lap, pitStatus, fresh] = seq[d.index]!;
-      Object.assign(car0(d), { currentLapNum: lap, pitStatus, lastLapTimeInMs: 80_000 });
+      Object.assign(car0(d), { currentLapNum: lap, pitStatus, lastLapTimeInMs: lapTimes[d.index] });
       Object.assign(d.status.carStatusData[0]!, fresh ? NEW : OLD);
     }).event({ code: 'SEND' }));                                                  // attaches to the last frame (Task 11)
     expect(st.history.spans['car-activity-race']?.find((s) => s.kind === 'boxStop')).toMatchObject({ endFrame: closedAt });
@@ -43,23 +46,26 @@ describe('stints', () => {
   it('a fresh set of the same compound (age drops) fitted in the box also starts a new stint', () => {
     // [lap, pitStatus, tyre age]: the race joined on lap 4, the entry, the box (the fresh set) and the pit exit on lap 4
     const seq = [[4, 0, 7], [4, 1, 7], [4, 2, 0], [4, 0, 0], [5, 0, 0]] as const;
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(seq.length, (d) => {
-      Object.assign(car0(d), { currentLapNum: seq[d.index]![0], pitStatus: seq[d.index]![1], lastLapTimeInMs: 80_000 });
+    const lapTimes = spannedLapTimes(seq.map(([lap]) => lap), STEP_MS, 80_000);
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: STEP_MS }).frames(seq.length, (d) => {
+      Object.assign(car0(d), { currentLapNum: seq[d.index]![0], pitStatus: seq[d.index]![1], lastLapTimeInMs: lapTimes[d.index] });
       Object.assign(d.status.carStatusData[0]!, { ...OLD, tyresAgeLaps: seq[d.index]![2] });
     }));
     expect(st.history.stints).toMatchObject([{ firstLap: 4, lastLap: 4, tyreAgeAtFitting: 7, frame: 4 }]);
   });
   it('a set change seen on track, with no box stop and no garage span, closes no stint (ruling 3)', () => {
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(3, (d) => {
-      Object.assign(car0(d), { currentLapNum: 4 + d.index, lastLapTimeInMs: 80_000 });
+    // each lap spans one frame on the race clock
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: STEP_MS }).frames(3, (d) => {
+      Object.assign(car0(d), { currentLapNum: 4 + d.index, lastLapTimeInMs: d.index === 0 ? 80_000 : STEP_MS });
       Object.assign(d.status.carStatusData[0]!, { ...OLD, tyresAgeLaps: d.index === 0 ? 7 : 0 });
     }));
     expect(st.history.stints).toEqual([]);
   });
   it('a box stop that fits no new set closes no stint', () => {
     const seq = [[4, 0], [4, 1], [4, 2], [4, 0], [5, 0]] as const;
-    const { st } = runScenario(new ScenarioBuilder({ cars: 1 }).frames(seq.length, (d) => {
-      Object.assign(car0(d), { currentLapNum: seq[d.index]![0], pitStatus: seq[d.index]![1], lastLapTimeInMs: 80_000 });
+    const lapTimes = spannedLapTimes(seq.map(([lap]) => lap), STEP_MS, 80_000);
+    const { st } = runScenario(new ScenarioBuilder({ cars: 1, stepMs: STEP_MS }).frames(seq.length, (d) => {
+      Object.assign(car0(d), { currentLapNum: seq[d.index]![0], pitStatus: seq[d.index]![1], lastLapTimeInMs: lapTimes[d.index] });
       Object.assign(d.status.carStatusData[0]!, OLD);
     }));
     expect(st.history.pitStops).toHaveLength(1);
@@ -72,9 +78,10 @@ describe('stints', () => {
   const sameCompoundStop = (fitted: number, countsUpAt: number) => {
     // [lap, pitStatus, fresh set]
     const seq = [[4, 0, 0], [5, 0, 0], [5, 1, 0], [5, 2, 1], [5, 1, 1], [5, 0, 1], [6, 0, 1], [7, 0, 1]] as const;
-    return runScenario(new ScenarioBuilder({ cars: 1 }).frames(seq.length, (d) => {
+    const lapTimes = spannedLapTimes(seq.map(([lap]) => lap), STEP_MS, 80_000);
+    return runScenario(new ScenarioBuilder({ cars: 1, stepMs: STEP_MS }).frames(seq.length, (d) => {
       const [lap, pitStatus, fresh] = seq[d.index]!;
-      Object.assign(car0(d), { currentLapNum: lap, pitStatus, lastLapTimeInMs: 80_000 });
+      Object.assign(car0(d), { currentLapNum: lap, pitStatus, lastLapTimeInMs: lapTimes[d.index] });
       const age = !fresh ? fitted + 1 : d.index < countsUpAt ? fitted : d.index < 7 ? fitted + 1 : fitted + 2;
       Object.assign(d.status.carStatusData[0]!, { ...OLD, tyresAgeLaps: age });
     }).event({ code: 'SEND' }));
@@ -94,8 +101,9 @@ describe('stints', () => {
 
   it('a car that competes no more (notCompeting) keeps its stint until the session’s end closes it (ruling 3)', () => {
     // the race under way (lap timer 30 s); car 0 retires (result status 7) on frame 2; SEND on the last frame
-    const { st, results } = runScenario(new ScenarioBuilder({ cars: 2 }).frames(4, (d) => {
-      Object.assign(car0(d), { currentLapNum: d.index === 0 ? 3 : 4, currentLapTimeInMs: 30_000, lastLapTimeInMs: 80_000, resultStatus: d.index >= 2 ? 7 : 2 });
+    // lap 3 spans one frame on the race clock
+    const { st, results } = runScenario(new ScenarioBuilder({ cars: 2, stepMs: STEP_MS }).frames(4, (d) => {
+      Object.assign(car0(d), { currentLapNum: d.index === 0 ? 3 : 4, currentLapTimeInMs: 30_000, lastLapTimeInMs: d.index === 0 ? 80_000 : STEP_MS, resultStatus: d.index >= 2 ? 7 : 2 });
       Object.assign(d.status.carStatusData[0]!, OLD);
     }).event({ code: 'SEND' }));
     expect(situationOf(st).byMachine['car-activity-race']?.find((s) => s.carId === 0)?.kind).toBe('notCompeting');
@@ -104,11 +112,12 @@ describe('stints', () => {
     expect(results.map((r) => r.changed.has('stints'))).toEqual([false, false, false, true]);
   });
   it('the simulated end (the online shape, no SEND) closes the open stint on the frame the post-session opens (C10, C36)', () => {
-    // Car 0 completes lap 1 at race frame 30 and lap 2 at race frame 60; the clock jumps 6000 s ahead at race frame 100.
+    // Car 0 completes lap 1 at race frame 30 and lap 2 at race frame 60, the game timing them at 496 and 480 ms (their
+    // frames on the race clock); the clock jumps 6000 s ahead at race frame 100.
     const { runner } = run(script(gridStart(150, (k) => ({
       ...(k >= 100 && { at: raceAt(k) + 6_000_000 }),
       cars: (d) => {
-        lap(d, 0, { currentLapNum: k < 30 ? 1 : k < 60 ? 2 : 3, lastLapTimeInMs: 80_000 });
+        lap(d, 0, { currentLapNum: k < 30 ? 1 : k < 60 ? 2 : 3, lastLapTimeInMs: k < 60 ? 496 : 480 });
         Object.assign(d.status.carStatusData[0]!, OLD);
       },
     }))));
@@ -159,17 +168,19 @@ describe('pit stops', () => {
 /**
  * A race under way (lap timer 30 s), one frame a second, car 0 per frame `[lap, pitStatus, pitStopTimerMs, fresh set,
  * unserved drive-throughs]`, with `events` and Session fields `session` sent before frame i. The game's pit lane timer
- * never runs, so a pit stop's pit-lane time is the time seen from the entry to the exit.
+ * never runs, so a pit stop's pit-lane time is the time seen from the entry to the exit. Each lap reports the time its
+ * frames span (`spannedLapTimes`).
  */
 type VisitRow = readonly [lap: number, pitStatus: number, stopTimerMs: number, fresh: 0 | 1, owed: number];
 const racing = (rows: readonly VisitRow[], o: { events?: Record<number, EventDetails[]>; session?: Record<number, DeepPartial<SessionPacket>> } = {}) => {
   const b = new ScenarioBuilder({ cars: 1, stepMs: 1000 });
+  const lapTimes = spannedLapTimes(rows.map(([lap]) => lap), 1000, 80_000);
   rows.forEach(([lap, pitStatus, pitStopTimerInMs, fresh, numUnservedDriveThroughPens], i) => {
     for (const e of o.events?.[i] ?? []) b.event(e);
     const session = o.session?.[i];
     if (session) b.session(session);
     b.frame((d) => {
-      Object.assign(car0(d), { currentLapNum: lap, pitStatus, pitStopTimerInMs, numUnservedDriveThroughPens, currentLapTimeInMs: 30_000, lastLapTimeInMs: 80_000 });
+      Object.assign(car0(d), { currentLapNum: lap, pitStatus, pitStopTimerInMs, numUnservedDriveThroughPens, currentLapTimeInMs: 30_000, lastLapTimeInMs: lapTimes[i] });
       Object.assign(d.status.carStatusData[0]!, fresh ? NEW : OLD);
     });
   });
@@ -271,14 +282,15 @@ describe('a flashback across a pit exit (Review Focus 1)', () => {
   const raceFrame = (k: number) => LIGHTS_OUT + 1 + k;
   /**
    * Car 0's race: the pit entry at race frame 20, the line in the pit lane at 25, the box from 30 to 39 (the new set from
-   * 35), leaving it at 40, the pit exit at `exitAt`, the line on track at 150.
+   * 35), leaving it at 40, the pit exit at `exitAt`, the line on track at 150; the game times lap 1 at 416 ms and lap 2 at
+   * 2 s (their frames on the race clock).
    */
   const visit = (exitAt: number) => (k: number): Beat => ({
     cars: (d) => {
       lap(d, 0, {
         currentLapNum: k < 25 ? 1 : k < 150 ? 2 : 3,
         lapDistance: k < 25 ? 3000 + 40 * k : 10 + 20 * (k < 150 ? k - 25 : k - 150),
-        lastLapTimeInMs: 80_000,
+        lastLapTimeInMs: k < 150 ? 416 : 2_000,
         pitStatus: k < 20 || k >= exitAt ? 0 : k >= 30 && k < 40 ? 2 : 1,
         pitStopTimerInMs: k >= 30 && k < exitAt ? Math.min(k - 30, 9) * 16 + 16 : 0,
       });

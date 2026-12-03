@@ -11,12 +11,15 @@
 // shared `WorkerLimit`. It publishes `plans.preview` (the job's result per our car, `Computed<StrategyCar>`; never
 // stored, outside the determinism hash, C51) and `plans.prepared` (the round's state, `PlanningRoundState`, C54). New
 // race assumptions replay again; a slot edit re-runs the job only. `save` makes the round's slots a saved plan of the
-// round's team (C1a), and the team's last saved plan on the track. Without known race laps no job runs (C3): the
-// replay then only reads the qualifying's race samples, once, for the round's forecast rows. The newest run wins; a closed round's result is never published. A closed feed lists the saved plans of its
+// round's team (C1a), and the team's last saved plan on the track. Without known race laps or an entered race-length
+// setting no job runs and no plan is saved (C3; R73, contract change 10): the replay then only reads the qualifying's
+// race samples, once, for the round's forecast rows. Every replay of a round carries what was read when it opened: the
+// current run snapshot with the qualifying's final association as its start and each practice session's final
+// association (C62d; contract change 9). The newest run wins; a closed round's result is never published. A closed feed lists the saved plans of its
 // team: its newest round's in this run, or its running session's seat (`publishClosed` with a team); else none.
 import { randomUUID } from 'node:crypto';
 import type { ActionOutcome, Computed, PlanningRoundState, RoundRace, SavedPlanEntry, UiAction } from '@pitwall/contracts';
-import { IMPORTED, raceFormatOf, unknown, type CarId, type FeedId, type ForecastSample, type Policy, type PreparedCar, type ProfileSnapshot, type RaceFormat, type SavedPlan, type SessionRef, type Slot, type StoredSessionRef, type StrategyCar, type StrategyOutput, type TeamId, type TrackId } from '@pitwall/domain';
+import { IMPORTED, raceFormatOf, unknown, type CarId, type FeedId, type ForecastSample, type Policy, type PreparedCar, type ProfileSnapshot, type RaceFormat, type RaceLength, type SavedPlan, type SessionRef, type Slot, type StoredSessionRef, type StrategyCar, type StrategyOutput, type TeamId, type TrackId } from '@pitwall/domain';
 import type { StrategyInput } from '@pitwall/analysis';
 import type { Job } from '@pitwall/engine/readers';
 import type { SlotIdentity } from '../drivers/store.ts';
@@ -26,8 +29,12 @@ import { JobRunner, type ComputedFor, type JobResult } from '../jobs/job-runner.
 import type { WorkerLimit } from '../jobs/worker-limit.ts';
 import type { Logger } from '../log.ts';
 import type { LastChoiceStore } from '../pipeline/last-choice-types.ts';
+import type { StoredAssociationOf } from '../profiles/basis/stored-association.ts';
+import type { ProfileStore as ProfilesStore } from '../profiles/store.ts';
 import type { SessionKey, StoredSessionRow } from '../storage/db.ts';
-import type { RebuildService } from '../storage/rebuild-service-types.ts';
+import type { RebuildService, ReplayJob } from '../storage/rebuild-service-types.ts';
+import { storedSlotsOf } from '../profiles/basis/slots-association.ts';
+import { buildSnapshot } from '../profiles/snapshot/index.ts';
 import type { WeekendRepository } from '../storage/weekend-repository.ts';
 import type { PlanningReplay } from './replay.ts';
 import { effectiveForecast, forecastRowsOf, roundCarsOf, slotsOfRow, teamOfRow, type TempsAtEnd } from './round.ts';
@@ -47,9 +54,15 @@ export type PlanningRunnerOptions = {
    * The stored sessions (C61, C62): a pick names a session ref, the round takes its first row of the team's player car;
    * which are stale, and a qualifying's weekend phase (its race format) once it is current.
    */
-  sessions: Pick<WeekendRepository, 'sessionsOf' | 'staleSessionsOf' | 'sessionsOnTrack'>;
+  sessions: Pick<WeekendRepository, 'sessionsOf' | 'staleSessionsOf' | 'sessionsOnTrack' | 'projectionOf'>;
   /** The profile store (C62c): the current snapshot of a session's car slots; unset (no store): none. */
   profiles: { snapshotFor(slots: readonly SlotIdentity[], session: StoredSessionRef): ProfileSnapshot | null } | undefined;
+  /**
+   * C62d, contract change 9 (review I2): when a round opens, each practice session's final association (`association`:
+   * `storedAssociation(dataDir)`) and the current run snapshot of `store` with the qualifying's final association as its
+   * start, both carried by every `ReplayJob` of the round; unset: neither.
+   */
+  runSnapshot?: { store: Pick<ProfilesStore, 'resolvedAll'>; association: StoredAssociationOf };
   log: Pick<Logger, 'info' | 'warn' | 'error'>;
   /** The time a plan is saved at (ISO). Default: now. */
   now?: () => string;
@@ -63,6 +76,18 @@ export type RaceDefaults = (trackId: TrackId, format: RaceFormat) => RoundRace;
 
 /** The stored rows of valid picks: the qualifying's first row of the team, and per practice its first row of the team. */
 type Picked = { row: StoredSessionRow; pwrecPath: string; practiceRows: StoredSessionRow[] };
+
+/** What every replay of a round carries (C62d; contract change 9): its run snapshot, its practice sessions' final associations. */
+type Carried = Pick<ReplayJob, 'snapshot' | 'associations'>;
+
+/** No run snapshot and no association carried (a runner without `runSnapshot`): the job names neither. */
+const NOTHING_CARRIED: Carried = {};
+
+/** A projection holding nothing: the slots of a session whose projection is not stored come from its row alone. */
+const NO_PROJECTION = { stints: [], laps: [], spans: {} } as const;
+
+/** Whether a round's race can be planned: its laps and its race-length setting are entered (C3; R73, contract change 10). */
+const plannable = (race: RoundRace): race is RoundRace & { laps: number; raceLength: RaceLength } => race.laps !== null && race.raceLength !== null;
 
 /** An open round. `input` is the replay's for the round's race (`undefined` until it arrives); `generation` counts its replays. */
 type Round = {
@@ -85,6 +110,8 @@ type Round = {
   startedAt: string;
   /** The round's profile snapshot (C62c), fixed for the round. */
   profiles: ProfileSnapshot | null;
+  /** The round's run snapshot and its practice sessions' final associations, read when it opened (C62d; contract change 9). */
+  carried: Promise<Carried>;
   /** The qualifying's race samples at its end and its own temperatures then, from its first replay (`undefined` before). */
   imported: ForecastSample[] | undefined;
   atEnd: TempsAtEnd | undefined;
@@ -135,7 +162,7 @@ const PLANNING_SEED = 0;
 const COMPUTED_FOR: ComputedFor = { lap: 0, frameId: 0 };
 
 /** A round's race while it waits for its defaults (its qualifying being rebuilt): laps unknown (C3). */
-const PENDING_RACE: RoundRace = { laps: null, sets: 'carried', conditions: IMPORTED };
+const PENDING_RACE: RoundRace = { laps: null, sets: 'carried', conditions: IMPORTED, raceLength: null };
 
 const NOT_SUPPORTED: ActionOutcome = { ok: false, reason: 'notSupported' };
 const invalid = (message: string): { ok: false; reason: 'invalid'; message: string } => ({ ok: false, reason: 'invalid', message });
@@ -176,6 +203,24 @@ export function createPlanningRunner(o: PlanningRunnerOptions): PlanningRunner {
     const laps = spec.race?.laps;
     if (laps !== undefined && laps !== null && (!Number.isInteger(laps) || laps < 1 || laps > MAX_RACE_LAPS)) return `the race's laps are 1 to ${MAX_RACE_LAPS}`;
     return { row, pwrecPath, practiceRows };
+  };
+
+  /**
+   * What the round's replays carry (C62d; contract change 9; review I2), read when it opens: each practice session's
+   * final association (`storedAssociation`) and the current run snapshot with the qualifying's final association as its
+   * start. Read once, so a correction or profile edit after the round opened changes nothing of it.
+   */
+  const carriedOf = async (row: StoredSessionRow, practiceRows: readonly StoredSessionRow[]): Promise<Carried> => {
+    const rs = o.runSnapshot;
+    if (rs === undefined) return NOTHING_CARRIED;
+    const values = rs.store.resolvedAll();
+    const finalOf = async (r: StoredSessionRow) => {
+      const ref: SessionRef = { sessionUid: r.sessionUid, weekendId: r.weekendId };
+      const projection = (await o.sessions.projectionOf(keyOf(r))) ?? NO_PROJECTION;
+      return { session: ref, association: rs.association(ref, storedSlotsOf(r, projection), r.pwrecPath) };
+    };
+    const [qualifying, practice] = await Promise.all([finalOf(row), Promise.all(practiceRows.map(finalOf))]);
+    return { snapshot: buildSnapshot(values, qualifying.association), associations: practice };
   };
 
   const savedOf = (team: TeamId | undefined, trackId: TrackId | undefined): SavedPlanEntry[] =>
@@ -274,8 +319,8 @@ export function createPlanningRunner(o: PlanningRunnerOptions): PlanningRunner {
     round.runner.cancel();
     round.running = false;
     const stale = hasStale(round);
-    // without race laps a replay only reads the qualifying's race samples, once (C3: no job runs)
-    if (round.race.laps === null && round.defaults === undefined && !stale && round.imported !== undefined) {
+    // without race laps or a race-length setting a replay only reads the qualifying's race samples, once (C3; R73: no job runs)
+    if (!plannable(round.race) && round.defaults === undefined && !stale && round.imported !== undefined) {
       round.replaying = false;
       publish(round);
       return;
@@ -293,14 +338,28 @@ export function createPlanningRunner(o: PlanningRunnerOptions): PlanningRunner {
         round.defaults = undefined;
         lastRaces.set(round.feedId, { qualifying: round.qualifying, team: round.team, race: copyRace(round.race) });
       }
-      const { laps, sets, conditions } = round.race;
-      if (laps === null && round.imported !== undefined) {
+      const { sets, conditions } = round.race;
+      // no planning job while the laps or the race-length setting are not entered (C3; R73): the replay then reads the
+      // qualifying's race samples only, once
+      const race = plannable(round.race) ? round.race : undefined;
+      if (race === undefined && round.imported !== undefined) {
         round.replaying = false;
         publish(round);
         return;
       }
       publish(round);
-      const job = { pwrecPath: round.pwrecPath, basisOverride: round.practiceKeys, laps, sets, conditions, profiles: round.profiles };
+      const carried = await round.carried;
+      if (!latest()) return;
+      const job: ReplayJob = {
+        pwrecPath: round.pwrecPath,
+        basisOverride: round.practiceKeys,
+        laps: race?.laps ?? null,
+        raceLength: race?.raceLength ?? 'unknown',
+        sets,
+        conditions,
+        profiles: round.profiles,
+        ...carried,
+      };
       result = await o.rebuild.replayToEnd<PlanningReplay | null>(job, 'planning');
     } catch (error) {
       result = null;
@@ -415,6 +474,10 @@ export function createPlanningRunner(o: PlanningRunnerOptions): PlanningRunner {
         teammateCar: row.teammateCar,
         startedAt: row.startedAt,
         profiles,
+        carried: carriedOf(row, practiceRows).catch((error: unknown) => {
+          o.log.error({ feedId: spec.feedId, err: error }, 'run snapshot of the round not read: its replays run on declared defaults');
+          return NOTHING_CARRIED;
+        }),
         imported: undefined,
         atEnd: undefined,
         cars,
@@ -469,8 +532,10 @@ export function createPlanningRunner(o: PlanningRunnerOptions): PlanningRunner {
     save(feedId, { name, replaces }) {
       const round = rounds.get(feedId);
       if (round === undefined) return NOT_SUPPORTED;
-      const { laps, sets, conditions } = round.race;
+      const { laps, sets, conditions, raceLength } = round.race;
       if (laps === null) return invalid('the race laps are not known: set the race assumptions first');
+      // R73 (review N6): no save without the race-length setting
+      if (raceLength === null) return invalid('the race-length setting is not entered: set the race assumptions first');
       let id: string = randomUUID();
       let plannedName = name;
       if (replaces !== undefined) {
@@ -490,7 +555,7 @@ export function createPlanningRunner(o: PlanningRunnerOptions): PlanningRunner {
         // for display only (C62d): the race assumptions as computed, the samples planned on, the profile snapshot's fingerprint
         computedOn: {
           basis: { practice: round.practice, qualifying: round.qualifying },
-          race: structuredClone({ laps, sets, conditions }),
+          race: structuredClone({ laps, raceLength, sets, conditions }),
           forecast: forecastOf(round),
           profiles: round.profiles?.fingerprint ?? null,
         },
