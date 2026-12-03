@@ -70,6 +70,25 @@ describe('SessionTracker: a session is its uid and its weekend id (SESSIONSPLIT)
     expect(frames.at(-1)?.events.map((e) => e.details.code)).toEqual(['SEND']);
   });
 
+  it("a late packet of the session's previous frame inside the dropped frame does not end the drop (the 25 Nov order)", () => {
+    // the recording's order: the zeroed Session packet leads frame 4; a late Lap Positions packet of frame 3 arrives
+    // among the zeroed packets; then the rest of the zeroed frame (Lap Data, Motion, Telemetry, Car Status)
+    const t = new SessionTracker({ feedId });
+    const [session, participants, setups, damage, tyreSets, lapPositions, ...rest] = zeroed(4);
+    const es = [
+      ...running(t),
+      ...feed(t, [session!, participants!, setups!, damage!, tyreSets!, lapPositions!], 400),
+      ...feed(t, [stub('lapPositions', 3, 3, { uid: A, player: PLAYER })], 400),
+      ...feed(t, rest, 400),
+      ...feed(t, [stub('event', 0, 0, { uid: A, code: 'SEND' })], 400),
+      ...t.end(),
+    ];
+    expect(kinds(es).filter((k) => k !== 'frame')).toEqual(['sessionStarted', 'ended:SEND']);
+    const frames = framesOf(es);
+    expect(frames.map((f) => f.frameId)).toEqual([1, 2, 3]);
+    expect(frames.every((f) => f.playerCarIndex === PLAYER)).toBe(true);
+  });
+
   it('the dropped frame neither ends nor replaces the session: its later frames go on, then SEND ends it', () => {
     const t = new SessionTracker({ feedId });
     const es = [

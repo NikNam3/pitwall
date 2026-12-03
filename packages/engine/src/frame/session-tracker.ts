@@ -41,7 +41,7 @@ const sum = (parts: FrameMetrics[], key: 'framesClosed' | 'incompleteFrames' | '
  * (before or after it), so they wait in `#pending` until SEND shows up or they grow too old.
  *
  * A session is its uid and its weekend id: while it is open, a Session packet of its uid naming another weekend id,
- * and every later packet of its uid with that packet's overall frame id, belong to no session and are dropped; in
+ * and every later packet of its uid with that packet's overall frame id (until a packet of a later frame), belong to no session and are dropped; in
  * the grace window, such a Session packet ends the session and starts the new one.
  */
 export class SessionTracker {
@@ -159,7 +159,7 @@ export class SessionTracker {
 
   /**
    * True for a packet of the open session's uid that belongs to no session: a Session packet naming another weekend
-   * id, or a packet of that packet's frame (same overall frame id). A packet of any other frame id ends the drop.
+   * id, or a packet of that packet's frame (same overall frame id). A packet of a later frame ends the drop.
    */
   #ofOtherWeekend(current: Current, packet: Packet): boolean {
     const frame = packet.header.overallFrameIdentifier;
@@ -169,7 +169,8 @@ export class SessionTracker {
     }
     if (current.dropFrame === undefined) return false;
     if (current.dropFrame === frame) return true;
-    delete current.dropFrame;
+    // a late packet of an earlier frame stays the session's and does not end the drop; a later frame ends it
+    if (frame > current.dropFrame) delete current.dropFrame;
     return false;
   }
 
