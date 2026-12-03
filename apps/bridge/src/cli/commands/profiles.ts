@@ -347,8 +347,11 @@ export async function learnAll(o: LearnAllOptions): Promise<LearnAllReport> {
   };
 }
 
-/** `pitwall profiles closure [--track id] [--json out] [--exclude <file>]` (race model Plan 2 Task X1; R36, R50, R56). */
-export type ClosureOptions = { track?: number; json?: string; exclude?: string };
+/**
+ * `pitwall profiles closure [--track id] [--json out] [--threads n] [--max-folds n] [--exclude <file>]` (race model Plan 2
+ * Task X1; R36, R50, R56; CLOSURETHREADS: its folds on n worker threads, default 1; only the first n rounds).
+ */
+export type ClosureOptions = { track?: number; json?: string; threads?: number; maxFolds?: number; exclude?: string };
 
 /**
  * `profiles closure`'s report (X1): per window kind and track, and per window kind and race-length setting pooled across
@@ -372,24 +375,27 @@ export type ClosureReport = {
  * every term a window tests at the fold's value (`closureFolds`; CLOSURELEVEL option a, CHECKEARLY).
  * Statistics in memory (C47; review I11): a diagnostic stores nothing.
  */
-export async function closureAll(o: LearnAllOptions): Promise<ClosureReport> {
-  const [{ memoryStatsCache, sessionName }, { closureFolds }, { closureSummary, LEVELS_ID }] = await Promise.all([
-    import('../../profiles/learn/chain.ts'),
-    import('../../profiles/check/closure.ts'),
-    import('@pitwall/analysis'),
-  ]);
-  const { sessions: read, dataErrors } = await cliStoredSlices((await excludingSlices(o.slices, o.exclude)).slices);
-  const names = new Set(read.map((s) => sessionName(s.ref)));
-  const rounds = new Set(read.map((s) => s.round));
-  const closed = closureFolds(read, o.chain, memoryStatsCache(), [LEVELS_ID]);
-  return { sessions: names.size, folds: rounds.size, rows: closed.reduce((n, s) => n + s.rows.length, 0), summary: closureSummary(closed), dataErrors };
+export async function closureAll(o: LearnAllOptions & Pick<ClosureRunOptions, 'threads' | 'maxFolds' | 'progress'>): Promise<ClosureReport> {
+  const { LEVELS_ID } = await import('@pitwall/analysis');
+  const { sessions, dataErrors } = await cliStoredSlices((await excludingSlices(o.slices, o.exclude)).slices);
+  return runClosureAll({
+    sessions,
+    ...(o.work !== undefined && { work: o.work }),
+    chain: o.chain,
+    levels: [LEVELS_ID],
+    dataErrors,
+    ...(o.threads !== undefined && { threads: o.threads }),
+    ...(o.maxFolds !== undefined && { maxFolds: o.maxFolds }),
+    ...(o.progress !== undefined && { progress: o.progress }),
+  });
 }
 
 /**
  * `profiles closure` over sessions already read (CLOSURETHREADS; as `runCheckAll` for the check): the folds (the first
  * `maxFolds` rounds in `closureFolds`' order when given) on `threads` worker threads (default 1), each thread building
  * the chain from `work`; `levels` the estimators held at the held session's own value (the CLI's: `session-levels.levels`);
- * one progress line per finished fold on `progress` (the CLI's stderr). Type-only stub of the test phase.
+ * one progress line per finished fold on `progress` (the CLI's stderr), never in the report. The report's `sessions`
+ * counts the stored sessions read, its `folds` the folds run (supervisor ruling Q1 a); statistics in memory (C47).
  */
 export type ClosureRunOptions = {
   sessions: readonly ChainSession[];
@@ -403,7 +409,29 @@ export type ClosureRunOptions = {
   progress?: (line: string) => void;
 };
 
-export declare function runClosureAll(o: ClosureRunOptions): Promise<ClosureReport>;
+export async function runClosureAll(o: ClosureRunOptions): Promise<ClosureReport> {
+  const [{ sessionName }, { closureFoldsOnThreads }, { closureSummary }] = await Promise.all([
+    import('../../profiles/learn/chain.ts'),
+    import('../../profiles/check/closure.ts'),
+    import('@pitwall/analysis'),
+  ]);
+  const progress = o.progress ?? (() => {});
+  const names = new Set(o.sessions.map((s) => sessionName(s.ref)));
+  const run =
+    o.sessions.length === 0
+      ? undefined
+      : await closureFoldsOnThreads({
+          chain: o.chain,
+          ...(o.work !== undefined && { work: o.work }),
+          sessions: o.sessions,
+          levels: o.levels,
+          threads: o.threads ?? 1,
+          ...(o.maxFolds !== undefined && { maxFolds: o.maxFolds }),
+          onFold: (d) => progress(`fold ${d.index + 1}/${d.of} ${d.held} ${d.seconds.toFixed(1)} s rss ${d.rssMb} MB thread ${d.thread}`),
+        });
+  const closed = run?.sessions ?? [];
+  return { sessions: names.size, folds: run?.foldsRun ?? 0, rows: closed.reduce((n, s) => n + s.rows.length, 0), summary: closureSummary(closed), dataErrors: o.dataErrors };
+}
 
 /** `closure` with its flags; a usage error for any other. */
 export function parseClosureArgs(positionals: readonly string[], values: ProfilesValues): ClosureOptions {
@@ -414,6 +442,8 @@ export function parseClosureArgs(positionals: readonly string[], values: Profile
   return {
     ...(values.track !== undefined && { track: Number(values.track) }),
     ...(values.json !== undefined && { json: values.json }),
+    ...(values.threads !== undefined && { threads: wholeNumber('--threads', values.threads) }),
+    ...(values['max-folds'] !== undefined && { maxFolds: wholeNumber('--max-folds', values['max-folds']) }),
     ...(values.exclude !== undefined && { exclude: values.exclude }),
   };
 }
@@ -581,7 +611,13 @@ const cellText = (c: ClosureStat): string =>
 async function closureRun(o: ClosureOptions, io: CliIo): Promise<number> {
   const exclude = excludeListOf(o.exclude);
   return overStored({ fromNeutral: false, ...(o.track !== undefined && { track: o.track }), ...(exclude !== undefined && { exclude }) }, io, async (input) => {
-    const report = await closureAll(input);
+    // progress on stderr only: stdout and --json stay the report (as the check's, CHECKSPEED round 3)
+    const report = await closureAll({
+      ...input,
+      ...(o.threads !== undefined && { threads: o.threads }),
+      ...(o.maxFolds !== undefined && { maxFolds: o.maxFolds }),
+      progress: (line) => io.err(line),
+    });
     io.out(`${report.sessions} stored sessions read${o.track === undefined ? '' : ` on track ${o.track}`}, ${report.folds} rounds held out, ${report.rows} windows closed`);
     io.out('by window kind and track:');
     for (const c of report.summary.byTrack) io.out(`  ${c.kind}  ${c.track}  ${cellText(c)}`);
