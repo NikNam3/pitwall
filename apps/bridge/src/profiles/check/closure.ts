@@ -4,6 +4,7 @@ import { closure, learnedModel, windowsOf, type ClosureRow } from '@pitwall/anal
 import type { EntryKey, ProfileId } from '@pitwall/domain';
 import type { DeepReadonly, SessionSlice } from '@pitwall/engine/readers';
 import { heldValueOf, runChain, sessionName, type ChainInput, type ChainSession, type StatsCache } from '../learn/chain.ts';
+import type { FoldDone, FoldWork } from './held-out.ts';
 
 /** One held session's closure: its slice and its rows. */
 export type ClosureSession = { slice: DeepReadonly<SessionSlice>; rows: ClosureRow[] };
@@ -43,3 +44,26 @@ export function closureFolds(sessions: readonly ChainSession[], chain: Omit<Chai
   }
   return out;
 }
+
+/** `closureFoldsOnThreads`' input (CLOSURETHREADS): the chain, what each fold thread builds it from, the sessions, the level estimators, the thread count (≥ 1), the first `maxFolds` rounds only, each finished fold. */
+export type ClosureThreadsOptions = {
+  chain: Omit<ChainInput, 'sessions' | 'stats'>;
+  /** What each fold thread builds its chain from; needed with more than one thread. */
+  work?: FoldWork;
+  sessions: readonly ChainSession[];
+  levels: readonly string[];
+  threads: number;
+  /** Only the first n rounds in `closureFolds`' order. */
+  maxFolds?: number;
+  /** Each finished fold: its index in fold order, the folds of the whole closure, its round, seconds, RSS, thread. */
+  onFold?: (done: FoldDone) => void;
+};
+
+/** The closure's sessions (in `closureFolds`' order), the folds run, the folds of the whole closure. */
+export type ClosureThreadsResult = { sessions: ClosureSession[]; foldsRun: number; foldsTotal: number };
+
+/**
+ * `closureFolds` with its folds on `threads` worker threads (CLOSURETHREADS; type-only stub of the test phase): the same
+ * sessions and rows, in the same order, at any thread count; statistics measured once in this thread.
+ */
+export declare function closureFoldsOnThreads(o: ClosureThreadsOptions): Promise<ClosureThreadsResult>;

@@ -385,6 +385,26 @@ export async function closureAll(o: LearnAllOptions): Promise<ClosureReport> {
   return { sessions: names.size, folds: rounds.size, rows: closed.reduce((n, s) => n + s.rows.length, 0), summary: closureSummary(closed), dataErrors };
 }
 
+/**
+ * `profiles closure` over sessions already read (CLOSURETHREADS; as `runCheckAll` for the check): the folds (the first
+ * `maxFolds` rounds in `closureFolds`' order when given) on `threads` worker threads (default 1), each thread building
+ * the chain from `work`; `levels` the estimators held at the held session's own value (the CLI's: `session-levels.levels`);
+ * one progress line per finished fold on `progress` (the CLI's stderr). Type-only stub of the test phase.
+ */
+export type ClosureRunOptions = {
+  sessions: readonly ChainSession[];
+  /** What each fold thread builds its chain from; needed with more than one thread. */
+  work?: FoldWork;
+  chain: Omit<ChainInput, 'sessions' | 'stats'>;
+  levels: readonly string[];
+  dataErrors: SliceDataError[];
+  threads?: number;
+  maxFolds?: number;
+  progress?: (line: string) => void;
+};
+
+export declare function runClosureAll(o: ClosureRunOptions): Promise<ClosureReport>;
+
 /** `closure` with its flags; a usage error for any other. */
 export function parseClosureArgs(positionals: readonly string[], values: ProfilesValues): ClosureOptions {
   const [verb, ...extra] = positionals;
