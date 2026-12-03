@@ -106,7 +106,7 @@ export type SessionLevels = Record<Stage, Record<EstimatorId, Record<string, Pro
 
 /**
  * `runChain`'s options. `held`: sessions the run never learns from whose own session values it computes as it computes
- * a training session's (`sessionValues`: the run's learned value updated by the observations of that session's round,
+ * a training session's (`sessionValues`: the run's learned value, else its resolved value, updated by the observations of that session's round,
  * R35, R40; C62a "In a run"), but from only its round's sessions, training or held, that started before it, and itself
  * (CHECKEARLY, user 2026-12-01: a live run's basis holds only earlier sessions, C62); a held session's own data enters
  * only the held sessions' values, never a training session's or a fit (the held-out check, CHECKLEVEL; the closure
@@ -1060,7 +1060,8 @@ const isPopulation = (profile: ProfileId): boolean => {
 
 /**
  * Each target session's own value of the estimator's kind-1 values (`sessionValue`, the same function as in a run; R35,
- * R40): observations from `observed`, the sessions each entry learned from (and, for held sessions, the held ones:
+ * R40), starting from the profile's learned value, else, for a profile of the stage its round observes with nothing
+ * learned, its resolved value (the declared default ± its spread; SESSIONVALUE): observations from `observed`, the sessions each entry learned from (and, for held sessions, the held ones:
  * `RunOptions.held`), each `observe` reading its `levelReads`' values of that session (race mode: the round level given
  * the round's push sessions, review I5) and every other read's learned value; each target's from its round's that
  * `reads` names for it (learning: the whole round; a held session: those before it and itself, CHECKEARLY).
@@ -1111,6 +1112,14 @@ function sessionValues(
   }
   const current = (p: ProfileId, k: EntryKey): ProfileValue | undefined => read(p, k);
   const learned = run.learned[stage];
+  // every profile of the stage an entry's observations name, learned or not (the cut, R44: a stage's own profiles only)
+  const observedProfiles = new Map<EntryKey, Set<ProfileId>>();
+  for (const ref of byRef.keys()) {
+    const [profile, at] = splitRef(ref);
+    if ((stage === 'human') !== isHumanProfile(profile)) continue;
+    const root = rootOf(at);
+    observedProfiles.set(root, (observedProfiles.get(root) ?? new Set()).add(profile));
+  }
   const terms = new Map<string, number>();
   for (const t of targets) {
     const name = sessionName(t.ref);
@@ -1118,11 +1127,16 @@ function sessionValues(
     const rlT = t.slice.settings.raceLength;
     const kind = t.slice.kind === 'none' ? 'practice' : t.slice.kind;
     for (const d of kind1) {
-      for (const [profile, byKey] of learned) {
-        if (isPopulation(profile) || !byKey.has(d.key)) continue;
+      const profiles = new Set<ProfileId>([...[...learned].filter(([, byKey]) => byKey.has(d.key)).map(([p]) => p), ...(observedProfiles.get(d.key) ?? [])]);
+      for (const profile of profiles) {
+        if (isPopulation(profile)) continue;
         const rl = isPerRaceLength(d) ? rlT : 'unknown';
         const key = rl === 'unknown' ? d.key : `${d.key}#${rl}`;
-        const v = byKey.get(key);
+        const byKey = learned.get(profile);
+        // a profile with a learned value starts from it; one its round observes with nothing learned, from its resolved
+        // value (the run's read: the declared default ± its spread; C62a "In a run")
+        const learnedAny = byKey?.has(d.key) === true;
+        const v = learnedAny ? byKey?.get(key) : read(profile, key);
         if (v === undefined || !v.value.known || isDeferred(d, profile, key)) continue;
         const record = (p: ProfileId): Record<EntryKey, ProfileValue> => {
           const r: Record<EntryKey, ProfileValue> = {};
@@ -1152,6 +1166,7 @@ function sessionValues(
         }
         const levels = { tauRound: taus.round, tauSession: taus.session, nu: run.i.hyper.nu, scale };
         const round = (byRef.get(refOf(profile, key)) ?? []).filter((o) => o.from.round === t.round && reads(t, o.from)).map(({ session, obs }) => ({ session, obs }));
+        if (!learnedAny && round.length === 0) continue;
         const value = d.unit === 'perLap' || round.some((o) => o.obs.kind === 'counts') ? rateSessionValue(v, termVar, levels, round, name) : sessionValue(v, termVar, levels, round, name);
         (values[profile] ??= {})[key] = value;
       }
