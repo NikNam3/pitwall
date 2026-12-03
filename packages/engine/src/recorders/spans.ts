@@ -36,8 +36,11 @@ export const activityOf = (situation: Situation, carId: CarId): SituationSpan | 
 /** The AI drives the car on this frame: its open car-driver span is `ai` (C17). */
 export const aiDriven = (situation: Situation, carId: CarId): boolean => carSpan(situation, carDriver.machine, carId)?.kind === 'ai';
 
-/** The session is a race (or sprint): the race's session-phase sub-machine runs (C14, C17). */
-export const inRace = (situation: Situation): boolean => situation.byMachine[RACE_PHASES] !== undefined;
+/**
+ * The session is a race (or sprint): the race's session-phase sub-machine has a span (C14, C17). In practice or
+ * qualifying its entry may be an empty list; that is no race.
+ */
+export const inRace = (situation: Situation): boolean => (situation.byMachine[RACE_PHASES]?.length ?? 0) > 0;
 
 /** The car's lap does not count on this frame: its lap-validity span is `invalid`. */
 export const lapInvalid = (situation: Situation, carId: CarId): boolean => carSpan(situation, LAP_VALIDITY, carId)?.kind === 'invalid';

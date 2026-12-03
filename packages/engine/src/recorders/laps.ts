@@ -135,13 +135,12 @@ const lapFromCursor = (car: LiveCar, cursor: LapCursor, lapNumber: number, lapTi
 };
 
 /**
- * The lap with its fuel judged (`judgedLapFuel`): in a networked session an AI-driven lap keeps its fuel at start and
- * end only if plausible; the chain reads the car's previous provisional lap's end as received (own state, C10, C11).
+ * The lap with its fuel judged (`judgedLapFuel`): an AI-driven lap, online or offline, keeps its fuel at start and end
+ * only if plausible, a human-driven lap keeps it as received; the chain reads the car's previous provisional lap's end as received (own state, C10, C11).
  */
 const withJudgedFuel = (own: LapsOwn, cursor: LapCursor, lap: LapRecord, f: LapsPass): LapRecord => {
-  const judged = f.networked && cursor.aiDriven;
-  if (!judged) return lap;
-  return { ...lap, ...judgedLapFuel(lap, { judged, race: f.race, previous: own.lapEnds[lap.carId] }) };
+  if (!cursor.aiDriven) return lap;
+  return { ...lap, ...judgedLapFuel(lap, { race: f.race, previous: own.lapEnds[lap.carId] }) };
 };
 
 /** Opens the car's lap cursor on this frame; the frame is the lap's first. */
@@ -171,8 +170,6 @@ type LapsPass = {
   appended: boolean;
   /** The session's track length (live state), for the crossing of the line. */
   trackLengthM: Metres;
-  /** The session is networked (live state, Session `networkGame`). */
-  networked: boolean;
   /** The session is a race (`inRace`). */
   race: boolean;
 };
@@ -378,7 +375,6 @@ export const lapsRecorder: Recorder<LapsOwn> = {
       out,
       appended: false,
       trackLengthM: live.session.trackLengthM,
-      networked: live.session.networkGame,
       race: inRace(situation),
     };
     for (const car of carsWithLapData(input)) {

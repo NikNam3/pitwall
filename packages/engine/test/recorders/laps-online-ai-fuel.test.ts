@@ -1,16 +1,17 @@
-// An AI-driven lap's fuel in a networked session (contract C3, C8, C10, C11, C27, C33, C47, C90; AIFUEL round 2, user
-// decision 2026-12-02, option a): in an online session the game's Car Status fuel of an AI car is its tank on some feeds
-// and not on others, per feed and per car (25 Nov: it rises back to about 110 kg again and again; online practice:
-// placeholders). No per-reading threshold tells them apart; a per-lap judgement does. So step 1 writes every car's fuel
-// as received (MEASUREQ round 2's step-1 rule removed), and the laps recorder judges each AI-driven lap of a networked
-// session (Session `networkGame`, live state): its `fuelAtStartKg` and `fuelAtEndKg` are known only if the lap is
-// plausible, else both `unknown('notReceived')`. Plausible: start and end known, start >= end, start - end at most the
-// largest burn of any lap; a racing lap (neither in lap nor out lap, no SC or VSC share) burns at least a minimum; in a
-// race, the lap starts at the previous lap's end of the same car (within a tolerance) where that lap was recorded.
-// Offline sessions and human-driven laps keep their fuel as received. The thresholds are the recorder's constants (C47,
-// C90); the readings here lie far from any of them: a plausible lap burns 1.8 kg, a bad one rises by 5 kg, burns 20 kg,
-// or (a racing lap) burns 0.1 kg; a broken chain is 5 kg apart. The previous lap's end is the recorder's own open state
-// (C10, C11), restored by a flashback like every open state (C27, C33).
+// An AI-driven lap's fuel, online and offline (contract C3, C8, C10, C11, C27, C33, C47, C90; AIFUEL round 2, user
+// decision 2026-12-02, option a; OFFAIFUEL, user decision 2026-12-03, option a): in an online session the game's Car
+// Status fuel of an AI car is its tank on some feeds and not on others, per feed and per car (25 Nov: it rises back to
+// about 110 kg again and again; online practice: placeholders); offline it goes wrong too (the 20 Nov track-31 practice:
+// AI fuel rising over laps, 8 kg burns). No per-reading threshold tells them apart; a per-lap judgement does. So step 1
+// writes every car's fuel as received (MEASUREQ round 2's step-1 rule removed), and the laps recorder judges each
+// AI-driven lap, whether the session is networked (Session `networkGame` 1) or not (0): its `fuelAtStartKg` and
+// `fuelAtEndKg` are known only if the lap is plausible, else both `unknown('notReceived')`. Plausible: start and end
+// known, start >= end, start - end at most the largest burn of any lap; a racing lap (neither in lap nor out lap, no SC
+// or VSC share) burns at least a minimum; in a race, the lap starts at the previous lap's end of the same car (within a
+// tolerance) where that lap was recorded. Human-driven laps keep their fuel as received. The thresholds are the
+// recorder's constants (C47, C90); the readings here lie far from any of them: a plausible lap burns 1.8 kg, a bad one
+// rises by 5 kg, burns 20 kg, or (a racing lap) burns 0.1 kg; a broken chain is 5 kg apart. The previous lap's end is
+// the recorder's own open state (C10, C11), restored by a flashback like every open state (C27, C33).
 import { describe, expect, it } from 'vitest';
 import { known, unknown, type LapRecord } from '@pitwall/domain';
 import { SessionRunner, type DeepReadonly, type Frame } from '../../src/index.ts';
@@ -69,7 +70,7 @@ const pitStatusAt = (car: number, k: number, plans: Plans): number => {
  * line together; lap 1 is joined mid-lap (not seen from its start). `sc[lap]`: the safety car (1) or the VSC (2) from
  * frame 20 of that lap to its end. One frame past the last lap's line, so every lap is recorded.
  */
-const raceFrames = ({ networkGame = 1, laps = 5, plans = {}, sc = {} }: Race = {}): Frame[] => {
+const raceFramesOf = ({ networkGame = 1, laps = 5, plans = {}, sc = {} }: Race = {}): Frame[] => {
   const b = new ScenarioBuilder({ cars: CARS, stepMs: STEP }).session({ networkGame })
     .participants({ participants: { [HUMAN_RIVAL]: { aiControlled: 0, networkId: 3 } } });
   let status = 0;
@@ -108,11 +109,16 @@ const receivedRows = (frames: Frame[], car: number, from: number, to: number, pl
 /** Car `car`'s plan with lap `n` (1-based) as `lap`. */
 const lapAs = (car: number, n: number, lap: LapPlan): Plans => ({ [car]: Array.from({ length: n }, (_, i) => (i === n - 1 ? lap : undefined)) });
 
-describe('laps: an AI-driven lap\'s fuel in a networked session', () => {
+/** The two kinds of session the judgement applies to alike. */
+const SESSIONS = [['a networked session', 1], ['an offline session', 0]] as const;
+
+describe.each(SESSIONS)('laps: an AI-driven lap\'s fuel in %s', (_, networkGame) => {
+  const raceFrames = (race: Race = {}) => raceFramesOf({ networkGame, ...race });
+
   describe('the scenario', () => {
-    it('is networked; car 1 is AI-driven, cars 0 and 2 human-driven; each car has a provisional record of laps 1 to 5', () => {
+    it(`has networkGame ${networkGame}; car 1 is AI-driven, cars 0 and 2 human-driven; each car has a provisional record of laps 1 to 5`, () => {
       const frames = raceFrames();
-      expect(frames[0]!.session?.networkGame).toBe(1);
+      expect(frames[0]!.session?.networkGame).toBe(networkGame);
       expect(frames[0]!.participants?.participants.slice(0, CARS).map((p) => p.aiControlled)).toEqual([0, 1, 0]);
       const laps = lapsOf(frames);
       for (let car = 0; car < CARS; car++) expect([car, laps.filter((l) => l.carId === car).map((l) => [l.lapNumber, l.status])]).toEqual([car, [1, 2, 3, 4, 5].map((n) => [n, 'provisional'])]);
@@ -186,17 +192,19 @@ describe('laps: an AI-driven lap\'s fuel in a networked session', () => {
     expect(lapN(lapsOf(frames), PLAYER, 1).fuelAtEndKg).toEqual(asReceived(frames, PLAYER, 1).fuelAtEndKg);
   });
 
-  it('offline (networkGame 0): an AI-driven lap keeps its fuel as received, rises, huge and tiny burns included', () => {
+  it('a rise, a huge and a tiny burn on laps 2-4: each of them both readings unknown(notReceived); lap 5, plausible, as received', () => {
     const plans: Plans = { [AI]: [undefined, { burn: RISE }, { burn: HUGE }, { burn: TINY }] };
-    const frames = raceFrames({ networkGame: 0, plans });
-    expect(fuelRows(lapsOf(frames), AI, 2, 4)).toEqual(receivedRows(frames, AI, 2, 4, plans));
+    const frames = raceFrames({ plans });
+    const laps = lapsOf(frames);
+    expect(fuelRows(laps, AI, 2, 4)).toEqual([2, 3, 4].map((n) => [n, withheld]));
+    expect(fuelRows(laps, AI, 5, 5)).toEqual(receivedRows(frames, AI, 5, 5, plans));
   });
 
   it('Session History\'s confirmed version of each lap carries its provisional\'s fuel: unknown(notReceived) for the bad lap, as received for the good ones', () => {
     const plans = lapAs(AI, 3, { burn: RISE });
     const entry = { lapTimeInMs: LAP_MS, sector1TimeMs: 260, sector2TimeMs: 270, sector3TimeMs: 270, lapValidBitFlags: 0b1111 };
     // the race with Session History listing car 1's laps 1-4 (lap 5 its open lap) on the frame after lap 5's line
-    const frames = raceFramesWithHistory({ plans }, { carIdx: AI, numLaps: 5, lapHistoryData: [entry, entry, entry, entry, { lapValidBitFlags: 0b1111 }] });
+    const frames = raceFramesWithHistory({ networkGame, plans }, { carIdx: AI, numLaps: 5, lapHistoryData: [entry, entry, entry, entry, { lapValidBitFlags: 0b1111 }] });
     const laps = lapsOf(frames);
     const confirmed = (n: number) => laps.find((l) => l.carId === AI && l.lapNumber === n && l.status === 'confirmed')!;
     expect(fuelOfLap(confirmed(3))).toEqual(withheld);
@@ -272,8 +280,9 @@ describe('laps: an AI-driven race lap that does not start at the previous lap\'s
     expect(fuelOfLap(lapN(lapsOfRun(chained(5)), AI, 2))).toEqual(withheld);
   });
 
-  it('offline the same lap keeps its fuel as received', () => {
-    expect(lap2Kg(lapsOfRun(chained(5, 0)))).toEqual(lap2Received(5));
+  it('offline (networkGame 0) the same: lap 2 starting at lap 1\'s end keeps its fuel as received; 5 kg below it, both its readings unknown(notReceived)', () => {
+    expect(lap2Kg(lapsOfRun(chained(0, 0)))).toEqual(lap2Received(0));
+    expect(fuelOfLap(lapN(lapsOfRun(chained(5, 0)), AI, 2))).toEqual(withheld);
   });
 
   it('the race is racing at the end (lights out opened it)', () => {
@@ -282,9 +291,10 @@ describe('laps: an AI-driven race lap that does not start at the previous lap\'s
   });
 });
 
-describe('a flashback to before a bad lap (C27, C33)', () => {
+describe.each(SESSIONS)('a flashback to before a bad lap in %s (C27, C33)', (_, networkGame) => {
   // original: car 1's lap 3 (frames 100-149) rises by 5 kg, its line at frame 150; the run goes on to frame 199. The game
   // flashes back to frame 110; in the new timeline (frames 111..250) every lap of car 1 burns 1.8 kg.
+  const raceFrames = (race: Race = {}) => raceFramesOf({ networkGame, ...race });
   const plans = lapAs(AI, 3, { burn: RISE });
   const original = raceFrames({ plans, laps: 4 }).slice(0, 200);
   const fork = raceFrames({ laps: 5 });
@@ -317,5 +327,75 @@ describe('a flashback to before a bad lap (C27, C33)', () => {
     runAll(straight, badFork);
     expect(lapsState(rewound)).toEqual(lapsState(straight));
     expect(fuelOfLap(lapN(rewound.state.history.laps, AI, 3))).toEqual(withheld);
+  });
+});
+
+// A practice refuel between runs: the AI car 1 drives its timed lap 2 (1.8 kg), comes in on lap 3, is refuelled in the
+// garage (its fuel rises by 21.6 kg), leaves and drives its out lap; the game does not advance the lap number through
+// the garage, so lap 3 restarts at the line where the out lap ends (laps-garage-restart) and burns 1.8 kg. The rise lies
+// between the two lap records, on no lap: both timed laps are plausible and keep their fuel. The race chain does not
+// apply: the session is no race (no `session-phase-race` span open), so lap 3 starting 20 kg above lap 2's end is no
+// broken chain. Practice or qualifying on a 5000 m track, one frame every 30 s; car 0, the player, drives the same rows.
+// Pit status 0 none, 1 pitting; driver status 0 garage, 1 flying, 2 in lap, 3 out lap.
+const NO_RACE = [['practice', 1], ['qualifying', 5]] as const;
+describe.each(NO_RACE.flatMap(([phase, sessionType]) => SESSIONS.map(([session, networkGame]) => [phase, session, sessionType, networkGame] as const)))('laps: an AI car refuelled in its garage between %s runs in %s', (_, __, sessionType, networkGame) => {
+  type Row = [lap: number, distanceM: number, lapTimeMs: number, pitStatus: number, driverStatus: number];
+  const ROWS: readonly Row[] = [
+    [1, 4_900, 88_000, 0, 1],  // 0  the engine joins at the end of lap 1
+    [2, 5, 100, 0, 1],         // 1  line: lap 2 begins
+    [2, 2_500, 45_000, 0, 1],  // 2
+    [2, 4_900, 89_000, 0, 1],  // 3
+    [3, 5, 100, 0, 1],         // 4  line: lap 2 done, lap 3 begins
+    [3, 2_500, 45_000, 0, 2],  // 5  in lap
+    [3, 4_950, 85_000, 1, 2],  // 6  pit entry
+    [3, 40, 87_000, 1, 2],     // 7  the pit lane passes the line: the distance wraps, the lap number stays
+    [3, 60, 88_000, 1, 0],     // 8  in the garage
+    [3, 60, 89_000, 1, 0],     // 9  in the garage, refuelled
+    [3, 60, 90_000, 1, 3],     // 10 leaves the garage
+    [3, 69, 97_000, 0, 3],     // 11 pit exit
+    [3, 2_500, 130_000, 0, 3], // 12 out lap
+    [3, 4_950, 175_000, 0, 3], // 13 out lap, just before the line
+    [3, 3, 50, 0, 3],          // 14 the line: the timed lap 3 starts
+    [3, 2_500, 45_000, 0, 1],  // 15 timed lap
+    [3, 4_900, 89_000, 0, 1],  // 16 timed lap
+    [4, 5, 100, 0, 1],         // 17 line: lap 3 done
+    [4, 2_500, 45_000, 0, 1],  // 18
+  ];
+  const REFUEL = 9, LAP2 = [1, 4] as const, LAP3 = [14, 17] as const;
+  /** 0.6 kg a frame on track before the garage (1.8 kg a timed lap); 50 kg from the refuel, 0.6 kg a frame again from the pit exit. */
+  const fuelAt = (i: number) => (i < REFUEL ? 30.6 - 0.6 * i : 50 - 0.6 * Math.max(0, i - 11));
+  const frames = new ScenarioBuilder({ cars: 2, stepMs: 30_000 }).session({ sessionType, networkGame }).frames(ROWS.length, (d) => {
+    const [lap, lapDistance, currentLapTimeInMs, pitStatus, driverStatus] = ROWS[d.index]!;
+    for (let car = 0; car < 2; car++) {
+      Object.assign(d.lapData.lapData[car]!, { currentLapNum: lap, lapDistance, currentLapTimeInMs, pitStatus, driverStatus, lastLapTimeInMs: 90_000 });
+      d.status.carStatusData[car]!.fuelInTank = fuelAt(d.index);
+    }
+  }).build();
+  const received = ([from, to]: readonly [number, number]) => ({
+    fuelAtStartKg: known(Math.fround(fuelAt(from)), frames[from]!.sessionTime),
+    fuelAtEndKg: known(Math.fround(fuelAt(to)), frames[to]!.sessionTime),
+  });
+
+  it('the scenario: car 1 is AI-driven; it records its laps 1 to 3 (lap 3 from the restart), lap 3 neither in lap nor out lap; its fuel rises in the garage', () => {
+    expect(frames[0]!.participants?.participants.slice(0, 2).map((p) => p.aiControlled)).toEqual([0, 1]);
+    const laps = lapsOf(frames).filter((l) => l.carId === AI);
+    expect(laps.map((l) => [l.lapNumber, l.status])).toEqual([[1, 'provisional'], [2, 'provisional'], [3, 'provisional']]);
+    expect(lapN(laps, AI, 3)).toEqual(expect.objectContaining({ inLap: false, outLap: false, scShare: 0, vscShare: 0 }));
+    expect(fuelAt(REFUEL) - fuelAt(REFUEL - 1)).toBeGreaterThan(20);
+  });
+
+  it('the session is no race: no session-phase-race span is open on any frame', () => {
+    const raceSpans = frames.map((_, i) => situationOf(runFrames(frames.slice(0, i + 1)).st).byMachine['session-phase-race'] ?? []);
+    expect(raceSpans.filter((s) => s.length > 0)).toEqual([]);
+  });
+
+  it('the timed lap before the refuel and the restarted timed lap after it keep their fuel at start and end as received', () => {
+    const laps = lapsOf(frames);
+    expect([2, 3].map((n) => [n, fuelOfLap(lapN(laps, AI, n))])).toEqual([[2, received(LAP2)], [3, received(LAP3)]]);
+  });
+
+  it('the player\'s laps 2 and 3 alike', () => {
+    const laps = lapsOf(frames);
+    expect([2, 3].map((n) => [n, fuelOfLap(lapN(laps, PLAYER, n))])).toEqual([[2, received(LAP2)], [3, received(LAP3)]]);
   });
 });
