@@ -1,6 +1,6 @@
 # Running the held-out check on ETH Euler
 
-The full `profiles check --all` (271 folds, each its own exact chain run, ~2.4 GB per thread) runs on Euler only, never on the laptop. Student share: one node, up to 48 cores, ~120 GB, time limits 24 h / 120 h.
+The full `profiles check --all` (271 folds, each its own exact chain run, ~19 GB peak at 46 threads) runs on Euler only, never on the laptop. Student share: one node, up to 48 cores, ~120 GB, time limits 24 h / 120 h.
 
 Commit to copy: `f8943677` (race-model/integ, CHECKSPEED merged and reviewed 2026-11-28). Preflight on the laptop: 271/271 sessions complete, 0 stale, rules version `e82b1ec1`.
 
@@ -64,6 +64,8 @@ sbatch --dependency=afterok:$S ~/pitwall/scripts/euler/closure.sbatch    # the c
 
 Every job passes `--exclude <data>/exclude-start-practice.json` when that file is in the data dir. The rebuild runs `reprocess --workers` with one worker thread per CPU it asks for (32; `--export=ALL,WORKERS=n` to change), about 2.2 GB per worker.
 
-## Time limits and the queue
+## Time limits, memory and the queue
 
 Our fairshare decays with a 21-day half-life (`PriorityDecayHalfLife`), and fairshare outweighs everything else in the priority, so after a few chains our jobs sit at priority 1 and start only when the scheduler backfills them into gaps. Short limits backfill sooner: each job asks for about 1.5–2× its last run (rebuild 6 h for ~4 h, smoke 3 h for ~1:40, check 2:30 for ~1:10). If a job's real time grows, raise its `--time` with it; a waiting job's limit can be lowered without resubmitting it (`scontrol update JobId=<id> TimeLimit=hh:mm:ss`).
+
+Euler bills a job by its requested memory (about 4,341 units per GB-second; a core costs no more than 1 GB), so memory requests follow measured peaks (`sacct -j <id> --format=MaxRSS`, `time -v` in the job's `.err`), Dec 2026: rebuild 75 GB at 32 workers → 2800M per CPU; check 17–19 GB at 46 threads → 1G per CPU; smoke 1.9 GB → 1G per CPU. A waiting job's memory can be lowered in place (`scontrol update JobId=<id> MinMemoryCPU=<MB>`).

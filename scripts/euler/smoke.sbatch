@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=pitwall-smoke
 #SBATCH --cpus-per-task=4
-#SBATCH --mem-per-cpu=4G
+#SBATCH --mem-per-cpu=1G
 #SBATCH --time=03:00:00
 #SBATCH --output=%x-%j.out
 # Before any full run: tests pass on Euler, the data needs no rebuild, two folds give identical rows on 1 and 2
