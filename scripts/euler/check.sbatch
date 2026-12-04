@@ -2,7 +2,7 @@
 #SBATCH --job-name=pitwall-check
 #SBATCH --cpus-per-task=46
 #SBATCH --mem-per-cpu=2000M
-#SBATCH --time=24:00:00
+#SBATCH --time=02:30:00
 #SBATCH --output=%x-%j.out
 # The full held-out check. usage: sbatch --export=ALL,THREADS=40,MODE=plain|from-neutral check.sbatch
 # THREADS from the smoke run: floor(110 GB / peak RSS per fold), at most 48.

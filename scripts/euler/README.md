@@ -63,3 +63,7 @@ sbatch --dependency=afterok:$S ~/pitwall/scripts/euler/closure.sbatch    # the c
 ```
 
 Every job passes `--exclude <data>/exclude-start-practice.json` when that file is in the data dir. The rebuild runs `reprocess --workers` with one worker thread per CPU it asks for (32; `--export=ALL,WORKERS=n` to change), about 2.2 GB per worker.
+
+## Time limits and the queue
+
+Our fairshare decays with a 21-day half-life (`PriorityDecayHalfLife`), and fairshare outweighs everything else in the priority, so after a few chains our jobs sit at priority 1 and start only when the scheduler backfills them into gaps. Short limits backfill sooner: each job asks for about 1.5–2× its last run (rebuild 6 h for ~4 h, smoke 3 h for ~1:40, check 2:30 for ~1:10). If a job's real time grows, raise its `--time` with it; a waiting job's limit can be lowered without resubmitting it (`scontrol update JobId=<id> TimeLimit=hh:mm:ss`).

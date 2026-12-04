@@ -2,7 +2,7 @@
 #SBATCH --job-name=pitwall-smoke
 #SBATCH --cpus-per-task=4
 #SBATCH --mem-per-cpu=4G
-#SBATCH --time=04:00:00
+#SBATCH --time=03:00:00
 #SBATCH --output=%x-%j.out
 # Before any full run: tests pass on Euler, the data needs no rebuild, two folds give identical rows on 1 and 2
 # threads, and each fold's time and peak RSS are measured (they size check.sbatch's --threads).
