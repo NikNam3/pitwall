@@ -5,6 +5,7 @@
 // owning `session-levels.base`, kind 1, as the real entry declares it): each AI lap's T recovered from its lap time by
 // the lap formula's other terms, pooled with known noise. The track's τs are planted (a wide round level, a narrow
 // session level: rounds differ, a round's sessions do not), and its evolution 0 (session progress enters no lap).
+import { workerData } from 'node:worker_threads';
 import { ALL_ENTRIES, lapFormulaMs, learnedModel, type LapValues } from '@pitwall/analysis';
 import { carId, LEARN_HYPER_DEFAULTS, RACE_LENGTHS, type EntryDeclaration, type EntryKey, type ProfileId, type ProfileValue, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
@@ -51,14 +52,17 @@ function declaredWorld(entries: readonly EntryDeclaration[]): ReadValue {
   };
 }
 
-/** Each slot's values as the closure's model gives them on the declared defaults (T aside). */
+/**
+ * Each slot's values as the closure's model gives them on the declared defaults (T aside). The model is built at the
+ * first call: a fold thread, which measures nothing, never builds it.
+ */
 function modelValues(entries: readonly EntryDeclaration[], declared: ReadValue): (slot: number) => LapValues {
-  const skeleton = raceSlice({ uid: 'skeleton' });
-  const model = learnedModel(skeleton, declared, entries.map((e) => e.key));
+  let model: ReturnType<typeof learnedModel> | undefined;
   const bySlot = new Map<number, LapValues>();
   return (slot) => {
     let v = bySlot.get(slot);
     if (v === undefined) {
+      model ??= learnedModel(raceSlice({ uid: 'skeleton' }), declared, entries.map((e) => e.key));
       const k = model.values(carId(slot), slot === HUMAN_SLOT ? 'human' : 'ai', 'C3');
       if (!k.known) throw new Error(`the model holds no values of slot ${slot}: ${k.reason}`);
       v = k.value;
@@ -176,6 +180,27 @@ function levelReader(): Estimator<never[]> {
   };
 }
 
+/**
+ * The world's chain options: `session-levels.base`'s kind (default its own, 1); with `guardThreads` each estimator's
+ * `measure` throws inside a fold thread (`fold-worker.ts`, its `workerData.foldWorker`), so a statistic a thread
+ * measured instead of reading it from the handed-over ones fails the run (CLOSURETHREADS).
+ */
+export type ClosureWorldArgs = { baseKind?: EntryDeclaration['kind']; guardThreads?: boolean };
+
+/** Whether this module runs inside a fold thread (`fold-worker.ts` starts each with `workerData.foldWorker`). */
+const inFoldThread = (): boolean => (workerData as { foldWorker?: unknown } | null)?.foldWorker === true;
+
+/** `e` whose `measure` throws in a fold thread: a thread gets no projection and measures nothing (CLOSURETHREADS). */
+function guarded(e: Estimator<unknown>): Estimator<unknown> {
+  return {
+    ...e,
+    measure: (slice, ctx) => {
+      if (inFoldThread()) throw new Error(`closure world: ${e.id} measured a statistic in a fold thread`);
+      return e.measure(slice, ctx);
+    },
+  };
+}
+
 /** A round of the world: its name and its sessions' base lap T (ms). */
 export type WorldRound = { round: string; levelMs: number };
 
@@ -183,7 +208,7 @@ export type WorldRound = { round: string; levelMs: number };
  * The world's sessions and the chain's input: per round a practice and a race (each its own seed), every value but T
  * the model's own, T the round's; `baseKind`: `session-levels.base`'s kind (default its own, 1).
  */
-export function closureWorld(rounds: readonly WorldRound[], o: { baseKind?: EntryDeclaration['kind'] } = {}): { sessions: ChainSession[]; chain: Omit<ChainInput, 'sessions' | 'stats'> } {
+export function closureWorld(rounds: readonly WorldRound[], o: ClosureWorldArgs = {}): { sessions: ChainSession[]; chain: Omit<ChainInput, 'sessions' | 'stats'> } {
   const entries = levelEntries(o.baseKind);
   const declared = declaredWorld(entries);
   const values = modelValues(entries, declared);
@@ -196,7 +221,7 @@ export function closureWorld(rounds: readonly WorldRound[], o: { baseKind?: Entr
   return {
     sessions,
     chain: {
-      estimators: [baseEstimator(values) as Estimator<unknown>, levelReader() as Estimator<unknown>],
+      estimators: [baseEstimator(values) as Estimator<unknown>, levelReader() as Estimator<unknown>].map((e) => (o.guardThreads === true ? guarded(e) : e)),
       hyper: LEARN_HYPER_DEFAULTS,
       excluded: () => false,
       declared,
@@ -205,4 +230,12 @@ export function closureWorld(rounds: readonly WorldRound[], o: { baseKind?: Entr
       rulesVersion: 'rules-test',
     },
   };
+}
+
+/**
+ * What a fold worker thread builds (`FoldWork.moduleHref`'s export; CLOSURETHREADS): the world's chain input of `args`,
+ * without its sessions (handed over as data) and its statistics cache; the same as `closureWorld(rounds, args).chain`.
+ */
+export function chainWork(args: ClosureWorldArgs): Omit<ChainInput, 'sessions' | 'stats'> {
+  return closureWorld([], args).chain;
 }
