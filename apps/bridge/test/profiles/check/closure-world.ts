@@ -52,14 +52,17 @@ function declaredWorld(entries: readonly EntryDeclaration[]): ReadValue {
   };
 }
 
-/** Each slot's values as the closure's model gives them on the declared defaults (T aside). */
+/**
+ * Each slot's values as the closure's model gives them on the declared defaults (T aside). The model is built at the
+ * first call: a fold thread, which measures nothing, never builds it.
+ */
 function modelValues(entries: readonly EntryDeclaration[], declared: ReadValue): (slot: number) => LapValues {
-  const skeleton = raceSlice({ uid: 'skeleton' });
-  const model = learnedModel(skeleton, declared, entries.map((e) => e.key));
+  let model: ReturnType<typeof learnedModel> | undefined;
   const bySlot = new Map<number, LapValues>();
   return (slot) => {
     let v = bySlot.get(slot);
     if (v === undefined) {
+      model ??= learnedModel(raceSlice({ uid: 'skeleton' }), declared, entries.map((e) => e.key));
       const k = model.values(carId(slot), slot === HUMAN_SLOT ? 'human' : 'ai', 'C3');
       if (!k.known) throw new Error(`the model holds no values of slot ${slot}: ${k.reason}`);
       v = k.value;

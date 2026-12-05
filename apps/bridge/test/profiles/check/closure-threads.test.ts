@@ -70,12 +70,12 @@ describe('closureFoldsOnThreads: the closure at any thread count is the in-proce
       expect(result.foldsTotal).toBe(LEVEL.length);
     });
 
-    it(`at 3 threads: identical to 1 thread and to the oracle, row for row and in order (${c.label})`, async () => {
+    // identical to 1 thread too: the test above holds 1 thread to the same oracle
+    it(`at 3 threads: identical to the oracle, row for row and in order (${c.label})`, async () => {
       const { want } = oracle(c.args);
-      const one = await onThreads(c.args, 1);
       const three = await onThreads(c.args, 3);
       // deep equal, not within a tolerance: the same values read on any thread, the rows built here
-      expect(rowsOf(three.result.sessions)).toEqual(rowsOf(one.result.sessions));
+      expect(rowsOf(three.result.sessions)).toEqual(rowsOf(want));
       expect(three.result.sessions).toEqual(want);
       expect(three.result.foldsRun).toBe(LEVEL.length);
       expect(three.result.foldsTotal).toBe(LEVEL.length);
