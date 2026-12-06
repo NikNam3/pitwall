@@ -96,7 +96,9 @@ export async function runToEnd(pipeline: FeedPipeline, path: string, signal: Abo
 /**
  * Runs one recording through the pipeline as fast as possible, storing its sessions in `db`: each session's log is
  * written once, at its end, and replaces the stored one in one transaction (C24, C61; a run stopped early writes
- * nothing). Nobody listens to the hub. An aborted `signal` (also one aborted before the call) stops the run, and it
+ * nothing). It runs no feature (no calculator, analysis, job or insight hook): it stores only the log, and the log holds
+ * no unit output (C22, C23), so the log it stores is the one a run with every feature stores. Nobody listens to the
+ * hub. An aborted `signal` (also one aborted before the call) stops the run, and it
  * throws a `StartupError`. `keepUnendedOpen` (the live bridge's startup rebuild, C59): a session the recording holds no
  * end of is stored as the stopped live run left it, its row incomplete, so the feed that continues it appends to it.
  * `onReplaced`: each log it stored, as written (`StorageWriterOptions.onReplaced`); `readDb`, `onRead`: where its reads
@@ -124,6 +126,6 @@ export async function processRecording(
     ...(opts.readDb && { readDb: opts.readDb }),
     ...(opts.onRead && { onRead: opts.onRead }),
   };
-  pipeline = recordingPipeline({ path, hub, log, config, storage });
+  pipeline = recordingPipeline({ path, hub, log, config, storage, features: [] });
   await runToEnd(pipeline, path, signal);
 }
