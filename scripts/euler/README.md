@@ -58,14 +58,14 @@ tar xzf pitwall-<sha>.tar.gz && bash pitwall-<sha>/scripts/euler/setup.sh <sha>
 R=$(sbatch --parsable ~/pitwall/scripts/euler/rebuild.sbatch)
 S=$(sbatch --parsable --dependency=afterok:$R ~/pitwall/scripts/euler/smoke.sbatch)
 P=$(sbatch --parsable --dependency=afterok:$S --export=ALL,THREADS=46,MODE=plain ~/pitwall/scripts/euler/check.sbatch)
-sbatch --dependency=afterok:$P --export=ALL,THREADS=46,MODE=from-neutral ~/pitwall/scripts/euler/check.sbatch
-sbatch --dependency=afterok:$S ~/pitwall/scripts/euler/closure.sbatch    # the closure check, in parallel with the held-out checks (2 CPUs: the checks take 46, the student share's 48 in all)
+N=$(sbatch --parsable --dependency=afterok:$P --export=ALL,THREADS=46,MODE=from-neutral ~/pitwall/scripts/euler/check.sbatch)
+sbatch --dependency=afterany:$N ~/pitwall/scripts/euler/closure.sbatch    # the closure check on 46 threads, after the checks (the student share's 48 CPUs)
 ```
 
-Every job passes `--exclude <data>/exclude-start-practice.json` when that file is in the data dir. The rebuild runs `reprocess --workers` with one worker thread per CPU it asks for (32; `--export=ALL,WORKERS=n` to change), about 2.2 GB per worker.
+Every job passes `--exclude <data>/exclude-start-practice.json` when that file is in the data dir. The rebuild runs `reprocess --workers` with one worker thread per CPU it asks for (16; `--export=ALL,WORKERS=n` to change), about 0.6 GB per worker since REBUILDLEAN (a replay runs no feature).
 
 ## Time limits, memory and the queue
 
-Our fairshare decays with a 21-day half-life (`PriorityDecayHalfLife`), and fairshare outweighs everything else in the priority, so after a few chains our jobs sit at priority 1 and start only when the scheduler backfills them into gaps. Short limits backfill sooner: each job asks for about 1.5–2× its last run (rebuild 6 h for ~4 h, smoke 3 h for ~1:40, check 2:30 for ~1:10). If a job's real time grows, raise its `--time` with it; a waiting job's limit can be lowered without resubmitting it (`scontrol update JobId=<id> TimeLimit=hh:mm:ss`).
+Our fairshare decays with a 21-day half-life (`PriorityDecayHalfLife`), and fairshare outweighs everything else in the priority, so after a few chains our jobs sit at priority 1 and start only when the scheduler backfills them into gaps. Short limits backfill sooner: each job asks for about 1.5–2× its last run (rebuild 2 h for an estimated ~1 h since REBUILDLEAN, smoke 3 h for ~1:40, check 2:30 for ~1:10, closure 3 h for a first threaded run). If a job's real time grows, raise its `--time` with it; a waiting job's limit can be lowered without resubmitting it (`scontrol update JobId=<id> TimeLimit=hh:mm:ss`).
 
-Euler bills a job by its requested memory (about 4,341 units per GB-second; a core costs no more than 1 GB), so memory requests follow measured peaks (`sacct -j <id> --format=MaxRSS`, `time -v` in the job's `.err`), Dec 2026: rebuild 75 GB at 32 workers → 2800M per CPU; check 17–19 GB at 46 threads → 1G per CPU; smoke 1.9 GB → 1G per CPU. A waiting job's memory can be lowered in place (`scontrol update JobId=<id> MinMemoryCPU=<MB>`).
+Euler bills a job by its requested memory (about 4,341 units per GB-second; a core costs no more than 1 GB), so memory requests follow measured peaks (`sacct -j <id> --format=MaxRSS`, `time -v` in the job's `.err`), Dec 2026: rebuild 75 GB at 32 workers before REBUILDLEAN, ~0.6 GB per worker after → 1G per CPU at 16; check 17–19 GB at 46 threads → 1G per CPU; smoke 1.9 GB → 1G per CPU. A waiting job's memory can be lowered in place (`scontrol update JobId=<id> MinMemoryCPU=<MB>`).

@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=pitwall-rebuild
-#SBATCH --cpus-per-task=32
-#SBATCH --mem-per-cpu=2800M
-#SBATCH --time=06:00:00
+#SBATCH --cpus-per-task=16
+#SBATCH --mem-per-cpu=1G
+#SBATCH --time=02:00:00
 #SBATCH --output=%x-%j.out
 # Rebuild every stored session from its recording under the commit's rules version (C61, C90), then a preflight that
 # must report 0 stale. Run it after setup.sh of a commit that changes the rules version; chain the checks after it.
-# --workers (C61 offline exception): one replay per worker thread, ~2.2 GB each (REBUILDPAR), the main thread the one
-# writer; 32 workers peaked at 75 GB over every recording (Dec 2026); 2800M per CPU (~90 GB) leaves ~20 % headroom. Needs a commit
-# with REBUILDPAR (race-model/euler 99635c55 or later).
+# --workers (C61 offline exception): one replay per worker thread, the main thread the one writer. Since REBUILDLEAN
+# (race-model/euler 0c1433cb) a replay runs no feature: ~0.6 GB per worker and ~4.6x less CPU than before (local smoke
+# data, 4 workers: 2.4 GB, 581 s CPU vs 10.3 GB, 2683 s). The wall time is set by the biggest weekend's serial chain
+# (its race replayed again once its practice and qualifying replied), so more than ~16 workers buys little.
 set -euo pipefail
 export PATH=$HOME/opt/node/bin:$PATH PITWALL_DATA_DIR=$HOME/pitwall-data
 X=; [ -f "$PITWALL_DATA_DIR/exclude-start-practice.json" ] && X="--exclude $PITWALL_DATA_DIR/exclude-start-practice.json"
