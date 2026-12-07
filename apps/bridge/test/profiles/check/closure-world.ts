@@ -11,8 +11,10 @@ import { carId, LEARN_HYPER_DEFAULTS, RACE_LENGTHS, type EntryDeclaration, type 
 import type { DeepReadonly, Estimator, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { HUMAN_SLOT, raceSlice, stateOf, T_MS } from '../../../../../packages/analysis/test/shared/closure/support.ts';
 import { pv } from '../../../../../packages/engine/test/support/profile-values.ts';
+import { declaredValue, holds } from '../../../src/profiles/defaults.ts';
 import type { ChainInput, ChainSession } from '../../../src/profiles/learn/chain.ts';
-import { CTX, declaredOf, ref } from '../learn/support.ts';
+import { CTX, ref } from '../learn/support.ts';
+import { RATINGS, trackFiles } from '../support.ts';
 
 /** The world's track (`raceSlice`'s). */
 export const LEVEL_TRACK: ProfileId = 'track:26';
@@ -41,13 +43,22 @@ function overrides(): Record<ValueRef, ProfileValue> {
   return out;
 }
 
-/** The declared defaults with the planted overrides, each value read once. */
+/**
+ * The declared defaults with the planted overrides (`declaredOf`'s reads: a planted value, else the bridge's
+ * `declaredValue` of an entry the profile holds), each value read once. The track files are built once, not per read
+ * (`declaredOf` builds them on every read: most of the world's build; task CTSLOW).
+ */
 function declaredWorld(entries: readonly EntryDeclaration[]): ReadValue {
-  const read = declaredOf(entries, overrides());
+  const byKey = new Map(entries.map((e) => [e.key, e]));
+  const planted = overrides();
+  const sources = { tracks: trackFiles(), ratings: RATINGS };
   const memo = new Map<ValueRef, ProfileValue | undefined>();
   return (profile, key) => {
     const r = ref(profile, key);
-    if (!memo.has(r)) memo.set(r, read(profile, key));
+    if (!memo.has(r)) {
+      const e = byKey.get(key);
+      memo.set(r, planted[r] ?? (e === undefined || !holds(e, profile) ? undefined : declaredValue(e, profile, sources)));
+    }
     return memo.get(r);
   };
 }
