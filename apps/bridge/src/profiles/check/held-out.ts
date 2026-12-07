@@ -316,7 +316,7 @@ export async function heldOutFolds(o: HeldOutFoldsOptions): Promise<{ result: He
       const order = chainOrder(input.estimators);
       for (const s of plan.once) for (const e of order) for (const stage of STAGES) statOf(e, s, stage, input);
       const onFold = o.onFold;
-      folds = await pool.run({ once: plan.once, stats: [...stats] }, units, onFold === undefined ? undefined : (done) => onFold({ ...done, of: plan.units.length }));
+      folds = await pool.run<FoldRows>({ once: plan.once, stats: [...stats] }, units, { kind: 'rows' }, onFold === undefined ? undefined : (done) => onFold({ ...done, of: plan.units.length }));
     }
     return { result: assembleFolds(input, full, folds, units.length), foldsRun: units.length, foldsTotal: plan.units.length };
   } finally {
@@ -331,14 +331,19 @@ export type FoldWorkerData = { foldWorker: true; work: FoldWork };
  * `stats`, so none is measured there) and the statistics.
  */
 export type FoldThreadInit = { once: ChainSession[]; stats: [string, unknown][] };
+/**
+ * What a fold thread computes of each fold: the check's rows (`foldRows`), or the closure's reads (`closureFoldReads`,
+ * CLOSURETHREADS: the values the held round's rows read; the rows built in the main thread, which holds the projections).
+ */
+export type FoldJob = { kind: 'rows' } | { kind: 'closure'; levels: readonly string[] };
 /** The messages to a fold thread: its init (first, once), then each fold to run by its index in fold order. */
-export type ToFoldWorker = ({ kind: 'init' } & FoldThreadInit) | { kind: 'fold'; index: number; unit: FoldUnit };
-/** A fold's rows (or the error that stopped it). */
-export type FromFoldWorker = { index: number; rows: FoldRows; seconds: number; rssMb: number } | { index: number; error: string };
+export type ToFoldWorker = ({ kind: 'init' } & FoldThreadInit) | { kind: 'fold'; index: number; unit: FoldUnit; job: FoldJob };
+/** A fold's result (the job's: `FoldRows` or the closure's reads), or the error that stopped it. */
+export type FromFoldWorker = { index: number; result: unknown; seconds: number; rssMb: number } | { index: number; error: string };
 
-/** Started fold threads: `run` gives them the folds (once), `close` ends them. */
-type FoldThreads = {
-  run: (init: FoldThreadInit, units: readonly FoldUnit[], onFold?: (done: Omit<FoldDone, 'of'>) => void) => Promise<FoldRows[]>;
+/** Started fold threads: `run` gives them the folds (once), each computed as `job` says; `close` ends them. */
+export type FoldThreads = {
+  run: <R>(init: FoldThreadInit, units: readonly FoldUnit[], job: FoldJob, onFold?: (done: Omit<FoldDone, 'of'>) => void) => Promise<R[]>;
   close: () => Promise<void>;
 };
 
@@ -357,7 +362,7 @@ const workKey = (work: FoldWork): string => `${work.moduleHref}\u0000${JSON.stri
  * order they finish in. A thread's failure, also one before `run`, rejects it; `close` ends every thread after a
  * failure, else leaves them idle.
  */
-async function startFoldThreads(work: FoldWork, count: number): Promise<FoldThreads> {
+export async function startFoldThreads(work: FoldWork, count: number): Promise<FoldThreads> {
   const { Worker } = await import('node:worker_threads');
   const key = workKey(work);
   const data: FoldWorkerData = { foldWorker: true, work };
@@ -383,14 +388,14 @@ async function startFoldThreads(work: FoldWork, count: number): Promise<FoldThre
     w.on('error', onError);
     w.on('exit', onExit);
   }
-  const run: FoldThreads['run'] = (init, units, onFold) =>
-    new Promise<FoldRows[]>((resolve, reject) => {
+  const run = <R>(init: FoldThreadInit, units: readonly FoldUnit[], job: FoldJob, onFold?: (done: Omit<FoldDone, 'of'>) => void): Promise<R[]> =>
+    new Promise<R[]>((resolve, reject) => {
       if (failed !== undefined) return reject(failed);
       fail = (error) => {
         failed ??= error;
         reject(error);
       };
-      const out: FoldRows[] = new Array(units.length);
+      const out: R[] = new Array(units.length);
       let left = units.length;
       let next = 0;
       if (left === 0) return resolve(out);
@@ -398,12 +403,12 @@ async function startFoldThreads(work: FoldWork, count: number): Promise<FoldThre
       const give = (w: FoldThread): void => {
         if (next >= units.length) return;
         const index = next++;
-        w.postMessage({ kind: 'fold', index, unit: units[index] as FoldUnit } satisfies ToFoldWorker);
+        w.postMessage({ kind: 'fold', index, unit: units[index] as FoldUnit, job } satisfies ToFoldWorker);
       };
       workers.forEach((w, k) => {
         w.on('message', (m: FromFoldWorker) => {
           if ('error' in m) return fail(new Error(`fold ${m.index + 1} (${units[m.index]?.held}): ${m.error}`));
-          out[m.index] = m.rows;
+          out[m.index] = m.result as R;
           onFold?.({ index: m.index, held: (units[m.index] as FoldUnit).held, seconds: m.seconds, rssMb: m.rssMb, thread: k + 1 });
           left -= 1;
           if (left === 0) resolve(out);

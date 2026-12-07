@@ -197,12 +197,13 @@ export const withGenerated = (entries: readonly EntryDeclaration[]): readonly En
  */
 export function declaredOf(entries: readonly EntryDeclaration[], override: Readonly<Record<ValueRef, ProfileValue>> = {}): ReadValue {
   const byKey = new Map(entries.map((e) => [e.key, e]));
+  const sources = { tracks: trackFiles(), ratings: RATINGS }; // once per reader, not per read (CTSLOW)
   return (profile, key) => {
     const o = override[ref(profile, key)];
     if (o !== undefined) return o;
     const e = byKey.get(key);
     if (e === undefined || !holds(e, profile)) return undefined;
-    return declaredValue(e, profile, { tracks: trackFiles(), ratings: RATINGS });
+    return declaredValue(e, profile, sources);
   };
 }
 

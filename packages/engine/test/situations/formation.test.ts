@@ -70,7 +70,7 @@ const formationStart = (extra: (k: number) => EventDetails[] = () => [], cars: (
         drive(k, 0, -6, LIGHTS_OUT, true)(d);
         drive(k, 1, 20, LIGHTS_OUT, true)(d);
         lap(d, 1, { resultStatus: 2, ...(k <= LIGHTS_OUT && { currentLapTimeInMs: 510 }) });
-        const kg = k < 200 ? 99 : 98.5;
+        const kg = k < 200 ? 99 : 98.5 - 0.018 * Math.max(0, k - LIGHTS_OUT);
         fuel(d, 0, kg); fuel(d, 1, kg);
       }
       cars(k, d);

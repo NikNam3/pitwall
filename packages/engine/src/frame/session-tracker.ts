@@ -14,11 +14,18 @@ type EndReason = Extract<TrackerEvent, { type: 'sessionEnded' }>['reason'];
 /** The game sends `sessionUid = 0` packets around a session's end; this long a window on both sides of SEND keeps them. */
 const DEFAULT_GRACE_MS = 10_000;
 
-/** The session being assembled; `sendAt` is set once its SEND event arrived (the grace window). */
-type Current = { uid: bigint; assembler: FrameAssembler; sendAt?: number };
+/**
+ * The session being assembled: its uid and weekend id (a session is both, glossary). `sendAt` is set once its SEND
+ * event arrived (the grace window); `dropFrame` is the overall frame id of a frame of its uid that belongs to no session.
+ */
+type Current = { uid: bigint; weekend: number; assembler: FrameAssembler; sendAt?: number; dropFrame?: number };
 type Pending = { packet: Packet; receivedAtMs: number };
 
 const isSessionEnd = (packet: Packet): boolean => packet.packetId === PacketId.event && packet.details.code === 'SEND';
+
+/** A Session packet naming a weekend id other than the session's own. */
+const isOtherWeekend = (current: Current, packet: Packet): packet is SessionPacket =>
+  packet.packetId === PacketId.session && packet.weekendLinkIdentifier !== current.weekend;
 
 const framesOf = (sessionUid: bigint, frames: Frame[]): TrackerEvent[] =>
   frames.map((frame) => ({ type: 'frame', sessionUid, frame }));
@@ -32,6 +39,10 @@ const sum = (parts: FrameMetrics[], key: 'framesClosed' | 'incompleteFrames' | '
  *
  * `sessionUid = 0` packets belong to the session whose SEND event is within `graceMs`
  * (before or after it), so they wait in `#pending` until SEND shows up or they grow too old.
+ *
+ * A session is its uid and its weekend id: while it is open, a Session packet of its uid naming another weekend id,
+ * and every later packet of its uid with that packet's overall frame id (until a packet of a later frame), belong to no session and are dropped; in
+ * the grace window, such a Session packet ends the session and starts the new one.
  */
 export class SessionTracker {
   readonly #feedId: FeedId;
@@ -98,6 +109,7 @@ export class SessionTracker {
     this.#dropOldPending(receivedAtMs);
     const uid = packet.header.sessionUid;
     if (uid === current.uid) {
+      if (this.#ofOtherWeekend(current, packet)) return [];
       if (!isSessionEnd(packet)) return framesOf(current.uid, current.assembler.push(packet, receivedAtMs));
       // Frame ids of the waiting packets and of SEND are unreliable; they join the newest frame.
       for (const waiting of this.#pending) current.assembler.attach(waiting.packet);
@@ -117,6 +129,7 @@ export class SessionTracker {
 
   #pushGrace(current: Current, packet: Packet, receivedAtMs: number): TrackerEvent[] {
     const uid = packet.header.sessionUid;
+    if (uid === current.uid && isOtherWeekend(current, packet)) return [...this.#close('SEND'), ...this.#start(packet, receivedAtMs)];
     if (uid === 0n || uid === current.uid) {
       current.assembler.attach(packet);
       return [];
@@ -130,7 +143,7 @@ export class SessionTracker {
     const sessionUid = session.header.sessionUid;
     const assembler = new FrameAssembler({ feedId: this.#feedId });
     this.#assemblers.push(assembler);
-    this.#current = { uid: sessionUid, assembler };
+    this.#current = { uid: sessionUid, weekend: session.weekendLinkIdentifier, assembler };
     return [{ type: 'sessionStarted', sessionUid, session, receivedAtMs }, ...framesOf(sessionUid, assembler.push(session, receivedAtMs))];
   }
 
@@ -142,6 +155,23 @@ export class SessionTracker {
     this.#counters.droppedUid0 += this.#pending.length;
     this.#pending = [];
     return [...framesOf(current.uid, current.assembler.flush()), { type: 'sessionEnded', sessionUid: current.uid, reason }];
+  }
+
+  /**
+   * True for a packet of the open session's uid that belongs to no session: a Session packet naming another weekend
+   * id, or a packet of that packet's frame (same overall frame id). A packet of a later frame ends the drop.
+   */
+  #ofOtherWeekend(current: Current, packet: Packet): boolean {
+    const frame = packet.header.overallFrameIdentifier;
+    if (isOtherWeekend(current, packet)) {
+      current.dropFrame = frame;
+      return true;
+    }
+    if (current.dropFrame === undefined) return false;
+    if (current.dropFrame === frame) return true;
+    // a late packet of an earlier frame stays the session's and does not end the drop; a later frame ends it
+    if (frame > current.dropFrame) delete current.dropFrame;
+    return false;
   }
 
   #dropOldPending(receivedAtMs: number): void {

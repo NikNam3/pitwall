@@ -28,7 +28,7 @@ export type LapCursor = LapMark & {
    * frame (which the feed saw, though a feed outage may land it mid-lap, so its start readings stay unknown).
    */
   judged: boolean;
-  /** The AI drove some frame of the lap (its car-driver span `ai`): online, its fuel is judged (`lap-fuel.ts`). */
+  /** The AI drove some frame of the lap (its car-driver span `ai`): its fuel is judged (`lap-fuel.ts`). */
   aiDriven: boolean;
   /** Wear and ERS store from the frame that starts the lap; `unknown('notReceived')` when the engine joined the lap after its start. */
   wearAtStartPct: LapRecord['wearAtStartPct'];
