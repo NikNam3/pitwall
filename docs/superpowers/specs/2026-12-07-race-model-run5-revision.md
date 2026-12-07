@@ -1,4 +1,4 @@
-# The race model after Euler run5: new terms, parents from files, the defects (draft revision 2, 2026-12-07)
+# The race model after Euler run5: new terms, parents from files, the defects (draft revision 3, 2026-12-07)
 
 Status: **draft, awaiting the user's explicit approval.** Revision 2 folds in the spec review (`.superpowers/sdd/2026-11-22-race-model/reports/run5/spec-review-1.md`, 22 findings) and the user's decisions of 2026-12-07 (each named below). Once approved, §8's amendments go into the math spec (`2026-11-22-race-model-math.md`) and the entry keys (`2026-11-22-race-model-entry-keys.md`), and task FIXRUN5 (two phases, C82) implements this document as a whole.
 
@@ -30,8 +30,8 @@ No change here adds a signal or a condition (C12, C12a): none is a contract chan
 - **What teaches:** races only; laps 1 and 2 of a car that started from a grid slot (a pit-lane starter teaches neither the slope nor `driverMs`); each lap green (not neutralised), dry (wet pace is deferred, R31; math §7.5), neither an in-lap nor an out-lap, without a big event (big events stay big events, math §2.7). The field's laps 1–2 have no field reference (every car is starting), so `lap1Ms`/`lap2Ms` are measured as the race's mean residual, `driverMs` as each car's deviation from it (pace's pattern, math §3.1).
 - **No tyre warm-up at the race start:** the start term holds the formation-warmed tyres. `tyre-warmup`'s estimator drops race lap 2 as it drops lap 1 today (`tyre-warmup/estimators.ts:8-9`); `LapState` gets the race-start state (a standing start's lap 1 or 2), and `lapFormulaMs` adds the start term instead of warm-up on those laps, so every consumer agrees (C43).
 - **Interaction on laps 1–2:** the start term is learned against `fullResidualMs` (no interaction term, `lap-formula/index.ts:77`); on laps 1–2 the start term replaces the interaction's hold (the simulator's `minGapMs`, `race-forecast/index.ts:188`) at the simulator switch, so lap-1 traffic is counted once.
-- **A grid-slot fact** (no stored fact holds the grid slot: `gridPosition` is live state only, `domain/src/car.ts:66-67`; formation's hidden facts are not readable, C28, C29): the race's first lap record of each car carries its grid slot and whether it started from the pit lane (a domain type change, C78, and a recorder change). This changes the rules version and rebuilds every stored session (C61, C90): planned, one rebuild.
-- **Supervisor data check before the test phase** (`reports/run5/diag`): whether the game's lap-1 time includes the distance from the grid slot to the line (sets the slope's expected sign and size).
+- **A grid-slot fact** (no stored fact holds the grid slot: `gridPosition` is live state only, `domain/src/car.ts:66-67`; formation's hidden facts are not readable, C28, C29): the race's first lap record of each car carries its grid slot (a domain type change, C78, and a recorder change; the pit-lane start comes from the car-location span). This changes the rules version and rebuilds every stored session (C61, C90): planned, one rebuild.
+- **Data check (done, `reports/run5/diag.md` §3):** the game's lap-1 timer starts at lights out for every car (the crossing time less the lap-1 time agrees within 10–70 ms in 12 races; the stored lap-1 time equals the game's `m_lastLapTimeInMS`), so lap 1 includes the distance from the grid slot to the line: about 384 ± 23 ms per place net of pace (12 races, 220 cars; slots 8 m apart), against `gridGapMsPerPlace`'s raw 630 ms (end-of-lap-1 gap, about 40 % pace ordering; the simulator's grid start puts it at the line and then simulates lap 1 with pace, so pace counts twice: retired at the switch, §0). A pit-lane start shows as a `pitLane` car-location span at the racing span's start frame (none in today's data), so the fact needs only the grid slot.
 - **Open (not taught until decided):** a red-flag standing restart's first two laps.
 
 ## 2. R83: SC and VSC pace and the SC queue (math §2.1 "neutralised lap time", §2.6)
@@ -63,14 +63,28 @@ No change here adds a signal or a condition (C12, C12a): none is a contract chan
 | `tyre-pace.lapNoiseMs` | `tyre-pace.fieldLapNoiseMs` (new; track each, `ms`, kind 1 field, parent the track population's) | `tyre-pace.driverLapNoiseFactor` (driver each, `logFactor` against the field, kind 1 driver role; AI: zero point `ai-lap-noise-1`, 1×; a person: driver defaults') |
 | `wear-factors.lapNoise` | `wear-factors.fieldLapNoise` (new; track each, `dimensionless` as today's key, kind 1 field, parent the track population's; no race-length condition, as today's key) | `wear-factors.driverLapNoiseFactor` (driver each, `logFactor`, kind 1 driver role; AI: zero point `ai-wear-noise-1`; a person: driver defaults') |
 | `fuel.burnFactor.noise` | **`fuel.base.noise`, as it is** (already the track's kind-1 field entry: the scatter of a session's green dry laps' log burns net of each driver's burn factor, `fuel/estimators.ts:588-597`) | `fuel.driverBurnNoiseFactor` (driver each, `logFactor` against `fuel.base.noise`, kind 1 driver role; AI: zero point `ai-burn-noise-1`; a person: driver defaults') |
-| `pit-stop.stopMs` | `pit-stop.fieldStopMs` (new; track each, `ms`, kind 1 field, parent the track population's) | `pit-stop.driverStopOffsetMs` (driver each, `ms` against the field, kind 1 driver role; AI: zero point `ai-stop-0`; a person: driver defaults', which learns the human crew's shorter stop, about −0.8 s, R14) |
+| `pit-stop.stopMs`, `pit-stop.noiseMs` | the stop-time mixture, §3.1 (R87) | §3.1 |
 
-- `pit-stop.noiseMs` (σ_stop, a driver's stop-to-stop scatter) stays as it is.
-- **Estimators:** each field entry in the field stage before its driver entry; each driver entry reads its field entry's session value (`levelReads`, R40's direction). Their ids follow the unit's pattern (`tyre-pace.field-lap-noise`, `tyre-pace.driver-lap-noise`, `wear-factors.field-lap-noise`, `wear-factors.driver-lap-noise`, `fuel.driver-burn-noise`, `pit-stop.field-stop-time`, `pit-stop.driver-stop-time`).
+- **Estimators:** each field entry in the field stage before its driver entry; each driver entry reads its field entry's session value (`levelReads`, R40's direction). Their ids follow the unit's pattern (`tyre-pace.field-lap-noise`, `tyre-pace.driver-lap-noise`, `wear-factors.field-lap-noise`, `wear-factors.driver-lap-noise`, `fuel.driver-burn-noise`).
 - With consistent AI the driver spreads learn small and the field level takes the race's shared part; if races do not shift, the field τ learns ≈ 0. No fixed rule decides it.
-- **Race 17704413186476131598/1321303722** (all 19 stops within 18 ms at 3,327 ms): checked before the test phase (`reports/run5/diag`); a data problem → the race leaves learning (as the aborted restarts did, user 2026-12-03).
-- **Retired keys** (and their generated τ keys): `tyre-pace.lapNoiseMs`, `wear-factors.lapNoise`, `fuel.burnFactor.noise`, `pit-stop.stopMs`. The profile validator rejects an undeclared key and marks the whole file broken (`apps/bridge/src/profiles/validate.ts:128-130, 138-140`; `store.ts:500-502`), so a **one-time migration** in `apps/bridge/src/profiles/migrate/` drops retired keys and their τs from every profile file on load, keeping a dated `.bak` (the default-workbooks pattern); the entry keys list retired keys. Every reader moves to the new keys: `tyre-pace.lapNoiseMs` (car-pace, driver-pace, track-evolution, tyre-warmup, tyre-pace's loss scale), `wear-factors.lapNoise` (wear-factors, `wear-terms/estimators.ts`), `fuel.burnFactor.noise` (the burn-factor estimator), `pit-stop.stopMs` (stop-cost, the closure, `apps/ui/src/widgets/garage/fixtures.ts`).
-- **Racecraft: no field entry** (user, 3a a). Its per-race shift has a cause still to be found (§6 D11).
+- **Retired keys** (and their generated τ keys): `tyre-pace.lapNoiseMs`, `wear-factors.lapNoise`, `fuel.burnFactor.noise`, `pit-stop.stopMs`, `pit-stop.noiseMs`. The profile validator rejects an undeclared key and marks the whole file broken (`apps/bridge/src/profiles/validate.ts:128-130, 138-140`; `store.ts:500-502`), so a **one-time migration** in `apps/bridge/src/profiles/migrate/` drops retired keys and their τs from every profile file on load, keeping a dated `.bak` (the default-workbooks pattern); the entry keys list retired keys. Every reader moves to the new keys: `tyre-pace.lapNoiseMs` (car-pace, driver-pace, track-evolution, tyre-warmup, tyre-pace's loss scale), `wear-factors.lapNoise` (wear-factors, `wear-terms/estimators.ts`), `fuel.burnFactor.noise` (the burn-factor estimator), `pit-stop.stopMs` and `.noiseMs` (stop-cost, the closure, the pit-stop estimators, `apps/ui/src/widgets/garage/fixtures.ts`).
+- **Racecraft: no field entry** (user, 3a a). Its per-race shift is a dead `levelReads` (§6 D11).
+
+### 3.1 R87: stop time is a mixture of discrete levels (user, 2026-12-07, option a)
+
+**Finding** (`reports/run5/diag.md` §2). The game's routine AI stops fall into three discrete levels, each with about ± 20 ms of jitter: about 2.5 s (14 % of AI stops), 2.9 s (18 %), 3.33 s (68 %), the same shares in every race and no pattern by team, stop number, flag or position; human stops are always about 2.5 s. In race 17704413186476131598/1321303722 all 19 AI stops sit at 3.33 s (p ≈ 7·10⁻⁴ for independent stops): a once-per-race draw is likely. The stationary time is measured correctly (lane less stationary equals another race's at the same track). The race stays in learning. A normal stop time (`pit-stop.stopMs` ± `pit-stop.noiseMs`, and R84's normal field and driver entries) is the wrong shape.
+
+| Key | Meaning | Unit | Profile | Kind, level | Parent |
+|---|---|---|---|---|---|
+| `pit-stop.levelMs.<i>` (i = 1, 2, 3, fastest first) | level i's stationary time | `ms` | driver defaults (what every driver shares) | 1, field (R62: its τ learns ≈ 0 if levels never move) | its declared default |
+| `pit-stop.levelJitterMs` | a stop's scatter around its level | `ms` | driver defaults | 1, field | its declared default |
+| `pit-stop.levelOdds.<i>` (i = 1, 2) | a driver role's log-odds of level i against level 3 | `logOdds` | driver (each) | 1, driver role | AI: the AI population's; a person: driver defaults' |
+| `pit-stop.raceLevelOdds.<i>` (i = 1, 2) | the race's shift of every car's log-odds (the field level on the probabilities; a once-per-race draw) | `logOdds` | track (each) | 1, field | the track population's (0 when races do not shift) |
+
+- The number of levels (3) is a declared structure, like the loss curve's knots, not learned. A stop's time = the level drawn (by the role's odds + the race's shift) + jitter; `pit-stop.repairMs` and `.releaseGapMs` stay as they are.
+- **Estimators:** `pit-stop.stop-levels` (block `levelMs.*` + `levelJitterMs`: one mixture fit over every routine stop, `blockBecause` stated: no measurement isolates a level without the others), then `pit-stop.race-stop-odds` (field stage), then `pit-stop.stop-odds` (AI and human stages, reading the race's shift as a session value, `levelReads`).
+- One model for humans and AI: a person's odds learn that every human stop sits at level 1.
+- **The check** scores a stop row by its predictive mixture (PIT, as D2's counts).
 
 ## 4. R85: every profile has a value; a track file is a parent layer (user, Q2 a; decision 2 a)
 
@@ -106,28 +120,26 @@ No change here adds a signal or a condition (C12, C12a): none is a contract chan
 | D8 | Kind-2 wear spreads count laps | `wear-factors/estimators.ts:253-260` (`glsValue(groups, {round: 0, session: 0})`); the check scores `wear-factors.tyre` / `.trackCorrection` rows apart from their term | (user, decision 3 a) a new estimator `wear-factors.field-swing` learns first the τ of the field's wear swing per compound (the race-to-race scatter of the field's wear against the game's rate; `T`'s τ_S-first precedent, math §3); `wear-factors.tyre`, `.overall` and each `trackCorrection.<c>` weight each race by 1/(v + τ²) with it; a kind-2 row is scored at its term with the term's spread (R45) |
 | D9 | `df` 0 on every row of `wear-factors.*` and `fuel.burnFactor` | their estimators' `value()` | `df` from the sessions the value rests on |
 | D10 | Closure reporting | `shared/closure/index.ts:328-334`; `--json` holds only the summary | per-row detail in `--json` (per stop: lane, stationary, remainder); the ± and an effective n by session |
-| D11 | Racecraft's per-race shift (race means +1.20, +1.09, −0.74 against predicted 0.1–0.2) | racecraft **is** observed against the race's pass difficulty (`race-interaction/estimators.ts:8-10, 176-177`; `curve.ts:52-58`); revision 1's cause was wrong | cause diagnosed before the test phase (`reports/run5/diag`: the held race's `passDifficulty` session value shrunk under a small τ_S, `chain.ts:1171`, or the per-driver logistic's small-sample bias); the fix follows the diagnosis and is added here before approval |
+| D11 | Racecraft never reads the race's pass difficulty: its `levelReads` is dead, so each race's passing ease lands in every driver's racecraft (shift ≈ track difficulty − the race's own, slope about 1; `reports/run5/diag.md` §1) | `race-interaction/estimators.ts:156, 214` read `numberOf(read, e.track, DIFFICULTY_KEY)` without the session, and `levelReadOf` returns a session value only for a session (`chain.ts:342-353`); `observe` merges one track's rows across sessions (`:203-216`) | read the difficulty per session (`read(e.track, DIFFICULTY_KEY, e.ref)`) in `estimate` and `observe`; `observe` observes each session on its own |
+| D15 | Big mistakes never counted: a yellow, SC or VSC the car's own incident raises masks it (13 mini-sectors over 5 s in the stored races, all classified neutralised; about 11 are own or contact; `diag.md` §4) | `mistakes/calculator.ts:115-116`, `mistakes/fold.ts:229-239` (neutralised when a yellow covers any frame of the segment); `incident-rates/counts.ts:107` | a neutralisation counts for a mini-sector only if its span covered the segment's start frame (closed spans in the fold, open ones in `openOverlay`) |
 | D12 | Report quirks | `held-out.ts:444-449` `rootKey` files `session-levels.tauSession`'s values under `session-levels.levels`; `roleOf` :463 labels `driver:defaults` and `driver:ai-population` rows `none` | the estimator's own entry set; population rows labelled by their stage |
 | D13 | Coverage error understated | rows cluster by session (5–16 held sessions per estimator) | a per-session (cluster) coverage beside the row coverage |
 | D14 | The closure's window table points at no term for starts and neutralised laps | `shared/closure/index.ts:83-91` (`ENTRIES`) | start → `race-start.*`; neutralised → R83's keys; stop and stintStart drop `tyre-warmup.*` on race laps 1–2 |
 
 ## 7. Data to check before the test phase (supervisor; `reports/run5/diag`)
 
-- Race `17704413186476131598/1321303722`: every stop within 18 ms (R84).
-- The game's lap-1 timing and the grid distance; where a pit-lane start shows (R82).
-- No big mistake in 158 driver-races where the declared 0.003 per lap predicts about 10: the detector on the data.
-- D11's cause.
+- Done (`reports/run5/diag.md`): race 17704413… (real game behaviour, stays in learning: R84's stop time), lap-1 timing (R82), big mistakes (D15), racecraft (D11).
 - Sessions `3233744252232662410` (among the worst rows of several estimators) and `12222384041365312312` (fuel base noise 0.099 against 0.020).
 
 ## 8. Amendments once approved
 
 - **Math §2.1:** the start term (R82); a neutralised lap replaces the formula (R83); the noise terms' field part (R84).
-- **Math §2.4, §4.2:** stop time split into field and driver (R84); the file layer's rows (R85); the new entries' parents and zero points.
+- **Math §2.4, §4.2:** stop time as a mixture of discrete levels (R87); the file layer's rows (R85); the new entries' parents and zero points.
 - **Math §3.2:** table rows for every new entry and the retired keys.
-- **Math §6.1 and `shared/entries/zero-points.ts`:** `ai-start-0`, `ai-lap-noise-1`, `ai-wear-noise-1`, `ai-burn-noise-1`, `ai-stop-0`.
+- **Math §6.1 and `shared/entries/zero-points.ts`:** `ai-start-0`, `ai-lap-noise-1`, `ai-wear-noise-1`, `ai-burn-noise-1`.
 - **Math §14:** none (no new condition).
 - **Entry keys:** every new key (§1–§4), `<key>.fileCorrection` as a generated population entry of each file-defaulted entry, the retired keys, the new unit `msPerSlot`.
-- **Decisions:** R82–R86 rows in `2026-11-22-race-model-review-decisions.md`.
+- **Decisions:** R82–R87 rows in `2026-11-22-race-model-review-decisions.md`.
 - **Supervisor-owned changes before the test phase (C78, C81):** `EntryUnit` `msPerSlot`; `TrackData.defaults.pitLaneLossMs`; the lap record's grid slot and pit-lane-start fields; the regenerated track files.
 
 ## 9. Not decided here (open)
@@ -136,4 +148,5 @@ No change here adds a signal or a condition (C12, C12a): none is a contract chan
 - Racecraft's observation variance assumes independent zones (`race-interaction/curve.ts:45,53`); a cluster-robust variance per battle if the confirming run still shows over-dispersion.
 - `τ_round` = `τ_session` where a round holds one session with data (pit stop, driver pace, racecraft, and the new race-only terms): not separable with today's data (a data gap).
 - A red-flag standing restart's laps (R82).
+- Mistakes on race laps 1–2 cannot be detected: lap 1 is never clean and the reference uses earlier clean laps only (`mistakes/fold.ts:149, 165`).
 - AI pace's learned `β` (R60; §4).
