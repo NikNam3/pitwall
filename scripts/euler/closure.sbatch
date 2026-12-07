@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 #SBATCH --job-name=pitwall-closure
-#SBATCH --cpus-per-task=46
-#SBATCH --mem-per-cpu=1G
-#SBATCH --time=03:00:00
+#SBATCH --cpus-per-task=40
+#SBATCH --mem-per-cpu=512M
+#SBATCH --time=01:00:00
 #SBATCH --output=%x-%j.out
 # The closure check (race model Plan 2 Task X1): leave-round-out, per window kind and track and per race-length setting.
-# One fold per round, on --threads worker threads (CLOSURETHREADS, race-model/euler c45a02d4 or later; ~20 min per fold
-# on one core); THREADS defaults to the CPUs asked for. Chain it after the from-neutral check: it takes the 46 CPUs the
-# checks use. A first run on the full data: read its per-fold rss lines (stderr) and set memory and time from them.
+# One fold per round, on --threads worker threads (CLOSURETHREADS, race-model/euler c45a02d4 or later); THREADS defaults
+# to the CPUs asked for. Measured (job 23838963, 62 sessions): 38 folds = rounds held out, ~19-22 min each, 26 min on 46
+# threads, peak RSS 14.4 GB (~0.37 GB per busy thread): 40 CPUs x 512M, 1 h. More rounds than CPUs: raise both.
+# Chain it after the from-neutral check (the student share's 48 CPUs).
 set -euo pipefail
 export PATH=$HOME/opt/node/bin:$PATH PITWALL_DATA_DIR=$HOME/pitwall-data
 X=; [ -f "$PITWALL_DATA_DIR/exclude-start-practice.json" ] && X="--exclude $PITWALL_DATA_DIR/exclude-start-practice.json"

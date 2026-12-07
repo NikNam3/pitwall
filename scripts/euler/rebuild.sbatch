@@ -2,7 +2,7 @@
 #SBATCH --job-name=pitwall-rebuild
 #SBATCH --cpus-per-task=16
 #SBATCH --mem-per-cpu=1G
-#SBATCH --time=02:00:00
+#SBATCH --time=00:30:00
 #SBATCH --output=%x-%j.out
 # Rebuild every stored session from its recording under the commit's rules version (C61, C90), then a preflight that
 # must report 0 stale. Run it after setup.sh of a commit that changes the rules version; chain the checks after it.
