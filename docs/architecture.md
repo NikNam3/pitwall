@@ -96,7 +96,7 @@ Every clause uses these words in exactly these meanings.
 | entry | One named race-model constant, declared by a unit for every profile of a type, or for its type's population profile only (C62a). Key never changes meaning or unit. |
 | declared default | Entry's value + spread when nothing learned or overridden, with source (C62a, C62b). |
 | estimator | Entry's one way: data → value + spreads, same for learning, basis and live, with each value's parent (C62a); entries no measurement can isolate share one = **block**. |
-| parent | What an estimator shrinks a value toward while its own data is thin: a value of another profile or entry, or a game input (a rating); declared per kind of profile by the estimator (C62a). |
+| parent | What an estimator shrinks a value toward while its own data is thin: a value of another profile or entry, a game input (a rating), or a committed file's statement corrected by a learned population value (C62b); declared per kind of profile by the estimator (for a file-defaulted entry: its file value where the file holds one) (C62a). |
 | profile value | Entry's value in one profile (C62a). |
 | level | Value's variation between rounds and between sessions; never stored itself; its spread stored. |
 | learning | User's manual fit of profiles to chosen sessions (C62a). |
