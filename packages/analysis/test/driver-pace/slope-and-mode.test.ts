@@ -122,10 +122,11 @@ describe('driver-pace E9: the declarations (P0 catalogue; entry keys §1, §3; d
   });
 
   for (const id of [SLOPE_ID, MODE_ID]) {
-    it(`${id}: unit driver-pace, version 1, quick (a raw-value statistic), isolatedBy stated, entries the catalogue's, parents exactly entry-keys §3`, () => {
+    it(`${id}: unit driver-pace, version bumped (D16), quick (a raw-value statistic), isolatedBy stated, entries the catalogue's, parents exactly entry-keys §3`, () => {
       const e = byId(id);
       expect(e.unit).toBe('driver-pace');
-      expect(e.version).toBe(1);
+      // ported (FIXRUN5 CHAIN): D16, the statistic's input changed (D3, R88)
+      expect(e.version).toBeGreaterThan(1);
       expect(e.kind).toBe('quick');
       expect(e.isolatedBy.trim()).not.toBe('');
       const catalogue = ALL_ENTRIES.filter((d) => d.estimator === id && !d.key.includes('#')).map((d) => d.key);

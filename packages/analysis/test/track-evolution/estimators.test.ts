@@ -121,12 +121,13 @@ describe('fuel-evolution: the declaration (P0 catalogue; entry-keys §1, §3; de
     expect([...((TRACK_EVOLUTION_ESTIMATORS as readonly AnyEstimator[] | undefined) ?? [])].map((e) => e.id)).toEqual([ID]);
   });
 
-  it('entries as the catalogue’s (fuelEffect, evolution and their generated spreads), quick, version 1, unit track-evolution, a block with its reason, no levelReads', () => {
+  it('entries as the catalogue’s (fuelEffect, evolution and their generated spreads), quick, version bumped (D16), unit track-evolution, a block with its reason, no levelReads', () => {
     const e = E();
     const catalogue = catalogueKeys(ID);
     expect(e.unit).toBe('track-evolution');
     expect(e.kind).toBe('quick');
-    expect(e.version).toBe(1);
+    // ported (FIXRUN5 CHAIN): D16, the block's sessions changed (D4)
+    expect(e.version).toBeGreaterThan(1);
     expect(e.isolatedBy.trim().length).toBeGreaterThan(0);
     expect((e.blockBecause ?? '').trim().length).toBeGreaterThan(0);
     expect(e.entries).toEqual(expect.arrayContaining([FUEL_EFFECT, EVOLUTION]));
