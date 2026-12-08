@@ -60,8 +60,16 @@ export const K = {
   overall: 'wear-factors.trackCorrection',
   compound: (c: number): EntryKey => `wear-factors.trackCorrection.${c}`,
   driver: 'wear-factors.driver',
-  lapNoise: 'wear-factors.lapNoise',
+  /** R84: the field's lap noise (track each, a log scatter) and a driver role's factor against it (driver each). */
+  fieldLapNoise: 'wear-factors.fieldLapNoise',
+  driverLapNoise: 'wear-factors.driverLapNoiseFactor',
+  /** D8: the race-to-race spreads of a track's correction per compound, owned by `field-swing`. */
+  compoundTauRound: (c: number): EntryKey => `wear-factors.trackCorrection.${c}.tauRound`,
+  compoundTauSession: (c: number): EntryKey => `wear-factors.trackCorrection.${c}.tauSession`,
 } as const;
+
+/** The retired key (run5 revision §2.5) and its estimator. */
+export const RETIRED_NOISE = { key: 'wear-factors.lapNoise', estimator: 'wear-factors.lap-noise' } as const;
 
 /** The estimator ids of the unit (entry-keys §1; the per-compound split of F8: one measurement isolates each). */
 export const IDS = {
@@ -69,7 +77,9 @@ export const IDS = {
   overall: 'wear-factors.track-correction',
   compound: (c: number): string => `wear-factors.track-correction-${c}`,
   driver: 'wear-factors.driver',
-  lapNoise: 'wear-factors.lap-noise',
+  fieldLapNoise: 'wear-factors.field-lap-noise',
+  driverLapNoise: 'wear-factors.driver-lap-noise',
+  fieldSwing: 'wear-factors.field-swing',
 } as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -289,8 +299,18 @@ export type Plant = {
   shape?: CornerShape;
 };
 
-/** The planted sessions with each session's planted session values θ_s of the field's level, of each driver role and of each driver's lap noise (math §8.1). */
-export type Planted = { sessions: DeepReadonly<SessionSlice>[]; field: Record<ValueRef, number>[]; drivers: Record<ValueRef, number>[]; noise: Record<ValueRef, number>[] };
+/**
+ * The planted sessions with each session's planted session values θ_s of the field's level, of each driver role, of
+ * each driver's lap-noise factor against the session's field and of the field's lap noise (math §8.1; R84: the field's
+ * = the lap-count-weighted geometric mean of the AI roles' scatters, each driver's factor its scatter ÷ that).
+ */
+export type Planted = {
+  sessions: DeepReadonly<SessionSlice>[];
+  field: Record<ValueRef, number>[];
+  drivers: Record<ValueRef, number>[];
+  noise: Record<ValueRef, number>[];
+  fieldNoise: Record<ValueRef, number>[];
+};
 
 export function plant(rng: Rng, p: Plant): Planted {
   const kinds = p.kinds ?? ['practice', 'race'];
@@ -298,7 +318,7 @@ export function plant(rng: Rng, p: Plant): Planted {
   const dt = p.driverTau ?? { round: 0, session: 0 };
   const compounds = [...new Set(p.cars.map((c) => c.compound))];
   const nt = p.noiseTau;
-  const out: Planted = { sessions: [], field: [], drivers: [], noise: [] };
+  const out: Planted = { sessions: [], field: [], drivers: [], noise: [], fieldNoise: [] };
   for (const t of p.tracks) {
     for (let r = 0; r < p.rounds; r++) {
       const fieldRound = new Map(compounds.map((c) => [c, ft.round * gauss(rng)]));
@@ -309,7 +329,7 @@ export function plant(rng: Rng, p: Plant): Planted {
         const fieldSession = new Map(compounds.map((c) => [c, ft.session * gauss(rng)]));
         const driverSession = new Map(p.cars.map((c) => [c.driver, dt.session * gauss(rng)]));
         const noiseSession = new Map(p.cars.map((c) => [c.driver, nt === undefined ? 0 : nt.session * gauss(rng)]));
-        const noise: Record<ValueRef, number> = {};
+        const scatter: Record<ProfileId, number> = {};
         const field: Record<ValueRef, number> = {};
         for (const c of compounds) field[ref(`track:${t}`, K.compound(c))] = p.correction(t, c) * Math.exp((fieldRound.get(c) ?? 0) + (fieldSession.get(c) ?? 0));
         const drivers: Record<ValueRef, number> = {};
@@ -317,14 +337,20 @@ export function plant(rng: Rng, p: Plant): Planted {
           const level = (driverRound.get(c.driver) ?? 0) + (driverSession.get(c.driver) ?? 0);
           drivers[ref(c.driver, K.driver)] = p.driver(c.driver) * Math.exp(level);
           const sd = Math.max(0, (p.noise?.(c.driver) ?? p.lapSd) + (noiseRound.get(c.driver) ?? 0) + (noiseSession.get(c.driver) ?? 0));
-          noise[ref(c.driver, K.lapNoise)] = sd;
+          scatter[c.driver] = sd;
           const mean = Math.log(p.factor(c.compound) * p.driver(c.driver)) + level + Math.log(field[ref(`track:${t}`, K.compound(c.compound))] ?? 1);
           return { ...c, ratios: Array.from({ length: p.laps }, () => Math.exp(mean + sd * gauss(rng))) };
         });
         out.sessions.push(wearSession({ uid: `${p.prefix}-t${t}-r${r}-${kind}`, weekend: `${p.prefix}-t${t}-r${r}`, kind, track: t, cars, ...(p.shape !== undefined && { shape: p.shape }) }));
+        // R84: the field's lap noise = the AI roles' geometric mean scatter (every car runs `laps` laps: equal weights)
+        const ai = p.cars.filter((c) => c.role === 'ai');
+        const fieldNoise = ai.length === 0 ? Number.NaN : Math.exp(ai.reduce((s, c) => s + Math.log(scatter[c.driver] as number), 0) / ai.length);
+        const noise: Record<ValueRef, number> = {};
+        for (const c of p.cars) if (ai.length > 0) noise[ref(c.driver, K.driverLapNoise)] = (scatter[c.driver] as number) / fieldNoise;
         out.field.push(field);
         out.drivers.push(drivers);
         out.noise.push(noise);
+        out.fieldNoise.push(ai.length === 0 ? {} : { [ref(`track:${t}`, K.fieldLapNoise)]: fieldNoise });
       }
     }
   }
@@ -379,29 +405,42 @@ export const populationValues = (): ProfileValues => ({
       ]),
     ),
     ...SLICKS.reduce<Record<EntryKey, ProfileValue>>((acc, c) => ({ ...acc, ...tausOf(K.compound(c), FIELD_TAU.round, FIELD_TAU.session, true) }), {}),
+    // R84: the field's lap noise (a log scatter), track each with the track population's as parent
+    [K.fieldLapNoise]: learned(NOISE.ai, 0.002),
+    [`${K.fieldLapNoise}.tauBetween`]: learned(NOISE.between, 0),
+    ...tausOf(K.fieldLapNoise, NOISE_TAU.round, NOISE_TAU.session, true),
   },
   'driver:ai-population': {
     [K.driver]: learned(1, 0.02),
     [`${K.driver}.tauBetween`]: learned(BETWEEN.ai, 0),
     [`${K.driver}.raceLengthBetween`]: learned(0.05, 0),
     ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session, true),
-    [K.lapNoise]: learned(NOISE.ai, 0.002),
-    [`${K.lapNoise}.tauBetween`]: learned(NOISE.between, 0),
-    ...tausOf(K.lapNoise, NOISE_TAU.round, NOISE_TAU.session, true),
+    // R84: a driver role's factor against the field's lap noise (an AI driver's parent = the zero point 1)
+    [K.driverLapNoise]: learned(1, 0.05),
+    [`${K.driverLapNoise}.tauBetween`]: learned(NOISE.between / NOISE.ai, 0),
+    ...tausOf(K.driverLapNoise, NOISE_TAU.round / NOISE.ai, NOISE_TAU.session / NOISE.ai, true),
   },
   'driver:defaults': {
     [K.driver]: learned(1.25, 0.05),
     [`${K.driver}.tauBetween`]: learned(BETWEEN.person, 0),
     [`${K.driver}.raceLengthBetween`]: learned(0.05, 0),
     ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session, true),
-    [K.lapNoise]: learned(NOISE.person, 0.005),
-    [`${K.lapNoise}.tauBetween`]: learned(NOISE.between, 0),
-    ...tausOf(K.lapNoise, NOISE_TAU.round, NOISE_TAU.session, true),
+    [K.driverLapNoise]: learned(NOISE.person / NOISE.ai, 0.15),
+    [`${K.driverLapNoise}.tauBetween`]: learned(NOISE.between / NOISE.ai, 0),
+    ...tausOf(K.driverLapNoise, NOISE_TAU.round / NOISE.ai, NOISE_TAU.session / NOISE.ai, true),
   },
 });
 
-/** Each of `drivers` with its learned lap noise `sd` (a log scatter: what every wear observation's variance reads, E12 Q1 (a)). */
-export const noiseValues = (drivers: readonly ProfileId[], sd: number): ProfileValues => Object.fromEntries(drivers.map((d) => [d, { [K.lapNoise]: learned(sd, 0.001) }]));
+/** Every track a wear test plants (track:0…99) with the field's lap noise `field` (a log scatter). */
+export const fieldNoiseValues = (field: number): ProfileValues =>
+  Object.fromEntries(Array.from({ length: 100 }, (_, t) => [`track:${t}`, { [K.fieldLapNoise]: learned(field, 0.001) }]));
+
+/**
+ * Each of `drivers` with lap noise `sd` (a log scatter: what every wear observation's variance reads, E12 Q1 (a)), as
+ * R84 holds it: the field's `NOISE.ai` on every track, the driver's factor `sd / NOISE.ai`.
+ */
+export const noiseValues = (drivers: readonly ProfileId[], sd: number): ProfileValues =>
+  merged(fieldNoiseValues(NOISE.ai), Object.fromEntries(drivers.map((d) => [d, { [K.driverLapNoise]: learned(sd / NOISE.ai, 0.001 / NOISE.ai) }])));
 
 /** Several sets of values merged profile by profile. */
 export const merged = (...sets: readonly ProfileValues[]): ProfileValues => {
