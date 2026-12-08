@@ -22,6 +22,14 @@
 //   pit-lane entry to exit) put pit exit between segment `EXIT_BOUNDARY − 1`'s boundary and `EXIT_BOUNDARY`'s. Every
 //   other lap's crossings are evenly timed over the lap (from the previous lap's completion), so the boundary's share of
 //   a lap's time (round 2 ruling Q1 b, measured over the clean laps) is `EXIT_BOUNDARY / MINI_SECTORS`.
+// FIXRUN5 lane CHECK (run5 revision §2.1, §2.2, §2.4; D7, D14) adds options, each off by default (today's race):
+// - a standing start (`startMs`, R82): race laps 1 and 2 hold the planted start term in place of the lap formula's
+//   warm-up (`lapFormulaMs` with warm-up 0 on those laps, plus `startMs(n, slot)`), each car's grid slot a `grid` fact
+//   (`grid`, default slot + 1) at lights out (`LIGHTS_OUT`); `startAge` the set age at race lap 1 (default 3);
+// - a neutralised lap replacing the lap formula (`neutralisedMs`, R83: what the lap took, the formula and the SC or VSC
+//   extra unused); every car's lap n completes 10 ms behind the car ahead (slot order), so every car runs in the queue;
+// - a stop on any lap (`stopLap`, default `inLapOf`) and a stop cost per condition (`stopOf`, default `TRUE_STOP`): a
+//   stop whose in-lap is an SC lap is an SC stop (its record's flag `sc`), as `stopCondition` reads it (D7).
 import {
   carActivityRaceSpans,
   carDriverSpans,
@@ -33,6 +41,7 @@ import {
   type Association,
   type CarId,
   type Corners,
+  type GridRecord,
   type Known,
   type LapRecord,
   type MiniSectorCrossing,
@@ -118,25 +127,40 @@ export type RaceOptions = {
   round?: string;
   /** The planted values of each slot (default `trueValues`); the fresh offset still `freshOffset`'s. */
   values?: (slot: number) => LapValues;
+  /** The set age at race lap 1 (default `START_AGE`, a used set: no warm-up on laps 1–2). */
+  startAge?: number;
+  /** Each slot's grid slot (1 = pole; default slot + 1), recorded as a `grid` fact at `LIGHTS_OUT` (R82). */
+  grid?: (slot: number) => number;
+  /** The planted standing-start term of race lap n ∈ {1, 2} (R82): with it, laps 1–2 hold it in place of warm-up. */
+  startMs?: (n: number, slot: number) => number;
+  /** A neutralised lap's time (R83), the lap formula and the SC or VSC extra unused; `v` the slot's planted values. */
+  neutralisedMs?: (n: number, slot: number, kind: 'SC' | 'VSC', v: LapValues) => number;
+  /** Each slot's in-lap (default `inLapOf`). */
+  stopLap?: (slot: number) => number;
+  /** Each slot's stop in a condition (default `TRUE_STOP`, every condition). */
+  stopOf?: (slot: number, condition: 'green' | 'vsc' | 'sc') => { laneMs: number; stationaryMs: number; inLapShare: number };
 };
+
+/** The frame (and race-clock ms) of lights out: before every car's lap 1 starts. */
+export const LIGHTS_OUT = 100_000;
 
 /** The completion time (and frame) of slot `slot`'s lap `n`. */
 export const completedAtOf = (n: number, slot: number): number => n * LAP_SPACING_MS + 10 * slot;
 
-/** Slot `slot`'s set age at the start of lap `n`. */
-export const setAgeOf = (n: number, slot: number): number => (n <= inLapOf(slot) ? START_AGE + n - 1 : n - inLapOf(slot) - 1);
+/** Slot `slot`'s set age at the start of lap `n` (its in-lap `inLap`, default `inLapOf`; set age `startAge` at lap 1). */
+export const setAgeOf = (n: number, slot: number, inLap = inLapOf(slot), startAge = START_AGE): number => (n <= inLap ? startAge + n - 1 : n - inLap - 1);
 
 /** Slot `slot`'s mean wear on lap `n` (%; constant within the lap). */
-export const wearOf = (n: number, slot: number): number => WEAR_PER_LAP_PCT * setAgeOf(n, slot);
+export const wearOf = (n: number, slot: number, inLap = inLapOf(slot), startAge = START_AGE): number => WEAR_PER_LAP_PCT * setAgeOf(n, slot, inLap, startAge);
 
 const fuelOf = (n: number): number => 100 - 1.6 * (n - 1);
 
 /** Slot `slot`'s lap state on lap `n` (the lap formula's; the human slot has no difficulty term; `race`: a race's lap, default true). */
-export const stateOf = (n: number, slot: number, race = true): LapState => ({
+export const stateOf = (n: number, slot: number, race = true, inLap = inLapOf(slot), startAge = START_AGE): LapState => ({
   progressLaps: n - 1,
   fuelKg: fuelOf(n),
-  setAgeLaps: setAgeOf(n, slot),
-  wearPct: wearOf(n, slot),
+  setAgeLaps: setAgeOf(n, slot, inLap, startAge),
+  wearPct: wearOf(n, slot, inLap, startAge),
   difficulty: slot === HUMAN_SLOT ? null : 90,
   race,
 });
@@ -164,27 +188,41 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
   const kind = o.kind ?? 'race';
   const race = kind === 'race';
   const valuesOf = o.values ?? trueValues;
+  const startAge = o.startAge ?? START_AGE;
+  const grid: GridRecord[] = [];
+  const isSc = (n: number): boolean => (SC_LAPS as readonly number[]).includes(n);
+  const isVsc = (n: number): boolean => (VSC_LAPS as readonly number[]).includes(n);
   for (let slot = 0; slot < CARS; slot++) {
-    const s = inLapOf(slot);
+    const s = o.stopLap?.(slot) ?? inLapOf(slot);
     const v = { ...valuesOf(slot), freshOffset: fresh };
+    const condition = isSc(s) || isSc(s + 1) ? 'sc' : isVsc(s) || isVsc(s + 1) ? 'vsc' : 'green';
+    const stop = o.stopOf?.(slot, condition) ?? TRUE_STOP;
+    const state = (n: number): LapState => stateOf(n, slot, race, s, startAge);
+    if (race) grid.push({ carId: carId(slot), slot: o.grid?.(slot) ?? slot + 1, at: LIGHTS_OUT, frame: LIGHTS_OUT as GridRecord['frame'] });
     for (let n = 1; n <= LAPS; n++) {
       const at = completedAtOf(n, slot);
-      const sc = (SC_LAPS as readonly number[]).includes(n);
-      const vsc = (VSC_LAPS as readonly number[]).includes(n);
-      const stopMs = n === s ? TRUE_STOP.inLapShare * TRUE_STOP.laneMs : n === s + 1 ? (1 - TRUE_STOP.inLapShare) * TRUE_STOP.laneMs + TRUE_STOP.stationaryMs : 0;
-      const neutralMs = (sc ? SC_EXTRA : vsc ? VSC_EXTRA : 0) * T_MS;
+      const sc = isSc(n);
+      const vsc = isVsc(n);
+      const stopMs = n === s ? stop.inLapShare * stop.laneMs : n === s + 1 ? (1 - stop.inLapShare) * stop.laneMs + stop.stationaryMs : 0;
+      const neutralMs = o.neutralisedMs === undefined ? (sc ? SC_EXTRA : vsc ? VSC_EXTRA : 0) * T_MS : 0;
+      // a standing start's laps 1–2: the start term in place of warm-up (R82)
+      const start = race && o.startMs !== undefined && n <= 2;
+      const lapV = start ? { ...v, warmupMs: [0, 0] as const } : v;
       // the out-lap: the fresh offset only after the pit-exit boundary (C2's out-lap remainder)
-      const formulaMs =
-        n === s + 1 ? lapFormulaMs({ ...v, freshOffset: 0 }, stateOf(n, slot, race)) + (1 - EXIT_BOUNDARY / MINI_SECTORS) * v.baseMs * fresh : lapFormulaMs(v, stateOf(n, slot, race));
+      const greenMs =
+        (n === s + 1 ? lapFormulaMs({ ...lapV, freshOffset: 0 }, state(n)) + (1 - EXIT_BOUNDARY / MINI_SECTORS) * v.baseMs * fresh : lapFormulaMs(lapV, state(n))) +
+        (start ? (o.startMs as (n: number, slot: number) => number)(n, slot) : 0);
+      // a neutralised lap replaces the formula (R83)
+      const formulaMs = o.neutralisedMs !== undefined && (sc || vsc) ? o.neutralisedMs(n, slot, sc ? 'SC' : 'VSC', v) : greenMs;
       const lapMs = formulaMs + shift * T_MS + stopMs + neutralMs + noise * gauss(rng.next);
       const fuel = fuelOf(n);
       laps.push({
         ...lap({ carId: carId(slot), lapNumber: n, lapTimeMs: lapMs, completedAt: at, frame: at as LapRecord['frame'] }),
         actualCompound: 'C3',
         visualCompound: 'medium',
-        tyreAgeAtStart: setAgeOf(n, slot),
-        wearAtStartPct: corners(wearOf(n, slot), at),
-        wearAtEndPct: corners(wearOf(n, slot), at),
+        tyreAgeAtStart: setAgeOf(n, slot, s, startAge),
+        wearAtStartPct: corners(wearOf(n, slot, s, startAge), at),
+        wearAtEndPct: corners(wearOf(n, slot, s, startAge), at),
         fuelAtStartKg: known(fuel, at),
         fuelAtEndKg: known(fuel, at),
         inLap: n === s,
@@ -206,16 +244,16 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
     const outLap = laps[laps.length - LAPS + s] as LapRecord;
     const outStart = Math.round(outLap.completedAt - outLap.lapTimeMs);
     const boxFrom = outStart + 2_000;
-    const boxTo = boxFrom + TRUE_STOP.stationaryMs;
+    const boxTo = boxFrom + stop.stationaryMs;
     const exit = outStart + Math.round(((EXIT_BOUNDARY - 0.5) * outLap.lapTimeMs) / MINI_SECTORS);
     if (o.exitCrossings ?? true)
       miniSectors.push(...lapCrossings(carId(slot), s + 1, outLap.lapTimeMs, outStart).map((c) => ({ ...c, frame: c.at as MiniSectorCrossing['frame'] })));
     const entry = lineAt - 5_000;
     lanes.push({ machine: carLocationSpans.machine, id: 0, carId: carId(slot), kind: 'pitLane', start: entry, end: exit, confirmed: true, detail: null, startFrame: entry, endFrame: exit } as Span);
-    pitStops.push({ carId: carId(slot), lap: s, pitLaneEntry: lineAt - 5_000, pitLaneExit: exit, pitLaneTimeMs: TRUE_STOP.laneMs + TRUE_STOP.stationaryMs, stationaryTimeMs: TRUE_STOP.stationaryMs, flag: 'green', penaltyServed: false, frame: exit } as PitStopRecord);
+    pitStops.push({ carId: carId(slot), lap: s, pitLaneEntry: lineAt - 5_000, pitLaneExit: exit, pitLaneTimeMs: stop.laneMs + stop.stationaryMs, stationaryTimeMs: stop.stationaryMs, flag: condition, penaltyServed: false, frame: exit } as PitStopRecord);
     boxes.push({ machine: carActivityRaceSpans.machine, id: 0, carId: carId(slot), kind: 'boxStop', start: boxFrom, end: boxTo, confirmed: true, detail: null, startFrame: boxFrom, endFrame: boxTo } as Span);
     stints.push(
-      { carId: carId(slot), firstLap: 1, lastLap: s, actualCompound: 'C3', visualCompound: 'medium', tyreAgeAtFitting: START_AGE, frame: 0 } as StintRecord,
+      { carId: carId(slot), firstLap: 1, lastLap: s, actualCompound: 'C3', visualCompound: 'medium', tyreAgeAtFitting: startAge, frame: 0 } as StintRecord,
       { carId: carId(slot), firstLap: s + 1, lastLap: LAPS, actualCompound: 'C3', visualCompound: 'medium', tyreAgeAtFitting: 0, frame: exit } as StintRecord,
     );
   }
@@ -258,6 +296,7 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
       stints,
       weather,
       crossings: miniSectors.sort((a, b) => a.at - b.at),
+      grid,
       spans: { [weekendPhaseSpans.machine]: [phase], [carActivityRaceSpans.machine]: boxes, [carLocationSpans.machine]: lanes, [carDriverSpans.machine]: drivers, [phases[0]?.machine as string]: phases },
     }),
     settings: { aiDifficulty: known(90, 0), equalCars: known(false, 0), totalLaps: known(LAPS, 0), raceLength: o.raceLength ?? 'full' },
@@ -275,3 +314,11 @@ export const valuesBy =
 
 /** The planted stop cost for every car and condition. */
 export const trueStop = (_car: CarId, _condition: string): Known<StopCost> => known(stopCostOf(TRUE_STOP), 0);
+
+/** A stop cost whose stationary time is a mixture of three levels (R87): its levels, the car's chances of each, the jitter. */
+export const mixtureStopCostOf = (c: { laneMs: number; levelMs: readonly [number, number, number]; probabilities: readonly [number, number, number]; jitterMs: number; releaseGapMs: number; inLapShare: number }): StopCost => ({
+  laneMs: known(c.laneMs, 0),
+  stationary: known({ levelMs: [...c.levelMs] as [number, number, number], probabilities: [...c.probabilities] as [number, number, number], jitterMs: c.jitterMs }, 0),
+  releaseGapMs: known(c.releaseGapMs, 0),
+  inLapShare: known(c.inLapShare, 0),
+});

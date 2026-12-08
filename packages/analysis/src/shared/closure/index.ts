@@ -66,7 +66,19 @@ export type Window = { kind: WindowKind; car: CarId; laps: readonly number[] };
  * A window's closure: the residual summed over its laps, the same against the field's same laps (`unknown` where a lap
  * of the window has no field reference: a start window's laps never do, ruling Q5), the entries it points at.
  */
-export type ClosureRow = { window: Window; car: CarId; residualMs: number; fieldResidualMs: Known<number>; entries: EntryKey[] };
+export type ClosureRow = {
+  window: Window;
+  car: CarId;
+  residualMs: number;
+  fieldResidualMs: Known<number>;
+  entries: EntryKey[];
+  /**
+   * A window holding a modelled stop: the stop's cost over its laps as the row subtracted it (D10; FIXRUN5 test-phase
+   * type): its lane loss, its stationary time (the mixture's mean, plus a double stack's wait) and the remainder (the
+   * rest of the cost over the in- and out-lap: the out-lap's tyre part outside the pit-exit stretch).
+   */
+  stop?: { laneMs: number; stationaryMs: number; remainderMs: number };
+};
 
 /** How many laps of a stint are its start (the plan: "a stint's first 3 laps"). */
 const STINT_START_LAPS = 3;
@@ -315,7 +327,18 @@ export function closure(
  * One cell of the report: mean residual ± SE (sample standard deviation / √n; infinite below two rows) over its rows,
  * and the same against the field over its rows with a field residual (`unknown` with none).
  */
-export type ClosureStat = { n: number; meanMs: number; seMs: number; fieldN: number; fieldMeanMs: Known<number>; fieldSeMs: Known<number> };
+export type ClosureStat = {
+  n: number;
+  meanMs: number;
+  seMs: number;
+  fieldN: number;
+  fieldMeanMs: Known<number>;
+  fieldSeMs: Known<number>;
+  /** The effective n by session (D10; FIXRUN5 test-phase type): the sessions the cell's rows come from. */
+  sessions?: number;
+  /** The ± by session (D10): the sample standard deviation of the sessions' mean residuals / √sessions; infinite below two. */
+  sessionSeMs?: number;
+};
 
 /** A cell per window kind and track (the slice's association's track; every setting pooled). */
 export type ClosureTrackCell = ClosureStat & { kind: WindowKind; track: ProfileId };
@@ -323,7 +346,15 @@ export type ClosureTrackCell = ClosureStat & { kind: WindowKind; track: ProfileI
 /** A cell per window kind and race-length setting (the slice's `settings.raceLength`), pooled across tracks (R50, R56). */
 export type ClosureSettingCell = ClosureStat & { kind: WindowKind; raceLength: RaceLength | 'unknown' };
 
-export type ClosureSummary = { byTrack: ClosureTrackCell[]; bySetting: ClosureSettingCell[] };
+export type ClosureSummary = {
+  byTrack: ClosureTrackCell[];
+  bySetting: ClosureSettingCell[];
+  /**
+   * Every row by session, in the sessions' order (D10, `--json`'s per-row detail; FIXRUN5 test-phase type): the session
+   * (`<sessionUid>/<weekendId>`), its track and race-length setting, its rows as `closure` gave them.
+   */
+  bySession?: { session: string; track: ProfileId | null; raceLength: RaceLength | 'unknown'; rows: ClosureRow[] }[];
+};
 
 const meanSe = (xs: readonly number[]): { mean: number; se: number } => {
   const n = xs.length;
