@@ -7,8 +7,11 @@
 // - `loss-curve` → `tyre-pace.lossCurve.<knot>` (kind 3) and `.lossCurve.spread` (kind 3, a log factor on the whole
 //   curve, Q9 A): the game's stated loss of the fitted set (against a new set of its compound) by its wear %, a
 //   piecewise-linear table at 3 … 30 % (R80; the last slope above 30 %, Q7 A);
-// - `lap-noise` → `tyre-pace.lapNoiseMs` (kind 1, a driver value, Q10 B): one clean dry AI lap's scatter around its
-//   state's prediction within a race; loss-scale's fit noise;
+// - `field-lap-noise` → `tyre-pace.fieldLapNoiseMs` (kind 1, a track value, R84): the retired `lap-noise`'s per-role
+//   statistic (one clean dry lap's scatter around its state's prediction within a race), pooled over the race's AI
+//   roles as the lap-count-weighted mean of their log scatters;
+// - `driver-lap-noise` → `tyre-pace.driverLapNoiseFactor` (kind 1, a driver value, R84): a driver role's scatter ÷ the
+//   field's session value (`levelReads`); a role's lap noise = field × factor (`driverLapNoiseMs`), loss-scale's fit noise;
 // - `loss-scale` → `tyre-pace.lossScale` (kind 1 by Q10 B, per race-length setting, R68; races only, Q5 A): the measured
 //   over the stated loss, from dry, clean, AI-driven laps outside warm-up windows of cars on different set ages in the
 //   same laps of a race (research 27's method; reads the learned curve and lap noise; subtracts the learned fuel effect).
@@ -44,8 +47,11 @@ import {
   IDS,
   INTER,
   KNOTS,
-  LAP_NOISE,
+  DRIVER_LAP_NOISE,
+  FIELD_LAP_NOISE,
   lapNoiseValues,
+  plantedFieldNoise,
+  SCALE_TRACK,
   LOSS_SCALE,
   merged,
   noDataSlice,
@@ -107,28 +113,33 @@ const varianceOf = (obs: ReturnType<typeof observed>, profile: ProfileId, key: E
 const ROWS = [
   { id: IDS.freshOffset, key: FRESH_OFFSET, simulate: (rng: Parameters<typeof simulateFresh>[0]) => simulateFresh(rng), gen: genSession.freshOffset, reads: [] as string[], tyre: true },
   { id: IDS.lossCurve, key: CURVE_KEYS[0] as EntryKey, simulate: (rng: Parameters<typeof simulateCurve>[0]) => simulateCurve(rng), gen: genSession.lossCurve, reads: [] as string[], tyre: true },
-  // lap-noise's reads: open question of test round 2 (what its state's prediction reads); not pinned here
-  { id: IDS.lapNoise, key: LAP_NOISE, simulate: simulateNoise, gen: genSession.lapNoise, reads: undefined, tyre: false },
-  { id: IDS.lossScale, key: LOSS_SCALE, simulate: simulateScale, gen: genSession.lossScale, reads: [IDS.lapNoise, IDS.lossCurve], tyre: true },
+  // the noise estimators' reads beyond the field: open question of test round 2 (what its state's prediction reads); not pinned here
+  { id: IDS.fieldLapNoise, key: FIELD_LAP_NOISE, simulate: simulateNoise(IDS.fieldLapNoise), gen: genSession.fieldLapNoise, reads: undefined, tyre: false },
+  { id: IDS.driverLapNoise, key: DRIVER_LAP_NOISE, simulate: simulateNoise(IDS.driverLapNoise), gen: genSession.driverLapNoise, reads: undefined, tyre: false },
+  { id: IDS.lossScale, key: LOSS_SCALE, simulate: simulateScale, gen: genSession.lossScale, reads: [IDS.fieldLapNoise, IDS.driverLapNoise, IDS.lossCurve], tyre: true },
 ] as const;
+
+/** R84: driver-lap-noise reads the field's session value (levelReads, R40's direction; R88); every other estimator none. */
+const LEVEL_READS: Readonly<Record<string, readonly string[]>> = { [IDS.driverLapNoise]: [IDS.fieldLapNoise] };
 
 const E = (id: string): AnyEstimator => pick(TYRE_PACE_ESTIMATORS as readonly AnyEstimator[] | undefined, id);
 
 describe('tyre-pace estimators: the declaration (P0 catalogue, R80, Q9 A, Q10 B; entry-keys §1, §3; design §8)', () => {
-  it('holds exactly the four estimators of the row: fresh-offset, loss-curve, lap-noise, loss-scale (lossPerPct none until Plan 3, Q6 A)', () => {
+  it('holds exactly the five estimators of the row: fresh-offset, loss-curve, field-lap-noise, driver-lap-noise, loss-scale (lossPerPct none until Plan 3, Q6 A; lap-noise retired, R84)', () => {
     expect([...((TYRE_PACE_ESTIMATORS as readonly AnyEstimator[] | undefined) ?? [])].map((e) => e.id).sort()).toEqual(Object.values(IDS).sort());
   });
 
   for (const row of ROWS) {
-    it(`${row.id}: entries as the catalogue's, quick, version 1, unit tyre-pace${row.reads === undefined ? '' : `, reads ${row.reads.length === 0 ? 'none' : row.reads.join(', ')}`}, no levelReads`, () => {
+    it(`${row.id}: entries as the catalogue's, quick, version ≥ 2 (D16), unit tyre-pace${row.reads === undefined ? '' : `, reads ${row.reads.length === 0 ? 'none' : row.reads.join(', ')}`}, levelReads ${(LEVEL_READS[row.id] ?? []).join(', ') || 'none'}`, () => {
       const e = E(row.id);
       const catalogue = catalogueKeys(row.id);
       expect(e.unit).toBe('tyre-pace');
       expect(e.kind).toBe('quick');
-      expect(e.version).toBe(1);
+      // D16: the lap noise's measure moved into the field and driver estimators, so tyre-pace's statistics cache is stale
+      expect(e.version).toBeGreaterThanOrEqual(2);
       expect(e.isolatedBy.trim().length).toBeGreaterThan(0);
       if (row.reads !== undefined) expect([...e.reads].sort()).toEqual([...row.reads].sort());
-      expect(e.levelReads ?? []).toEqual([]);
+      expect([...(e.levelReads ?? [])]).toEqual([...(LEVEL_READS[row.id] ?? [])]);
       expect(e.entries).toContain(row.key);
       for (const k of e.entries) expect(catalogue).toContain(k);
       for (const k of catalogue.filter((c) => !c.includes('#'))) expect(e.entries).toContain(k);
@@ -156,16 +167,17 @@ describe('tyre-pace estimators: the declaration (P0 catalogue, R80, Q9 A, Q10 B;
     expect(E(IDS.lossCurve).entries.filter((k) => /^tyre-pace\.lossCurve\.\d+$/.test(k))).toEqual(KNOTS.map((k) => `tyre-pace.lossCurve.${k}`));
   });
 
-  it('loss-scale reads the curve and the lap noise, subtracts the learned fuel effect (R44; research 27: γ × fuel against the field); the scale is per setting: estimateGroup (R68)', () => {
+  it('loss-scale reads the curve and the lap noise (field and driver factor, R84), subtracts the learned fuel effect (R44; research 27: γ × fuel against the field); the scale is per setting: estimateGroup (R68)', () => {
     const e = E(IDS.lossScale);
-    expect(e.reads).toEqual(expect.arrayContaining([IDS.lossCurve, IDS.lapNoise]));
+    expect(e.reads).toEqual(expect.arrayContaining([IDS.lossCurve, IDS.fieldLapNoise, IDS.driverLapNoise]));
     expect(e.subtracts ?? []).toContain(FUEL_EFFECT);
     expect(typeof e.estimateGroup).toBe('function');
   });
 
-  it('chain order: lap-noise and loss-curve before loss-scale (Q10 B: lap noise first among its reads)', () => {
+  it('chain order: field-lap-noise before driver-lap-noise (R84), both and loss-curve before loss-scale (Q10 B: lap noise first among its reads)', () => {
     const order = chainOrder(TYRE_PACE_ESTIMATORS as readonly AnyEstimator[]).map((e) => e.id);
-    expect(order.indexOf(IDS.lapNoise)).toBeLessThan(order.indexOf(IDS.lossScale));
+    expect(order.indexOf(IDS.fieldLapNoise)).toBeLessThan(order.indexOf(IDS.driverLapNoise));
+    expect(order.indexOf(IDS.driverLapNoise)).toBeLessThan(order.indexOf(IDS.lossScale));
     expect(order.indexOf(IDS.lossCurve)).toBeLessThan(order.indexOf(IDS.lossScale));
   });
 });
@@ -174,7 +186,8 @@ describe('tyre-pace estimators: checkEstimator (C86; M8 observe properties)', ()
   const planted: Record<string, string> = {
     [IDS.freshOffset]: 'offsets against C3 and their spread between sessions',
     [IDS.lossCurve]: 'S-shaped curves and the curve spread',
-    [IDS.lapNoise]: "each AI driver's lap scatter (60 … 420 ms)",
+    [IDS.fieldLapNoise]: "the field's pooled lap scatter (the geometric mean of 60 … 420 ms)",
+    [IDS.driverLapNoise]: "each AI driver's lap scatter against the field's",
     [IDS.lossScale]: 'scale 1.3',
   };
   for (const row of ROWS) {
@@ -424,8 +437,13 @@ describe('loss-curve: the game’s stated loss against wear %, a table per compo
   }, 120_000);
 });
 
-describe("lap-noise: one clean dry AI lap's scatter around its state's prediction within a race (Q10 B; R62, R60)", () => {
-  const e = (): AnyEstimator => E(IDS.lapNoise);
+// R84: the retired `lap-noise`'s tests, ported to `driver-lap-noise` (C82): a driver role's scatter is now its factor
+// against the field's session value, read at the planted field (`noiseStateValues`), so each planted scatter is
+// `plantedNoise(car) / plantedFieldNoise()`.
+describe("driver-lap-noise: one clean dry AI lap's scatter around its state's prediction within a race, against the field's (Q10 B; R62, R60, R84)", () => {
+  const e = (): AnyEstimator => E(IDS.driverLapNoise);
+  const LAP_NOISE = DRIVER_LAP_NOISE;
+  const FIELD = plantedFieldNoise();
   const races = (seed: number, n = 4, o: Omit<Parameters<typeof noiseRace>[0], 'ref' | 'rng'> = {}) => {
     const rng = createRng(seed);
     return Array.from({ length: n }, (_, i) => noiseRace({ ref: `n${seed}-${i}`, rng, ...o }));
@@ -435,11 +453,11 @@ describe("lap-noise: one clean dry AI lap's scatter around its state's predictio
     for (const d of drivers) expect(closeTo(b[d]?.[LAP_NOISE], a[d]?.[LAP_NOISE], 1e-9), d).toBe(true);
   };
 
-  /** Each AI driver's one normal observation of the lap noise in each of `slices`, with its planted value. */
+  /** Each AI driver's one normal observation of its lap-noise factor in each of `slices`, with its planted value. */
   const perRace = (slices: readonly DeepReadonly<SessionSlice>[]) =>
     slices.flatMap((race) => {
       const obs = observed(e(), race);
-      return AI_DRIVERS.map((d, c) => ({ d, planted: plantedNoise(c), o: obs[ref(d, LAP_NOISE)] }));
+      return AI_DRIVERS.map((d, c) => ({ d, planted: plantedNoise(c) / FIELD, o: obs[ref(d, LAP_NOISE)] }));
     });
 
   it("each race's observation of each AI driver's planted scatter (60 … 420 ms) lies within 2 reported spreads in ≥ 90 % of draws (as checkEstimator's observe recovery; feasible GLS, ruling Q1)", () => {
@@ -495,11 +513,10 @@ describe("lap-noise: one clean dry AI lap's scatter around its state's predictio
     expect(knots.length).toBeGreaterThan(0);
   });
 
-  it('a driver with no laps is its parent ± its spread: the AI driver population (R61, R63)', () => {
-    const values = valuesFor(IDS.lapNoise);
+  it('a driver with no laps is its parent ± its spread: the zero point ai-lap-noise-1 (R61, R63, R84)', () => {
+    const values = valuesFor(IDS.driverLapNoise);
     const out = estimateOver(e(), [...races(103), noDataSlice('driver:ai:77')!], values);
-    const pop = out['driver:ai-population']?.[LAP_NOISE] ?? values['driver:ai-population']?.[LAP_NOISE];
-    expect(num(out['driver:ai:77']?.[LAP_NOISE])).toBeCloseTo(num(pop), 9);
+    expect(num(out['driver:ai:77']?.[LAP_NOISE])).toBeCloseTo(1, 9);
   });
 
   it('kind 1 (R62): each driver with laps gets its own round and session τ of the lap noise', () => {
@@ -547,7 +564,7 @@ describe("lap-noise: one clean dry AI lap's scatter around its state's predictio
 
   it("a person's laps never move an AI value (R44, R60: the cut): the person's laps 2 s scattered change no AI driver's and no AI population value", () => {
     const seats: Seat[] = [...aiSeats(9), { human: 'driver:person:p1', car: 'car:4' }];
-    const values = merged(valuesFor(IDS.lapNoise), lapNoiseValues(500, undefined, ['driver:person:p1']));
+    const values = merged(valuesFor(IDS.driverLapNoise), lapNoiseValues(500, undefined, ['driver:person:p1']));
     const a = estimateOver(e(), races(115, 4, { seats }), values);
     const b = estimateOver(e(), races(115, 4, { seats, noiseOf: (car) => (car === 9 ? 2000 : plantedNoise(car)) }), values);
     const ai = [...AI_DRIVERS.slice(0, 9), 'driver:ai-population'];

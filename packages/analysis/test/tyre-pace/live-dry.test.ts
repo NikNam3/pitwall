@@ -42,7 +42,7 @@ const lapsOf = (id: string, slice: DeepReadonly<SessionSlice>): Fit[number]['lap
 };
 
 describe('tyre-pace: an AI car on inters makes the overlapping laps not dry live, as stored (C20, C26; B8FIX finding 3)', () => {
-  for (const id of [IDS.lapNoise, IDS.lossScale]) {
+  for (const id of [IDS.fieldLapNoise, IDS.driverLapNoise, IDS.lossScale]) {
     it(`${id}: the stored race leaves the overlapping laps out (the case is not empty)`, () => {
       const dry = lapsOf(id, storedRace(false));
       const wet = lapsOf(id, storedRace(true));
