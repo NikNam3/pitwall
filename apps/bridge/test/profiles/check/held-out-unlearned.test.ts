@@ -86,6 +86,38 @@ describe('runChain with held sessions: a profile with nothing learned starts fro
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
+// 1b. R85 (FIXRUN5 lane CHECK; run5 revision §3, §5; C86): a profile without data outside the held-out unit has a value
+// all the same (its parent ± its spread; for the root toy its declared default), so it gets rows, scored like any
+// other (plan-2 ruling Q3 a, "no row, counted in skipped", void)
+
+describe('heldOutChain (leave round): the solo track, with no data outside its round, gets rows from its parent ± its spread (R85)', () => {
+  const result = heldOutChain(unlearnedInput(), 'round');
+  const base = result.byEstimator['toy-base'];
+  const solo = (base?.perHeldOut ?? []).filter((r) => r.held === SOLO_ROUND && r.profile === SOLO_TRACK && r.key === BASE_KEY);
+
+  it('a row per session of round solo (its practice and its race), none skipped', () => {
+    expect(solo).toHaveLength(2);
+    expect(base?.skipped).toBe(0);
+  });
+
+  it("each row's prediction: the new session's start from the declared default (the root's parent), its spread at least the default's", () => {
+    expect(solo.length).toBeGreaterThan(0);
+    for (const r of solo) {
+      expect(value(r.predicted.value), r.held).toBeCloseTo(DECLARED.value, 6);
+      expect(r.predicted.total).toBeGreaterThanOrEqual(DECLARED.spread);
+      expect(r.pit?.known, 'pit known').toBe(true);
+      // the planted level lies far below the declared default: low in its predictive
+      expect(value(r.pit as { known: boolean; value?: number })).toBeLessThan(0.1);
+    }
+  });
+
+  it("the round's rows are scored like any other: counted in n", () => {
+    expect(base?.n).toBe((base?.perHeldOut ?? []).filter((r) => r.z.known).length);
+    expect(base?.n).toBeGreaterThanOrEqual(solo.length);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
 // 2. A learned value present: unchanged
 
 describe('runChain with held sessions: a profile with a learned value starts from it, as before (SESSIONVALUE regression guard)', () => {
