@@ -80,7 +80,14 @@ export const BASE = 'session-levels.base';
 /** The estimator id (entry-keys §1, last column). */
 export const ID = 'track-evolution.fuel-evolution';
 /** `tyre-pace`'s estimator ids: the row's reads are `tyre-pace.*`. */
-export const TYRE_PACE_IDS = { freshOffset: 'tyre-pace.fresh-offset', lossCurve: 'tyre-pace.loss-curve', lapNoise: 'tyre-pace.lap-noise', lossScale: 'tyre-pace.loss-scale' } as const;
+// R84: the lap noise is the field's × the driver role's factor (tyre-pace's two noise estimators)
+export const TYRE_PACE_IDS = {
+  freshOffset: 'tyre-pace.fresh-offset',
+  lossCurve: 'tyre-pace.loss-curve',
+  fieldLapNoise: 'tyre-pace.field-lap-noise',
+  driverLapNoise: 'tyre-pace.driver-lap-noise',
+  lossScale: 'tyre-pace.loss-scale',
+} as const;
 /** The live tags of the refined calculator (the estimator table's row). */
 export const LIVE = ['laps'] as const;
 /** The race-length settings (R68). */
@@ -95,7 +102,7 @@ export const ref = (profile: ProfileId, key: EntryKey): `${string}|${string}` =>
 
 /** The scale on the game's stated loss every simulated lap carries (and the snapshot holds for C3 and C4). */
 export const SCALE = 1.3;
-/** One lap's noise sd in ms (and every AI driver's learned `tyre-pace.lapNoiseMs`). */
+/** One lap's noise sd in ms (and every AI driver's learned lap noise, R84: the field's × a factor 1). */
 export const NOISE_MS = 150;
 /** The fuel burnt on every lap (kg). */
 export const BURN_KG = 1.5;
