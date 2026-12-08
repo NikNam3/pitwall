@@ -247,6 +247,7 @@ export function record(p: GeneratorParams, sim: SimResult): BuilderRace {
       decisions: [],
       clock: [],
       weather: [],
+      grid: [],
       spans: spansAt,
       appendedAt,
     };

@@ -22,21 +22,27 @@ export const LEARN_HYPER_DEFAULTS: LearnHyper = { halfLifeAiDays: 365, halfLifeH
  * per rating or difficulty point; `pctLapPerLap`: a fraction of the lap per lap run; `msPerKg`: ms per kg of fuel;
  * `msPerLap`: ms of wetness (the slick's scale) per lap; `perS`: a fraction of the wear rate per second of wetness lost;
  * `pctPerLapPerC`: wear percentage points per lap per °C; `logOdds`: log-odds of a pass; `laps`: a duration in laps;
- * `points`: the game's rating points; `dimensionless`: a distribution's shape.
+ * `points`: the game's rating points; `dimensionless`: a distribution's shape; `msPerSlot`: ms per grid slot behind slot
+ * 1 (`race-start.gridSlopeMs`, R82).
  */
 export type EntryUnit =
   | 'ms' | 'pctLap' | 'share' | 'factor' | 'logFactor' | 'msPerPct' | 'msPerMs' | 'kgPerLap' | 'perLap' | 'perPoint' | 'count'
-  | 'pctLapPerLap' | 'msPerKg' | 'msPerLap' | 'perS' | 'pctPerLapPerC' | 'logOdds' | 'laps' | 'points' | 'dimensionless';
+  | 'pctLapPerLap' | 'msPerKg' | 'msPerLap' | 'perS' | 'pctPerLapPerC' | 'logOdds' | 'laps' | 'points' | 'dimensionless' | 'msPerSlot';
 /** Which kind of profile holds a value: an estimator declares its parents per kind (contract change 4), never by the frames a car is driven in this lap. */
 export type ProfileKind = 'track' | 'trackPopulation' | 'car' | 'carPopulation' | 'slick' | 'inter' | 'wet' | 'tyrePopulation' | 'aiDriver' | 'aiPopulation' | 'person' | 'driverDefaults';
 /**
  * A value's parent for one kind of profile, declared by its estimator (contract change 4; math §4.2 row by row): a key in a profile (`self`: the same profile; the
  * key may differ: a track's wear correction per compound → its overall correction; an AI driver's difficulty slope →
  * the AI population's `session-levels.difficultySlope`); `rating`, AI drivers only: rating slope of the session kind ×
- * (`ratings.pace` − `r_ref`), applied by the owning estimator (a game input, design §5); or `null`: a root resting on its
- * declared default. A family value (the slick family) is the each-entry's own key in the population profile.
+ * (`ratings.pace` − `r_ref`), applied by the owning estimator (a game input, design §5); `file`, a file-defaulted entry
+ * only (its declared default `{ file }`, R85; glossary "parent", C62b): the profile's own file value of the key (its
+ * per-thing statement, like a rating) corrected by the type population's learned `<key>.fileCorrection` (a factor, or
+ * for a `logOdds` entry an added log-odds) ± `<key>.fileTauBetween`, applied by the owning estimator; a profile whose
+ * file lacks the value shrinks toward the population's value of the key ± `<key>.tauBetween`, as an unrated AI driver
+ * does; or `null`: a root resting on its declared default. A family value (the slick family) is the each-entry's own key
+ * in the population profile.
  */
-export type ParentRef = { profile: ProfileId | 'self'; key: EntryKey } | { rating: true } | { zeroPoint: string } | null;
+export type ParentRef = { profile: ProfileId | 'self'; key: EntryKey } | { rating: true } | { file: true } | { zeroPoint: string } | null;
 /**
  * A zero point (design §6, math §6.1): a constraint that fixes the frame values are learned in, never a stored value.
  * Defined in one place (`ZERO_POINTS`, F8), kept exactly by every estimator whose entries it concerns (C86, M1).

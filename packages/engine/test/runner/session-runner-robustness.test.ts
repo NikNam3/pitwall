@@ -53,7 +53,7 @@ describe('SessionRunner retention', () => {
   it('carries the read-only session-start basis over a rewind by reference', () => {
     const original = timeline(300, [100, 250]);
     const player = { teamId: 0, raceNumber: 1 };
-    const projection = { laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], spans: {}, appendedAt: {} };
+    const projection = { laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], grid: [], spans: {}, appendedAt: {} };
     const weekend: BasisContext = { basis: { practice: [], qualifying: null }, player, sessions: [{ sessionUid: '1' as SessionUid, weekendId: 'w', playerCar: carId(0), cars: [{ carId: carId(0), carKey: player }], projection, ...storedBasisFields() }] };
     const r = new SessionRunner(initFor(original), { basis: { start: () => weekend, registered: () => undefined } });
     runAll(r, original);

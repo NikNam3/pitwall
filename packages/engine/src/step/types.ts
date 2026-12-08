@@ -34,6 +34,8 @@ export const CHANGE_TAGS = [
   'decisions',
   /** The weather recorder appended a weather record (race model Plan 2 P0, W1). */
   'weather',
+  /** The grid recorder appended the race's grid records at lights out (run5 revision §2.1, R82). */
+  'grid',
   /** Step 0 appended a clock fact (`clock`: a fall, a jump, the simulated end). */
   'clock',
   /** The clock's open spans changed (a pause opened, its wall time so far grew) or a paused span closed. */

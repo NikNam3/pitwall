@@ -330,6 +330,7 @@ function build(): BuilderRace {
       decisions: [],
       clock: [],
       weather: [],
+      grid: [],
       spans: spansAt,
       appendedAt: {},
     };

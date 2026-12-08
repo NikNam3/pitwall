@@ -389,6 +389,7 @@ describe('generateRace: append frames, so projectionAsOf cuts a generated race (
       decisions: [],
       clock: [],
       weather: [],
+      grid: [],
       ...Object.fromEntries(Object.entries(history.spans).map(([machine, spans]) => [`spans:${machine}`, spans.map((s) => s.endFrame)])),
     };
     for (const list of ['laps', 'crossings', 'stints', 'pitStops', 'events']) expect(expected[list]!.length, list).toBeGreaterThan(0);

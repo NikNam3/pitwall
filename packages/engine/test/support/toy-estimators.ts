@@ -165,6 +165,7 @@ export const toyDriver = (key: EntryKey, parents: Partial<Record<ProfileKind, Pa
       const pop = read('driver:ai-population', key);
       return { mu: num(pop), V: tb ** 2 + (sd * num(beta)) ** 2 + (pop?.total ?? 0) ** 2, tau: tb, dmu: {} };
     }
+    if ('file' in ref) throw new Error('the toy estimators have no file parent');
     const holder = ref.profile === 'self' ? p : ref.profile;
     const parent = read(holder, ref.key);
     return { mu: num(parent), V: tb ** 2 + (parent?.total ?? 0) ** 2, tau: tb, dmu: { [`${holder}|${ref.key}`]: 1 } };
@@ -224,6 +225,7 @@ export const toyDriverCheck = (
     if (ref === null) return 0;
     if ('zeroPoint' in ref) return zeroPoints.find((z) => z.id === ref.zeroPoint)?.value ?? 0;
     if ('rating' in ref) return 0.04 * ((RATINGS[p] ?? TOY_RATING.ref) - TOY_RATING.ref);
+    if ('file' in ref) throw new Error('the toy estimators have no file parent');
     return ref.profile === 'driver:defaults' ? defaults : aiPop;
   };
   const simulate = (rng: Rng): Simulated => {

@@ -8,7 +8,7 @@ import { initFor } from './run.ts';
 import { storedBasisFields } from '../../../../test-support/builders/index.ts';
 
 export const player = { teamId: 0, raceNumber: 1 };
-const EMPTY = { laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], spans: {}, appendedAt: {} };
+const EMPTY = { laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], grid: [], spans: {}, appendedAt: {} };
 const ref = (sessionUid: string) => ({ sessionUid, weekendId: 'w' });
 export const BASIS_A: SessionBasis = { practice: [ref('1')], qualifying: null };
 export const BASIS_B: SessionBasis = { practice: [ref('2')], qualifying: ref('3') };

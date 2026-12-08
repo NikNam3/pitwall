@@ -90,7 +90,7 @@ export function prepareScore(view: EngineView): ScoreInput {
     if (frames !== undefined) appendedAt[list] = [...(frames as readonly FrameNumber[])];
   }
   const lists = Object.fromEntries(SCORE_LISTS.map((list) => [list, [...(h[list] as readonly unknown[])]]));
-  const history = { ...lists, penalties: [], clock: [], weather: [], spans, appendedAt } as unknown as Projection;
+  const history = { ...lists, penalties: [], clock: [], weather: [], grid: [], spans, appendedAt } as unknown as Projection;
   const fixed = asOfNow(view).fixed;
   return {
     history,

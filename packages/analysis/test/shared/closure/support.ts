@@ -91,12 +91,12 @@ export const trueValues = (slot: number): LapValues => ({
 /** The planted stop cost (every car, every condition). */
 export const TRUE_STOP = { laneMs: 20_000, stationaryMs: 2_500, releaseGapMs: 1_000, inLapShare: 0.3, spreadMs: 300 } as const;
 
+/** The planted stop as a StopCost: its stationary time one level (every level at it, all its chance on level 3; R87), jitter `spreadMs`. */
 export const stopCostOf = (c: { laneMs: number; stationaryMs: number; releaseGapMs: number; inLapShare: number; spreadMs: number }): StopCost => ({
   laneMs: known(c.laneMs, 0),
-  stationaryMs: known(c.stationaryMs, 0),
+  stationary: known({ levelMs: [c.stationaryMs, c.stationaryMs, c.stationaryMs], probabilities: [0, 0, 1], jitterMs: c.spreadMs }, 0),
   releaseGapMs: known(c.releaseGapMs, 0),
   inLapShare: known(c.inLapShare, 0),
-  spreadMs: known(c.spreadMs, 0),
 });
 
 export type RaceOptions = {

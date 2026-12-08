@@ -969,6 +969,8 @@ const drawObservations = (m: Moving, round: readonly RoundObservation[]): LevelD
       const events = Math.max(o.obs.events, 0.5);
       return [{ session: o.session, value: Math.log(events / o.obs.exposure) - Math.log(x), variance: 1 / events, events: o.obs.events, exposure: o.obs.exposure, sensitivities: { ...o.obs.sensitivities, [m.ref]: -1 } }];
     }
+    // R87's joint odds refinement (run5 revision §2.4): FIXRUN5's worker implements it; no estimator observes one yet
+    if (o.obs.kind === 'categorical') throw new Error(`drawObservations: a categorical observation of ${m.ref} is not supported yet (FIXRUN5)`);
     if (m.levels.scale.unit === 'log' && !(o.obs.value > 0)) return [];
     const y = onScale(m.levels.scale, o.obs.value, o.obs.variance);
     const d = m.levels.scale.unit === 'log' ? x / o.obs.value : 1;

@@ -2231,6 +2231,32 @@
         "at": 0
       }
     },
+    "pitLaneLossMs": {
+      "green": {
+        "known": true,
+        "value": {
+          "value": 16580,
+          "source": "OpenF1, 2025 Saudi Arabian Grand Prix R, pitLossMs.green 19430 ms less the median stationary time (OpenF1 stop_duration) 2850 ms of 16 of its 16 green stops"
+        },
+        "at": 0
+      },
+      "vsc": {
+        "known": true,
+        "value": {
+          "value": 16580,
+          "source": "pitLaneLossMs.green 16580 ms (the green lane loss: against a neutralised field the game's lane loss reads about as green (pitwall research 26 §7b.6, Singapore VSC 19.1 s); a real-F1 VSC or SC stop loses less against a slowed field, which pitwall's entry does not measure; OpenF1, 2025 Saudi Arabian Grand Prix R)"
+        },
+        "at": 0
+      },
+      "sc": {
+        "known": true,
+        "value": {
+          "value": 16580,
+          "source": "pitLaneLossMs.green 16580 ms (the green lane loss: against a neutralised field the game's lane loss reads about as green (pitwall research 26 §7b.6, Singapore VSC 19.1 s); a real-F1 VSC or SC stop loses less against a slowed field, which pitwall's entry does not measure; OpenF1, 2025 Saudi Arabian Grand Prix R)"
+        },
+        "at": 0
+      }
+    },
     "pitLossInLapShare": {
       "known": true,
       "value": {
@@ -2307,6 +2333,6 @@
     "generator": "pitwall-trackdata 0.1.0",
     "sources": "OpenF1 + MultiViewer; drsZones: OpenF1 qualifying car_data drs channel, median of the top five laps, detection point assumed 200 m before the zone start (not in telemetry or the FIA event notes)",
     "season": 2025,
-    "generatedOn": "2026-11-13"
+    "generatedOn": "2026-12-08"
   }
 }

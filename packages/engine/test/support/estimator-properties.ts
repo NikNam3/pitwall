@@ -275,6 +275,8 @@ export function parentExpectation(ref: ParentRef, at: { profile: ProfileId; key:
     if (pop === undefined || a === undefined) return `an unrated AI driver, and driver:ai-population has no ${at.key}`;
     return { value: a, total: Math.hypot(tb, sd * b, pop.total), own: tb, spreadKind: 'parameter' };
   }
+  // R85's file parent (run5 revision §3): its expectation is FIXRUN5's to add
+  if ('file' in ref) return 'a file parent, which these properties do not check yet';
   const profile = ref.profile === 'self' ? at.profile : ref.profile;
   const parent = read(profile, ref.key);
   const p = numberOf(parent);
@@ -333,6 +335,8 @@ function checkParents(e: Estimator<unknown>, opts: EstimatorCheck<unknown>, fail
         const zp = opts.zeroPoints.find((z) => z.id === ref.zeroPoint);
         if (zp === undefined) fail('parents', `${key}: unknown zero point ${ref.zeroPoint}`);
         if (zp.key !== key) fail('parents', `${key}: zero point ${zp.id} is of ${zp.key}`);
+      } else if ('file' in ref) {
+        if (!('file' in decl.declared)) fail('parents', `${key}: a file parent, but its declared default is not a file's`);
       } else {
         const self = ref.profile === 'self';
         const named = self ? POPULATION_OF[kind] : ref.profile;
@@ -561,6 +565,7 @@ const keyOfRef = (ref: ValueRef): EntryKey => ref.slice(ref.indexOf('|') + 1);
 /** Whether a session's observation lies within 2 spreads of the planted θ_s (a count's: of its rate). */
 const within2 = (o: Observation, truth: number): boolean => {
   if (o.kind === 'normal') return Math.abs(o.value - truth) <= 2 * Math.sqrt(o.variance);
+  if (o.kind === 'categorical') throw new Error('within2: a categorical observation has no one value (R87; FIXRUN5)');
   if (!(o.exposure > 0)) return false;
   return Math.abs(o.events / o.exposure - truth) <= (2 * Math.sqrt(o.exposure * Math.max(truth, 0))) / o.exposure;
 };

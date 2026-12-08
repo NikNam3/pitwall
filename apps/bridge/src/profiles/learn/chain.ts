@@ -199,6 +199,8 @@ function parentPrior(e: Estimator<unknown>, d: EntryDeclaration, profile: Profil
     if (pop === undefined || a === undefined || sd === undefined) return `is unrated, and ${RATING_PARENT.holder} has no ${key} or ${RATING_PARENT.sd}`;
     return { mean: a, sd: Math.hypot(tb, sd * b, pop.total) };
   }
+  // R85's file parent (run5 revision §3): FIXRUN5's worker applies `<key>.fileCorrection` and `.fileTauBetween` here
+  if ('file' in ref) return 'has a file parent, which learning does not apply yet (FIXRUN5)';
   const parent = read(ref.profile === 'self' ? profile : ref.profile, ref.key);
   const p = num(parent);
   if (parent === undefined || p === undefined) return `has no declared parent ${ref.key}`;

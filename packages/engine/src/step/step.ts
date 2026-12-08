@@ -3,6 +3,7 @@ import { logWriter } from '../log/log.ts';
 import { ProjectionTracker } from '../log/projection.ts';
 import { decisionsRecorder } from '../recorders/decisions.ts';
 import { eventsRecorder } from '../recorders/events.ts';
+import { gridRecorder } from '../recorders/grid/index.ts';
 import { lapsRecorder } from '../recorders/laps.ts';
 import { miniSectorsRecorder } from '../recorders/mini-sectors.ts';
 import { penaltiesRecorder } from '../recorders/penalties.ts';
@@ -94,6 +95,7 @@ export const RECORDERS: Array<Recorder<unknown>> = [
   penaltiesRecorder,
   decisionsRecorder,
   weatherRecorder,
+  gridRecorder,
 ];
 
 /** The projection of the state's log, kept in the state (`history`, `open.projection`). */

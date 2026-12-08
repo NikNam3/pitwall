@@ -34,6 +34,7 @@ const emptyProjection = (): ProjectionState => ({
   decisions: [],
   clock: [],
   weather: [],
+  grid: [],
   spans: {},
   appendedAt: {},
 });

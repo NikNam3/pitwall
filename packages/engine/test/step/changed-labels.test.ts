@@ -66,6 +66,8 @@ describe('change tags', () => {
       'decisions',
       // `weather`: the weather records' list (race model Plan 2 P0, W1's recorder; C40)
       'weather',
+      // `grid`: the race's grid records at lights out (run5 revision §2.1, R82; C40)
+      'grid',
       'clock', 'spans:clock',
       'spans:car-activity-practice', 'spans:car-activity-qualifying', 'spans:car-activity-race', 'spans:car-driver', 'spans:car-flags', 'spans:car-location',
       'spans:car-status', 'spans:compound-rule', 'spans:lap-validity', 'spans:penalties',

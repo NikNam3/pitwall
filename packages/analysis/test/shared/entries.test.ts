@@ -244,6 +244,10 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
           expect(zeroIds.has(ref.zeroPoint), `${e.key}: zero point ${ref.zeroPoint}`).toBe(true);
           continue;
         }
+        if ('file' in ref) {
+          expect('file' in e.declared, `${e.key}: a file parent only for a file-defaulted entry`).toBe(true);
+          continue;
+        }
         expect(entryOf(ref.key), `${e.key}: parent key ${ref.key}`).toBeDefined();
         expect(ref.profile === 'self' || POPULATIONS.includes(ref.profile), `${e.key}: parent profile ${ref.profile}`).toBe(true);
       }
@@ -379,7 +383,9 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
       if ('profile' in z.on) expect(() => profileKindOf('profile' in z.on ? z.on.profile : ''), z.id).not.toThrow();
       expect(z.note.length > 10, z.id).toBe(true);
     }
-    expect(ZERO_POINTS.map((z) => z.id).sort()).toEqual(['ai-racecraft-0', 'ai-wear-1', 'car-sum-0', 'slick-wet-1', 'track-wear-1', 'tyre-c3-0']);
+    expect(ZERO_POINTS.map((z) => z.id).sort()).toEqual([
+      'ai-burn-noise-1', 'ai-lap-noise-1', 'ai-racecraft-0', 'ai-start-0', 'ai-stop-odds-1-0', 'ai-stop-odds-2-0', 'ai-wear-1', 'ai-wear-noise-1', 'car-sum-0', 'slick-wet-1', 'track-wear-1', 'tyre-c3-0',
+    ]);
   });
 
   it('every mean-over zero point names an explicit reference set with a game version and only existing profile ids, and only the car offsets have one', () => {

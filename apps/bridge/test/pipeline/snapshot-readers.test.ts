@@ -35,7 +35,9 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
 // unknown, and online AI fuel is unknown, so the segment's lap records changed (a ruled change, not a regression).
 // Recomputed at AIFUEL round 2 (race-model/aifuel c4fb8ea0): online AI fuel is as received again in live state and
 // judged per lap by the laps recorder, so the segment's lap records changed again (ruled, user 2026-12-02).
-const REFERENCE = '80808cebf307e3a3dbccc036cd76e5336c99458f1350e058d2ba044cef305826';
+// FIXRUN5 pre-steps (2026-12-08): the `race-hazard` feature's config gains R83's queue knobs (`scQueueMaxGapMs`,
+// `scQueueMaxGapChangeMs`, C47), so the effective config changed; with them reverted the old reference holds.
+const REFERENCE = 'b001c4a86c8985f8b79cc7eb84caa073c424ccf1588b9ada7619cccb32ba73b6';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */

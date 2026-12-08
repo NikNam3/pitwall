@@ -113,7 +113,7 @@ const pointOf = (fraction: number): Point => {
 const AT_CROSSING = 1e-9;
 
 /** A projection without facts: the lap filter's sources hold only the spans of its machines. */
-export const NO_FACTS ={ laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], appendedAt: {} } as const;
+export const NO_FACTS ={ laps: [], stints: [], pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], grid: [], appendedAt: {} } as const;
 
 /** The number of entries of the ascending `xs` at or below `x`. */
 const countAtOrBelow = (xs: readonly number[], x: number): number => {

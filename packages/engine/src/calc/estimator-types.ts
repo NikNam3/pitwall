@@ -38,11 +38,37 @@ export type ReadValue = (profile: ProfileId, key: EntryKey, session?: DeepReadon
 export type ProfileValues = Record<ProfileId, Record<EntryKey, ProfileValue>>;
 /**
  * One session's own value of one entry (contract change 5, math §8.1): a normal observation with its variance and
- * degrees of freedom, or counts against exposure (R43); its sensitivities to the values `read` gave.
+ * degrees of freedom, counts against exposure (R43), or a mixture's categorical draws (R87); its sensitivities to the
+ * values `read` gave.
  */
 export type Observation =
   | { kind: 'normal'; value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> }
-  | { kind: 'counts'; events: number; exposure: number; sensitivities: Record<ValueRef, number> };
+  | { kind: 'counts'; events: number; exposure: number; sensitivities: Record<ValueRef, number> }
+  | CategoricalObservation;
+/**
+ * A mixture's categorical draws in one session (R87, math §8.2; run5 revision §2.4): the session's events (a track's or
+ * a driver role's routine stops), each drawn from one of `levels` levels by log-odds against the last level, the
+ * reference. Its session values are the log-odds of every level but the reference, one entry each (`joint`, in level
+ * order: `pit-stop.levelOdds.1`, `.2` of a track, or `pit-stop.driverLevelOdds.1`, `.2` of a driver role); the
+ * observation is keyed under each ref of `joint` (the same object), and refinement updates those values jointly, by
+ * numeric integration over their (Student-t) levels against the events' multinomial likelihood, never coordinate-wise.
+ * - `posteriors[e][i]`: event e's posterior of level i given its measured value and the level values read
+ *   (`pit-stop.levelMs.<i>`, `.levelJitterMs`) under a flat prior over the levels; each row sums to 1, so it is the
+ *   event's likelihood of each level up to a factor;
+ * - `offsets[e][j]`: the log-odds of non-reference level j (the order of `joint`) that the values outside `joint` add
+ *   at event e (the driver role's odds when a track's odds are refined; the track's odds and the race's shift when a
+ *   role's are);
+ * - `sensitivities[ref][e][i]`: the change of `posteriors[e][i]` per unit of the read value `ref` (by secants, math
+ *   §8.1), for the level values the posteriors read.
+ */
+export type CategoricalObservation = {
+  kind: 'categorical';
+  levels: number;
+  joint: ValueRef[];
+  posteriors: number[][];
+  offsets: number[][];
+  sensitivities: Record<ValueRef, number[][]>;
+};
 /** A block's session values observed together (math §8.1), with their covariance and their sensitivities per value. */
 export type BlockObservation = { kind: 'normalBlock'; refs: ValueRef[]; values: number[]; covariance: number[][]; df: number; sensitivities: Record<ValueRef, Record<ValueRef, number>> };
 /**
@@ -76,6 +102,13 @@ export type Estimator<S> = {
    * `chainOrder` (P1).
    */
   levelReads?: readonly EstimatorId[];
+  /**
+   * Where `observe` reads its `levelReads`' session values (R88; run5 revision §1). Absent: on the session's own laps,
+   * as every estimator does (a race included). `'roundPush'`: at its round's push sessions, the session values formed
+   * from the round's push-session observations only (the race's own observation never enters its push reference);
+   * `driver-pace.race-mode` alone declares it, race mode being the gap between race pace and push pace.
+   */
+  levelsAt?: 'roundPush';
   /**
    * R68, R74, review M1: one setting group's data-only estimate: flat prior (no parent, no tShrink), its levels' τs
    * given (kind-1 entries only, review N2); what settingPool pools. Required for an estimator with an `isPerRaceLength`

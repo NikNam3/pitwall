@@ -93,12 +93,15 @@ const newestGameVersion = (sessions: readonly StoredSlice[]): string | null => {
   return newest?.gameVersion ?? null;
 };
 
-/** Every normal or counts observation of `o` as a number per ref (a block's as its marginals, a count as its rate). */
+/**
+ * Every normal or counts observation of `o` as a number per ref (a block's as its marginals, a count as its rate); a
+ * categorical one (R87) has no one number and is left out (FIXRUN5's worker decides what the preview shows of it).
+ */
 function observedNumbers(o: ReturnType<Estimator<unknown>['observe']>): [ValueRef, number][] {
   const out: [ValueRef, number][] = [];
   for (const [ref, x] of Object.entries(o.values) as [ValueRef, Observation][]) {
     if (x.kind === 'normal') out.push([ref, x.value]);
-    else if (x.exposure > 0) out.push([ref, x.events / x.exposure]);
+    else if (x.kind === 'counts' && x.exposure > 0) out.push([ref, x.events / x.exposure]);
   }
   for (const b of o.blocks) b.refs.forEach((ref, k) => out.push([ref, b.values[k] as number]));
   return out;
