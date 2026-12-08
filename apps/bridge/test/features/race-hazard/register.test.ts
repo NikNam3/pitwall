@@ -6,10 +6,12 @@ import { describe, expect, it } from 'vitest';
 import feature from '../../../src/features/race-hazard/register.ts';
 
 // the row's four and Q4 A's two scatters (user, 2026-11-24)
-const IDS = ['race-hazard.sc', 'race-hazard.vsc', 'race-hazard.sc-duration', 'race-hazard.vsc-duration', 'race-hazard.sc-duration-noise', 'race-hazard.vsc-duration-noise'];
+const IDS = ['race-hazard.sc', 'race-hazard.vsc', 'race-hazard.sc-duration', 'race-hazard.vsc-duration', 'race-hazard.sc-duration-noise', 'race-hazard.vsc-duration-noise',
+  // R83 (FIXRUN5 TERMS): the SC and VSC pace, the SC delta and the SC queue gap
+  'race-hazard.sc-pace', 'race-hazard.sc-delta', 'race-hazard.sc-queue', 'race-hazard.vsc-pace'];
 
 describe('race-hazard feature (E15)', () => {
-  it('registers the six estimators', () => {
+  it('registers the ten estimators', () => {
     expect((feature.estimators ?? []).map((e) => e.id).sort()).toEqual([...IDS].sort());
   });
 
