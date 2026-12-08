@@ -6,8 +6,9 @@
 // What each StopCost field reads (entry keys; math §2.4):
 // - laneMs        `pit-loss.laneMs.<condition>` of the track (green, vsc, sc);
 // - inLapShare    `pit-loss.inLapShare` of the track;
-// - stationary    the stop-level mixture (R87; ported: one level at `pit-stop.stopMs` of the car's driver role's profile, an
-//                 unassigned human: `driver:defaults`, C62c; FIXRUN5 rewrites these tests for the levels and odds);
+// - stationary    the stop-level mixture (R87): the track's `pit-stop.levelMs.<i>` and `.levelJitterMs`, the level
+//                 probabilities the softmax of the track's `pit-stop.levelOdds.<i>` + the car's driver role's
+//                 `pit-stop.driverLevelOdds.<i>` against level 3 (an unassigned human: `driver:defaults`, C62c);
 // - releaseGapMs  `pit-stop.releaseGapMs` of that profile.
 // `pit-stop.repairMs` enters no stop: none's policy says repair in Plan 2 (R41b).
 import { carId, known, unknown, type Association, type CarId, type EntryKey, type FrameNumber, type Known, type ProfileId, type ProfileValue, type ProfilesView, type StopCost, type StopTimeMixture } from '@pitwall/domain';
@@ -58,27 +59,70 @@ const values = (o: Record<ProfileId, Record<EntryKey, number>>): Values =>
 const LANE = { green: 16_500, vsc: 19_100, sc: 16_300 } as const;
 const SHARE = 0.4;
 
+/** The track's refined stop mixture (R87): three level times, the jitter, its odds of levels 1 and 2 against level 3. */
+const LEVELS = [2480, 2910, 3340] as const;
+const JITTER = 22;
+const TRACK_ODDS = [-1.0, -0.5] as const;
+/** Each driver role's refined odds relative to the track's. */
+const ROLE_ODDS: Record<ProfileId, readonly [number, number]> = {
+  'driver:ai:9': [0.3, -0.2],
+  'driver:ai:12': [0, 0],
+  'driver:ai:14': [-0.4, 0.1],
+  'driver:person:dr': [4, 0.5],
+  'driver:person:asym': [3, 1],
+  'driver:defaults': [2, 0],
+};
+const oddsOf = (driver: ProfileId): Record<EntryKey, number> => ({ 'pit-stop.driverLevelOdds.1': ROLE_ODDS[driver]![0], 'pit-stop.driverLevelOdds.2': ROLE_ODDS[driver]![1] });
+
+/** Level probabilities from log-odds against level 3: softmax of `[...logOdds, 0]`. */
+const softmax = (logOdds: readonly number[]): number[] => {
+  const e = [...logOdds, 0].map((x) => Math.exp(x));
+  const s = e.reduce((a, b) => a + b, 0);
+  return e.map((x) => x / s);
+};
+/** The mixture's probabilities for `driver`: the track's odds + the role's (the track's refined odds hold the race's shift). */
+const probabilitiesFor = (driver: ProfileId): number[] => softmax(TRACK_ODDS.map((t, i) => t + (ROLE_ODDS[driver]![i] as number)));
+
 /** The refined outputs by unit (each one's own entries). Every driver's repair time is large, so a cost holding it shows. */
 const REFINED: Record<string, Values> = {
   [PIT_LOSS_REFINED]: values({
     [TRACK]: { 'pit-loss.laneMs.green': LANE.green, 'pit-loss.laneMs.vsc': LANE.vsc, 'pit-loss.laneMs.sc': LANE.sc, 'pit-loss.inLapShare': SHARE },
   }),
   [PIT_STOP_REFINED]: values({
-    'driver:ai:9': { 'pit-stop.stopMs': 3320, 'pit-stop.noiseMs': 250, 'pit-stop.repairMs': 5200, 'pit-stop.releaseGapMs': 2000 },
-    'driver:ai:12': { 'pit-stop.stopMs': 3310, 'pit-stop.noiseMs': 260, 'pit-stop.repairMs': 5200, 'pit-stop.releaseGapMs': 2100 },
-    'driver:ai:14': { 'pit-stop.stopMs': 3330, 'pit-stop.noiseMs': 240, 'pit-stop.repairMs': 5200, 'pit-stop.releaseGapMs': 2200 },
-    'driver:person:dr': { 'pit-stop.stopMs': 2490, 'pit-stop.noiseMs': 400, 'pit-stop.repairMs': 9000, 'pit-stop.releaseGapMs': 1400 },
-    'driver:person:asym': { 'pit-stop.stopMs': 2500, 'pit-stop.noiseMs': 500, 'pit-stop.repairMs': 9000, 'pit-stop.releaseGapMs': 1500 },
-    'driver:defaults': { 'pit-stop.stopMs': 2480, 'pit-stop.noiseMs': 450, 'pit-stop.repairMs': 9000, 'pit-stop.releaseGapMs': 1800 },
+    [TRACK]: {
+      'pit-stop.levelMs.1': LEVELS[0],
+      'pit-stop.levelMs.2': LEVELS[1],
+      'pit-stop.levelMs.3': LEVELS[2],
+      'pit-stop.levelJitterMs': JITTER,
+      'pit-stop.levelOdds.1': TRACK_ODDS[0],
+      'pit-stop.levelOdds.2': TRACK_ODDS[1],
+    },
+    'driver:ai:9': { ...oddsOf('driver:ai:9'), 'pit-stop.repairMs': 5200, 'pit-stop.releaseGapMs': 2000 },
+    'driver:ai:12': { ...oddsOf('driver:ai:12'), 'pit-stop.repairMs': 5200, 'pit-stop.releaseGapMs': 2100 },
+    'driver:ai:14': { ...oddsOf('driver:ai:14'), 'pit-stop.repairMs': 5200, 'pit-stop.releaseGapMs': 2200 },
+    'driver:person:dr': { ...oddsOf('driver:person:dr'), 'pit-stop.repairMs': 9000, 'pit-stop.releaseGapMs': 1400 },
+    'driver:person:asym': { ...oddsOf('driver:person:asym'), 'pit-stop.repairMs': 9000, 'pit-stop.releaseGapMs': 1500 },
+    'driver:defaults': { ...oddsOf('driver:defaults'), 'pit-stop.repairMs': 9000, 'pit-stop.releaseGapMs': 1800 },
   }),
 };
 
 /** The run snapshot's values: the learned values without the levels; each differs from its refined one. */
 const SNAPSHOT: Values = values({
-  [TRACK]: { 'pit-loss.laneMs.green': 20_000, 'pit-loss.laneMs.vsc': 12_000, 'pit-loss.laneMs.sc': 9_000, 'pit-loss.inLapShare': 0.5 },
-  'driver:ai:9': { 'pit-stop.stopMs': 3000, 'pit-stop.releaseGapMs': 1000 },
-  'driver:person:asym': { 'pit-stop.stopMs': 2000, 'pit-stop.releaseGapMs': 1000 },
-  'driver:defaults': { 'pit-stop.stopMs': 2000, 'pit-stop.releaseGapMs': 1000 },
+  [TRACK]: {
+    'pit-loss.laneMs.green': 20_000,
+    'pit-loss.laneMs.vsc': 12_000,
+    'pit-loss.laneMs.sc': 9_000,
+    'pit-loss.inLapShare': 0.5,
+    'pit-stop.levelMs.1': 2000,
+    'pit-stop.levelMs.2': 2400,
+    'pit-stop.levelMs.3': 3000,
+    'pit-stop.levelJitterMs': 200,
+    'pit-stop.levelOdds.1': 2,
+    'pit-stop.levelOdds.2': 2,
+  },
+  'driver:ai:9': { 'pit-stop.driverLevelOdds.1': -3, 'pit-stop.driverLevelOdds.2': 3, 'pit-stop.releaseGapMs': 1000 },
+  'driver:person:asym': { 'pit-stop.driverLevelOdds.1': -3, 'pit-stop.driverLevelOdds.2': 3, 'pit-stop.releaseGapMs': 1000 },
+  'driver:defaults': { 'pit-stop.driverLevelOdds.1': -3, 'pit-stop.driverLevelOdds.2': 3, 'pit-stop.releaseGapMs': 1000 },
 });
 
 const PROFILES: ProfilesView = { snapshot: 'snap', association: ASSOCIATION, values: SNAPSHOT };
@@ -125,10 +169,15 @@ const costOf = (car: CarId, condition: 'green' | 'vsc' | 'sc' = 'green', v?: Eng
   expect(c, `car ${car} ${condition}`).toBeDefined();
   return c!;
 };
-/** The stop's level-3 time (R87's mixture; the pre-step's port holds every level at the role's stop time). */
-const stationaryMs = (c: StopCost): Known<number> => (c.stationary.known ? known(c.stationary.value.levelMs[2], c.stationary.at) : c.stationary);
 /** A one-level mixture: every level at `ms`, all the chance on level 3. */
 const oneLevel = (ms: number, jitterMs: number): Known<StopTimeMixture> => known({ levelMs: [ms, ms, ms], probabilities: [0, 0, 1], jitterMs }, 0);
+/** The stop's mixture (known). */
+const mixtureOf = (c: StopCost): StopTimeMixture => known$<StopTimeMixture>(c.stationary);
+/** `actual` equals `expected` element by element to 12 places. */
+const expectCloseAll = (actual: readonly number[], expected: readonly number[], what: string): void => {
+  expect(actual.length, what).toBe(expected.length);
+  actual.forEach((a, i) => expect(a, `${what} [${i}]`).toBeCloseTo(expected[i] as number, 12));
+};
 
 describe('stop-cost: the calculator (C42: no topic)', () => {
   it('is the unit `stop-cost`', () => {
@@ -136,18 +185,33 @@ describe('stop-cost: the calculator (C42: no topic)', () => {
     expect(STOP_COST).toBe('stop-cost');
   });
 
-  it('a human and an AI car in one session get 2.5 s and 3.3 s stationary from their roles', () => {
-    expect(known$(stationaryMs(costOf(HUMAN_CAR)))).toBe(2500);
-    expect(known$(stationaryMs(costOf(AI_CAR)))).toBe(3320);
+  it("the stationary time is the track's stop mixture (R87): its three level times and jitter, the stopping role's level probabilities", () => {
+    for (const [car, driver] of [
+      [AI_CAR, 'driver:ai:9'],
+      [HUMAN_CAR, 'driver:person:asym'],
+    ] as const) {
+      const m = mixtureOf(costOf(car));
+      expect([...m.levelMs], driver).toEqual([...LEVELS]);
+      expect(m.jitterMs, driver).toBe(JITTER);
+      expectCloseAll(m.probabilities, probabilitiesFor(driver), driver);
+      expect(m.probabilities.reduce((a, b) => a + b, 0), driver).toBeCloseTo(1, 12);
+    }
+  });
+
+  it('a human and an AI car in one session differ by their roles’ odds only: the person’s stops likelier at level 1', () => {
+    const human = mixtureOf(costOf(HUMAN_CAR));
+    const ai = mixtureOf(costOf(AI_CAR));
+    expect([...human.levelMs]).toEqual([...ai.levelMs]);
+    expect(human.probabilities[0]).toBeGreaterThan(ai.probabilities[0] + 0.5);
   });
 
   it('the role is the one at the frame: after a handover the AI’s, never the human who drove before', () => {
-    expect(known$(stationaryMs(costOf(AI_CAR)))).toBe(3320);
+    expectCloseAll(mixtureOf(costOf(AI_CAR)).probabilities, probabilitiesFor('driver:ai:9'), 'AI car');
     expect(known$(costOf(AI_CAR).releaseGapMs)).toBe(2000);
   });
 
   it('an unassigned human reads driver:defaults (C62c)', () => {
-    expect(known$(stationaryMs(costOf(UNASSIGNED)))).toBe(2480);
+    expectCloseAll(mixtureOf(costOf(UNASSIGNED)).probabilities, probabilitiesFor('driver:defaults'), 'unassigned');
     expect(known$(costOf(UNASSIGNED).releaseGapMs)).toBe(1800);
   });
 
@@ -178,7 +242,9 @@ describe('stop-cost: the calculator (C42: no topic)', () => {
 
   it('reads the refined values, never the run snapshot’s (C43: the levels are inside them)', () => {
     expect(known$(costOf(AI_CAR).laneMs)).toBe(16_500); // the snapshot holds 20 000
-    expect(known$(stationaryMs(costOf(AI_CAR)))).toBe(3320); // the snapshot holds 3000
+    expect([...mixtureOf(costOf(AI_CAR)).levelMs]).toEqual([...LEVELS]); // the snapshot holds 2000, 2400, 3000
+    expect(mixtureOf(costOf(AI_CAR)).jitterMs).toBe(JITTER); // the snapshot holds 200
+    expectCloseAll(mixtureOf(costOf(AI_CAR)).probabilities, probabilitiesFor('driver:ai:9'), 'AI car'); // the snapshot's odds differ
     expect(known$(costOf(AI_CAR).inLapShare)).toBeCloseTo(0.4, 12); // the snapshot holds 0.5
   });
 
@@ -193,7 +259,7 @@ describe('stop-cost: the calculator (C42: no topic)', () => {
     expect(reads).toContain('decisions');
     expect(reads).toContain('spans:car-driver');
     const guarded = known$<Costs>(stopCostCalculator.compute(guardedView(view(), reads, { unit: STOP_COST })));
-    expect(known$(stationaryMs(guarded[AI_CAR]!.green))).toBe(3320);
+    expect([...mixtureOf(guarded[AI_CAR]!.green).levelMs]).toEqual([...LEVELS]);
     expect(known$(guarded[HUMAN_CAR]!.sc.laneMs)).toBe(16_300);
   });
 });
@@ -228,7 +294,7 @@ describe('unknown → unknown (C3)', () => {
     const c = costOf(AI_CAR, 'green', view({ out: outputs({ [PIT_LOSS_REFINED]: unknown('notApplicable') }) }));
     expect(c.laneMs.known).toBe(false);
     expect(c.inLapShare.known).toBe(false);
-    expect(known$(stationaryMs(c))).toBe(3320);
+    expect([...mixtureOf(c).levelMs]).toEqual([...LEVELS]);
   });
 
   it('pit-stop’s refined output missing: stationary time and release gap unknown', () => {
@@ -240,11 +306,19 @@ describe('unknown → unknown (C3)', () => {
     expect(known$(c.laneMs)).toBe(LANE.green);
   });
 
-  it('a value it reads unknown', () => {
+  it('a value the mixture reads unknown: a level time, the jitter, a track odd or the role’s odd', () => {
     const stops = REFINED[PIT_STOP_REFINED]!;
-    const byProfile = { ...stops, 'driver:ai:9': { ...stops['driver:ai:9'], 'pit-stop.stopMs': { ...pv(0), value: unknown('insufficientData') } } };
-    const c = costOf(AI_CAR, 'green', view({ out: outputs({ [PIT_STOP_REFINED]: known({ byProfile }, 0) }) }));
-    expect(c.stationary.known).toBe(false);
+    const missing = { ...pv(0), value: unknown('insufficientData') };
+    for (const [profile, key] of [
+      [TRACK, 'pit-stop.levelMs.2'],
+      [TRACK, 'pit-stop.levelJitterMs'],
+      [TRACK, 'pit-stop.levelOdds.1'],
+      ['driver:ai:9', 'pit-stop.driverLevelOdds.2'],
+    ] as const) {
+      const byProfile = { ...stops, [profile]: { ...stops[profile], [key]: missing } };
+      const c = costOf(AI_CAR, 'green', view({ out: outputs({ [PIT_STOP_REFINED]: known({ byProfile }, 0) }) }));
+      expect(c.stationary.known, `${profile} ${key}`).toBe(false);
+    }
   });
 });
 
@@ -344,6 +418,12 @@ describe('stopCostOverLaps: the stop over its in-lap and out-lap (math §2.4)', 
   it('the tyre part is the lap path’s only: the stationary time and release gap are not scaled by the lap', () => {
     const slower = { ...COST, stationary: oneLevel(4320, 250) };
     expect(over(slower).totalMs - over().totalMs).toBeCloseTo(1000, 6);
+  });
+
+  it('a three-level mixture adds its mean stationary time Σ p_i · level_i to the out-lap (R87)', () => {
+    const mixture: Known<StopTimeMixture> = known({ levelMs: [2500, 2900, 3330], probabilities: [0.2, 0.3, 0.5], jitterMs: 20 }, 0);
+    const r = over({ ...COST, stationary: mixture });
+    expect(r.totalMs).toBeCloseTo(16_500 + 0.2 * 2500 + 0.3 * 2900 + 0.5 * 3330, 6);
   });
 
   it('unknown → unknown (C3)', () => {
