@@ -23,13 +23,41 @@ export type HeldOutSession = { ref: SessionRef; slice: DeepReadonly<SessionSlice
  * `predicted` = the estimate from every other training session; `measured` = the held-out session's own value
  * (`observe`); `z` = (measured − predicted) / √(predicted.total² + the observation's variance); `role` = the profile's driver role.
  */
-export type HeldOutRow = { held: string; profile: ProfileId; key: EntryKey; role: HeldOutRole; predicted: ProfileValue; measured: Known<number>; z: Known<number> };
+export type HeldOutRow = {
+  held: string;
+  profile: ProfileId;
+  key: EntryKey;
+  role: HeldOutRole;
+  predicted: ProfileValue;
+  measured: Known<number>;
+  z: Known<number>;
+  /**
+   * The measured value's PIT under the row's predictive (D1, D2, R87; FIXRUN5 test-phase type): a normal row's the new
+   * session's start convolved with the observation's variance; a count row's randomised; a stop row's its mixture's.
+   * Inside the 80 % interval: in [0.1, 0.9].
+   */
+  pit?: Known<number>;
+  /** A count row's exposure E (D2): `measured` its events N, `predicted` E · λ̂ (the fold's rate at the held setting). */
+  exposure?: number;
+};
 
 /** A held-out row's driver role (handoff §7a): an AI driver's profile, a person's, or none (every other profile). */
 export type HeldOutRole = 'ai' | 'human' | 'none';
 
 /** The held-out numbers of a part of the rows. */
-export type HeldOutSummary = { meanAbs: Known<number>; coverage80: Known<number>; n: number };
+export type HeldOutSummary = {
+  meanAbs: Known<number>;
+  coverage80: Known<number>;
+  n: number;
+  /**
+   * The per-session (cluster) coverage beside the row coverage (D13; FIXRUN5 test-phase type): `clusters` the held-out
+   * units (`HeldOutRow.held`) with a scored row; `clusterCoverage80` the mean over them of each unit's share of its rows
+   * inside; `clusterSe` the sample standard deviation of those shares / √clusters (unknown below two clusters).
+   */
+  clusters?: number;
+  clusterCoverage80?: Known<number>;
+  clusterSe?: Known<number>;
+};
 
 /**
  * The check's result: every held-out value; `n` the values with a known z; `meanAbs` their mean |measured − predicted|
@@ -38,7 +66,7 @@ export type HeldOutSummary = { meanAbs: Known<number>; coverage80: Known<number>
  * prediction from the rest, so no row and not counted in `n`). Without a known z (`n` = 0), `meanAbs` and `coverage80`
  * are `unknown('insufficientData')` (C3).
  */
-export type HeldOutResult = {
+export type HeldOutResult = Pick<HeldOutSummary, 'clusters' | 'clusterCoverage80' | 'clusterSe'> & {
   perHeldOut: HeldOutRow[];
   meanAbs: Known<number>;
   coverage80: Known<number>;
@@ -49,6 +77,8 @@ export type HeldOutResult = {
   byRole: Record<HeldOutRole, HeldOutSummary>;
   /** The rows split by their held-out session's race-length setting, pooled across tracks (R50, R56). */
   byRaceLength: Record<RaceLength | 'unknown', HeldOutSummary>;
+  /** The pooled line of a count estimator's rows (D2; FIXRUN5 test-phase type): ΣN against ΣE·λ̂; absent without count rows. */
+  pooledCounts?: { events: number; expected: number };
 };
 
 /** A held-out session's name in `HeldOutRow.held`: `<sessionUid>/<weekendId>`. */

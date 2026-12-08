@@ -4,7 +4,8 @@
 //   from: each `levelReads` entry at that session's own value (`sessionValue`: the fold's learned value updated by the
 //   observations of the sessions of that round that started before it and its own (CHECKEARLY, user ruling
 //   2026-12-01; ported: the oracle read every session of the round), the fold's τs), every other read at the fold's
-//   learned value (else declared); `predicted` stays the fold's learned value. Oracle: a from-scratch `sessionValue` of
+//   learned value (else declared); `predicted` = the new session's start from the fold's learned value, the PIT from it
+//   (D1, FIXRUN5; ported: it was the fold's learned value, z its score). Oracle: a from-scratch `sessionValue` of
 //   the held-out session with the fold's values (`held-oracle.ts`; leave session and leave round; the AI stage and the
 //   human stage, which reads the AI stage's session values);
 // - the planted offsets come back: the downstream toy's held-out value of the session at its own level is the driver's
@@ -20,7 +21,7 @@ import { runChain, sessionName, type ChainInput, type ChainSession } from '../..
 import { AI, chainInput, PERSON, sessionRef, TRACK } from '../learn/support.ts';
 import { HI_LEVEL, LEVEL_KEY, levelToys, levelWorld, PLANTED, toys, WARM_KEY, world } from './fold-world.ts';
 // the check's definitions, the oracle and the ruling's read (CHECKEARLY: a held session reads its round's earlier sessions)
-import { earlierOf, foldRead, LEAVES, oracleLevel, roundOf, rowsWith, rulingRead, unitsOf } from './held-oracle.ts';
+import { earlierOf, expectRowsClose, foldRead, LEAVES, oracleLevel, roundOf, rowsWith, rulingRead, unitsOf } from './held-oracle.ts';
 
 /** The level world's chain input: four rounds at ≈ 1000 and round `hi`, whose race alone runs at `HI_LEVEL`. */
 const levelInput = (): ChainInput => chainInput({ ...levelToys(), sessions: levelWorld(4) });
@@ -74,16 +75,8 @@ describe('heldOutChain: a levelReads estimator reads each held-out session at it
       expect(want.every((r) => r.key === WARM_KEY)).toBe(true);
       // both stages: the AI drivers' rows and the person's (the human stage reads the AI stage's session values)
       expect(want.some((r) => r.held === (leave === 'session' ? HI : 'hi') && r.profile === PERSON)).toBe(true);
-      got.forEach((r, i) => {
-        const w = want[i] as HeldOutRow;
-        expect([r.held, r.profile, r.key, r.role], `row ${i}`).toEqual([w.held, w.profile, w.key, w.role]);
-        close(value(r.measured), value(w.measured), `${w.held} ${w.profile} measured`);
-        // predicted stays the fold's learned value
-        close(value(r.predicted.value), value(w.predicted.value), `${w.held} ${w.profile} predicted`);
-        close(r.predicted.total, w.predicted.total, `${w.held} ${w.profile} total`);
-        expect(r.z.known, `${w.held} ${w.profile} z known`).toBe(w.z.known);
-        if (r.z.known && w.z.known) close(r.z.value, w.z.value, `${w.held} ${w.profile} z`);
-      });
+      // predicted: the new session's start from the fold's learned value (D1, FIXRUN5); the PIT from it
+      expectRowsClose(got, want, 'toy-warm');
     });
 
     it(`the planted offsets come back: the session at its own level gives each driver its offset from that level, not the level's step on top (leave ${leave})`, () => {
@@ -113,13 +106,14 @@ describe('heldOutChain: an estimator without levelReads gives the same rows as t
   ];
   for (const w of worlds) {
     for (const leave of LEAVES) {
-      it(`its rows deep-equal today's definition, every read the fold's learned value (${w.label}, leave ${leave})`, () => {
+      // ported (FIXRUN5, D1): deep equality became row-by-row closeness, the PIT a quadrature's
+      it(`its rows equal today's definition, every read the fold's learned value (${w.label}, leave ${leave})`, () => {
         const input = w.input();
         const today = rowsWith(input, leave, (_e, fold) => foldRead(input, fold));
         const result = heldOutChain(input, leave);
         const plain = chainOrder(input.estimators).filter((e) => (e.levelReads ?? []).length === 0);
         expect(plain.length).toBeGreaterThan(0);
-        for (const e of plain) expect(result.byEstimator[e.id]?.perHeldOut, e.id).toEqual(today.get(e.id));
+        for (const e of plain) expectRowsClose(result.byEstimator[e.id]?.perHeldOut ?? [], today.get(e.id) ?? [], e.id);
       });
     }
   }
