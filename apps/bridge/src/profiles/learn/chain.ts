@@ -79,6 +79,8 @@ export type ChainInput = {
   stats: StatsCache;
   entries: readonly EntryDeclaration[];
   rulesVersion: string;
+  /** The profiles in the store (R85): every one of an entry's type gets a value, deferred entries excepted; one without data its parent ± spread. */
+  profiles?: readonly ProfileId[];
 };
 
 /**
@@ -114,7 +116,19 @@ export type SessionLevels = Record<Stage, Record<EstimatorId, Record<string, Pro
  * `listing`: the check's session listing (the stored order), which breaks a tie in start time: the session listed
  * earlier started before (supervisor Q1 a); default the run's sessions, then the held ones.
  */
-export type RunOptions = { held?: readonly ChainSession[]; listing?: readonly ChainSession[] };
+export type RunOptions = {
+  held?: readonly ChainSession[];
+  listing?: readonly ChainSession[];
+  /** D6: per held session (by `sessionName`), the window starts it also observes itself as of (only its laps on frames before each); results under `heldAsOfName(name, frame)`. */
+  heldAsOf?: Readonly<Record<string, readonly number[]>>;
+};
+
+/** D6: the `held` key of a held session observed as of a window start (its laps before `frame` only). Type-only stub (FIXRUN5 CHAIN, test phase). */
+export const heldAsOfName = (name: string, frame: number): string => {
+  void name;
+  void frame;
+  throw new Error('heldAsOfName: not implemented (FIXRUN5 CHAIN)');
+};
 
 /** The two stages (math §9.4, R44): AI-driven frames first, then human-driven ones with every AI-stage value fixed. */
 export type Stage = 'ai' | 'human';

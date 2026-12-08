@@ -488,47 +488,58 @@ describe('runChain: reads along the chain (R40, R44; review I5; math §8.1)', ()
     for (const c of estimates) for (const r of readsOf(c.read, TRACK, 'toy.u')) if (r.session !== undefined) expect(num(r.value), r.session).not.toBe(learnedU);
   });
 
-  it('race mode\'s observation reads the round level given the push sessions, never one push session\'s value (review I5)', () => {
-    const log: ToyLog = [];
-    const estimators = [
-      toy({ id: 'toy-level', key: 'toy.level', who: 'driver', log }),
-      toy({ id: 'toy-mode', key: 'toy.mode', who: 'driver', log, reads: ['toy-level'], levelReads: ['toy-level'], minus: (read, p) => num(read(p, 'toy.level')) }),
-      // a reader of toy-mode's session values, so the chain computes them (only a levelReads-named estimator's are)
-      toy({ id: 'toy-r', key: 'toy.r', who: 'track', log, reads: ['toy-mode'], levelReads: ['toy-mode'] }),
-    ];
-    const entries = [
-      entry('toy.level', 'driver', { estimator: 'toy-level', kind: 1, teaches: ['practice', 'qualifying'] }),
-      entry('toy.mode', 'driver', { estimator: 'toy-mode', kind: 1, teaches: ['race'] }),
-      entry('toy.r', 'track', { estimator: 'toy-r' }),
-    ];
-    // four rounds of practice, qualifying and race; round r1's push pace 40 above the others'
-    const sessions = [1, 2, 3, 4].flatMap((r) => {
-      const push = r === 1 ? 1040 : 1000;
-      return [
-        toySession({ uid: 10 * r + 1, kind: 'practice', round: `r${r}`, slots: field({ base: push, wobble: 2 }) }),
-        toySession({ uid: 10 * r + 2, kind: 'qualifying', round: `r${r}`, slots: field({ base: push + 3, wobble: 2 }) }),
-        toySession({ uid: 10 * r + 3, kind: 'race', round: `r${r}`, slots: field({ base: 1100, wobble: 2 }) }),
+  it('race mode\'s observation reads the round level given the push sessions (its declared roundPush), never one push session\'s value, never the race\'s own (review I5; R88, review 3 N2)', () => {
+    // ported (FIXRUN5 CHAIN): the round read is now race mode's declared `levelsAt: 'roundPush'`, no longer inferred from
+    // `teaches`; the race's own session value of the level (R88) is a different value the read never takes
+    const world = (raceBase: number) => {
+      const log: ToyLog = [];
+      const estimators = [
+        toy({ id: 'toy-level', key: 'toy.level', who: 'driver', log }),
+        toy({ id: 'toy-mode', key: 'toy.mode', who: 'driver', log, reads: ['toy-level'], levelReads: ['toy-level'], levelsAt: 'roundPush', minus: (read, p) => num(read(p, 'toy.level')) }),
+        // a reader of toy-mode's session values, so the chain computes them (only a levelReads-named estimator's are)
+        toy({ id: 'toy-r', key: 'toy.r', who: 'track', log, reads: ['toy-mode'], levelReads: ['toy-mode'] }),
       ];
-    });
-    const result = run({ estimators, sessions, entries });
+      const entries = [
+        entry('toy.level', 'driver', { estimator: 'toy-level', kind: 1, teaches: ['practice', 'qualifying'] }),
+        entry('toy.mode', 'driver', { estimator: 'toy-mode', kind: 1, teaches: ['race'] }),
+        entry('toy.r', 'track', { estimator: 'toy-r' }),
+      ];
+      // four rounds of practice, qualifying and race; round r1's push pace 40 above the others'
+      const sessions = [1, 2, 3, 4].flatMap((r) => {
+        const push = r === 1 ? 1040 : 1000;
+        return [
+          toySession({ uid: 10 * r + 1, kind: 'practice', round: `r${r}`, slots: field({ base: push, wobble: 2 }) }),
+          toySession({ uid: 10 * r + 2, kind: 'qualifying', round: `r${r}`, slots: field({ base: push + 3, wobble: 2 }) }),
+          toySession({ uid: 10 * r + 3, kind: 'race', round: `r${r}`, slots: field({ base: raceBase, wobble: 2 }) }),
+        ];
+      });
+      return { log, result: run({ estimators, sessions, entries }) };
+    };
     const p = AI[0] as ProfileId;
     const race = nameOf(13);
-    const observed = callsOf(log, 'toy-mode', 'observe').filter((c) => !c.human && c.sessions.length === 1 && c.sessions[0] === race);
-    expect(observed.length).toBeGreaterThan(0);
-    const level = observed.flatMap((c) => readsOf(c.read, p, 'toy.level'));
+    const levelReadsOf = (log: ToyLog): Read[] =>
+      callsOf(log, 'toy-mode', 'observe')
+        .filter((c) => !c.human && c.sessions.length === 1 && c.sessions[0] === race)
+        .flatMap((c) => readsOf(c.read, p, 'toy.level'));
+    const { log, result } = world(1100);
+    const level = levelReadsOf(log);
     expect(level.length).toBeGreaterThan(0);
-    const roundLevel = num(result.bySession[race]?.[p]?.['toy.level']);
+    const learned = num(result.values[p]?.['toy.level']);
     const practice = num(result.bySession[nameOf(11)]?.[p]?.['toy.level']);
     const qualifying = num(result.bySession[nameOf(12)]?.[p]?.['toy.level']);
-    expect(level.some((r) => num(r.value) === roundLevel)).toBe(true);
+    // the race's own session value of the level (R88): every session observes its levels on its own laps
+    const own = result.bySession[race]?.[p]?.['toy.level'];
+    expect(own, 'the race observes its own level (R88)').toBeDefined();
     for (const r of level) {
       expect(num(r.value)).not.toBe(practice);
       expect(num(r.value)).not.toBe(qualifying);
+      expect(num(r.value), 'race mode never reads the race\'s own level').not.toBe(num(own));
     }
-    expect(roundLevel).not.toBe(practice);
-    expect(roundLevel).not.toBe(qualifying);
-    // the round's push sessions moved it above the learned value
-    expect(roundLevel).toBeGreaterThan(num(result.values[p]?.['toy.level']));
+    // the round's push sessions moved the read above the learned value
+    expect(level.some((r) => num(r.value) > learned + 10)).toBe(true);
+    // roundPush: from the round's push-session observations only, so the race's laps never move it (review 3 N2)
+    const slower = levelReadsOf(world(1300).log);
+    expect(new Set(slower.map((r) => num(r.value)))).toEqual(new Set(level.map((r) => num(r.value))));
   });
 });
 
