@@ -22,8 +22,13 @@ export const SC = 'wear-terms.neutralised.sc';
 export const VSC = 'wear-terms.neutralised.vsc';
 export const DRYING = 'wear-terms.dryingPerS';
 export const HEAT = 'wear-terms.heatPerC';
-/** The driver's learned log scatter of one lap's wear around its prediction (E12's catalogue entry; supervisor ruling). */
-export const LAP_NOISE = 'wear-factors.lapNoise';
+/**
+ * The driver's learned log scatter of one lap's wear around its prediction (E12's catalogue entry; supervisor ruling),
+ * as R84 holds it: the track's field lap noise × the driver's factor against it.
+ */
+export const FIELD_LAP_NOISE = 'wear-factors.fieldLapNoise';
+export const DRIVER_LAP_NOISE = 'wear-factors.driverLapNoiseFactor';
+export const LAP_NOISE = FIELD_LAP_NOISE;
 
 /** The estimator ids (entry-keys §1, last column; F8's split of `wear-terms.neutralised`). */
 export const IDS = { sc: 'wear-terms.neutralised-sc', vsc: 'wear-terms.neutralised-vsc' } as const;
@@ -216,8 +221,8 @@ export const SIM_DRIVERS: readonly ProfileId[] = FIELD.map((c) => aiDriverOf(c.s
 
 /**
  * The declared defaults of every `wear-terms` and `wear-factors` entry as a run snapshot holds them (each-scoped on its
- * type's population and on each of `profiles` of its type, population-scoped on its holder), plus each driver's and
- * the driver populations' lap noise (`LAP_NOISE`, `noise` ± 0.01).
+ * type's population and on each of `profiles` of its type, population-scoped on its holder), plus the lap noise (R84:
+ * each track's and the track population's field `noise` ± 0.01, each driver's and the driver populations' factor 1).
  */
 export const declaredValues = (profiles: readonly ProfileId[] = [TRACK, ...SIM_TYRES, ...SIM_DRIVERS, PERSON, 'tyre:7', 'tyre:8'], noise = 0.05): ProfileValues => {
   const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
@@ -229,7 +234,9 @@ export const declaredValues = (profiles: readonly ProfileId[] = [TRACK, ...SIM_T
     const holders = e.scope === 'population' ? [e.holder ?? population[e.type] ?? 'tyre:population'] : [population[e.type] ?? 'tyre:population', ...(e.type === 'driver' ? ['driver:defaults'] : []), ...ofType(e.type)];
     for (const h of holders) (out[h] ??= {})[e.key] = v;
   }
-  for (const d of [...ofType('driver'), 'driver:ai-population', 'driver:defaults']) (out[d] ??= {})[LAP_NOISE] = pv(noise, 0.01);
+  // R84: a driver's lap noise = the track's field (`noise`) × the driver's factor (1)
+  for (const t of [...ofType('track'), 'track:population']) (out[t] ??= {})[FIELD_LAP_NOISE] = pv(noise, 0.01);
+  for (const d of [...ofType('driver'), 'driver:ai-population', 'driver:defaults']) (out[d] ??= {})[DRIVER_LAP_NOISE] = pv(1, 0.01 / noise);
   return out;
 };
 
