@@ -16,7 +16,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ProfileId, ProfileValue } from '@pitwall/domain';
 import { chainOrder } from '@pitwall/engine/readers';
-import { heldName, heldOutChain, heldOutChainOnThreads, type HeldOutRow } from '../../../src/profiles/check/held-out.ts';
+import { heldName, heldOutChain, heldOutChainOnThreads } from '../../../src/profiles/check/held-out.ts';
 import { runChain, sessionName, type ChainInput, type ChainSession } from '../../../src/profiles/learn/chain.ts';
 import { AI, chainInput, PERSON, sessionRef, TRACK } from '../learn/support.ts';
 import { HI_LEVEL, LEVEL_KEY, levelToys, levelWorld, PLANTED, toys, WARM_KEY, world } from './fold-world.ts';
