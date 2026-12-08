@@ -5,3 +5,5 @@
 
 /** The unit id (C80: the folder's kebab-case name; its entries' `owner`). */
 export const RACE_START = 'race-start';
+
+export * from './stubs.ts';
