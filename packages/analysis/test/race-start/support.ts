@@ -36,7 +36,7 @@ import { pv } from '../../../engine/test/support/profile-values.ts';
 import type { Simulated } from '../../../engine/test/support/estimator-properties.ts';
 import { ALL_ENTRIES, lapFormulaMs, sliceOf, type LossCurveMs } from '../../src/index.ts';
 import { curveOf, declaredValues, merged, normal, OFFSET, CODE } from '../tyre-pace/support.ts';
-import { AI_DRIVERS, aiDriverOf, CARS, carOfSlot, LOSS_SCALE, personOf, warmValues } from '../tyre-warmup/support.ts';
+import { AI_DRIVERS, aiDriverOf, carOfSlot, LOSS_SCALE, personOf, warmValues } from '../tyre-warmup/support.ts';
 
 export { CTX, merged, normal, statistics } from '../tyre-pace/support.ts';
 export { AI_DRIVERS, aiDriverOf, CARS, carOfSlot, personOf } from '../tyre-warmup/support.ts';
