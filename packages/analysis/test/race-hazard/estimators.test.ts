@@ -95,8 +95,9 @@ const ROWS = [
 ] as const;
 
 describe('race-hazard estimators: the declaration (P0 catalogue, entry-keys §3, design §8)', () => {
-  it('holds exactly the six estimators of the row and Q4 A (the two scatters)', () => {
-    expect([...(RACE_HAZARD_ESTIMATORS ?? [])].map((e) => e.id).sort()).toEqual(Object.values(IDS).sort());
+  it('holds exactly the six estimators of the row and Q4 A (the two scatters) and R83’s four (run5 revision §2.2: `pace.test.ts`)', () => {
+    const r83 = ['race-hazard.sc-pace', 'race-hazard.sc-delta', 'race-hazard.sc-queue', 'race-hazard.vsc-pace'];
+    expect([...(RACE_HAZARD_ESTIMATORS ?? [])].map((e) => e.id).sort()).toEqual([...Object.values(IDS), ...r83].sort());
   });
 
   for (const row of ROWS) {
