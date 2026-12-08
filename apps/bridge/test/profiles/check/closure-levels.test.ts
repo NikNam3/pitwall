@@ -97,7 +97,8 @@ describe('closureFolds: a held round at its own level closes within noise (CLOSU
     }
   });
 
-  it("round hi's race, which teaches no base lap, closes through its round's practice (the round level), not its own laps", () => {
+  // ported (FIXRUN5 D6, R88): the race also observes its own laps before each window, at the same level here
+  it("round hi's race, which teaches no base lap, closes at its round's level (its practice, and its own laps before each window)", () => {
     const folds = closureFolds(world.sessions, world.chain, memoryStatsCache(), [BASE_ID]);
     const race = roundOf(folds, 'hi').find((f) => f.slice.kind === 'race') as ClosureSession;
     expect(race).toBeDefined();

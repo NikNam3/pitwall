@@ -33,13 +33,45 @@ export function levelEntries(kind?: EntryDeclaration['kind']): readonly EntryDec
   return ALL_ENTRIES.map((e) => (e.key === BASE_KEY ? { ...e, estimator: BASE_ID, ...(kind !== undefined && { kind }) } : e));
 }
 
-/** The planted values the declared defaults leave as they are: the track's τs and its evolution 0 (every setting). */
-function overrides(): Record<ValueRef, ProfileValue> {
+// ---------------------------------------------------------------------------------------------------------------------
+// FIXRUN5 lane CHECK (run5 revision §2.1, §2.2, §2.4; D6, D7, D14): the run5 terms planted (`terms`), each a test's
+// value (never a research number): the standing start (`race-start.*`, R82), the neutralised laps (`race-hazard.*`,
+// R83: every car runs in the queue, 10 ms behind the car ahead, so every SC lap is a queue lap at T_s · scPaceFactor and
+// every VSC lap at T_s · vscPaceFactor), the stops (the lane losses per condition, the in-lap share, every stop level at
+// one time so the mixture's mean is that time whatever the odds, R87), and slot `SC_STOPPER`'s stop under the SC (its
+// in- and out-lap the SC's laps 20 and 21, D7).
+
+/** The planted standing start (R82): lap 1's extra at grid slot 1, per slot behind it, lap 2's extra (every driver's own 0). */
+export const START = { lap1Ms: 2_000, gridSlopeMs: 400, lap2Ms: 800 } as const;
+/** The planted neutralised pace (R83): the SC queue's and the VSC's factors of T_s, the closing pace, the queue gap. */
+export const NEUTRAL = { scPaceFactor: 1.4, vscPaceFactor: 1.3, scDeltaFactor: 1.15, scQueueGapMs: 10 } as const;
+/** The planted stops (R86, R87): the lane loss per condition, the in-lap share, the one stationary time of every level. */
+export const STOP = { green: 20_000, vsc: 15_000, sc: 12_000, inLapShare: 0.3, stationaryMs: 2_500 } as const;
+/** The slot that stops under the SC (in-lap 20, out-lap 21). */
+export const SC_STOPPER = 1;
+
+/** The planted values the declared defaults leave as they are: the track's τs and its evolution 0 (every setting); with `terms` the run5 terms. */
+function overrides(o: ClosureWorldArgs = {}): Record<ValueRef, ProfileValue> {
   const out: Record<ValueRef, ProfileValue> = {
-    [ref(LEVEL_TRACK, `${BASE_KEY}.tauRound`)]: pv(TAU_ROUND, 1e-6),
-    [ref(LEVEL_TRACK, `${BASE_KEY}.tauSession`)]: pv(TAU_SESSION, 1e-6),
+    [ref(LEVEL_TRACK, `${BASE_KEY}.tauRound`)]: pv(o.tau?.round ?? TAU_ROUND, 1e-6),
+    [ref(LEVEL_TRACK, `${BASE_KEY}.tauSession`)]: pv(o.tau?.session ?? TAU_SESSION, 1e-6),
   };
-  for (const k of ['track-evolution.evolution', ...RACE_LENGTHS.map((rl) => `track-evolution.evolution#${rl}`)]) out[ref(LEVEL_TRACK, k)] = pv(0, 1e-9);
+  const plant = (profile: ProfileId, key: EntryKey, value: number): void => {
+    for (const k of [key, ...RACE_LENGTHS.map((rl) => `${key}#${rl}`)]) out[ref(profile, k)] = pv(value, 1e-9);
+  };
+  plant(LEVEL_TRACK, 'track-evolution.evolution', 0);
+  if (o.terms === true) {
+    plant(LEVEL_TRACK, 'race-start.lap1Ms', START.lap1Ms);
+    plant(LEVEL_TRACK, 'race-start.lap2Ms', START.lap2Ms);
+    plant('track:population', 'race-start.gridSlopeMs', START.gridSlopeMs);
+    for (const [k, v] of Object.entries(NEUTRAL)) plant(LEVEL_TRACK, `race-hazard.${k}`, v);
+    plant(LEVEL_TRACK, 'pit-loss.laneMs.green', STOP.green);
+    plant(LEVEL_TRACK, 'pit-loss.laneMs.vsc', STOP.vsc);
+    plant(LEVEL_TRACK, 'pit-loss.laneMs.sc', STOP.sc);
+    plant(LEVEL_TRACK, 'pit-loss.inLapShare', STOP.inLapShare);
+    for (const i of [1, 2, 3]) plant(LEVEL_TRACK, `pit-stop.levelMs.${i}`, STOP.stationaryMs);
+    plant(LEVEL_TRACK, 'pit-stop.levelJitterMs', 20);
+  }
   return out;
 }
 
@@ -48,9 +80,9 @@ function overrides(): Record<ValueRef, ProfileValue> {
  * `declaredValue` of an entry the profile holds), each value read once. The track files are built once, not per read
  * (`declaredOf` builds them on every read: most of the world's build; task CTSLOW).
  */
-function declaredWorld(entries: readonly EntryDeclaration[]): ReadValue {
+function declaredWorld(entries: readonly EntryDeclaration[], o: ClosureWorldArgs = {}): ReadValue {
   const byKey = new Map(entries.map((e) => [e.key, e]));
-  const planted = overrides();
+  const planted = overrides(o);
   const sources = { tracks: trackFiles(), ratings: RATINGS };
   const memo = new Map<ValueRef, ProfileValue | undefined>();
   return (profile, key) => {
@@ -90,8 +122,9 @@ type BaseStat = readonly { name: string; track: ProfileId; n: number; sum: numbe
 const covers = (frame: number, ranges: readonly { from: number; to?: number }[]): boolean => ranges.some((r) => frame >= r.from && (r.to === undefined || frame < r.to));
 
 /**
- * `toy-base`: per AI lap of a clean lap (no stop, no neutralisation) T = (lap − the formula at T = 0) / (its slope in
- * T), the other terms the planted ones; pooled with the known noise, shrunk toward its declared default (a root).
+ * `toy-base`: per AI lap of a clean lap (no stop, no neutralisation, no race lap 1 or 2) T = (lap − the formula at T =
+ * 0) / (its slope in T), the other terms the planted ones; pooled with the known noise, shrunk toward its declared
+ * default (a root).
  */
 function baseEstimator(values: (slot: number) => LapValues): Estimator<BaseStat> {
   const pooled = (s: BaseStat, p: ProfileId) => {
@@ -120,10 +153,14 @@ function baseEstimator(values: (slot: number) => LapValues): Estimator<BaseStat>
       const race = slice.kind === 'race';
       for (const l of slice.projection.laps) {
         if (l.inLap || l.outLap || l.scShare > 0 || l.vscShare > 0) continue;
+        // a race's laps 1–2 hold the standing start (FIXRUN5, R82), which the toy's formula does not
+        if (race && l.lapNumber <= 2) continue;
         const slot = l.carId as number;
         const frames = slice.roleFrames.find((r) => (r.car as number) === slot);
         if (frames === undefined || !covers(l.frame as number, frames.ai)) continue;
-        const state = stateOf(l.lapNumber, slot, race);
+        // the lap's state from its own record (`stateOf`'s, whatever lap the car stopped on)
+        const known_ = (k: { known: boolean; value?: number }): number => (k.known ? (k.value as number) : Number.NaN);
+        const state = { ...stateOf(l.lapNumber, slot, race), setAgeLaps: l.tyreAgeAtStart, wearPct: known_(l.wearAtStartPct.fl), fuelKg: known_(l.fuelAtStartKg) };
         const v = values(slot);
         const at0 = lapFormulaMs({ ...v, baseMs: 0 }, state);
         const slope = lapFormulaMs({ ...v, baseMs: 1 }, state) - at0;
@@ -196,7 +233,16 @@ function levelReader(): Estimator<never[]> {
  * `measure` throws inside a fold thread (`fold-worker.ts`, its `workerData.foldWorker`), so a statistic a thread
  * measured instead of reading it from the handed-over ones fails the run (CLOSURETHREADS).
  */
-export type ClosureWorldArgs = { baseKind?: EntryDeclaration['kind']; guardThreads?: boolean };
+export type ClosureWorldArgs = {
+  baseKind?: EntryDeclaration['kind'];
+  guardThreads?: boolean;
+  /** The run5 terms planted in the model and the races (FIXRUN5; see `START`, `NEUTRAL`, `STOP`, `SC_STOPPER`). */
+  terms?: boolean;
+  /** Round `round`'s race's laps from `fromLap` on run `gap` (a fraction of T) above its round's level (D6: a level change within the race). */
+  jump?: { round: string; fromLap: number; gap: number };
+  /** The track's planted τs of T (fractions of T; default `TAU_ROUND`, `TAU_SESSION`). */
+  tau?: { round: number; session: number };
+};
 
 /** Whether this module runs inside a fold thread (`fold-worker.ts` starts each with `workerData.foldWorker`). */
 const inFoldThread = (): boolean => (workerData as { foldWorker?: unknown } | null)?.foldWorker === true;
@@ -221,11 +267,28 @@ export type WorldRound = { round: string; levelMs: number };
  */
 export function closureWorld(rounds: readonly WorldRound[], o: ClosureWorldArgs = {}): { sessions: ChainSession[]; chain: Omit<ChainInput, 'sessions' | 'stats'> } {
   const entries = levelEntries(o.baseKind);
-  const declared = declaredWorld(entries);
+  const declared = declaredWorld(entries, o);
   const values = modelValues(entries, declared);
+  const terms = o.terms === true;
+  const jump = o.jump;
   const sessions: ChainSession[] = rounds.flatMap((r, i) =>
     (['practice', 'race'] as const).map((kind, j) => {
-      const slice = raceSlice({ uid: `${r.round}-${kind}`, kind, round: r.round, seed: 11 + 2 * i + j, values: (slot) => ({ ...values(slot), baseMs: r.levelMs }) });
+      const slice = raceSlice({
+        uid: `${r.round}-${kind}`,
+        kind,
+        round: r.round,
+        seed: 11 + 2 * i + j,
+        values: (slot) => ({ ...values(slot), baseMs: r.levelMs }),
+        ...(jump !== undefined && kind === 'race' && r.round === jump.round && { lapShift: (n: number) => (n >= jump.fromLap ? jump.gap : 0) }),
+        ...(terms && {
+          // the standing start at each car's grid slot (`raceSlice`'s default: slot + 1), every driver's own term 0
+          startMs: (n: number, slot: number) => (n === 1 ? START.lap1Ms + START.gridSlopeMs * slot : START.lap2Ms),
+          // a neutralised lap: T_s times the queue's or the VSC's factor (every car in the queue)
+          neutralisedMs: (_n: number, _slot: number, k: 'SC' | 'VSC', v: LapValues) => v.baseMs * (k === 'SC' ? NEUTRAL.scPaceFactor : NEUTRAL.vscPaceFactor),
+          stopLap: (slot: number) => (slot === SC_STOPPER ? 20 : 10 + slot),
+          stopOf: (_slot: number, condition: 'green' | 'vsc' | 'sc') => ({ laneMs: STOP[condition], stationaryMs: STOP.stationaryMs, inLapShare: STOP.inLapShare }),
+        }),
+      });
       return { ref: slice.ref, slice, round: r.round, open: false, gameVersion: null };
     }),
   );

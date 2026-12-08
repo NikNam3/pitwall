@@ -29,7 +29,8 @@
 // - a neutralised lap replacing the lap formula (`neutralisedMs`, R83: what the lap took, the formula and the SC or VSC
 //   extra unused); every car's lap n completes 10 ms behind the car ahead (slot order), so every car runs in the queue;
 // - a stop on any lap (`stopLap`, default `inLapOf`) and a stop cost per condition (`stopOf`, default `TRUE_STOP`): a
-//   stop whose in-lap is an SC lap is an SC stop (its record's flag `sc`), as `stopCondition` reads it (D7).
+//   stop whose in-lap is an SC lap is an SC stop (its record's flag `sc`), as `stopCondition` reads it (D7);
+// - a level of each lap the model does not know (`lapShift`, a fraction of T; D6: a race whose level changes within it).
 import {
   carActivityRaceSpans,
   carDriverSpans,
@@ -139,6 +140,8 @@ export type RaceOptions = {
   stopLap?: (slot: number) => number;
   /** Each slot's stop in a condition (default `TRUE_STOP`, every condition). */
   stopOf?: (slot: number, condition: 'green' | 'vsc' | 'sc') => { laneMs: number; stationaryMs: number; inLapShare: number };
+  /** A level of lap n the model does not know, a fraction of T added to every car's lap n (default none; FIXRUN5 D6). */
+  lapShift?: (n: number) => number;
 };
 
 /** The frame (and race-clock ms) of lights out: before every car's lap 1 starts. */
@@ -214,7 +217,7 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
         (start ? (o.startMs as (n: number, slot: number) => number)(n, slot) : 0);
       // a neutralised lap replaces the formula (R83)
       const formulaMs = o.neutralisedMs !== undefined && (sc || vsc) ? o.neutralisedMs(n, slot, sc ? 'SC' : 'VSC', v) : greenMs;
-      const lapMs = formulaMs + shift * T_MS + stopMs + neutralMs + noise * gauss(rng.next);
+      const lapMs = formulaMs + (shift + (o.lapShift?.(n) ?? 0)) * T_MS + stopMs + neutralMs + noise * gauss(rng.next);
       const fuel = fuelOf(n);
       laps.push({
         ...lap({ carId: carId(slot), lapNumber: n, lapTimeMs: lapMs, completedAt: at, frame: at as LapRecord['frame'] }),
