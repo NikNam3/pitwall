@@ -5,7 +5,7 @@ import { LEARN_HYPER_DEFAULTS, type EntryKey, type ProfileId, type ProfileValue 
 import type { EstimatorCtx, ProfileValues, ReadValue } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { pv } from '../../../engine/test/support/profile-values.ts';
-import { CONDITIONS, driverValues, estimatorOf, IN_LAP_SHARE, LANE_LOSS, laneKey, merged, populationValues, raceSlice, routineStops, SHARE_KEY } from './support.ts';
+import { CONDITIONS, laneNoiseValues, estimatorOf, IN_LAP_SHARE, LANE_LOSS, laneKey, merged, populationValues, raceSlice, routineStops, SHARE_KEY } from './support.ts';
 
 const CTX: EstimatorCtx = { config: {}, hyper: LEARN_HYPER_DEFAULTS };
 const POP: ProfileId = 'track:population';
@@ -20,7 +20,7 @@ const unknownRoot = (key: EntryKey): ProfileValues => {
   const values: Record<EntryKey, ProfileValue> = {};
   for (const c of CONDITIONS) Object.assign(values, populationValues(LANE_LOSS(c), { value: 1, spread: 1 }));
   values[key] = pv(null, 0);
-  return merged({ [POP]: values }, driverValues());
+  return merged({ [POP]: values }, laneNoiseValues());
 };
 
 describe('pit-loss.in-lap-share with an unknown root prior (POPFILE; C3)', () => {
