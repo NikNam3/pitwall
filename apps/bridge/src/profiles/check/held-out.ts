@@ -259,7 +259,7 @@ function undated(v: ProfileValue): ProfileValue {
 }
 
 /** The check's result from the full run and its folds' rows (in fold order), `folds` the units they hold. */
-export function assembleFolds(input: Pick<ChainInput, 'estimators'>, full: ChainResult, folds: readonly FoldRows[], count: number): HeldOutChainResult {
+export function assembleFolds(input: Pick<ChainInput, 'estimators' | 'entries'>, full: ChainResult, folds: readonly FoldRows[], count: number): HeldOutChainResult {
   const byEstimator: Record<EstimatorId, HeldOutResult> = {};
   for (const e of chainOrder(input.estimators)) {
     const rows = folds.flatMap((f) => f[e.id]?.rows ?? []);
