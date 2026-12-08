@@ -90,7 +90,7 @@ Pace's pattern (`T` with the field's levels + `p_d` against the field with the d
 | `pit-stop.levelMs.<i>` (i = 1, 2, 3; ordered: level 1 < level 2 < level 3) | level i's stationary time | `ms` | track (each) | 1, field | the track population's | 2500, 2900, 3330, each ± 300 (`diag.md` §2; distinct starts, also for the from-neutral check) |
 | `pit-stop.levelJitterMs` | a stop's scatter around its level | `ms` | track (each) | 1, field | the track population's | 20 ± 20 (`diag.md` §2) |
 | `pit-stop.levelOdds.<i>` (i = 1, 2) | the track's baseline log-odds of level i against level 3 (the race's shift is its session level: a once-per-race draw) | `logOdds` | track (each) | 1, field | the track population's | −1.58, −1.33, each ± 1 (`diag.md` §2's shares) |
-| `pit-stop.driverLevelOdds.<i>` (i = 1, 2) | a driver role's log-odds of level i against level 3, relative to the track's | `logOdds` | driver (each) | 1, driver role | AI: zero point `ai-stop-odds-0` (the AI field's odds are the track's); a person: driver defaults' | 0 ± 2 |
+| `pit-stop.driverLevelOdds.<i>` (i = 1, 2) | a driver role's log-odds of level i against level 3, relative to the track's | `logOdds` | driver (each) | 1, driver role | AI: zero point `ai-stop-odds-<i>-0` (the AI field's odds are the track's); a person: driver defaults' | 0 ± 2 |
 
 - **The level count (3)** is a declared structure, like the loss curve's knots, not learned. A stop's time = the level drawn (by the track's odds + the race's shift + the role's odds) + jitter; `pit-stop.repairMs` and `.releaseGapMs` stay as they are.
 - **Estimators:** `pit-stop.stop-levels` (block `levelMs.*` + `levelJitterMs`: one mixture fit over every routine AI stop, AI stage on AI frames; human stops do not enter the track fit, a person's odds read the levels in the human stage; `blockBecause`: no measurement isolates one level without the others), `pit-stop.stop-odds` (the track's odds; AI stage), `pit-stop.driver-stop-odds` (AI and human stages, reading the track's odds as a session value, R88). One model for humans and AI: a person's odds learn that every human stop sits at level 1.
@@ -126,7 +126,7 @@ Pace's pattern (`T` with the field's levels + `p_d` against the field with the d
 
 - `defaults.pitLossMs.*` stays what it is (the real-F1 total stop loss; the stop-cost path reads it as the whole stop until the switch).
 - **A new field** `defaults.pitLaneLossMs.{green,vsc,sc}` in `TrackData` (domain, C78), optional when a file is parsed (as `pitLossInLapShare`, `track-file.ts:255`), so old recordings' track sidecars still replay (C59, C62b): the lane loss = the real total − the real stationary median of the same OpenF1 stops, written by the track-file generator (outside pitwall); for VSC and SC the lane loss against a neutralised field (what the entry measures: `pit-loss/entries.ts` FILE_NOTE, research 26 §7b.6). The supervisor regenerates `data/tracks/*.json`.
-- `pit-loss.laneMs.*`'s declared `field` points at `defaults.pitLaneLossMs.*`; its declared spread returns to an honest one (about ± 1 s; FIXRUN5, the unit's `FILE_NOTE`).
+- `pit-loss.laneMs.*`'s declared `field` points at `defaults.pitLaneLossMs.*`; its declared spread returns to an honest one (FIXRUN5, the unit's `FILE_NOTE`): green ± 1 s; VSC and SC ± 2 s, their file value the green lane loss (user, 2026-12-08, decision a: against a neutralised field the game's lane loss reads about as green, research 26 §7b.6, Singapore VSC 19.1 s; one track backs it). The generator writes `.vsc` and `.sc` as the green lane loss (pitwall-trackdata cd98710); the real-F1 0.55 × / 0.45 × ratio stays in `defaults.pitLossMs.*` only.
 
 ## 5. Checks of the new terms
 
@@ -159,7 +159,7 @@ Pace's pattern (`T` with the field's levels + `p_d` against the field with the d
 
 - Domain: `EntryUnit` `msPerSlot`; a parent-reference variant for a file value (`profiles.ts`, beside `'rating'`; the contract change fe4a3f36); the `grid` fact type; `TrackData.defaults.pitLaneLossMs` (optional); `StopCost`'s mixture; `LapState`'s race-start state where supervisor-owned.
 - Engine: the `categorical` observation kind and the estimator's `levelsAt` field (`estimator-types.ts`); the `grid` recorder's registration where it is engine core.
-- Analysis shared: `shared/entries/zero-points.ts` `ai-start-0`, `ai-lap-noise-1`, `ai-wear-noise-1`, `ai-burn-noise-1`, `ai-stop-odds-0`; the unit id and feature for `race-start`; the R83 queue knobs' config declaration.
+- Analysis shared: `shared/entries/zero-points.ts` `ai-start-0`, `ai-lap-noise-1`, `ai-wear-noise-1`, `ai-burn-noise-1`, `ai-stop-odds-1-0`, `ai-stop-odds-2-0` (one per key, 2026-12-08); the unit id and feature for `race-start`; the R83 queue knobs' config declaration.
 - Data: the regenerated track files (R86).
 - The docs of §9.
 
@@ -176,7 +176,7 @@ Pace's pattern (`T` with the field's levels + `p_d` against the field with the d
 - **Math §2.1:** the start term (R82); a neutralised lap replaces the formula (R83); the noise terms' field part (R84).
 - **Math §2.4, §4.2:** stop time as a level mixture (R87); the file layer's rows (R85); the new entries' parents and zero points.
 - **Math §3.2:** table rows for every new entry and the retired keys; kind 3 includes a learned correction of a committed file's statements (`fileCorrection`).
-- **Math §6.1:** the five new zero points.
+- **Math §6.1:** the six new zero points (the stop odds one per key).
 - **Math §4.2** ("In learning, E … and the driver levels learn from push sessions only, so race mode never enters them"): replaced by R88's order (race mode first, every race observation subtracts the stage's learned race mode).
 - **Math §8.2:** the mixture family and its joint odds refinement; **§9.4:** R88's observation rule, race mode first, race mode's declared `roundPush` read; **§15:** the new numbers (diag §2, §3).
 - **Entry keys:** every new key (`pit-loss.laneMs.noise` included), `<key>.fileCorrection` and `<key>.fileTauBetween` as generated population entries of each file-defaulted entry, the retired keys, the unit `msPerSlot`; "Known limits" (stop time, σ_stop) updated.

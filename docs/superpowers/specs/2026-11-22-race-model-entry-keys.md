@@ -36,7 +36,7 @@ Status: binding. The keys below are the catalogue's (`packages/analysis/src/<uni
 | `ai-lap-noise-1` | `tyre-pace.driverLapNoiseFactor` | 1 | the parent of every AI driver's value (run5 revision §2.3 (R84)) |
 | `ai-wear-noise-1` | `wear-factors.driverLapNoiseFactor` | 1 | the parent of every AI driver's value (run5 revision §2.3 (R84)) |
 | `ai-burn-noise-1` | `fuel.driverBurnNoiseFactor` | 1 | the parent of every AI driver's value (run5 revision §2.3 (R84)) |
-| `ai-stop-odds-0` | `pit-stop.driverLevelOdds.<i>` | 0 | the parent of every AI driver's value: the AI field's odds are the track's (run5 revision §2.4 (R87)) |
+| `ai-stop-odds-<i>-0` | `pit-stop.driverLevelOdds.<i>` | 0 | the parent of every AI driver's value: the AI field's odds are the track's (run5 revision §2.4 (R87)) |
 
 Notes, not zero points: AI pace is at `r_ref`, the rating parent's reference (the builder's choice, recorded with every value, design §5); the difficulty slope's reference is AI difficulty 90.
 
@@ -63,7 +63,7 @@ Compound qualifiers are the game's actual compound ids, as in `tyre:<id>`: 16 C5
 - An AI driver's `driver-pace.offset` declared default is `driver-pace.ratingGuess · (ratings.pace − ratings.paceRef)` (R70), computed from the ratings file (M5's `declaredValue`); until then it resolves as declared in §2.
 - σ_stop is retired (run5 revision §2.4 (R87); supersedes R71): a stop's stationary time is a mixture of three track levels (`pit-stop.levelMs.<i>`) with a jitter (`pit-stop.levelJitterMs`), the level drawn by the track's odds, the race's shift and the driver role's odds; the lane loss's Huber cutoff and variance read the lane's own scatter `pit-loss.laneMs.noise`.
 - Stop time is the game's behaviour by who drives (the game's crew is faster for a human-driven car): it differs through the driver role's stop-level odds (R87; R14's intent); a person's odds learn that every human stop sits at level 1. The level count (3) is a declared structure, not learned.
-- The track files' pit-loss defaults (`defaults.pitLossMs.*`) are real-F1 total losses (they hold the real stationary time) and neutralised losses against a free-running field; the lane loss is measured over the stretch against the field (R10). Their spreads are wide (§2) until a track file field holds the lane loss itself: run5 revision §4 (R86) adds `defaults.pitLaneLossMs.{green,vsc,sc}` (the real total less the real stationary median of the same stops), which `pit-loss.laneMs.*`'s `field` then points at, its declared spread about ± 1 s (FIXRUN5).
+- The track files' pit-loss defaults (`defaults.pitLossMs.*`) are real-F1 total losses (they hold the real stationary time) and neutralised losses against a free-running field; the lane loss is measured over the stretch against the field (R10). Their spreads are wide (§2) until a track file field holds the lane loss itself: run5 revision §4 (R86) adds `defaults.pitLaneLossMs.{green,vsc,sc}` (green: the real total less the real stationary median of the same stops; VSC and SC: the green lane loss, user 2026-12-08), which `pit-loss.laneMs.*`'s `field` then points at, its declared spread ± 1 s green, ± 2 s VSC and SC (FIXRUN5).
 - The SC and VSC hazards are one rate per lap each; the track files' lap-1 chance and lap-fraction shape are not entries.
 
 ## Retired
