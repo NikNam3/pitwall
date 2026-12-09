@@ -57,6 +57,8 @@ const bigMistake = rateEstimator({
   isolatedBy: 'the driver role\'s big mistakes in a race (F6: a run of own or contact mini-sector losses over 5 s in one lap) over its measured mini-sectors in laps',
   parents: parentsOf('incident-rates.bigMistake', true),
   measure: (slice, ctx) => summariseMistakes(mistakesOf(slice, ctx), slice).counts,
+  // D15 changed F6's classes, so this statistic (D16)
+  version: 2,
 });
 
 const SIZE_SPREAD_KEY = 'incident-rates.bigMistakeSize.sigmaLog';
@@ -67,6 +69,7 @@ const bigMistakeSizeSpread = sizeSpreadEstimator({
   isolatedBy: 'the spread of the logs of the driver role\'s big-mistake sizes within a race (two or more big mistakes; F6 as the size)',
   parents: parentsOf(SIZE_SPREAD_KEY, false),
   measure: (slice, ctx) => summariseMistakes(mistakesOf(slice, ctx), slice).sizes,
+  version: 2,
 });
 
 const bigMistakeSize = sizeEstimator(
@@ -76,6 +79,7 @@ const bigMistakeSize = sizeEstimator(
     isolatedBy: 'the sizes of the driver role\'s big mistakes in a race (F6: the summed loss of a run of big own or contact mini-sectors in one lap), their log centre at the role\'s learned log spread',
     parents: parentsOf('incident-rates.bigMistakeSize', false),
     measure: (slice, ctx) => summariseMistakes(mistakesOf(slice, ctx), slice).sizes,
+    version: 2,
   },
   { id: BIG_MISTAKE_SIZE_SPREAD, key: SIZE_SPREAD_KEY },
 );
