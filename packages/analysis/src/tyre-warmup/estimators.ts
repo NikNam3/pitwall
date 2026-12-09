@@ -6,7 +6,7 @@
 // `teaches`; equal-car sessions never, design §4) on a slick the association names (the inter and the wet never, R57),
 // valid, not neutralised and no in-lap, fuel and wear known (realism-hidden: skipped, C8), inside its set's warm-up
 // window (`warmupWindow`): a set's first lap (an out-lap, or the session's or a stint's first lap) teaches `lap1`, its
-// second `lap2`. A race's lap 1 teaches nothing (a standing start, Q3 b). On an out-lap, after a stop or from the garage
+// second `lap2`. A race's laps 1 and 2 teach nothing (the standing start's term acts there, Q3 b, R82). On an out-lap, after a stop or from the garage
 // (Q5 a), only its part from the first mini-sector boundary after pit exit counts (design §8). The boundary and its
 // share are `shared/pit-stretch`'s, their one owner (C43): the segment `pitExitSegmentOf` locates for its stop, and
 // that part's share of the lap (Q4 b) is `1 −` `lapSharesBefore`'s share before the boundary; an out-lap whose pit
@@ -48,7 +48,8 @@ import { deferred, entriesOf, kind1Stage, namedTyres, parentsOf, refOf, refOfSli
 // Keys and ids
 
 const UNIT = 'tyre-warmup';
-const VERSION = 1;
+/** 2: a race's lap 2 no longer teaches (run5 D16, R82). */
+const VERSION = 2;
 
 const IDS = { lap1: 'tyre-warmup.lap-1', lap2: 'tyre-warmup.lap-2' } as const;
 const KEYS = { lap1: 'tyre-warmup.lap1', lap2: 'tyre-warmup.lap2' } as const;
@@ -210,7 +211,7 @@ function measureWarm(slice: DeepReadonly<SessionSlice>): WarmStat {
   for (let k = 0; k < current.length; k++) {
     const l = current[k] as DeepReadonly<LapRecord>;
     if (!l.outLap && l.lapNumber > 2 && !near.has(lapKey(l.carId, l.lapNumber))) continue;
-    if (session.race && l.lapNumber === 1) continue;
+    if (session.race && l.lapNumber <= 2) continue;
     if (!cleanLap(l.outLap ? { ...l, outLap: false } : l) || !(l.lapTimeMs > 0) || !l.fuelAtStartKg.known || !l.fuelAtEndKg.known) continue;
     const setLap = setLapOf(l, stints, firsts);
     if (setLap === null) continue;
@@ -395,7 +396,7 @@ function warmupEstimator(lap: Lap): Estimator<WarmStat> {
     isolatedBy:
       lap === 'lap1'
         ? "a set's first lap (an out-lap only from the first mini-sector boundary after pit exit, after a stop or from the garage; a race's lap 1 never): dry AI-driven laps of practices and races against their full learned prediction at E's session value (every learned value the lap formula holds subtracted, R44), as the field's share of the lap from that boundary"
-        : "a set's second lap: dry AI-driven laps of practices and races against their full learned prediction at E's session value (every learned value the lap formula holds subtracted, R44)",
+        : "a set's second lap (a race's lap 2 never): dry AI-driven laps of practices and races against their full learned prediction at E's session value (every learned value the lap formula holds subtracted, R44)",
     reads: READS,
     levelReads: [LEVELS],
     kind: 'quick',
