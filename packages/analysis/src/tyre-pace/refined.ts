@@ -36,8 +36,10 @@ export const tyrePaceFreshOffsetRoundCalculator = round(IDS.freshOffset);
 export const tyrePaceFreshOffsetRefinedCalculator = refined(IDS.freshOffset);
 export const tyrePaceLossCurveRoundCalculator = round(IDS.lossCurve);
 export const tyrePaceLossCurveRefinedCalculator = refined(IDS.lossCurve);
-export const tyrePaceLapNoiseRoundCalculator = round(IDS.lapNoise);
-export const tyrePaceLapNoiseRefinedCalculator = refined(IDS.lapNoise);
+export const tyrePaceFieldLapNoiseRoundCalculator = round(IDS.fieldLapNoise);
+export const tyrePaceFieldLapNoiseRefinedCalculator = refined(IDS.fieldLapNoise);
+export const tyrePaceDriverLapNoiseRoundCalculator = round(IDS.driverLapNoise);
+export const tyrePaceDriverLapNoiseRefinedCalculator = refined(IDS.driverLapNoise);
 export const tyrePaceLossScaleRoundCalculator = round(IDS.lossScale);
 export const tyrePaceLossScaleRefinedCalculator = refined(IDS.lossScale);
 
@@ -47,8 +49,10 @@ export const TYRE_PACE_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = 
   tyrePaceFreshOffsetRefinedCalculator,
   tyrePaceLossCurveRoundCalculator,
   tyrePaceLossCurveRefinedCalculator,
-  tyrePaceLapNoiseRoundCalculator,
-  tyrePaceLapNoiseRefinedCalculator,
+  tyrePaceFieldLapNoiseRoundCalculator,
+  tyrePaceFieldLapNoiseRefinedCalculator,
+  tyrePaceDriverLapNoiseRoundCalculator,
+  tyrePaceDriverLapNoiseRefinedCalculator,
   tyrePaceLossScaleRoundCalculator,
   tyrePaceLossScaleRefinedCalculator,
 ];

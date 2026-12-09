@@ -53,6 +53,7 @@ import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfC
 import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
+import { driverLapNoiseMs } from '../tyre-pace/lap-noise.ts';
 import { DRIVER_PACE_CONFIG } from './config.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -77,7 +78,8 @@ const FUEL_EFFECT = 'track-evolution.fuelEffect';
 const FRESH_OFFSET = 'tyre-pace.freshOffset';
 const LOSS_SCALE = 'tyre-pace.lossScale';
 const CURVE_KEYS: readonly EntryKey[] = LOSS_CURVE_KNOTS_PCT.map((k) => `tyre-pace.lossCurve.${k}`);
-const LAP_NOISE = 'tyre-pace.lapNoiseMs';
+/** R84: a driver role's lap noise = the field's × its factor (`driverLapNoiseMs`). */
+const DRIVER_LAP_NOISE = 'tyre-pace.driverLapNoiseFactor';
 const CAR_OFFSET = 'car-pace.offset';
 const DIFFICULTY_SLOPE = 'driver-pace.difficultySlope';
 const RACE_MODE = 'driver-pace.raceMode';
@@ -345,7 +347,10 @@ function prepare(s: DriverSession, read: ReadValue, withDriver = false): Prepare
   const driverOf = (p: ProfileId): DriverValues => {
     let d = drivers.get(p);
     if (d === undefined) {
-      d = { sigma: get(p, LAP_NOISE), slope: get(p, DIFFICULTY_SLOPE), pace: withDriver ? get(p, KEY) : null };
+      // R84: the role's lap noise = the track's field noise × its factor (`driverLapNoiseMs`, the one reader)
+      const noise = driverLapNoiseMs(read, s.track as ProfileId, p);
+      const sigma = noise === undefined ? null : { x: noise.value, ref: `${p}|${DRIVER_LAP_NOISE}` as ValueRef, t: 0 };
+      d = { sigma, slope: get(p, DIFFICULTY_SLOPE), pace: withDriver ? get(p, KEY) : null };
       drivers.set(p, d);
     }
     return d;
@@ -862,7 +867,7 @@ function offsetEstimator(): Estimator<DriverStat> {
       "a driver role's push pace with its own level spreads: its round and session τ (each profile's, toward its population's, R61) and the between spread around its parents are learned from the same profiles' sessions they pull (math §3.2, §4.3)",
     isolatedBy:
       "every driver alike (R60): each driver role's dry clean laps of push sessions (practice, qualifying; R44), outside warm-up windows, against the leave-one-out field (fieldReference: the other car slots' laps in a race-clock window, each against its full learned prediction, the other drivers at their prior, R42, R46, R49), net of its car's learned offset (none in an equal-car session) and of every learned value the lap formula holds (R44), ÷ T (session-levels.base, through subtracts); AI drivers against AI-driven laps only, persons after the whole AI stage with its values fixed (the cut)",
-    reads: [CAR_OFFSET, 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'],
+    reads: [CAR_OFFSET, 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.field-lap-noise', 'tyre-pace.driver-lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'],
     subtracts: [BASE, RACE_MODE, DIFFICULTY_SLOPE, RATING_GUESS, PACE_REF, PACE_RATING, PACE_SD], // the rating parent's inputs (C62a; B11FIX)
     kind: 'quick',
     version: VERSION,
@@ -1330,7 +1335,7 @@ function modeEstimator(): Estimator<ModeStat> {
     blockBecause: "a driver's race mode, its population's between spread and the race-length spread rest on the same drivers' races (math §4.3; R68): the spreads are learned from the values they pull",
     isolatedBy:
       "a round's race laps outside warm-up windows against the round's absolute push prediction: every learned value the lap formula holds plus the round levels given the round's push sessions (T and the driver's push pace through levelReads, review I5), never against the field reference (review F1); each driver's race observation independent, the race's shared E ignored (R55); only rounds with a push session and a race; equal-car races none (Q2 a); AI-driven laps for AI drivers, persons after on human-driven laps (the cut)",
-    reads: [CAR_OFFSET, 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution', LEVELS_ID, ID, SLOPE_ID],
+    reads: [CAR_OFFSET, 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.field-lap-noise', 'tyre-pace.driver-lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution', LEVELS_ID, ID, SLOPE_ID],
     levelReads: [ID, LEVELS_ID],
     kind: 'quick',
     version: VERSION,
