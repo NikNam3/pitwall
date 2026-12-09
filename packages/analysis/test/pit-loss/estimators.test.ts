@@ -310,7 +310,20 @@ const shareCheck = (): EstimatorCheck<unknown> => {
     const sessionTruth = w.sessions.map((s, i) => ({ [ref(s.association.track, SHARE_KEY)]: w.thetas[i] as number }));
     return { truth, sessions: w.sessions, sessionTruth, values: w.values };
   };
-  return { gen: statsOf(e), simulate, noData: noDataOf(e), values: shareValues(), entries: ALL_ENTRIES, zeroPoints: ZERO_POINTS, draws: 100, runs: 50 };
+  return {
+    gen: statsOf(e),
+    simulate,
+    noData: noDataOf(e),
+    values: shareValues(),
+    // R85 (FIXRUN5 CHAIN): tracks 3–5 filed at the world's share, the no-data check's new track 9999 at 0.35 (the log-odds
+    // file path, apart from the population's value); track 6 and the new track 9998 unfiled (the population path)
+    fileValues: { ...Object.fromEntries(['track:3', 'track:4', 'track:5'].map((t) => [t, { [SHARE_KEY]: WORLD.share }])), 'track:9999': { [SHARE_KEY]: 0.35 } },
+    newProfiles: { track: ['track:9999', 'track:9998'] },
+    entries: ALL_ENTRIES,
+    zeroPoints: ZERO_POINTS,
+    draws: 100,
+    runs: 50,
+  };
 };
 
 /**

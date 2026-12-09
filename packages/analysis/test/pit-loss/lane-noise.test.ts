@@ -2,7 +2,8 @@
 // N3; §4 R86; §3 R85's file parent; D16; C62a, C62b, C86):
 // - `pit-loss.laneMs.noise` (track each, ms [0, 3000], kind 1 field, parent the track population's, declared 500 ± 500
 //   neutral, teaches races), learned by `pit-loss.lane-noise`: the robust spread of a session's lane losses around their
-//   centre, as `pit-loss.inLapShare.noise`; it runs before the lane-loss estimators, which read it for the Huber cutoff
+//   condition's centre, each condition (green, VSC, SC) centred on its own and the scatter pooled (user, 2026-12-08), as
+//   `pit-loss.inLapShare.noise`; it runs before the lane-loss estimators, which read it for the Huber cutoff
 //   k · σ and the variance Σhσ²/(Σh)² in place of `pit-stop.noiseMs` (R71's cutoff superseded);
 // - `pit-loss.laneMs.*`'s declared default points at the track file's `defaults.pitLaneLossMs.*`, ± 1 s green, ± 2 s VSC
 //   and SC (user, 2026-12-08); a track's parent of each file-defaulted entry is its file value (`{ file: true }`).
@@ -18,7 +19,24 @@ import { pv } from '../../../engine/test/support/profile-values.ts';
 import { PIT_LOSS_ESTIMATORS } from '../../src/pit-loss/estimators.ts';
 import { PIT_STOP_ESTIMATORS } from '../../src/pit-stop/estimators.ts';
 import { ALL_ENTRIES, entryOf, ZERO_POINTS } from '../../src/shared/entries/index.ts';
-import { CONDITIONS, estimatorOf, gauss, IN_LAP_SHARE, keysOf, LANE_LOSS, laneKey, merged, populationValues, raceSlice, routineStops, SHARE_KEY, type PlantedStop } from './support.ts';
+import { huberSpread } from '../../src/shared/estimation/index.ts';
+import {
+  CONDITIONS,
+  estimatorOf,
+  gauss,
+  IN_LAP_SHARE,
+  keysOf,
+  LANE_LOSS,
+  laneKey,
+  merged,
+  populationValues,
+  raceSlice,
+  routineStops,
+  SHARE_KEY,
+  type Condition,
+  type PlantedStop,
+  type SimCar,
+} from './support.ts';
 
 const CTX: EstimatorCtx = { config: {}, hyper: LEARN_HYPER_DEFAULTS };
 const LANE_NOISE = 'pit-loss.lane-noise';
@@ -34,6 +52,12 @@ const normalObs = (out: ReturnType<Estimator<unknown>['observe']>, r: ValueRef):
   if (o === undefined || o.kind !== 'normal') throw new Error(`no normal observation of ${r}`);
   return o;
 };
+
+/** A stop's neutral time: none for green, 6 s of its in-lap and out-lap under VSC or SC otherwise (M3's `stopCondition`). */
+const neutralOf = (c: Condition): PlantedStop['neutral'] => (c === 'green' ? undefined : { kind: c, inLapMs: 6000, outLapMs: 6000 });
+
+/** Sixteen car slots, each its own team and AI driver: room for a session with stops of every condition. */
+const MANY_CARS: readonly SimCar[] = Array.from({ length: 16 }, (_, i): SimCar => ({ ai: `driver:ai:${i + 1}`, car: `car:${i}` }));
 
 /** The track population's values of the lane loss (green, 17 s ± 3 s) and the lane noise; track 3's lane noise `noise` ms. */
 const laneValues = (noise: number): ProfileValues =>
@@ -124,9 +148,12 @@ describe('pit-loss.laneMs.noise (run5 revision §2.4)', () => {
 
   /**
    * `checkEstimator`'s options: four tracks, each its own per-stop lane scatter σ_t (log-normal between tracks, about
-   * 400 ms), three races each of six routine green stops at θ_s + σ_t · z, and a stop-go 15 s slower that must not enter.
+   * 400 ms), three races each, and a stop-go 15 s slower that must not enter. Green only (`mixed` false): six routine
+   * green stops at θ_s + σ_t · z. Mixed (`mixed` true; per condition, pooled, user 2026-12-08): four green stops at
+   * θ_s + σ_t · z, three VSC stops at θ_s + Δ_vsc + σ_t · z and three SC stops at θ_s + Δ_sc + σ_t · z, the condition
+   * centres seconds apart (Δ_vsc about 4 s, Δ_sc about 7 s, each drawn per race): one planted σ_t for all ten.
    */
-  const noiseCheck = (): EstimatorCheck<unknown> => {
+  const noiseCheck = (mixed = false): EstimatorCheck<unknown> => {
     const e = estimatorOf(LANE_NOISE);
     const simulate = (rng: Rng): Simulated => {
       const truth: Record<ProfileId, Record<EntryKey, number>> = {};
@@ -137,17 +164,35 @@ describe('pit-loss.laneMs.noise (run5 revision §2.4)', () => {
         truth[track] = { [LANE_NOISE_KEY]: sigma };
         for (let k = 0; k < 3; k++) {
           const theta = 17_000 + 300 * gauss(rng);
-          const planted = Array.from({ length: 6 }, (_, i): PlantedStop => ({ car: 4 + i, lap: 3 + i, laneMs: theta + sigma * gauss(rng) }));
-          const stopGo: PlantedStop = { car: 3, lap: 2, laneMs: theta + 15_000, penaltyServed: true };
-          sessions.push(raceSlice({ uid: `${track}-${k}`, weekend: `${track}-w${k}`, track, stops: [...planted, stopGo] }));
+          let planted: PlantedStop[];
+          let stopGo: PlantedStop;
+          if (!mixed) {
+            planted = Array.from({ length: 6 }, (_, i): PlantedStop => ({ car: 4 + i, lap: 3 + i, laneMs: theta + sigma * gauss(rng) }));
+            stopGo = { car: 3, lap: 2, laneMs: theta + 15_000, penaltyServed: true };
+          } else {
+            const centre: Record<Condition, number> = { green: theta, vsc: theta + 4000 + 300 * gauss(rng), sc: theta + 7000 + 300 * gauss(rng) };
+            const plan: Condition[] = ['green', 'green', 'green', 'green', 'vsc', 'vsc', 'vsc', 'sc', 'sc', 'sc'];
+            planted = plan.map((c, i): PlantedStop => ({ car: 1 + i, lap: 2 + i, laneMs: centre[c] + sigma * gauss(rng), neutral: neutralOf(c) }));
+            stopGo = { car: 11, lap: 12, laneMs: theta + 15_000, penaltyServed: true };
+          }
+          sessions.push(raceSlice({ uid: `${track}-${k}`, weekend: `${track}-w${k}`, track, stops: [...planted, stopGo], ...(mixed && { cars: MANY_CARS, laps: 16 }) }));
           sessionTruth.push({ [ref(track, LANE_NOISE_KEY)]: sigma });
         }
       }
       return { truth, sessions, sessionTruth };
     };
     const gen = fc
-      .record({ track: fc.constantFrom(...TRACKS), uid: fc.integer({ min: 0, max: 1_000_000 }), stops: fc.array(fc.record({ lane: fc.integer({ min: 12_000, max: 26_000 }), penalty: fc.boolean() }), { maxLength: 6 }) })
-      .map((o) => e.measure(raceSlice({ uid: `g${o.uid}`, weekend: `gw${o.uid % 7}`, track: o.track, stops: o.stops.map((s, i): PlantedStop => ({ car: 4 + i, lap: 3 + i, laneMs: s.lane, penaltyServed: s.penalty })) }), CTX));
+      .record({
+        track: fc.constantFrom(...TRACKS),
+        uid: fc.integer({ min: 0, max: 1_000_000 }),
+        stops: fc.array(fc.record({ lane: fc.integer({ min: 12_000, max: 26_000 }), penalty: fc.boolean(), condition: fc.constantFrom<Condition>(...(mixed ? CONDITIONS : (['green'] as const))) }), { maxLength: 6 }),
+      })
+      .map((o) =>
+        e.measure(
+          raceSlice({ uid: `g${o.uid}`, weekend: `gw${o.uid % 7}`, track: o.track, stops: o.stops.map((s, i): PlantedStop => ({ car: 4 + i, lap: 3 + i, laneMs: s.lane, penaltyServed: s.penalty, neutral: neutralOf(s.condition) })) }),
+          CTX,
+        ),
+      );
     const noData = (profile: ProfileId): unknown =>
       profile === 'track:population' ? e.empty : e.measure(raceSlice({ uid: `nodata-${profile}`, track: profile, stops: [{ car: 4, lap: 5, laneMs: 20_000, penaltyServed: true }] }), CTX);
     return { gen, simulate, noData, values: { 'track:population': populationValues(LANE_NOISE) }, entries: ALL_ENTRIES, zeroPoints: ZERO_POINTS, draws: 100, runs: 50 };
@@ -156,6 +201,55 @@ describe('pit-loss.laneMs.noise (run5 revision §2.4)', () => {
   it('checkEstimator: the planted per-stop scatter recovered; no data → its parent ± spread and the population\'s τs; combine associative, subtract undoes combine, observe sensitivities and recovery (C86; R61)', () => {
     checkEstimator(estimatorOf(LANE_NOISE), noiseCheck());
   }, 600_000);
+
+  it('checkEstimator over green, VSC and SC stops whose centres lie seconds apart: the one planted scatter recovered, not inflated by the centres (per condition, pooled; user 2026-12-08)', () => {
+    checkEstimator(estimatorOf(LANE_NOISE), noiseCheck(true));
+  }, 600_000);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Per condition, pooled (user, 2026-12-08; run5 revision §2.4, math §2.4)
+
+describe("the lane noise's statistic: each condition centred on its own centre, the scatter pooled (user, 2026-12-08)", () => {
+  const e = () => estimatorOf(LANE_NOISE);
+  const r = ref('track:3', LANE_NOISE_KEY);
+  /** One planted scatter pattern (sample sd 237 ms), the same for every condition. */
+  const JITTER = [0, 300, -300, 150, -150];
+  /** Five stops of condition `c` around `centre` (`JITTER`), from car slot `first` on, one lap apart from lap `first + 1`. */
+  const stopsOf = (c: Condition, centre: number, first: number): PlantedStop[] => JITTER.map((j, i) => ({ car: first + i, lap: first + i + 1, laneMs: centre + j, neutral: neutralOf(c) }));
+  const obsOf = (stops: readonly PlantedStop[]) => normalObs(e().observe(e().measure(raceSlice({ uid: 'p1', track: 'track:3', cars: MANY_CARS, laps: 18, stops }), CTX), lookup(laneValues(300)), CTX), r);
+  const GREEN = stopsOf('green', 17_000, 1);
+  const VSC = stopsOf('vsc', 21_000, 6);
+  const SC = stopsOf('sc', 25_000, 11);
+
+  it("a session with only green stops: the robust spread of its lane losses around their centre, as the share noise's (Huber's proposal 2), as before the pooling", () => {
+    expect(obsOf(GREEN).value / huberSpread(GREEN.map((s) => s.laneMs))).toBeCloseTo(1, 3);
+  });
+
+  it('green, VSC and SC stops 4 s apart with the same scatter: the observation is that scatter, not inflated by the centre differences', () => {
+    const green = obsOf(GREEN);
+    const pooled = obsOf([...GREEN, ...VSC, ...SC]);
+    // within the pooled count's own small-sample difference; one shared centre would give about 3.3 s
+    expect(Math.abs(pooled.value / green.value - 1)).toBeLessThan(0.15);
+    // VSC and SC alone, each around its own centre
+    expect(Math.abs(obsOf([...VSC, ...SC]).value / green.value - 1)).toBeLessThan(0.15);
+  });
+
+  it("each condition's centre is its own: moving the SC stops' centre by 6 s leaves the observation as it is", () => {
+    const at = obsOf([...GREEN, ...VSC, ...SC]);
+    const moved = obsOf([...GREEN, ...VSC, ...stopsOf('sc', 19_000, 11)]);
+    expect(moved.value).toBeCloseTo(at.value, 3);
+    expect(moved.variance).toBeCloseTo(at.variance, 3);
+  });
+
+  it('VSC and SC stops add to the pooled count: the same scatter from fifteen stops gives a narrower observation than from five', () => {
+    const green = obsOf(GREEN);
+    const withVsc = obsOf([...GREEN, ...VSC]);
+    const pooled = obsOf([...GREEN, ...VSC, ...SC]);
+    expect(withVsc.variance).toBeLessThan(green.variance);
+    expect(pooled.variance).toBeLessThan(withVsc.variance);
+    expect(pooled.variance).toBeLessThan(0.5 * green.variance);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
