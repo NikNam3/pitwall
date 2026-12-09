@@ -526,16 +526,28 @@ const plain = ({ resolvedFrom: _from, ...value }: ResolvedValue): ProfileValue =
  * overridden ones too, so neither a good default nor an earlier learning hides a broken estimator; a game-stated entry
  * (a rating) keeps the value the game states. The caller's `neutralOf` names the checked estimator's own entries only:
  * the values it reads from upstream estimators stay as resolved.
+ * A file-stated entry (R85, run5 revision §3; FIXRUN5 test-phase type: `fileValueOf`, `rangeOf`): a profile whose
+ * committed file states its value (`fileValueOf`, a filed track's declared default) keeps that file value; every other
+ * profile (the population, a track without a file value) starts at the entry's range middle (`rangeOf`), its spread at
+ * least a quarter of the range (`neutral.ts`).
  */
 export function startValues(
   resolved: Readonly<Record<ProfileId, Readonly<Record<EntryKey, ResolvedValue>>>>,
-  o: { fromNeutral: boolean; neutralOf: (key: EntryKey) => Neutral | undefined },
+  o: {
+    fromNeutral: boolean;
+    neutralOf: (key: EntryKey) => Neutral | undefined;
+    /** The value a committed file states for this profile's entry; `undefined` where none states one. */
+    fileValueOf?: (profile: ProfileId, key: EntryKey) => ProfileValue | undefined;
+    /** An entry's range (its declaration's). */
+    rangeOf?: (key: EntryKey) => readonly [number, number] | undefined;
+  },
 ): ReadValue {
   return (profile, key) => {
     const value = resolved[profile]?.[key];
     if (value === undefined) return undefined;
     const neutral = o.fromNeutral ? o.neutralOf(key) : undefined;
-    if (neutral === undefined || 'gameStated' in neutral) return plain(value);
+    // FIXRUN5 stub: a file-stated entry stays as resolved until lane CHECK's implement phase (R85, run5 revision §3)
+    if (neutral === undefined || !('value' in neutral)) return plain(value);
     return {
       value: known(neutral.value, 0),
       total: neutral.spread,
