@@ -74,6 +74,7 @@ const kindsHolding = (e: EntryDeclaration): readonly ProfileKind[] => (e.scope =
 function parseRef(text: string, key: EntryKey): ParentRef {
   if (text === 'null') return null;
   if (text === 'rating') return { rating: true };
+  if (text === 'file') return { file: true };
   const zero = /^zeroPoint (\S+)$/.exec(text);
   if (zero !== null) return { zeroPoint: zero[1] ?? '' };
   const ref = /^(\S+) · (\S+)$/.exec(text);

@@ -1,6 +1,6 @@
 # The race model's entry keys (Plan 1 F8, 2026-11-22; Plan 2 P0, 2026-11-24)
 
-Status: binding. The keys below are the catalogue's (`packages/analysis/src/<unit>/entries.ts`, collected into `ALL_ENTRIES` by `pnpm gen`, `packages/analysis/src/shared/entries/`). The design (`2026-11-20-race-model-profiles-design.md`) and the math (`2026-11-22-race-model-math.md`) name entries descriptively; those names are not keys. Plan 2's briefs cite this file. Once in a profile file or a snapshot sidecar a key never changes meaning or unit (C62a): a changed meaning is a new key. The test `packages/analysis/test/shared/entries.test.ts` keeps this file and the catalogue in step, both ways; its tables list every key but the per-setting `<key>#<rl>` keys and their spreads, which the rules below describe. **Run5 revision** (`2026-12-07-race-model-run5-revision.md`, revision 5, approved by the user 2026-12-07; R82–R88): the keys it adds are listed under "Added by the run5 revision", the keys it retires under "Retired"; FIXRUN5 moves the added keys (with their generated keys) into §1–§3 and drops the retired rows there together with the catalogue, so the test keeps both in step.
+Status: binding. The keys below are the catalogue's (`packages/analysis/src/<unit>/entries.ts`, collected into `ALL_ENTRIES` by `pnpm gen`, `packages/analysis/src/shared/entries/`). The design (`2026-11-20-race-model-profiles-design.md`) and the math (`2026-11-22-race-model-math.md`) name entries descriptively; those names are not keys. Plan 2's briefs cite this file. Once in a profile file or a snapshot sidecar a key never changes meaning or unit (C62a): a changed meaning is a new key. The test `packages/analysis/test/shared/entries.test.ts` keeps this file and the catalogue in step, both ways; its tables list every key but the per-setting `<key>#<rl>` keys and their spreads, which the rules below describe. **Run5 revision** (`2026-12-07-race-model-run5-revision.md`, revision 5, approved by the user 2026-12-07; R82–R88): the keys it adds are listed under "Added by the run5 revision", the keys it retires under "Retired"; FIXRUN5 moved the added keys (with their generated keys) into §1–§4 and dropped the retired rows there together with the catalogue, so the test keeps both in step.
 
 ## Rules
 
@@ -68,7 +68,7 @@ Compound qualifiers are the game's actual compound ids, as in `tyre:<id>`: 16 C5
 
 ## Retired
 
-Run5 revision §2.5 (R84, R87), with their generated τ keys (`.tauRound`, `.tauRound.tauBetween`, `.tauSession`, `.tauSession.tauBetween`, `.tauBetween`). A retired key is never declared again with another meaning (C62a). Their rows stay in §1–§3 until FIXRUN5's catalogue drops them; a one-time migration (`apps/bridge/src/profiles/migrate/`) drops them and their τs from every profile file on load, keeping a dated `.bak`.
+Run5 revision §2.5 (R84, R87), with their generated τ keys (`.tauRound`, `.tauRound.tauBetween`, `.tauSession`, `.tauSession.tauBetween`, `.tauBetween`). A retired key is never declared again with another meaning (C62a). FIXRUN5's catalogue dropped them and their rows in §1–§4 (this list keeps them); a one-time migration (`apps/bridge/src/profiles/migrate/`) drops them and their τs from every profile file on load, keeping a dated `.bak`.
 
 | Retired key | Replaced by |
 |---|---|
@@ -82,7 +82,7 @@ Readers move to the new keys (run5 revision §2.5): `tyre-pace.lapNoiseMs` (car-
 
 ## Added by the run5 revision
 
-Run5 revision §2–§3 (R82–R87). FIXRUN5 declares them in the catalogue and moves them into §1 (keys), §2 (defaults and expected values) and §3 (parents), each kind-1 entry with its generated τ keys by the rules above; `–` = not stated by the revision, set by FIXRUN5's catalogue. Every new entry is learned in the chain's two stages: a track or tyre value on AI-driven frames in the AI stage, an AI driver's in the AI stage, a person's and driver defaults' in the human stage.
+Run5 revision §2–§3 (R82–R87). FIXRUN5 declared them in the catalogue; their rows are in §1 (keys), §2 (defaults and expected values), §3 (parents) and, for a research default, §4, each kind-1 entry with its generated τ keys by the rules above (this table keeps the revision's statement); `–` = not stated by the revision, set by FIXRUN5's catalogue. Every new entry is learned in the chain's two stages: a track or tyre value on AI-driven frames in the AI stage, an AI driver's in the AI stage, a person's and driver defaults' in the human stage.
 
 | Key | Meaning (run5 revision) | Owner unit | Profile type | Scope | Holder | Frames | Kind | Estimator | Unit | Range | Declared default | Parents |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -172,12 +172,18 @@ Run5 revision §2–§3 (R82–R87). FIXRUN5 declares them in the catalogue and 
 | `fuel.burnFactor.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `fuel.burnFactor` | `fuel` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `fuel.burn-factor` |
 | `fuel.burnFactor.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `fuel.burnFactor` | `fuel` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `fuel.burn-factor` |
 | `fuel.burnFactor.raceLengthBetween` | how a race-length setting's value differs around the pooled `fuel.burnFactor` (R68) | `fuel` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `fuel.burn-factor` |
-| `fuel.burnFactor.noise` | one lap's log scatter of a driver's burn factor around its session's (E14 Q1 A, R62) | `fuel` | driver | each | – | both | 1 | `fuel.burn-factor-noise` |
-| `fuel.burnFactor.noise.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `fuel.burnFactor.noise` | `fuel` | driver | each | – | both | 3 | `fuel.burn-factor-noise` |
-| `fuel.burnFactor.noise.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `fuel.burnFactor.noise` | `fuel` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `fuel.burn-factor-noise` |
-| `fuel.burnFactor.noise.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `fuel.burnFactor.noise` | `fuel` | driver | each | – | both | 3 | `fuel.burn-factor-noise` |
-| `fuel.burnFactor.noise.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `fuel.burnFactor.noise` | `fuel` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `fuel.burn-factor-noise` |
-| `fuel.burnFactor.noise.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `fuel.burnFactor.noise` | `fuel` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `fuel.burn-factor-noise` |
+| `fuel.fieldBurnNoise` | the field's log scatter of a lap's burn around the driver's own session mean, pooled over the session's AI roles (run5 revision §2.3, R84) | `fuel` | track | each | – | – | 1 | `fuel.field-burn-noise` |
+| `fuel.fieldBurnNoise.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `fuel.fieldBurnNoise` | `fuel` | track | each | – | – | 3 | `fuel.field-burn-noise` |
+| `fuel.fieldBurnNoise.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `fuel.fieldBurnNoise` | `fuel` | track | population | `track:population` | – | 3 | `fuel.field-burn-noise` |
+| `fuel.fieldBurnNoise.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `fuel.fieldBurnNoise` | `fuel` | track | each | – | – | 3 | `fuel.field-burn-noise` |
+| `fuel.fieldBurnNoise.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `fuel.fieldBurnNoise` | `fuel` | track | population | `track:population` | – | 3 | `fuel.field-burn-noise` |
+| `fuel.fieldBurnNoise.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `fuel.fieldBurnNoise` | `fuel` | track | population | `track:population` | – | 3 | `fuel.field-burn-noise` |
+| `fuel.driverBurnNoiseFactor` | a driver role's burn scatter against the field's (run5 revision §2.3, R84) | `fuel` | driver | each | – | both | 1 | `fuel.driver-burn-noise` |
+| `fuel.driverBurnNoiseFactor.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `fuel.driverBurnNoiseFactor` | `fuel` | driver | each | – | both | 3 | `fuel.driver-burn-noise` |
+| `fuel.driverBurnNoiseFactor.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `fuel.driverBurnNoiseFactor` | `fuel` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `fuel.driver-burn-noise` |
+| `fuel.driverBurnNoiseFactor.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `fuel.driverBurnNoiseFactor` | `fuel` | driver | each | – | both | 3 | `fuel.driver-burn-noise` |
+| `fuel.driverBurnNoiseFactor.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `fuel.driverBurnNoiseFactor` | `fuel` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `fuel.driver-burn-noise` |
+| `fuel.driverBurnNoiseFactor.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `fuel.driverBurnNoiseFactor` | `fuel` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `fuel.driver-burn-noise` |
 | `imperfection.scale` | imperfection ε_d ≥ 0, scale (math §2.7) | `imperfection` | driver | each | – | both | 1 | `imperfection.distribution` |
 | `imperfection.scale.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `imperfection.scale` | `imperfection` | driver | each | – | both | 3 | `imperfection.distribution` |
 | `imperfection.scale.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `imperfection.scale` | `imperfection` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `imperfection.distribution` |
@@ -246,18 +252,20 @@ Run5 revision §2–§3 (R82–R87). FIXRUN5 declares them in the catalogue and 
 | `pit-loss.inLapShare.noise.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-loss.inLapShare.noise` | `pit-loss` | track | each | – | – | 3 | `pit-loss.in-lap-share-noise` |
 | `pit-loss.inLapShare.noise.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-loss.inLapShare.noise` | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.in-lap-share-noise` |
 | `pit-loss.inLapShare.noise.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-loss.inLapShare.noise` | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.in-lap-share-noise` |
-| `pit-stop.stopMs` | stop time, stationary_d; `pit-loss.stopMs` of the dropped pilot (design §8, math §2.4) | `pit-stop` | driver | each | – | both | 1 | `pit-stop.stop-time` |
-| `pit-stop.stopMs.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.stopMs` | `pit-stop` | driver | each | – | both | 3 | `pit-stop.stop-time` |
-| `pit-stop.stopMs.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.stopMs` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.stop-time` |
-| `pit-stop.stopMs.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-stop.stopMs` | `pit-stop` | driver | each | – | both | 3 | `pit-stop.stop-time` |
-| `pit-stop.stopMs.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-stop.stopMs` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.stop-time` |
-| `pit-stop.stopMs.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-stop.stopMs` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.stop-time` |
-| `pit-stop.noiseMs` | σ_stop, a driver value (R71); `pit-loss.stopNoiseMs` of the dropped pilot (design §8, math §2.4) | `pit-stop` | driver | each | – | both | 1 | `pit-stop.stop-noise` |
-| `pit-stop.noiseMs.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.noiseMs` | `pit-stop` | driver | each | – | both | 3 | `pit-stop.stop-noise` |
-| `pit-stop.noiseMs.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.noiseMs` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.stop-noise` |
-| `pit-stop.noiseMs.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-stop.noiseMs` | `pit-stop` | driver | each | – | both | 3 | `pit-stop.stop-noise` |
-| `pit-stop.noiseMs.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-stop.noiseMs` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.stop-noise` |
-| `pit-stop.noiseMs.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-stop.noiseMs` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.stop-noise` |
+| `pit-loss.laneMs.noise` | the robust spread of a session's lane losses around their condition's centre, the conditions pooled (run5 revision §2.4, R87) | `pit-loss` | track | each | – | – | 1 | `pit-loss.lane-noise` |
+| `pit-loss.laneMs.noise.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-loss.laneMs.noise` | `pit-loss` | track | each | – | – | 3 | `pit-loss.lane-noise` |
+| `pit-loss.laneMs.noise.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-loss.laneMs.noise` | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.lane-noise` |
+| `pit-loss.laneMs.noise.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-loss.laneMs.noise` | `pit-loss` | track | each | – | – | 3 | `pit-loss.lane-noise` |
+| `pit-loss.laneMs.noise.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-loss.laneMs.noise` | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.lane-noise` |
+| `pit-loss.laneMs.noise.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-loss.laneMs.noise` | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.lane-noise` |
+| `pit-loss.laneMs.green.fileCorrection` | a learned correction of the committed track file's statement of `pit-loss.laneMs.green` (run5 revision §3, R85) | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.lane-loss-green` |
+| `pit-loss.laneMs.green.fileTauBetween` | the spread of filed tracks around their corrected file value of `pit-loss.laneMs.green` (run5 revision §3, R85) | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.lane-loss-green` |
+| `pit-loss.laneMs.vsc.fileCorrection` | a learned correction of the committed track file's statement of `pit-loss.laneMs.vsc` (run5 revision §3, R85) | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.lane-loss-vsc` |
+| `pit-loss.laneMs.vsc.fileTauBetween` | the spread of filed tracks around their corrected file value of `pit-loss.laneMs.vsc` (run5 revision §3, R85) | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.lane-loss-vsc` |
+| `pit-loss.laneMs.sc.fileCorrection` | a learned correction of the committed track file's statement of `pit-loss.laneMs.sc` (run5 revision §3, R85) | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.lane-loss-sc` |
+| `pit-loss.laneMs.sc.fileTauBetween` | the spread of filed tracks around their corrected file value of `pit-loss.laneMs.sc` (run5 revision §3, R85) | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.lane-loss-sc` |
+| `pit-loss.inLapShare.fileCorrection` | a learned correction of the committed track file's statement of `pit-loss.inLapShare` (run5 revision §3, R85) | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.in-lap-share` |
+| `pit-loss.inLapShare.fileTauBetween` | the spread of filed tracks around their corrected file value of `pit-loss.inLapShare` (run5 revision §3, R85) | `pit-loss` | track | population | `track:population` | – | 3 | `pit-loss.in-lap-share` |
 | `pit-stop.repairMs` | a front-wing repair's extra stationary time (design §8, R41) | `pit-stop` | driver | each | – | both | 1 | `pit-stop.repair` |
 | `pit-stop.repairMs.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.repairMs` | `pit-stop` | driver | each | – | both | 3 | `pit-stop.repair` |
 | `pit-stop.repairMs.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.repairMs` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.repair` |
@@ -270,6 +278,54 @@ Run5 revision §2–§3 (R82–R87). FIXRUN5 declares them in the catalogue and 
 | `pit-stop.releaseGapMs.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-stop.releaseGapMs` | `pit-stop` | driver | each | – | both | 3 | `pit-stop.release-gap` |
 | `pit-stop.releaseGapMs.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-stop.releaseGapMs` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.release-gap` |
 | `pit-stop.releaseGapMs.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-stop.releaseGapMs` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.release-gap` |
+| `pit-stop.levelMs.1` | level 1's stationary time (level 1 < level 2 < level 3) (run5 revision §2.4, R87) | `pit-stop` | track | each | – | – | 1 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.1.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelMs.1` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.1.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.levelMs.1` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.1.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelMs.1` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.1.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-stop.levelMs.1` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.1.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-stop.levelMs.1` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.2` | level 2's stationary time (run5 revision §2.4, R87) | `pit-stop` | track | each | – | – | 1 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.2.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelMs.2` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.2.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.levelMs.2` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.2.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelMs.2` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.2.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-stop.levelMs.2` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.2.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-stop.levelMs.2` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.3` | level 3's stationary time (run5 revision §2.4, R87) | `pit-stop` | track | each | – | – | 1 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.3.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelMs.3` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.3.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.levelMs.3` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.3.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelMs.3` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.3.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-stop.levelMs.3` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelMs.3.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-stop.levelMs.3` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelJitterMs` | a stop's scatter around its level (run5 revision §2.4, R87) | `pit-stop` | track | each | – | – | 1 | `pit-stop.stop-levels` |
+| `pit-stop.levelJitterMs.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelJitterMs` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelJitterMs.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.levelJitterMs` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelJitterMs.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelJitterMs` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelJitterMs.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-stop.levelJitterMs` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelJitterMs.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-stop.levelJitterMs` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-levels` |
+| `pit-stop.levelOdds.1` | the track's baseline log-odds of level 1 against level 3; the race's shift is its session level (run5 revision §2.4, R87) | `pit-stop` | track | each | – | – | 1 | `pit-stop.stop-odds` |
+| `pit-stop.levelOdds.1.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelOdds.1` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-odds` |
+| `pit-stop.levelOdds.1.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.levelOdds.1` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-odds` |
+| `pit-stop.levelOdds.1.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelOdds.1` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-odds` |
+| `pit-stop.levelOdds.1.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-stop.levelOdds.1` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-odds` |
+| `pit-stop.levelOdds.1.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-stop.levelOdds.1` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-odds` |
+| `pit-stop.levelOdds.2` | the track's baseline log-odds of level 2 against level 3; the race's shift is its session level (run5 revision §2.4, R87) | `pit-stop` | track | each | – | – | 1 | `pit-stop.stop-odds` |
+| `pit-stop.levelOdds.2.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelOdds.2` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-odds` |
+| `pit-stop.levelOdds.2.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.levelOdds.2` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-odds` |
+| `pit-stop.levelOdds.2.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-stop.levelOdds.2` | `pit-stop` | track | each | – | – | 3 | `pit-stop.stop-odds` |
+| `pit-stop.levelOdds.2.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-stop.levelOdds.2` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-odds` |
+| `pit-stop.levelOdds.2.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-stop.levelOdds.2` | `pit-stop` | track | population | `track:population` | – | 3 | `pit-stop.stop-odds` |
+| `pit-stop.driverLevelOdds.1` | a driver role's log-odds of level 1 against level 3, relative to the track's (run5 revision §2.4, R87) | `pit-stop` | driver | each | – | both | 1 | `pit-stop.driver-stop-odds` |
+| `pit-stop.driverLevelOdds.1.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.driverLevelOdds.1` | `pit-stop` | driver | each | – | both | 3 | `pit-stop.driver-stop-odds` |
+| `pit-stop.driverLevelOdds.1.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.driverLevelOdds.1` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.driver-stop-odds` |
+| `pit-stop.driverLevelOdds.1.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-stop.driverLevelOdds.1` | `pit-stop` | driver | each | – | both | 3 | `pit-stop.driver-stop-odds` |
+| `pit-stop.driverLevelOdds.1.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-stop.driverLevelOdds.1` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.driver-stop-odds` |
+| `pit-stop.driverLevelOdds.1.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-stop.driverLevelOdds.1` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.driver-stop-odds` |
+| `pit-stop.driverLevelOdds.2` | a driver role's log-odds of level 2 against level 3, relative to the track's (run5 revision §2.4, R87) | `pit-stop` | driver | each | – | both | 1 | `pit-stop.driver-stop-odds` |
+| `pit-stop.driverLevelOdds.2.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `pit-stop.driverLevelOdds.2` | `pit-stop` | driver | each | – | both | 3 | `pit-stop.driver-stop-odds` |
+| `pit-stop.driverLevelOdds.2.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `pit-stop.driverLevelOdds.2` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.driver-stop-odds` |
+| `pit-stop.driverLevelOdds.2.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `pit-stop.driverLevelOdds.2` | `pit-stop` | driver | each | – | both | 3 | `pit-stop.driver-stop-odds` |
+| `pit-stop.driverLevelOdds.2.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `pit-stop.driverLevelOdds.2` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.driver-stop-odds` |
+| `pit-stop.driverLevelOdds.2.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `pit-stop.driverLevelOdds.2` | `pit-stop` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `pit-stop.driver-stop-odds` |
 | `race-hazard.sc` | SC hazard (math §2.6) | `race-hazard` | track | each | – | – | 1 | `race-hazard.sc` |
 | `race-hazard.sc.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `race-hazard.sc` | `race-hazard` | track | each | – | – | 3 | `race-hazard.sc` |
 | `race-hazard.sc.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `race-hazard.sc` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.sc` |
@@ -308,6 +364,30 @@ Run5 revision §2–§3 (R82–R87). FIXRUN5 declares them in the catalogue and 
 | `race-hazard.vscLaps.noise.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `race-hazard.vscLaps.noise` | `race-hazard` | track | each | – | – | 3 | `race-hazard.vsc-duration-noise` |
 | `race-hazard.vscLaps.noise.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `race-hazard.vscLaps.noise` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.vsc-duration-noise` |
 | `race-hazard.vscLaps.noise.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `race-hazard.vscLaps.noise` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.vsc-duration-noise` |
+| `race-hazard.scPaceFactor` | the SC queue's lap, a factor of the race's base lap `T_s` (run5 revision §2.2, R83) | `race-hazard` | track | each | – | – | 1 | `race-hazard.sc-pace` |
+| `race-hazard.scPaceFactor.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `race-hazard.scPaceFactor` | `race-hazard` | track | each | – | – | 3 | `race-hazard.sc-pace` |
+| `race-hazard.scPaceFactor.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `race-hazard.scPaceFactor` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.sc-pace` |
+| `race-hazard.scPaceFactor.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `race-hazard.scPaceFactor` | `race-hazard` | track | each | – | – | 3 | `race-hazard.sc-pace` |
+| `race-hazard.scPaceFactor.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `race-hazard.scPaceFactor` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.sc-pace` |
+| `race-hazard.scPaceFactor.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `race-hazard.scPaceFactor` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.sc-pace` |
+| `race-hazard.scDeltaFactor` | the lap a car runs while it closes up to the queue (run5 revision §2.2, R83) | `race-hazard` | track | each | – | – | 1 | `race-hazard.sc-delta` |
+| `race-hazard.scDeltaFactor.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `race-hazard.scDeltaFactor` | `race-hazard` | track | each | – | – | 3 | `race-hazard.sc-delta` |
+| `race-hazard.scDeltaFactor.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `race-hazard.scDeltaFactor` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.sc-delta` |
+| `race-hazard.scDeltaFactor.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `race-hazard.scDeltaFactor` | `race-hazard` | track | each | – | – | 3 | `race-hazard.sc-delta` |
+| `race-hazard.scDeltaFactor.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `race-hazard.scDeltaFactor` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.sc-delta` |
+| `race-hazard.scDeltaFactor.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `race-hazard.scDeltaFactor` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.sc-delta` |
+| `race-hazard.scQueueGapMs` | the gap each car keeps to the car ahead in the queue (run5 revision §2.2, R83) | `race-hazard` | track | each | – | – | 1 | `race-hazard.sc-queue` |
+| `race-hazard.scQueueGapMs.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `race-hazard.scQueueGapMs` | `race-hazard` | track | each | – | – | 3 | `race-hazard.sc-queue` |
+| `race-hazard.scQueueGapMs.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `race-hazard.scQueueGapMs` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.sc-queue` |
+| `race-hazard.scQueueGapMs.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `race-hazard.scQueueGapMs` | `race-hazard` | track | each | – | – | 3 | `race-hazard.sc-queue` |
+| `race-hazard.scQueueGapMs.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `race-hazard.scQueueGapMs` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.sc-queue` |
+| `race-hazard.scQueueGapMs.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `race-hazard.scQueueGapMs` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.sc-queue` |
+| `race-hazard.vscPaceFactor` | a VSC lap, a factor of `T_s` (run5 revision §2.2, R83) | `race-hazard` | track | each | – | – | 1 | `race-hazard.vsc-pace` |
+| `race-hazard.vscPaceFactor.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `race-hazard.vscPaceFactor` | `race-hazard` | track | each | – | – | 3 | `race-hazard.vsc-pace` |
+| `race-hazard.vscPaceFactor.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `race-hazard.vscPaceFactor` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.vsc-pace` |
+| `race-hazard.vscPaceFactor.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `race-hazard.vscPaceFactor` | `race-hazard` | track | each | – | – | 3 | `race-hazard.vsc-pace` |
+| `race-hazard.vscPaceFactor.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `race-hazard.vscPaceFactor` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.vsc-pace` |
+| `race-hazard.vscPaceFactor.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `race-hazard.vscPaceFactor` | `race-hazard` | track | population | `track:population` | – | 3 | `race-hazard.vsc-pace` |
 | `race-interaction.passDifficulty` | pass difficulty (math §2.8) | `race-interaction` | track | each | – | – | 1 | `race-interaction.pass-difficulty` |
 | `race-interaction.passDifficulty.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `race-interaction.passDifficulty` | `race-interaction` | track | each | – | – | 3 | `race-interaction.pass-difficulty` |
 | `race-interaction.passDifficulty.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `race-interaction.passDifficulty` | `race-interaction` | track | population | `track:population` | – | 3 | `race-interaction.pass-difficulty` |
@@ -374,16 +454,22 @@ Run5 revision §2–§3 (R82–R87). FIXRUN5 declares them in the catalogue and 
 | `tyre-pace.lossScale.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `tyre-pace.lossScale` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-scale` |
 | `tyre-pace.lossScale.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.lossScale` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-scale` |
 | `tyre-pace.lossScale.raceLengthBetween` | how a race-length setting's value differs around the pooled `tyre-pace.lossScale` (R68) | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-scale` |
-| `tyre-pace.lapNoiseMs` | one clean lap's scatter around its state's prediction, loss-scale's fit noise (Q10 B, R62) | `tyre-pace` | driver | each | – | both | 1 | `tyre-pace.lap-noise` |
-| `tyre-pace.lapNoiseMs.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `tyre-pace.lapNoiseMs` | `tyre-pace` | driver | each | – | both | 3 | `tyre-pace.lap-noise` |
-| `tyre-pace.lapNoiseMs.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `tyre-pace.lapNoiseMs` | `tyre-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `tyre-pace.lap-noise` |
-| `tyre-pace.lapNoiseMs.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `tyre-pace.lapNoiseMs` | `tyre-pace` | driver | each | – | both | 3 | `tyre-pace.lap-noise` |
-| `tyre-pace.lapNoiseMs.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `tyre-pace.lapNoiseMs` | `tyre-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `tyre-pace.lap-noise` |
-| `tyre-pace.lapNoiseMs.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.lapNoiseMs` | `tyre-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `tyre-pace.lap-noise` |
 | `tyre-pace.freshOffset.spread` | how the game's stated fresh-set offset differs between sessions (Q9 A) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.fresh-offset` |
 | `tyre-pace.freshOffset.spread.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.freshOffset.spread` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.fresh-offset` |
 | `tyre-pace.lossCurve.spread` | how the game's stated loss curve differs between sessions, a log factor (Q9 A) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.loss-curve` |
 | `tyre-pace.lossCurve.spread.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.lossCurve.spread` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-curve` |
+| `tyre-pace.fieldLapNoiseMs` | the field's clean-lap scatter around its state's prediction, pooled over the session's AI roles (run5 revision §2.3, R84) | `tyre-pace` | track | each | – | – | 1 | `tyre-pace.field-lap-noise` |
+| `tyre-pace.fieldLapNoiseMs.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `tyre-pace.fieldLapNoiseMs` | `tyre-pace` | track | each | – | – | 3 | `tyre-pace.field-lap-noise` |
+| `tyre-pace.fieldLapNoiseMs.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `tyre-pace.fieldLapNoiseMs` | `tyre-pace` | track | population | `track:population` | – | 3 | `tyre-pace.field-lap-noise` |
+| `tyre-pace.fieldLapNoiseMs.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `tyre-pace.fieldLapNoiseMs` | `tyre-pace` | track | each | – | – | 3 | `tyre-pace.field-lap-noise` |
+| `tyre-pace.fieldLapNoiseMs.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `tyre-pace.fieldLapNoiseMs` | `tyre-pace` | track | population | `track:population` | – | 3 | `tyre-pace.field-lap-noise` |
+| `tyre-pace.fieldLapNoiseMs.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.fieldLapNoiseMs` | `tyre-pace` | track | population | `track:population` | – | 3 | `tyre-pace.field-lap-noise` |
+| `tyre-pace.driverLapNoiseFactor` | a driver role's lap scatter against the field's (run5 revision §2.3, R84) | `tyre-pace` | driver | each | – | both | 1 | `tyre-pace.driver-lap-noise` |
+| `tyre-pace.driverLapNoiseFactor.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `tyre-pace.driverLapNoiseFactor` | `tyre-pace` | driver | each | – | both | 3 | `tyre-pace.driver-lap-noise` |
+| `tyre-pace.driverLapNoiseFactor.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `tyre-pace.driverLapNoiseFactor` | `tyre-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `tyre-pace.driver-lap-noise` |
+| `tyre-pace.driverLapNoiseFactor.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `tyre-pace.driverLapNoiseFactor` | `tyre-pace` | driver | each | – | both | 3 | `tyre-pace.driver-lap-noise` |
+| `tyre-pace.driverLapNoiseFactor.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `tyre-pace.driverLapNoiseFactor` | `tyre-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `tyre-pace.driver-lap-noise` |
+| `tyre-pace.driverLapNoiseFactor.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.driverLapNoiseFactor` | `tyre-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `tyre-pace.driver-lap-noise` |
 | `tyre-warmup.lap1` | `warmup.lap1`, warm_k (math §7.1) | `tyre-warmup` | tyre | each | – | – | 1 | `tyre-warmup.lap-1` |
 | `tyre-warmup.lap1.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `tyre-warmup.lap1` | `tyre-warmup` | tyre | each | – | – | 3 | `tyre-warmup.lap-1` |
 | `tyre-warmup.lap1.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `tyre-warmup.lap1` | `tyre-warmup` | tyre | population | `tyre:population` | – | 3 | `tyre-warmup.lap-1` |
@@ -403,52 +489,52 @@ Run5 revision §2–§3 (R82–R87). FIXRUN5 declares them in the catalogue and 
 | `wear-factors.trackCorrection.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.trackCorrection` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction` |
 | `wear-factors.trackCorrection.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-factors.trackCorrection` (R68) | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction` |
 | `wear-factors.trackCorrection.16` | track_k, the track's wear correction for compound 16 (math §2.2, §4.2) | `wear-factors` | track | each | – | – | 1 | `wear-factors.track-correction-16` |
-| `wear-factors.trackCorrection.16.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.16` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-16` |
-| `wear-factors.trackCorrection.16.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.16` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-16` |
-| `wear-factors.trackCorrection.16.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.16` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-16` |
-| `wear-factors.trackCorrection.16.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.16` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-16` |
+| `wear-factors.trackCorrection.16.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.16` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.16.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.16` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.16.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.16` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.16.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.16` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
 | `wear-factors.trackCorrection.16.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.trackCorrection.16` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-16` |
 | `wear-factors.trackCorrection.16.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-factors.trackCorrection.16` (R68) | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-16` |
 | `wear-factors.trackCorrection.17` | track_k, the track's wear correction for compound 17 (math §2.2, §4.2) | `wear-factors` | track | each | – | – | 1 | `wear-factors.track-correction-17` |
-| `wear-factors.trackCorrection.17.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.17` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-17` |
-| `wear-factors.trackCorrection.17.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.17` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-17` |
-| `wear-factors.trackCorrection.17.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.17` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-17` |
-| `wear-factors.trackCorrection.17.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.17` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-17` |
+| `wear-factors.trackCorrection.17.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.17` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.17.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.17` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.17.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.17` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.17.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.17` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
 | `wear-factors.trackCorrection.17.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.trackCorrection.17` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-17` |
 | `wear-factors.trackCorrection.17.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-factors.trackCorrection.17` (R68) | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-17` |
 | `wear-factors.trackCorrection.18` | track_k, the track's wear correction for compound 18 (math §2.2, §4.2) | `wear-factors` | track | each | – | – | 1 | `wear-factors.track-correction-18` |
-| `wear-factors.trackCorrection.18.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.18` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-18` |
-| `wear-factors.trackCorrection.18.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.18` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-18` |
-| `wear-factors.trackCorrection.18.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.18` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-18` |
-| `wear-factors.trackCorrection.18.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.18` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-18` |
+| `wear-factors.trackCorrection.18.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.18` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.18.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.18` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.18.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.18` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.18.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.18` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
 | `wear-factors.trackCorrection.18.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.trackCorrection.18` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-18` |
 | `wear-factors.trackCorrection.18.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-factors.trackCorrection.18` (R68) | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-18` |
 | `wear-factors.trackCorrection.19` | track_k, the track's wear correction for compound 19 (math §2.2, §4.2) | `wear-factors` | track | each | – | – | 1 | `wear-factors.track-correction-19` |
-| `wear-factors.trackCorrection.19.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.19` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-19` |
-| `wear-factors.trackCorrection.19.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.19` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-19` |
-| `wear-factors.trackCorrection.19.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.19` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-19` |
-| `wear-factors.trackCorrection.19.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.19` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-19` |
+| `wear-factors.trackCorrection.19.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.19` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.19.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.19` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.19.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.19` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.19.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.19` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
 | `wear-factors.trackCorrection.19.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.trackCorrection.19` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-19` |
 | `wear-factors.trackCorrection.19.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-factors.trackCorrection.19` (R68) | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-19` |
 | `wear-factors.trackCorrection.20` | track_k, the track's wear correction for compound 20 (math §2.2, §4.2) | `wear-factors` | track | each | – | – | 1 | `wear-factors.track-correction-20` |
-| `wear-factors.trackCorrection.20.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.20` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-20` |
-| `wear-factors.trackCorrection.20.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.20` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-20` |
-| `wear-factors.trackCorrection.20.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.20` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-20` |
-| `wear-factors.trackCorrection.20.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.20` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-20` |
+| `wear-factors.trackCorrection.20.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.20` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.20.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.20` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.20.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.20` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.20.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.20` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
 | `wear-factors.trackCorrection.20.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.trackCorrection.20` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-20` |
 | `wear-factors.trackCorrection.20.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-factors.trackCorrection.20` (R68) | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-20` |
 | `wear-factors.trackCorrection.21` | track_k, the track's wear correction for compound 21 (math §2.2, §4.2) | `wear-factors` | track | each | – | – | 1 | `wear-factors.track-correction-21` |
-| `wear-factors.trackCorrection.21.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.21` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-21` |
-| `wear-factors.trackCorrection.21.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.21` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-21` |
-| `wear-factors.trackCorrection.21.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.21` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-21` |
-| `wear-factors.trackCorrection.21.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.21` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-21` |
+| `wear-factors.trackCorrection.21.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.21` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.21.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.21` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.21.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.21` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.21.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.21` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
 | `wear-factors.trackCorrection.21.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.trackCorrection.21` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-21` |
 | `wear-factors.trackCorrection.21.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-factors.trackCorrection.21` (R68) | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-21` |
 | `wear-factors.trackCorrection.22` | track_k, the track's wear correction for compound 22 (math §2.2, §4.2) | `wear-factors` | track | each | – | – | 1 | `wear-factors.track-correction-22` |
-| `wear-factors.trackCorrection.22.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.22` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-22` |
-| `wear-factors.trackCorrection.22.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.22` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-22` |
-| `wear-factors.trackCorrection.22.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.22` | `wear-factors` | track | each | – | – | 3 | `wear-factors.track-correction-22` |
-| `wear-factors.trackCorrection.22.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.22` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-22` |
+| `wear-factors.trackCorrection.22.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.22` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.22.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.trackCorrection.22` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.22.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.trackCorrection.22` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-swing` |
+| `wear-factors.trackCorrection.22.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.trackCorrection.22` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-swing` |
 | `wear-factors.trackCorrection.22.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.trackCorrection.22` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-22` |
 | `wear-factors.trackCorrection.22.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-factors.trackCorrection.22` (R68) | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.track-correction-22` |
 | `wear-factors.trackCorrection.7` | track_k, the track's wear correction for compound 7 (math §2.2, §4.2) | `wear-factors` | track | each | – | – | 1 | `wear-factors.track-correction-7` |
@@ -472,12 +558,18 @@ Run5 revision §2–§3 (R82–R87). FIXRUN5 declares them in the catalogue and 
 | `wear-factors.driver.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.driver` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.driver` |
 | `wear-factors.driver.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.driver` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.driver` |
 | `wear-factors.driver.raceLengthBetween` | how a race-length setting's value differs around the pooled `wear-factors.driver` (R68) | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.driver` |
-| `wear-factors.lapNoise` | one lap's log scatter of a driver's wear around its prediction (E12 Q1 (a), R62) | `wear-factors` | driver | each | – | both | 1 | `wear-factors.lap-noise` |
-| `wear-factors.lapNoise.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.lapNoise` | `wear-factors` | driver | each | – | both | 3 | `wear-factors.lap-noise` |
-| `wear-factors.lapNoise.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.lapNoise` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.lap-noise` |
-| `wear-factors.lapNoise.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.lapNoise` | `wear-factors` | driver | each | – | both | 3 | `wear-factors.lap-noise` |
-| `wear-factors.lapNoise.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.lapNoise` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.lap-noise` |
-| `wear-factors.lapNoise.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.lapNoise` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.lap-noise` |
+| `wear-factors.fieldLapNoise` | the field's log scatter of one lap's wear around its prediction, pooled over the session's AI roles (run5 revision §2.3, R84) | `wear-factors` | track | each | – | – | 1 | `wear-factors.field-lap-noise` |
+| `wear-factors.fieldLapNoise.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.fieldLapNoise` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-lap-noise` |
+| `wear-factors.fieldLapNoise.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.fieldLapNoise` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-lap-noise` |
+| `wear-factors.fieldLapNoise.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.fieldLapNoise` | `wear-factors` | track | each | – | – | 3 | `wear-factors.field-lap-noise` |
+| `wear-factors.fieldLapNoise.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.fieldLapNoise` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-lap-noise` |
+| `wear-factors.fieldLapNoise.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.fieldLapNoise` | `wear-factors` | track | population | `track:population` | – | 3 | `wear-factors.field-lap-noise` |
+| `wear-factors.driverLapNoiseFactor` | a driver role's wear scatter against the field's (run5 revision §2.3, R84) | `wear-factors` | driver | each | – | both | 1 | `wear-factors.driver-lap-noise` |
+| `wear-factors.driverLapNoiseFactor.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `wear-factors.driverLapNoiseFactor` | `wear-factors` | driver | each | – | both | 3 | `wear-factors.driver-lap-noise` |
+| `wear-factors.driverLapNoiseFactor.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `wear-factors.driverLapNoiseFactor` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.driver-lap-noise` |
+| `wear-factors.driverLapNoiseFactor.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `wear-factors.driverLapNoiseFactor` | `wear-factors` | driver | each | – | both | 3 | `wear-factors.driver-lap-noise` |
+| `wear-factors.driverLapNoiseFactor.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `wear-factors.driverLapNoiseFactor` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.driver-lap-noise` |
+| `wear-factors.driverLapNoiseFactor.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-factors.driverLapNoiseFactor` | `wear-factors` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `wear-factors.driver-lap-noise` |
 | `wear-terms.dryingPerS` | `wear.dryingPerS` (math §7.1) | `wear-terms` | tyre | each | – | – | deferred | `wear-terms.drying` |
 | `wear-terms.dryingPerS.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wear-terms.dryingPerS` | `wear-terms` | tyre | population | `tyre:population` | – | deferred | `wear-terms.drying` |
 | `wear-terms.heatPerC` | `wear.heatPerC` (math §7.1) | `wear-terms` | tyre | each | – | – | deferred | `wear-terms.heat` |
@@ -499,6 +591,25 @@ Run5 revision §2–§3 (R82–R87). FIXRUN5 declares them in the catalogue and 
 | `wet-pace.slope` | `wet.slope`, slope_k (design §4, math §7.1) | `wet-pace` | tyre | each | – | – | deferred | `wet-pace.slope` |
 | `wet-pace.kappa` | κ_d (math §2.1, §7.3) | `wet-pace` | driver | each | – | both | deferred | `wet-pace.kappa` |
 | `wet-pace.kappa.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `wet-pace.kappa` | `wet-pace` | driver | population | `driver:ai-population`, `driver:defaults` | both | deferred | `wet-pace.kappa` |
+| `race-start.lap1Ms` | race lap 1's extra time at grid slot 1 (run5 revision §2.1, R82) | `race-start` | track | each | – | – | 1 | `race-start.lap1` |
+| `race-start.lap1Ms.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `race-start.lap1Ms` | `race-start` | track | each | – | – | 3 | `race-start.lap1` |
+| `race-start.lap1Ms.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `race-start.lap1Ms` | `race-start` | track | population | `track:population` | – | 3 | `race-start.lap1` |
+| `race-start.lap1Ms.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `race-start.lap1Ms` | `race-start` | track | each | – | – | 3 | `race-start.lap1` |
+| `race-start.lap1Ms.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `race-start.lap1Ms` | `race-start` | track | population | `track:population` | – | 3 | `race-start.lap1` |
+| `race-start.lap1Ms.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `race-start.lap1Ms` | `race-start` | track | population | `track:population` | – | 3 | `race-start.lap1` |
+| `race-start.gridSlopeMs` | lap 1's extra time per slot behind slot 1: `lap1Ms + gridSlopeMs · (slot − 1)` (run5 revision §2.1, R82) | `race-start` | track | population | `track:population` | – | 2 | `race-start.lap1` |
+| `race-start.lap2Ms` | race lap 2's extra time (run5 revision §2.1, R82) | `race-start` | track | each | – | – | 1 | `race-start.lap2` |
+| `race-start.lap2Ms.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `race-start.lap2Ms` | `race-start` | track | each | – | – | 3 | `race-start.lap2` |
+| `race-start.lap2Ms.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `race-start.lap2Ms` | `race-start` | track | population | `track:population` | – | 3 | `race-start.lap2` |
+| `race-start.lap2Ms.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `race-start.lap2Ms` | `race-start` | track | each | – | – | 3 | `race-start.lap2` |
+| `race-start.lap2Ms.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `race-start.lap2Ms` | `race-start` | track | population | `track:population` | – | 3 | `race-start.lap2` |
+| `race-start.lap2Ms.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `race-start.lap2Ms` | `race-start` | track | population | `track:population` | – | 3 | `race-start.lap2` |
+| `race-start.driverMs` | a driver role's own start, against the field's lap 1 at its slot (run5 revision §2.1, R82) | `race-start` | driver | each | – | both | 1 | `race-start.driver` |
+| `race-start.driverMs.tauRound` | τ_v,W, its round level's spread (math §3.1), each profile's own (R61), of `race-start.driverMs` | `race-start` | driver | each | – | both | 3 | `race-start.driver` |
+| `race-start.driverMs.tauRound.tauBetween` | the spread of log τ_v,W between profiles (R61) of `race-start.driverMs` | `race-start` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `race-start.driver` |
+| `race-start.driverMs.tauSession` | τ_v,S, its session level's spread (math §3.1), each profile's own (R61), of `race-start.driverMs` | `race-start` | driver | each | – | both | 3 | `race-start.driver` |
+| `race-start.driverMs.tauSession.tauBetween` | the spread of log τ_v,S between profiles (R61) of `race-start.driverMs` | `race-start` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `race-start.driver` |
+| `race-start.driverMs.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `race-start.driverMs` | `race-start` | driver | population | `driver:ai-population`, `driver:defaults` | both | 3 | `race-start.driver` |
 
 ## 2. Defaults and expected values
 
@@ -566,12 +677,18 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `fuel.burnFactor.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `fuel.burnFactor.tauBetween` | factor | [0, 0.5] | 0.125 ± 0.125 (neutral) | 0.125 ± 0.125 | none known yet |
 | `fuel.burnFactor.raceLengthBetween` | factor | [0, 0.5] | 0.125 ± 0.125 (neutral) | 0.125 ± 0.125 | none known yet |
-| `fuel.burnFactor.noise` | dimensionless | [0, 0.5] | 0.25 ± 0.125 (neutral) | 0.25 ± 0.125 | none known yet |
-| `fuel.burnFactor.noise.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
-| `fuel.burnFactor.noise.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
-| `fuel.burnFactor.noise.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
-| `fuel.burnFactor.noise.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
-| `fuel.burnFactor.noise.tauBetween` | dimensionless | [0, 0.25] | 0.0625 ± 0.0625 (neutral) | 0.0625 ± 0.0625 | none known yet |
+| `fuel.fieldBurnNoise` | dimensionless | [0, 0.5] | 0.25 ± 0.125 (neutral) | 0.25 ± 0.125 | none known yet |
+| `fuel.fieldBurnNoise.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `fuel.fieldBurnNoise.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `fuel.fieldBurnNoise.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `fuel.fieldBurnNoise.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `fuel.fieldBurnNoise.tauBetween` | dimensionless | [0, 0.25] | 0.0625 ± 0.0625 (neutral) | 0.0625 ± 0.0625 | none known yet |
+| `fuel.driverBurnNoiseFactor` | factor | [0.2, 5] | 1 ± 0.5 (neutral) | 1 ± 0.5 | none known yet |
+| `fuel.driverBurnNoiseFactor.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `fuel.driverBurnNoiseFactor.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `fuel.driverBurnNoiseFactor.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `fuel.driverBurnNoiseFactor.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `fuel.driverBurnNoiseFactor.tauBetween` | factor | [0, 2.4] | 0.6 ± 0.6 (neutral) | 0.6 ± 0.6 | none known yet |
 | `imperfection.scale` | ms | [0, 3000] | 250 ± 700 (research) | 1500 ± 750 | 200 (research 23b (AI σ 138–257 ms; humans DR 205–331, Asymetrisch 765–885)) |
 | `imperfection.scale.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `imperfection.scale.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
@@ -610,25 +727,25 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `incident-rates.bigMistakeSize.sigmaLog.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `incident-rates.bigMistakeSize.sigmaLog.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `incident-rates.bigMistakeSize.sigmaLog.tauBetween` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
-| `pit-loss.laneMs.green` | ms | [5000, 45000] | track file `defaults.pitLossMs.green` ± 4000 (file; track population: its mean over the committed track files) | 25000 ± 10000 | 16500 ± 1600 (research 26 §7b (stretch measure): Austin 16.43–16.53 s over 3 races, Singapore 19.63 s) |
+| `pit-loss.laneMs.green` | ms | [5000, 45000] | track file `defaults.pitLaneLossMs.green` ± 1000 (file; track population: its mean over the committed track files) | the file value (its `fileCorrection` at 1×) | 16500 ± 1600 (research 26 §7b (stretch measure): Austin 16.43–16.53 s over 3 races, Singapore 19.63 s)   |
 | `pit-loss.laneMs.green.tauRound` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
 | `pit-loss.laneMs.green.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-loss.laneMs.green.tauSession` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | 100 (research 26 §7b: three Austin races within 0.1 s) |
 | `pit-loss.laneMs.green.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-loss.laneMs.green.tauBetween` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
-| `pit-loss.laneMs.vsc` | ms | [5000, 45000] | track file `defaults.pitLossMs.vsc` ± 9000 (file; track population: its mean over the committed track files) | 25000 ± 10000 | 19100 ± 1600 (research 26 §7b.6: Singapore VSC 19.1 s (few stops)) |
+| `pit-loss.laneMs.vsc` | ms | [5000, 45000] | track file `defaults.pitLaneLossMs.vsc` ± 2000 (file; track population: its mean over the committed track files) | the file value (its `fileCorrection` at 1×) | 19100 ± 1600 (research 26 §7b.6: Singapore VSC 19.1 s (few stops))   |
 | `pit-loss.laneMs.vsc.tauRound` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
 | `pit-loss.laneMs.vsc.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-loss.laneMs.vsc.tauSession` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
 | `pit-loss.laneMs.vsc.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-loss.laneMs.vsc.tauBetween` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
-| `pit-loss.laneMs.sc` | ms | [5000, 45000] | track file `defaults.pitLossMs.sc` ± 9000 (file; track population: its mean over the committed track files) | 25000 ± 10000 | 16300 ± 1600 (research 26 §7b.6: Austin SC 16.0–16.5 s (few stops; Miami 14.4–21.5 s)) |
+| `pit-loss.laneMs.sc` | ms | [5000, 45000] | track file `defaults.pitLaneLossMs.sc` ± 2000 (file; track population: its mean over the committed track files) | the file value (its `fileCorrection` at 1×) | 16300 ± 1600 (research 26 §7b.6: Austin SC 16.0–16.5 s (few stops; Miami 14.4–21.5 s))   |
 | `pit-loss.laneMs.sc.tauRound` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
 | `pit-loss.laneMs.sc.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-loss.laneMs.sc.tauSession` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
 | `pit-loss.laneMs.sc.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-loss.laneMs.sc.tauBetween` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
-| `pit-loss.inLapShare` | share | [0, 1] | track file `defaults.pitLossInLapShare` ± 0.25 (file; track population: its mean over the committed track files) | 0.5 ± 0.25 | none known yet (the stretch’s split per track is new; the old measure matched the file at 2 tracks, research 23c) |
+| `pit-loss.inLapShare` | share | [0, 1] | track file `defaults.pitLossInLapShare` ± 0.25 (file; track population: its mean over the committed track files) | the file value (its `fileCorrection` at 0) | none known yet (the stretch’s split per track is new; the old measure matched the file at 2 tracks, research 23c)   |
 | `pit-loss.inLapShare.tauRound` | share | [0, 0.5] | 0.125 ± 0.125 (neutral) | 0.125 ± 0.125 | none known yet |
 | `pit-loss.inLapShare.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-loss.inLapShare.tauSession` | share | [0, 0.5] | 0.125 ± 0.125 (neutral) | 0.125 ± 0.125 | none known yet |
@@ -640,18 +757,20 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `pit-loss.inLapShare.noise.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `pit-loss.inLapShare.noise.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-loss.inLapShare.noise.tauBetween` | share | [0, 0.25] | 0.0625 ± 0.0625 (neutral) | 0.0625 ± 0.0625 | none known yet |
-| `pit-stop.stopMs` | ms | [1500, 8000] | 3320 ± 1000 (research) | 4750 ± 1625 | 3320 ± 9 (research 26 §2 (AI drivers); humans 2.48–2.52 s, research 23c) |
-| `pit-stop.stopMs.tauRound` | ms | [0, 3250] | 812.5 ± 812.5 (neutral) | 812.5 ± 812.5 | none known yet |
-| `pit-stop.stopMs.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
-| `pit-stop.stopMs.tauSession` | ms | [0, 3250] | 812.5 ± 812.5 (neutral) | 812.5 ± 812.5 | 9 (research 26 §2: between races) |
-| `pit-stop.stopMs.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
-| `pit-stop.stopMs.tauBetween` | ms | [0, 3250] | 812.5 ± 812.5 (neutral) | 812.5 ± 812.5 | 0 (research 26 §2: no AI driver effect) |
-| `pit-stop.noiseMs` | ms | [0, 3000] | 300 ± 300 (research) | 1500 ± 750 | 250 ± 120 (research 26 §7b: Singapore 196, Austin 129–374 ms) |
-| `pit-stop.noiseMs.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
-| `pit-stop.noiseMs.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
-| `pit-stop.noiseMs.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
-| `pit-stop.noiseMs.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
-| `pit-stop.noiseMs.tauBetween` | ms | [0, 1500] | 375 ± 375 (neutral) | 375 ± 375 | none known yet |
+| `pit-loss.laneMs.noise` | ms | [0, 3000] | 500 ± 750 (neutral) | 500 ± 750 | none known yet |
+| `pit-loss.laneMs.noise.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `pit-loss.laneMs.noise.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-loss.laneMs.noise.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `pit-loss.laneMs.noise.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-loss.laneMs.noise.tauBetween` | ms | [0, 1500] | 375 ± 375 (neutral) | 375 ± 375 | none known yet |
+| `pit-loss.laneMs.green.fileCorrection` | factor | [0.5, 2] | 1 ± 0.3 (neutral) | 1 ± 0.3 | none known yet |
+| `pit-loss.laneMs.green.fileTauBetween` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
+| `pit-loss.laneMs.vsc.fileCorrection` | factor | [0.5, 2] | 1 ± 0.3 (neutral) | 1 ± 0.3 | none known yet |
+| `pit-loss.laneMs.vsc.fileTauBetween` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
+| `pit-loss.laneMs.sc.fileCorrection` | factor | [0.5, 2] | 1 ± 0.3 (neutral) | 1 ± 0.3 | none known yet |
+| `pit-loss.laneMs.sc.fileTauBetween` | ms | [0, 20000] | 5000 ± 5000 (neutral) | 5000 ± 5000 | none known yet |
+| `pit-loss.inLapShare.fileCorrection` | logOdds | [-3, 3] | 0 ± 1 (neutral) | 0 ± 1 | none known yet |
+| `pit-loss.inLapShare.fileTauBetween` | share | [0, 0.5] | 0.125 ± 0.125 (neutral) | 0.125 ± 0.125 | none known yet |
 | `pit-stop.repairMs` | ms | [0, 20000] | 5200 ± 2000 (game) | 10000 ± 5000 | none known yet |
 | `pit-stop.repairMs.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `pit-stop.repairMs.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
@@ -664,6 +783,54 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `pit-stop.releaseGapMs.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `pit-stop.releaseGapMs.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-stop.releaseGapMs.tauBetween` | ms | [0, 2000] | 500 ± 500 (neutral) | 500 ± 500 | none known yet |
+| `pit-stop.levelMs.1` | ms | [1500, 6000] | 2500 ± 300 (research) | 2625 ± 1125 | 2500 ± 20 (research 28 §2: AI routine stops, 14 %; humans 2483–2516 ms) |
+| `pit-stop.levelMs.1.tauRound` | ms | [0, 2250] | 562.5 ± 562.5 (neutral) | 562.5 ± 562.5 | none known yet |
+| `pit-stop.levelMs.1.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelMs.1.tauSession` | ms | [0, 2250] | 562.5 ± 562.5 (neutral) | 562.5 ± 562.5 | none known yet |
+| `pit-stop.levelMs.1.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelMs.1.tauBetween` | ms | [0, 2250] | 562.5 ± 562.5 (neutral) | 562.5 ± 562.5 | none known yet |
+| `pit-stop.levelMs.2` | ms | [1500, 6000] | 2900 ± 300 (research) | 3750 ± 1125 | 2900 ± 20 (research 28 §2: AI routine stops, 18 %) |
+| `pit-stop.levelMs.2.tauRound` | ms | [0, 2250] | 562.5 ± 562.5 (neutral) | 562.5 ± 562.5 | none known yet |
+| `pit-stop.levelMs.2.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelMs.2.tauSession` | ms | [0, 2250] | 562.5 ± 562.5 (neutral) | 562.5 ± 562.5 | none known yet |
+| `pit-stop.levelMs.2.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelMs.2.tauBetween` | ms | [0, 2250] | 562.5 ± 562.5 (neutral) | 562.5 ± 562.5 | none known yet |
+| `pit-stop.levelMs.3` | ms | [1500, 6000] | 3330 ± 300 (research) | 4875 ± 1125 | 3330 ± 20 (research 28 §2: AI routine stops, 68 %) |
+| `pit-stop.levelMs.3.tauRound` | ms | [0, 2250] | 562.5 ± 562.5 (neutral) | 562.5 ± 562.5 | none known yet |
+| `pit-stop.levelMs.3.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelMs.3.tauSession` | ms | [0, 2250] | 562.5 ± 562.5 (neutral) | 562.5 ± 562.5 | none known yet |
+| `pit-stop.levelMs.3.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelMs.3.tauBetween` | ms | [0, 2250] | 562.5 ± 562.5 (neutral) | 562.5 ± 562.5 | none known yet |
+| `pit-stop.levelJitterMs` | ms | [0, 500] | 20 ± 20 (research) | 250 ± 125 | 18 (research 28 §2: one race’s 19 stops at one level) |
+| `pit-stop.levelJitterMs.tauRound` | ms | [0, 250] | 62.5 ± 62.5 (neutral) | 62.5 ± 62.5 | none known yet |
+| `pit-stop.levelJitterMs.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelJitterMs.tauSession` | ms | [0, 250] | 62.5 ± 62.5 (neutral) | 62.5 ± 62.5 | none known yet |
+| `pit-stop.levelJitterMs.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelJitterMs.tauBetween` | ms | [0, 250] | 62.5 ± 62.5 (neutral) | 62.5 ± 62.5 | none known yet |
+| `pit-stop.levelOdds.1` | logOdds | [-6, 6] | -1.58 ± 1 (research) | 0 ± 3 | -1.58 (research 28 §2: ln(0.14 / 0.68)) |
+| `pit-stop.levelOdds.1.tauRound` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
+| `pit-stop.levelOdds.1.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelOdds.1.tauSession` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
+| `pit-stop.levelOdds.1.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelOdds.1.tauBetween` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
+| `pit-stop.levelOdds.2` | logOdds | [-6, 6] | -1.33 ± 1 (research) | 0 ± 3 | -1.33 (research 28 §2: ln(0.18 / 0.68)) |
+| `pit-stop.levelOdds.2.tauRound` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
+| `pit-stop.levelOdds.2.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelOdds.2.tauSession` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
+| `pit-stop.levelOdds.2.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.levelOdds.2.tauBetween` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
+| `pit-stop.driverLevelOdds.1` | logOdds | [-6, 6] | 0 ± 2 (neutral) | 0 ± 3 | none known yet (AI drivers at the zero point; humans always at level 1, research 28 §2) |
+| `pit-stop.driverLevelOdds.1.tauRound` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
+| `pit-stop.driverLevelOdds.1.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.driverLevelOdds.1.tauSession` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
+| `pit-stop.driverLevelOdds.1.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.driverLevelOdds.1.tauBetween` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
+| `pit-stop.driverLevelOdds.2` | logOdds | [-6, 6] | 0 ± 2 (neutral) | 0 ± 3 | none known yet (AI drivers at the zero point; humans always at level 1, research 28 §2) |
+| `pit-stop.driverLevelOdds.2.tauRound` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
+| `pit-stop.driverLevelOdds.2.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.driverLevelOdds.2.tauSession` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
+| `pit-stop.driverLevelOdds.2.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `pit-stop.driverLevelOdds.2.tauBetween` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
 | `race-hazard.sc` | perLap | [0, 0.1] | 0.01 ± 0.01 (research) | 0 ± 0.025 | 0.01 (research 23b (4 SCs in about 400 laps)) |
 | `race-hazard.sc.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `race-hazard.sc.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
@@ -702,6 +869,30 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `race-hazard.vscLaps.noise.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `race-hazard.vscLaps.noise.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `race-hazard.vscLaps.noise.tauBetween` | laps | [0, 2.5] | 0.625 ± 0.625 (neutral) | 0.625 ± 0.625 | none known yet |
+| `race-hazard.scPaceFactor` | factor | [1, 2] | 1.27 ± 0.15 (research) | 1.5 ± 0.25 | none known yet |
+| `race-hazard.scPaceFactor.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `race-hazard.scPaceFactor.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-hazard.scPaceFactor.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `race-hazard.scPaceFactor.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-hazard.scPaceFactor.tauBetween` | factor | [0, 0.5] | 0.125 ± 0.125 (neutral) | 0.125 ± 0.125 | none known yet |
+| `race-hazard.scDeltaFactor` | factor | [1, 2] | 1.1 ± 0.25 (neutral) | 1.1 ± 0.25 | none known yet |
+| `race-hazard.scDeltaFactor.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `race-hazard.scDeltaFactor.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-hazard.scDeltaFactor.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `race-hazard.scDeltaFactor.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-hazard.scDeltaFactor.tauBetween` | factor | [0, 0.5] | 0.125 ± 0.125 (neutral) | 0.125 ± 0.125 | none known yet |
+| `race-hazard.scQueueGapMs` | ms | [0, 3000] | 800 ± 800 (neutral) | 800 ± 800 | none known yet |
+| `race-hazard.scQueueGapMs.tauRound` | ms | [0, 1500] | 375 ± 375 (neutral) | 375 ± 375 | none known yet |
+| `race-hazard.scQueueGapMs.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-hazard.scQueueGapMs.tauSession` | ms | [0, 1500] | 375 ± 375 (neutral) | 375 ± 375 | none known yet |
+| `race-hazard.scQueueGapMs.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-hazard.scQueueGapMs.tauBetween` | ms | [0, 1500] | 375 ± 375 (neutral) | 375 ± 375 | none known yet |
+| `race-hazard.vscPaceFactor` | factor | [1, 2] | 1.19 ± 0.15 (research) | 1.5 ± 0.25 | none known yet |
+| `race-hazard.vscPaceFactor.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `race-hazard.vscPaceFactor.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-hazard.vscPaceFactor.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `race-hazard.vscPaceFactor.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-hazard.vscPaceFactor.tauBetween` | factor | [0, 0.5] | 0.125 ± 0.125 (neutral) | 0.125 ± 0.125 | none known yet |
 | `race-interaction.passDifficulty` | logOdds | [-1, 6] | 2.629 ± 1.2 (research) | 0 ± 1.75 | 2.629 (research 19 pass-curve refit (level −2.629)) |
 | `race-interaction.passDifficulty.tauRound` | logOdds | [0, 3.5] | 0.875 ± 0.875 (neutral) | 0.875 ± 0.875 | none known yet |
 | `race-interaction.passDifficulty.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
@@ -768,16 +959,22 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `tyre-pace.lossScale.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `tyre-pace.lossScale.tauBetween` | factor | [0, 1.35] | 0.3375 ± 0.3375 (neutral) | 0.3375 ± 0.3375 | none known yet |
 | `tyre-pace.lossScale.raceLengthBetween` | factor | [0, 1.35] | 0.3375 ± 0.3375 (neutral) | 0.3375 ± 0.3375 | none known yet |
-| `tyre-pace.lapNoiseMs` | ms | [0, 1000] | 500 ± 250 (neutral) | 500 ± 250 | none known yet |
-| `tyre-pace.lapNoiseMs.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
-| `tyre-pace.lapNoiseMs.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
-| `tyre-pace.lapNoiseMs.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
-| `tyre-pace.lapNoiseMs.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
-| `tyre-pace.lapNoiseMs.tauBetween` | ms | [0, 500] | 125 ± 125 (neutral) | 125 ± 125 | none known yet |
 | `tyre-pace.freshOffset.spread` | pctLap | [0, 0.075] | 0.0375 ± 0.01875 (neutral) | 0.0375 ± 0.01875 | none known yet |
 | `tyre-pace.freshOffset.spread.tauBetween` | pctLap | [0, 0.0375] | 0.009375 ± 0.009375 (neutral) | 0.009375 ± 0.009375 | none known yet |
 | `tyre-pace.lossCurve.spread` | dimensionless | [0, 0.5] | 0.25 ± 0.125 (neutral) | 0.25 ± 0.125 | none known yet |
 | `tyre-pace.lossCurve.spread.tauBetween` | dimensionless | [0, 0.25] | 0.0625 ± 0.0625 (neutral) | 0.0625 ± 0.0625 | none known yet |
+| `tyre-pace.fieldLapNoiseMs` | ms | [0, 1000] | 500 ± 250 (neutral) | 500 ± 250 | none known yet |
+| `tyre-pace.fieldLapNoiseMs.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `tyre-pace.fieldLapNoiseMs.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `tyre-pace.fieldLapNoiseMs.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `tyre-pace.fieldLapNoiseMs.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `tyre-pace.fieldLapNoiseMs.tauBetween` | ms | [0, 500] | 125 ± 125 (neutral) | 125 ± 125 | none known yet |
+| `tyre-pace.driverLapNoiseFactor` | factor | [0.2, 5] | 1 ± 0.5 (neutral) | 1 ± 0.5 | none known yet |
+| `tyre-pace.driverLapNoiseFactor.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `tyre-pace.driverLapNoiseFactor.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `tyre-pace.driverLapNoiseFactor.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `tyre-pace.driverLapNoiseFactor.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `tyre-pace.driverLapNoiseFactor.tauBetween` | factor | [0, 2.4] | 0.6 ± 0.6 (neutral) | 0.6 ± 0.6 | none known yet |
 | `tyre-warmup.lap1` | ms | [-3000, 5000] | 0 ± 2000 (neutral) | 0 ± 2000 | none known yet (the out-lap outside the stretch; raw check 9: Singapore +0.9 s, Austin −0.6 to −1.9 s, holding the fresh-set gain, research 26 §7c) |
 | `tyre-warmup.lap1.tauRound` | ms | [0, 4000] | 1000 ± 1000 (neutral) | 1000 ± 1000 | none known yet |
 | `tyre-warmup.lap1.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
@@ -866,12 +1063,18 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `wear-factors.driver.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `wear-factors.driver.tauBetween` | factor | [0, 1.45] | 0.3625 ± 0.3625 (neutral) | 0.3625 ± 0.3625 | 0.024 (research 26 §2: persistent AI driver effect) |
 | `wear-factors.driver.raceLengthBetween` | factor | [0, 1.45] | 0.3625 ± 0.3625 (neutral) | 0.3625 ± 0.3625 | none known yet |
-| `wear-factors.lapNoise` | dimensionless | [0, 0.5] | 0.25 ± 0.125 (neutral) | 0.25 ± 0.125 | none known yet |
-| `wear-factors.lapNoise.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
-| `wear-factors.lapNoise.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
-| `wear-factors.lapNoise.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
-| `wear-factors.lapNoise.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
-| `wear-factors.lapNoise.tauBetween` | dimensionless | [0, 0.25] | 0.0625 ± 0.0625 (neutral) | 0.0625 ± 0.0625 | none known yet |
+| `wear-factors.fieldLapNoise` | dimensionless | [0, 0.5] | 0.25 ± 0.125 (neutral) | 0.25 ± 0.125 | none known yet |
+| `wear-factors.fieldLapNoise.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `wear-factors.fieldLapNoise.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `wear-factors.fieldLapNoise.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `wear-factors.fieldLapNoise.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `wear-factors.fieldLapNoise.tauBetween` | dimensionless | [0, 0.25] | 0.0625 ± 0.0625 (neutral) | 0.0625 ± 0.0625 | none known yet |
+| `wear-factors.driverLapNoiseFactor` | factor | [0.2, 5] | 1 ± 0.5 (neutral) | 1 ± 0.5 | none known yet |
+| `wear-factors.driverLapNoiseFactor.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `wear-factors.driverLapNoiseFactor.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `wear-factors.driverLapNoiseFactor.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `wear-factors.driverLapNoiseFactor.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `wear-factors.driverLapNoiseFactor.tauBetween` | factor | [0, 2.4] | 0.6 ± 0.6 (neutral) | 0.6 ± 0.6 | none known yet |
 | `wear-terms.dryingPerS` | perS | [-0.05, 0.3] | 0 ± 0.0875 (neutral) | 0 ± 0.0875 | 0.06 ± 0.03 (research 21 §3: inters +3–9 % per s of wetness lost (pooled +0.076 %/lap per s), wets +0.03 (thin); slicks none known yet) |
 | `wear-terms.dryingPerS.tauBetween` | perS | [0, 0.175] | 0.04375 ± 0.04375 (neutral) | 0.04375 ± 0.04375 | none known yet |
 | `wear-terms.heatPerC` | pctPerLapPerC | [0, 0.5] | 0 ± 0.125 (neutral) | 0 ± 0.125 | 0.042 (research 20 §6: inters 0.042 %/lap per °C (404 corner-laps); slicks and wets 0) |
@@ -893,6 +1096,25 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `wet-pace.slope` | msPerMs | [0, 2] | 0.5 ± 0.5 (research) | 1 ± 0.5 | 0.5 (research 19 §4 (inter 0.5, wet 0.25; slicks 1 by definition)) |
 | `wet-pace.kappa` | msPerMs | [-1, 1] | 0 ± 0.5 (neutral) | 0 ± 0.5 | none known yet |
 | `wet-pace.kappa.tauBetween` | msPerMs | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
+| `race-start.lap1Ms` | ms | [-3000, 15000] | 1500 ± 3000 (research) | 0 ± 4500 | none known yet |
+| `race-start.lap1Ms.tauRound` | ms | [0, 9000] | 2250 ± 2250 (neutral) | 2250 ± 2250 | none known yet |
+| `race-start.lap1Ms.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-start.lap1Ms.tauSession` | ms | [0, 9000] | 2250 ± 2250 (neutral) | 2250 ± 2250 | none known yet |
+| `race-start.lap1Ms.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-start.lap1Ms.tauBetween` | ms | [0, 9000] | 2250 ± 2250 (neutral) | 2250 ± 2250 | none known yet |
+| `race-start.gridSlopeMs` | msPerSlot | [0, 1500] | 384 ± 200 (research) | 0 ± 375 | 384 (research 28 §3 (220 cars, 12 races)) |
+| `race-start.lap2Ms` | ms | [-3000, 10000] | 1500 ± 3000 (research) | 0 ± 3250 | none known yet |
+| `race-start.lap2Ms.tauRound` | ms | [0, 6500] | 1625 ± 1625 (neutral) | 1625 ± 1625 | none known yet |
+| `race-start.lap2Ms.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-start.lap2Ms.tauSession` | ms | [0, 6500] | 1625 ± 1625 (neutral) | 1625 ± 1625 | none known yet |
+| `race-start.lap2Ms.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-start.lap2Ms.tauBetween` | ms | [0, 6500] | 1625 ± 1625 (neutral) | 1625 ± 1625 | none known yet |
+| `race-start.driverMs` | ms | [-5000, 5000] | 0 ± 2500 (neutral) | 0 ± 2500 | none known yet |
+| `race-start.driverMs.tauRound` | ms | [0, 5000] | 1250 ± 1250 (neutral) | 1250 ± 1250 | none known yet |
+| `race-start.driverMs.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-start.driverMs.tauSession` | ms | [0, 5000] | 1250 ± 1250 (neutral) | 1250 ± 1250 | none known yet |
+| `race-start.driverMs.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
+| `race-start.driverMs.tauBetween` | ms | [0, 5000] | 1250 ± 1250 (neutral) | 1250 ± 1250 | none known yet |
 
 ## 3. Parents each estimator must declare
 
@@ -960,12 +1182,18 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `fuel.burnFactor.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `fuel.burnFactor.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `fuel.burnFactor.raceLengthBetween` | aiPopulation = null; driverDefaults = null |
-| `fuel.burnFactor.noise` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `fuel.burnFactor.noise.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `fuel.burnFactor.noise.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `fuel.burnFactor.noise.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `fuel.burnFactor.noise.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `fuel.burnFactor.noise.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `fuel.fieldBurnNoise` | track = track:population · same; trackPopulation = null |
+| `fuel.fieldBurnNoise.tauRound` | track = track:population · same; trackPopulation = null |
+| `fuel.fieldBurnNoise.tauRound.tauBetween` | trackPopulation = null |
+| `fuel.fieldBurnNoise.tauSession` | track = track:population · same; trackPopulation = null |
+| `fuel.fieldBurnNoise.tauSession.tauBetween` | trackPopulation = null |
+| `fuel.fieldBurnNoise.tauBetween` | trackPopulation = null |
+| `fuel.driverBurnNoiseFactor` | aiDriver = zeroPoint ai-burn-noise-1; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `fuel.driverBurnNoiseFactor.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `fuel.driverBurnNoiseFactor.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `fuel.driverBurnNoiseFactor.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `fuel.driverBurnNoiseFactor.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `fuel.driverBurnNoiseFactor.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `imperfection.scale` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `imperfection.scale.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `imperfection.scale.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
@@ -1004,25 +1232,25 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `incident-rates.bigMistakeSize.sigmaLog.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `incident-rates.bigMistakeSize.sigmaLog.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `incident-rates.bigMistakeSize.sigmaLog.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `pit-loss.laneMs.green` | track = track:population · same; trackPopulation = null |
+| `pit-loss.laneMs.green` | track = file; trackPopulation = null |
 | `pit-loss.laneMs.green.tauRound` | track = track:population · same; trackPopulation = null |
 | `pit-loss.laneMs.green.tauRound.tauBetween` | trackPopulation = null |
 | `pit-loss.laneMs.green.tauSession` | track = track:population · same; trackPopulation = null |
 | `pit-loss.laneMs.green.tauSession.tauBetween` | trackPopulation = null |
 | `pit-loss.laneMs.green.tauBetween` | trackPopulation = null |
-| `pit-loss.laneMs.vsc` | track = track:population · same; trackPopulation = null |
+| `pit-loss.laneMs.vsc` | track = file; trackPopulation = null |
 | `pit-loss.laneMs.vsc.tauRound` | track = track:population · same; trackPopulation = null |
 | `pit-loss.laneMs.vsc.tauRound.tauBetween` | trackPopulation = null |
 | `pit-loss.laneMs.vsc.tauSession` | track = track:population · same; trackPopulation = null |
 | `pit-loss.laneMs.vsc.tauSession.tauBetween` | trackPopulation = null |
 | `pit-loss.laneMs.vsc.tauBetween` | trackPopulation = null |
-| `pit-loss.laneMs.sc` | track = track:population · same; trackPopulation = null |
+| `pit-loss.laneMs.sc` | track = file; trackPopulation = null |
 | `pit-loss.laneMs.sc.tauRound` | track = track:population · same; trackPopulation = null |
 | `pit-loss.laneMs.sc.tauRound.tauBetween` | trackPopulation = null |
 | `pit-loss.laneMs.sc.tauSession` | track = track:population · same; trackPopulation = null |
 | `pit-loss.laneMs.sc.tauSession.tauBetween` | trackPopulation = null |
 | `pit-loss.laneMs.sc.tauBetween` | trackPopulation = null |
-| `pit-loss.inLapShare` | track = track:population · same; trackPopulation = null |
+| `pit-loss.inLapShare` | track = file; trackPopulation = null |
 | `pit-loss.inLapShare.tauRound` | track = track:population · same; trackPopulation = null |
 | `pit-loss.inLapShare.tauRound.tauBetween` | trackPopulation = null |
 | `pit-loss.inLapShare.tauSession` | track = track:population · same; trackPopulation = null |
@@ -1034,18 +1262,20 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `pit-loss.inLapShare.noise.tauSession` | track = track:population · same; trackPopulation = null |
 | `pit-loss.inLapShare.noise.tauSession.tauBetween` | trackPopulation = null |
 | `pit-loss.inLapShare.noise.tauBetween` | trackPopulation = null |
-| `pit-stop.stopMs` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `pit-stop.stopMs.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `pit-stop.stopMs.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `pit-stop.stopMs.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `pit-stop.stopMs.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `pit-stop.stopMs.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `pit-stop.noiseMs` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `pit-stop.noiseMs.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `pit-stop.noiseMs.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `pit-stop.noiseMs.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `pit-stop.noiseMs.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `pit-stop.noiseMs.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `pit-loss.laneMs.noise` | track = track:population · same; trackPopulation = null |
+| `pit-loss.laneMs.noise.tauRound` | track = track:population · same; trackPopulation = null |
+| `pit-loss.laneMs.noise.tauRound.tauBetween` | trackPopulation = null |
+| `pit-loss.laneMs.noise.tauSession` | track = track:population · same; trackPopulation = null |
+| `pit-loss.laneMs.noise.tauSession.tauBetween` | trackPopulation = null |
+| `pit-loss.laneMs.noise.tauBetween` | trackPopulation = null |
+| `pit-loss.laneMs.green.fileCorrection` | trackPopulation = null |
+| `pit-loss.laneMs.green.fileTauBetween` | trackPopulation = null |
+| `pit-loss.laneMs.vsc.fileCorrection` | trackPopulation = null |
+| `pit-loss.laneMs.vsc.fileTauBetween` | trackPopulation = null |
+| `pit-loss.laneMs.sc.fileCorrection` | trackPopulation = null |
+| `pit-loss.laneMs.sc.fileTauBetween` | trackPopulation = null |
+| `pit-loss.inLapShare.fileCorrection` | trackPopulation = null |
+| `pit-loss.inLapShare.fileTauBetween` | trackPopulation = null |
 | `pit-stop.repairMs` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `pit-stop.repairMs.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `pit-stop.repairMs.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
@@ -1058,6 +1288,54 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `pit-stop.releaseGapMs.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `pit-stop.releaseGapMs.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `pit-stop.releaseGapMs.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `pit-stop.levelMs.1` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelMs.1.tauRound` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelMs.1.tauRound.tauBetween` | trackPopulation = null |
+| `pit-stop.levelMs.1.tauSession` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelMs.1.tauSession.tauBetween` | trackPopulation = null |
+| `pit-stop.levelMs.1.tauBetween` | trackPopulation = null |
+| `pit-stop.levelMs.2` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelMs.2.tauRound` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelMs.2.tauRound.tauBetween` | trackPopulation = null |
+| `pit-stop.levelMs.2.tauSession` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelMs.2.tauSession.tauBetween` | trackPopulation = null |
+| `pit-stop.levelMs.2.tauBetween` | trackPopulation = null |
+| `pit-stop.levelMs.3` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelMs.3.tauRound` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelMs.3.tauRound.tauBetween` | trackPopulation = null |
+| `pit-stop.levelMs.3.tauSession` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelMs.3.tauSession.tauBetween` | trackPopulation = null |
+| `pit-stop.levelMs.3.tauBetween` | trackPopulation = null |
+| `pit-stop.levelJitterMs` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelJitterMs.tauRound` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelJitterMs.tauRound.tauBetween` | trackPopulation = null |
+| `pit-stop.levelJitterMs.tauSession` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelJitterMs.tauSession.tauBetween` | trackPopulation = null |
+| `pit-stop.levelJitterMs.tauBetween` | trackPopulation = null |
+| `pit-stop.levelOdds.1` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelOdds.1.tauRound` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelOdds.1.tauRound.tauBetween` | trackPopulation = null |
+| `pit-stop.levelOdds.1.tauSession` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelOdds.1.tauSession.tauBetween` | trackPopulation = null |
+| `pit-stop.levelOdds.1.tauBetween` | trackPopulation = null |
+| `pit-stop.levelOdds.2` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelOdds.2.tauRound` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelOdds.2.tauRound.tauBetween` | trackPopulation = null |
+| `pit-stop.levelOdds.2.tauSession` | track = track:population · same; trackPopulation = null |
+| `pit-stop.levelOdds.2.tauSession.tauBetween` | trackPopulation = null |
+| `pit-stop.levelOdds.2.tauBetween` | trackPopulation = null |
+| `pit-stop.driverLevelOdds.1` | aiDriver = zeroPoint ai-stop-odds-1-0; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `pit-stop.driverLevelOdds.1.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `pit-stop.driverLevelOdds.1.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `pit-stop.driverLevelOdds.1.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `pit-stop.driverLevelOdds.1.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `pit-stop.driverLevelOdds.1.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `pit-stop.driverLevelOdds.2` | aiDriver = zeroPoint ai-stop-odds-2-0; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `pit-stop.driverLevelOdds.2.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `pit-stop.driverLevelOdds.2.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `pit-stop.driverLevelOdds.2.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `pit-stop.driverLevelOdds.2.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `pit-stop.driverLevelOdds.2.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `race-hazard.sc` | track = track:population · same; trackPopulation = null |
 | `race-hazard.sc.tauRound` | track = track:population · same; trackPopulation = null |
 | `race-hazard.sc.tauRound.tauBetween` | trackPopulation = null |
@@ -1096,6 +1374,30 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `race-hazard.vscLaps.noise.tauSession` | track = track:population · same; trackPopulation = null |
 | `race-hazard.vscLaps.noise.tauSession.tauBetween` | trackPopulation = null |
 | `race-hazard.vscLaps.noise.tauBetween` | trackPopulation = null |
+| `race-hazard.scPaceFactor` | track = track:population · same; trackPopulation = null |
+| `race-hazard.scPaceFactor.tauRound` | track = track:population · same; trackPopulation = null |
+| `race-hazard.scPaceFactor.tauRound.tauBetween` | trackPopulation = null |
+| `race-hazard.scPaceFactor.tauSession` | track = track:population · same; trackPopulation = null |
+| `race-hazard.scPaceFactor.tauSession.tauBetween` | trackPopulation = null |
+| `race-hazard.scPaceFactor.tauBetween` | trackPopulation = null |
+| `race-hazard.scDeltaFactor` | track = track:population · same; trackPopulation = null |
+| `race-hazard.scDeltaFactor.tauRound` | track = track:population · same; trackPopulation = null |
+| `race-hazard.scDeltaFactor.tauRound.tauBetween` | trackPopulation = null |
+| `race-hazard.scDeltaFactor.tauSession` | track = track:population · same; trackPopulation = null |
+| `race-hazard.scDeltaFactor.tauSession.tauBetween` | trackPopulation = null |
+| `race-hazard.scDeltaFactor.tauBetween` | trackPopulation = null |
+| `race-hazard.scQueueGapMs` | track = track:population · same; trackPopulation = null |
+| `race-hazard.scQueueGapMs.tauRound` | track = track:population · same; trackPopulation = null |
+| `race-hazard.scQueueGapMs.tauRound.tauBetween` | trackPopulation = null |
+| `race-hazard.scQueueGapMs.tauSession` | track = track:population · same; trackPopulation = null |
+| `race-hazard.scQueueGapMs.tauSession.tauBetween` | trackPopulation = null |
+| `race-hazard.scQueueGapMs.tauBetween` | trackPopulation = null |
+| `race-hazard.vscPaceFactor` | track = track:population · same; trackPopulation = null |
+| `race-hazard.vscPaceFactor.tauRound` | track = track:population · same; trackPopulation = null |
+| `race-hazard.vscPaceFactor.tauRound.tauBetween` | trackPopulation = null |
+| `race-hazard.vscPaceFactor.tauSession` | track = track:population · same; trackPopulation = null |
+| `race-hazard.vscPaceFactor.tauSession.tauBetween` | trackPopulation = null |
+| `race-hazard.vscPaceFactor.tauBetween` | trackPopulation = null |
 | `race-interaction.passDifficulty` | track = track:population · same; trackPopulation = null |
 | `race-interaction.passDifficulty.tauRound` | track = track:population · same; trackPopulation = null |
 | `race-interaction.passDifficulty.tauRound.tauBetween` | trackPopulation = null |
@@ -1162,16 +1464,22 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `tyre-pace.lossScale.tauSession.tauBetween` | tyrePopulation = null |
 | `tyre-pace.lossScale.tauBetween` | tyrePopulation = null |
 | `tyre-pace.lossScale.raceLengthBetween` | tyrePopulation = null |
-| `tyre-pace.lapNoiseMs` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `tyre-pace.lapNoiseMs.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `tyre-pace.lapNoiseMs.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `tyre-pace.lapNoiseMs.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `tyre-pace.lapNoiseMs.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `tyre-pace.lapNoiseMs.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `tyre-pace.freshOffset.spread` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
 | `tyre-pace.freshOffset.spread.tauBetween` | tyrePopulation = null |
 | `tyre-pace.lossCurve.spread` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
 | `tyre-pace.lossCurve.spread.tauBetween` | tyrePopulation = null |
+| `tyre-pace.fieldLapNoiseMs` | track = track:population · same; trackPopulation = null |
+| `tyre-pace.fieldLapNoiseMs.tauRound` | track = track:population · same; trackPopulation = null |
+| `tyre-pace.fieldLapNoiseMs.tauRound.tauBetween` | trackPopulation = null |
+| `tyre-pace.fieldLapNoiseMs.tauSession` | track = track:population · same; trackPopulation = null |
+| `tyre-pace.fieldLapNoiseMs.tauSession.tauBetween` | trackPopulation = null |
+| `tyre-pace.fieldLapNoiseMs.tauBetween` | trackPopulation = null |
+| `tyre-pace.driverLapNoiseFactor` | aiDriver = zeroPoint ai-lap-noise-1; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `tyre-pace.driverLapNoiseFactor.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `tyre-pace.driverLapNoiseFactor.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `tyre-pace.driverLapNoiseFactor.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `tyre-pace.driverLapNoiseFactor.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `tyre-pace.driverLapNoiseFactor.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `tyre-warmup.lap1` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
 | `tyre-warmup.lap1.tauRound` | slick = tyre:population · same; inter = tyre:population · same; wet = tyre:population · same; tyrePopulation = null |
 | `tyre-warmup.lap1.tauRound.tauBetween` | tyrePopulation = null |
@@ -1260,12 +1568,18 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `wear-factors.driver.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `wear-factors.driver.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `wear-factors.driver.raceLengthBetween` | aiPopulation = null; driverDefaults = null |
-| `wear-factors.lapNoise` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `wear-factors.lapNoise.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `wear-factors.lapNoise.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `wear-factors.lapNoise.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
-| `wear-factors.lapNoise.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
-| `wear-factors.lapNoise.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `wear-factors.fieldLapNoise` | track = track:population · same; trackPopulation = null |
+| `wear-factors.fieldLapNoise.tauRound` | track = track:population · same; trackPopulation = null |
+| `wear-factors.fieldLapNoise.tauRound.tauBetween` | trackPopulation = null |
+| `wear-factors.fieldLapNoise.tauSession` | track = track:population · same; trackPopulation = null |
+| `wear-factors.fieldLapNoise.tauSession.tauBetween` | trackPopulation = null |
+| `wear-factors.fieldLapNoise.tauBetween` | trackPopulation = null |
+| `wear-factors.driverLapNoiseFactor` | aiDriver = zeroPoint ai-wear-noise-1; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `wear-factors.driverLapNoiseFactor.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `wear-factors.driverLapNoiseFactor.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `wear-factors.driverLapNoiseFactor.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `wear-factors.driverLapNoiseFactor.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `wear-factors.driverLapNoiseFactor.tauBetween` | aiPopulation = null; driverDefaults = null |
 | `wear-terms.dryingPerS` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
 | `wear-terms.dryingPerS.tauBetween` | tyrePopulation = null |
 | `wear-terms.heatPerC` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
@@ -1287,6 +1601,25 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `wet-pace.slope` | slick = null; inter = null; wet = null; tyrePopulation = null |
 | `wet-pace.kappa` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
 | `wet-pace.kappa.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `race-start.lap1Ms` | track = track:population · same; trackPopulation = null |
+| `race-start.lap1Ms.tauRound` | track = track:population · same; trackPopulation = null |
+| `race-start.lap1Ms.tauRound.tauBetween` | trackPopulation = null |
+| `race-start.lap1Ms.tauSession` | track = track:population · same; trackPopulation = null |
+| `race-start.lap1Ms.tauSession.tauBetween` | trackPopulation = null |
+| `race-start.lap1Ms.tauBetween` | trackPopulation = null |
+| `race-start.gridSlopeMs` | trackPopulation = null |
+| `race-start.lap2Ms` | track = track:population · same; trackPopulation = null |
+| `race-start.lap2Ms.tauRound` | track = track:population · same; trackPopulation = null |
+| `race-start.lap2Ms.tauRound.tauBetween` | trackPopulation = null |
+| `race-start.lap2Ms.tauSession` | track = track:population · same; trackPopulation = null |
+| `race-start.lap2Ms.tauSession.tauBetween` | trackPopulation = null |
+| `race-start.lap2Ms.tauBetween` | trackPopulation = null |
+| `race-start.driverMs` | aiDriver = zeroPoint ai-start-0; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `race-start.driverMs.tauRound` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `race-start.driverMs.tauRound.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `race-start.driverMs.tauSession` | aiDriver = driver:ai-population · same; person = driver:defaults · same; aiPopulation = null; driverDefaults = null |
+| `race-start.driverMs.tauSession.tauBetween` | aiPopulation = null; driverDefaults = null |
+| `race-start.driverMs.tauBetween` | aiPopulation = null; driverDefaults = null |
 
 ## 4. Research defaults: the variation their spread covers
 
@@ -1303,12 +1636,12 @@ Per research default: its spread, and the variation it must cover (rule 2 of the
 | `incident-rates.bigMistake` | 0.005 | – | 0.0008 (0.0023–0.0031 per lap, research 23b) | – (humans unknown) |
 | `incident-rates.bigMistakeSize` | 6000 | – | – (9 events, 6.0–19.5 s, no per-driver split) | – (humans unknown) |
 | `incident-rates.bigMistakeSize.sigmaLog` | 0.3 | – | – (9 events, no per-driver split) | – (humans unknown) |
-| `pit-stop.stopMs` | 1000 | 0 (no AI driver effect, research 26 §2) | 9 (research 26 §2) | 814 (humans 2.48–2.52 s against AI 3.32 s, research 23c) |
-| `pit-stop.noiseMs` | 300 | 50 (Singapore 196 against Austin about 240 ms) | 245 (Austin 129–374 ms, research 26 §7b) | – |
 | `race-hazard.sc` | 0.01 | 0.007 (the files’ real-F1 bins 0.005–0.019) | – | – |
 | `race-hazard.vsc` | 0.01 | 0.003 (the files’ real-F1 bins 0.0045–0.0103) | – | – |
 | `race-hazard.scLaps` | 2 | 1.6 (real F1 4.6 laps against the game’s 3) | – | – |
 | `race-hazard.vscLaps` | 1.5 | 0.5 (1–2 laps) | – | – |
+| `race-hazard.scPaceFactor` | 0.15 | – | – (research 19 §2) | – |
+| `race-hazard.vscPaceFactor` | 0.15 | – | – (research 19 §2: 70 partial VSC laps, 3 VSCs, wet only) | – |
 | `race-interaction.passDifficulty` | 1.2 | – | 1.0 (held-out races’ passes differ 2–3 ×, research 23c) | – |
 | `driver-pace.ratingGuess` | 0.00013 | – (one global value) | – (push sessions only, research 26 §6) | – (AI frames only) |
 | `session-levels.base.tauSession` | 0.0025 | – (each track's, toward the global value, R61; not known yet) | – (its interval [0.29, 0.66] %, research 26 §5) | – |
@@ -1329,3 +1662,12 @@ Per research default: its spread, and the variation it must cover (rule 2 of the
 | `wear-terms.neutralised.sc` | 0.15 | – | 0.1 (dry 0.336 against Miami wet 0.44, research 19 §2) | – |
 | `wear-terms.neutralised.vsc` | 0.25 | – | – (3 VSCs, thin) | – |
 | `wet-pace.slope` | 0.5 | 0.5 (slick 1, inter 0.5, wet 0.25, research 19 §4) | – | – |
+| `pit-stop.levelMs.1` | 300 | – | 20 (each level ± 20 ms over the races, research 28 §2) | – (a track entry; a role differs by its odds) |
+| `pit-stop.levelMs.2` | 300 | – | 20 (each level ± 20 ms over the races, research 28 §2) | – (a track entry; a role differs by its odds) |
+| `pit-stop.levelMs.3` | 300 | – | 20 (each level ± 20 ms over the races, research 28 §2) | – (a track entry; a role differs by its odds) |
+| `pit-stop.levelJitterMs` | 20 | – | 18 (one race’s sd, research 28 §2) | – |
+| `pit-stop.levelOdds.1` | 1 | – | – (one race with every AI stop at level 3: a session level, research 28 §2) | – (a track entry; a role differs by its own odds) |
+| `pit-stop.levelOdds.2` | 1 | – | – (one race with every AI stop at level 3: a session level, research 28 §2) | – (a track entry; a role differs by its own odds) |
+| `race-start.lap1Ms` | 3000 | 1700 (the model 1.4–3.1 s per lap too optimistic, by track, research 28 §5) | – | – (a track entry; a role differs by `race-start.driverMs`) |
+| `race-start.gridSlopeMs` | 200 | – (one population value) | 124 (per race 274–521 ms per slot net of pace, ± 124 about the middle; pooled ± 23, research 28 §3) | – |
+| `race-start.lap2Ms` | 3000 | 1700 (as `race-start.lap1Ms`, research 28 §5) | – | – (a track entry) |
