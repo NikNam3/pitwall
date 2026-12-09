@@ -31,6 +31,7 @@ pnpm vitest run <path>
 ## Phase
 
 - `test`: write and commit failing tests only; no implementation code.
+  Write no test whose only content is a fixed list or number that a generic test already covers: no registered-id lists, no estimator or config version pins, no per-unit copy of the catalogue or registry completeness checks, no pinned output hashes beyond the determinism tests. Check a test world's premises while writing it; do not commit premise tests.
 - `implement`: make the committed tests pass; tests are read-only.
 
 This brief is for phase: `<test|implement>`.
