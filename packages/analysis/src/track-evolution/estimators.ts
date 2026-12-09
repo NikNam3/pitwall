@@ -824,7 +824,7 @@ function observeSession(s: EvoSession, read: ReadValue, withSensitivities = true
     x.rp += held ? r.rp - g0 * r.fp : r.rp;
     byDriver.set(r.driver, x);
   }
-  for (const [driver, x] of byDriver) {
+  for (const x of byDriver.values()) {
     const d0 = held ? 0 : x.dw * (x.rf - x.ff * gHat - x.fp * theta);
     const d1 = x.dw * (x.rp - (held ? 0 : x.fp * gHat) - x.pp * theta);
     // σ = field × factor (R84): through each value it reads; the field's adds up over the drivers
