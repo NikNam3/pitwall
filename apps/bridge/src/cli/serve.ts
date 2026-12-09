@@ -38,6 +38,7 @@ import { DEFAULT_WORKBOOKS_DIR, seedDefaultWorkbooks } from '../ui-state/default
 import { UiState } from '../ui-state/ui-state.ts';
 import { StartupError } from '../startup-error.ts';
 import { holdBridgeLock } from '../profiles/data-lock.ts';
+import { migrateRetiredKeys } from '../profiles/migrate/retired-keys.ts';
 import type { Db, SessionKey, StoredSessionRow } from '../storage/db.ts';
 import { isStale, WeekendRepository } from '../storage/weekend-repository.ts';
 import { WsServer, type ActionOutcome, type ChooseAction, type EndSessionAction } from '../ws/server.ts';
@@ -251,6 +252,9 @@ export async function serve(opts: ServeOptions): Promise<number> {
         calibrationLog.error({ sessionUid: row.sessionUid, weekendId: row.weekendId, playerCar: row.playerCar, err: error }, 'stored session not rebuilt');
       })));
     };
+    // The run5 retirement's one-time migration (run5 revision §2.5): every profile file drops the retired keys, keeping a
+    // dated backup, before any store opens one (a file holding a key no unit declares any more is rejected whole)
+    if (stores && opts.uiDir !== undefined) migrateRetiredKeys(dirname(opts.uiDir), now());
     const calibration = stores && calibrationRepo && opts.uiDir !== undefined
       ? CalibrationStore.open(dirname(opts.uiDir), {
         features: FEATURES,
