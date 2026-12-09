@@ -87,6 +87,7 @@ export type RatingParent = {
  *   declared defaults of root parents;
  * - `zeroPoints`: every zero point (analysis's `ZERO_POINTS`, or a test's own);
  * - `rating`: the rating parent's reference, the ratings' spread and the slope key; required when a parent is `{ rating: true }`;
+ * - `fileValues`: the profiles' file values (R85's file parent), read through `prior` as each profile's declared default;
  * - `newProfiles`: per kind the profiles the no-data check estimates without data (default `NEW_PROFILES`: an id no
  *   recording uses, the population itself for a population kind, `tyre:7` and `tyre:8` for inter and wet); a rated and
  *   an unrated AI driver for a rating parent;
@@ -108,6 +109,12 @@ export type EstimatorCheck<S> = {
    * fairness guard accepts that fourth shape, and the no-data check requires the estimate to hold **no** value of it.
    */
   notLearned?: Partial<Record<ProfileKind, true>>;
+  /**
+   * The profiles' file values of file-defaulted entries (R85, run5 revision §3): every `estimate` the check calls reads
+   * each as the profile's declared default in its `prior` (ahead of `values`, so `withoutOwn` cannot drop it), and the
+   * no-data check's file parent reads it as F. A profile without one here has no file value.
+   */
+  fileValues?: Record<ProfileId, Record<EntryKey, number>>;
   equal?: (a: S, b: S) => boolean;
   ctx?: EstimatorCtx;
   draws?: number;
@@ -222,8 +229,16 @@ const kindOf = (id: ProfileId): ProfileKind | undefined => {
 /** What a value with no data of its own must be (C86, math §4.3): `own`, `sensitivities` and `spreadKind` only where the parent fixes them. */
 export type Expected = { value: number; total: number; own?: number; sensitivities?: Record<ValueRef, number>; spreadKind?: 'parameter' };
 
-/** What `parentExpectation` reads besides the values. */
-export type ParentContext = { zeroPoints: readonly ZeroPoint[]; entries: readonly EntryDeclaration[]; rating?: RatingParent };
+/**
+ * What `parentExpectation` reads besides the values. `fileValue`: a profile's file value of a key (R85's file parent,
+ * the per-track statement), `undefined` when its file lacks it (or no file values are given).
+ */
+export type ParentContext = {
+  zeroPoints: readonly ZeroPoint[];
+  entries: readonly EntryDeclaration[];
+  rating?: RatingParent;
+  fileValue?: (profile: ProfileId, key: EntryKey) => number | undefined;
+};
 
 /**
  * The value of `at.key` in `at.profile` (of `at.kind`) with no data of its own, from its declared parent `ref` (math §4.3,
@@ -233,6 +248,12 @@ export type ParentContext = { zeroPoints: readonly ZeroPoint[]; entries: readonl
  * - `{ rating: true }`, with the AI driver's `ratings.pace` r and the slope β: `β.value · (r − r_ref) ±
  *   √(τ_b² + ((r − r_ref) · β.total)²)`, own τ_b, sensitivities `{ [β's ref]: r − r_ref }`, a parameter spread; unrated:
  *   the AI driver population's value of the key `A`, `A.value ± √(τ_b² + (sd · β.value)² + A.total²)`, own τ_b;
+ * - `{ file: true }` (R85, run5 revision §3, math §4.2), with the profile's file value F (`ctx.fileValue`) and its
+ *   population's (the holder of τ_b) learned correction `c` = `<key>.fileCorrection` and spread f_b = `<key>.fileTauBetween`:
+ *   a `factor` correction `F · c.value ± √(f_b² + (F · c.total)²)`, sensitivities `{ [c's ref]: F }`; a `logOdds`
+ *   correction (by the unit of the `fileCorrection` entry) `p = expit(logit(F) + c.value) ± √(f_b² + (p(1 − p) · c.total)²)`,
+ *   sensitivities `{ [c's ref]: p(1 − p) }`; own f_b, a parameter spread. No file value: the population's value of the
+ *   key as a key-in-a-profile parent (± √(τ_b² + its total²), own τ_b);
  * - `{ zeroPoint }`: its value `± τ_b`, own τ_b (never 0 for τ_b > 0);
  * - `null`, a root: the declared default and its spread (from a file: the value `read` gives, as the snapshot resolved it).
  * A string says what is missing to compute it.
@@ -248,6 +269,28 @@ export function parentExpectation(ref: ParentRef, at: { profile: ProfileId; key:
     return value === undefined || v === undefined ? `${at.profile} has no ${at.key} from its ${file} file` : { value, total: v.total };
   }
   const kindTau = tauBetweenOf(at.key, at.kind);
+  if ('file' in ref) {
+    // R85's file layer: the file value corrected by the population's learned correction; no file value: the population's
+    const pop = kindTau.holder;
+    const f = ctx.fileValue?.(at.profile, at.key);
+    if (f === undefined) return parentExpectation({ profile: pop, key: at.key }, at, read, ctx);
+    const corrKey = `${at.key}.fileCorrection`;
+    const corrDecl = ctx.entries.find((d) => d.key === corrKey);
+    if (corrDecl === undefined) return `${corrKey} is not declared`;
+    const corr = read(pop, corrKey);
+    const c = numberOf(corr);
+    if (corr === undefined || c === undefined) return `no file correction ${corrKey} in ${pop}`;
+    const fb = numberOf(read(pop, `${at.key}.fileTauBetween`));
+    if (fb === undefined) return `no file spread ${at.key}.fileTauBetween in ${pop}`;
+    const cRef = refOf(pop, corrKey);
+    if (corrDecl.unit === 'logOdds') {
+      if (!(f > 0 && f < 1)) return `${at.profile}'s file value ${f} of ${at.key} is no share, yet its correction is in log-odds`;
+      const p = 1 / (1 + Math.exp(-(Math.log(f / (1 - f)) + c)));
+      const slope = p * (1 - p);
+      return { value: p, total: Math.hypot(fb, slope * corr.total), own: fb, sensitivities: { [cRef]: slope }, spreadKind: 'parameter' };
+    }
+    return { value: f * c, total: Math.hypot(fb, f * corr.total), own: fb, sensitivities: { [cRef]: f }, spreadKind: 'parameter' };
+  }
   // where the catalogue declares the between spread, when that is not the kind's own population (e.g. a person's
   // difficulty slope, whose parent and spread lie in the AI driver population; E9 Q1 a)
   const declaredTb = ctx.entries.find((d) => d.key === kindTau.key);
@@ -275,8 +318,6 @@ export function parentExpectation(ref: ParentRef, at: { profile: ProfileId; key:
     if (pop === undefined || a === undefined) return `an unrated AI driver, and driver:ai-population has no ${at.key}`;
     return { value: a, total: Math.hypot(tb, sd * b, pop.total), own: tb, spreadKind: 'parameter' };
   }
-  // R85's file parent (run5 revision §3): its expectation is FIXRUN5's to add
-  if ('file' in ref) return 'a file parent, which these properties do not check yet';
   const profile = ref.profile === 'self' ? at.profile : ref.profile;
   const parent = read(profile, ref.key);
   const p = numberOf(parent);
@@ -397,6 +438,22 @@ const zeroPointBroken = (zeroPoints: readonly ZeroPoint[], entries: readonly Ent
   return undefined;
 };
 
+/** The file values as declared defaults (the declared spread of the entry where it is file-declared, else 0), as a snapshot resolves them. */
+const fileDefaultsOf = (fileValues: EstimatorCheck<unknown>['fileValues'], entries: readonly EntryDeclaration[]): ProfileValues =>
+  Object.fromEntries(
+    Object.entries(fileValues ?? {}).map(([profile, byKey]) => [
+      profile,
+      Object.fromEntries(
+        Object.entries(byKey).map(([key, value]): [EntryKey, ProfileValue] => {
+          const d = entries.find((x) => x.key === key)?.declared;
+          const spread = d !== undefined && 'file' in d ? d.spread : 0;
+          const from = d !== undefined && 'file' in d ? `${d.file} file` : 'file';
+          return [key, { value: { known: true, value, at: 0 }, total: spread, own: spread, df: 0, spreadKind: 'parameter', sensitivities: {}, source: { kind: 'declared', from }, stale: false }];
+        }),
+      ),
+    ]),
+  );
+
 /** `values` without `profile`'s own values of `keys` but those a file declares: the profile is new. */
 const withoutOwn = (values: Readonly<ProfileValues>, profile: ProfileId, keys: readonly EntryKey[], entries: readonly EntryDeclaration[]): ProfileValues => {
   const own = values[profile];
@@ -456,6 +513,9 @@ export function checkEstimator<S>(e: Estimator<S>, opts: EstimatorCheck<S>): voi
   const measured = simulated.map((sim) => sim.sessions.map((slice) => e.measure(slice, ctx)));
   const folded = measured.map((ms) => ms.reduce((acc, m) => e.combine(acc, m), e.empty));
   const valuesOf = (i: number): ProfileValues => simulated[i]!.values ?? opts.values;
+  // R85: every estimate's prior holds the file values as the profiles' declared defaults
+  const fileDefaults = fileDefaultsOf(opts.fileValues, opts.entries);
+  const priorOf = (values: Readonly<ProfileValues>): ReadValue => lookupIn(fileDefaults, values);
 
   measured.slice(0, 10).forEach((ms, i) => {
     const right = ms.reduceRight((acc, m) => e.combine(m, acc), e.empty);
@@ -464,19 +524,24 @@ export function checkEstimator<S>(e: Estimator<S>, opts: EstimatorCheck<S>): voi
 
   const estimates = folded.map((s, i) => {
     const read = lookupIn(valuesOf(i));
-    return e.estimate(s, read, read, ctx);
+    return e.estimate(s, priorOf(valuesOf(i)), read, ctx);
   });
   measured.forEach((ms, i) => {
     const read = lookupIn(valuesOf(i));
     if (ms.length > 0) {
-      const broken = zeroPointBroken(opts.zeroPoints, e.entries, e.estimate(e.combine(e.empty, ms[0]!), read, read, ctx));
+      const broken = zeroPointBroken(opts.zeroPoints, e.entries, e.estimate(e.combine(e.empty, ms[0]!), priorOf(valuesOf(i)), read, ctx));
       if (broken !== undefined) fail('zeroPoint', `draw ${i}, after one session: ${broken}`);
     }
     const broken = zeroPointBroken(opts.zeroPoints, e.entries, estimates[i]!);
     if (broken !== undefined) fail('zeroPoint', `draw ${i}, after ${ms.length} sessions: ${broken}`);
   });
 
-  const parentCtx: ParentContext = { zeroPoints: opts.zeroPoints, entries: opts.entries, ...(opts.rating !== undefined && { rating: opts.rating }) };
+  const parentCtx: ParentContext = {
+    zeroPoints: opts.zeroPoints,
+    entries: opts.entries,
+    ...(opts.rating !== undefined && { rating: opts.rating }),
+    fileValue: (profile, key) => opts.fileValues?.[profile]?.[key],
+  };
   for (const key of e.entries) {
     for (const [kind, ref] of Object.entries(e.parents[key] ?? {}) as [ProfileKind, ParentRef][]) {
       const population = POPULATION_OF[kind] !== undefined;
@@ -484,7 +549,7 @@ export function checkEstimator<S>(e: Estimator<S>, opts: EstimatorCheck<S>): voi
         const values = withoutOwn(valuesOf(0), profile, e.entries, opts.entries);
         const read = lookupIn(values);
         const stat = population ? opts.noData(profile) : e.combine(folded[0]!, opts.noData(profile));
-        const out = e.estimate(stat, read, read, ctx);
+        const out = e.estimate(stat, priorOf(values), read, ctx);
         const v = out[profile]?.[key];
         if (opts.notLearned?.[kind] === true) {
           if (v !== undefined) fail('noDataParent', `${profile} (${kind}): ${key} is never learned for this kind, yet the estimate holds it`);
@@ -504,7 +569,7 @@ export function checkEstimator<S>(e: Estimator<S>, opts: EstimatorCheck<S>): voi
           const pop = numberOf(lookupIn(out, values)(above, tauKey));
           if (pop === undefined || !near(own, pop)) fail('noDataTaus', `${profile} (${kind}) without data: ${tauKey} ${own}, its population ${above}'s ${pop ?? 'none'}`);
         }
-        const without = e.estimate(folded[0]!, read, read, ctx);
+        const without = e.estimate(folded[0]!, priorOf(values), read, ctx);
         for (const [other, byKey] of Object.entries(without)) {
           if (other === profile) continue;
           for (const [k, before] of Object.entries(byKey)) {

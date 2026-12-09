@@ -142,6 +142,8 @@ const laneCheck = (c: Condition): EstimatorCheck<unknown> => {
     noData: noDataOf(e),
     // ported (FIXRUN5 CHAIN): the cutoff reads each track's lane noise, no longer the stopping driver's σ_stop
     values: merged({ 'track:population': populationValues(LANE_LOSS(c), { value: WORLD.lane, spread: 3000 }) }, laneNoiseValues(WORLD.noise)),
+    // R85 (delegated, FIXRUN5 CHAIN): every planted track and the no-data check's new track filed at the world's lane loss
+    fileValues: Object.fromEntries([...TRACKS, 'track:9999'].map((t) => [t, { [laneKey(c)]: WORLD.lane }])),
     entries: ALL_ENTRIES,
     zeroPoints: ZERO_POINTS,
     draws: 100,
