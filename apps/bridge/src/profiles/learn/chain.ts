@@ -724,7 +724,8 @@ function formSessionValues(run: Run, e: Estimator<unknown>, stage: Stage, mode: 
  * Every profile of an entry's type in the store gets a value (R85; C62a "one run fits every profile"; C86): one this
  * stage holds no value of, its parent ± spread (`parentPrior`, the parents read as this run learned them, a population
  * first), flagged noData; a per-setting entry's settings with it, each ± the learned race-length spread (R63, R76).
- * Deferred entries (R57) none; only the profiles `ChainInput.profiles` names.
+ * Deferred entries (R57) none; a root without data none (its declared default stands, C86); only the profiles
+ * `ChainInput.profiles` names.
  */
 function fillNoData(run: Run, e: Estimator<unknown>, stage: Stage, roots: readonly EntryDeclaration[]): void {
   const store = run.i.profiles;
@@ -742,6 +743,8 @@ function fillNoData(run: Run, e: Estimator<unknown>, stage: Stage, roots: readon
       if ((stage === 'human') !== isHumanProfile(profile) || !holds(d, profile) || isDeferred(d, profile, d.key) || get(learned, profile, d.key) !== undefined) continue;
       // a driver entry of one role's frames only: no value for a driver of the other role
       if (d.type === 'driver' && d.frames !== undefined && d.frames !== 'both' && (d.frames === 'human') !== isHumanProfile(profile)) continue;
+      // a root (no parent declared for its kind) without data is its declared default as it stands (C86): nothing to save
+      if (isRootOf(e, d.key, profile)) continue;
       const parent = parentPrior(e, d, profile, d.key, populationOf(d, stage), read, run.i.declared, (k) => declOf(run, k));
       if (typeof parent === 'string') throw new Error(`chain: ${refOf(profile, d.key)} ${parent}`);
       // a parent whose spread rests on values this run learned moves with them (math §8.1); else its spread is its own
@@ -1423,6 +1426,18 @@ const isPopulation = (profile: ProfileId): boolean => {
   } catch {
     return false;
   }
+};
+
+/** Whether `e` declares no parent of `key` for `profile`'s kind (a root, C62a): its declared default stands without data. */
+const isRootOf = (e: Estimator<unknown>, key: EntryKey, profile: ProfileId): boolean => {
+  let kind;
+  try {
+    kind = profileKindOf(profile);
+  } catch {
+    return true;
+  }
+  const ref = e.parents[key]?.[kind];
+  return ref === undefined || ref === null;
 };
 
 /**
