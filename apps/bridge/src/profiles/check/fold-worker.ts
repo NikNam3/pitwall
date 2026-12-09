@@ -35,7 +35,7 @@ function start(data: FoldWorkerData): void {
         if (at === undefined) throw new Error('fold thread: a fold before its init');
         const { input, init } = await at;
         const started = performance.now();
-        const result = m.job.kind === 'rows' ? foldRows(input, init.once, m.unit) : closureFoldReads(input, init.once, m.unit, m.job.levels);
+        const result = m.job.kind === 'rows' ? foldRows(input, init.once, m.unit) : closureFoldReads(input, init.once, m.unit, m.job.levels, m.job.asOf);
         answer = { index: m.index, result, seconds: (performance.now() - started) / 1000, rssMb: rssMb() };
       } catch (error) {
         answer = { index: m.index, error: error instanceof Error ? (error.stack ?? error.message) : String(error) };

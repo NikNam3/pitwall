@@ -603,9 +603,10 @@ export type FoldWorkerData = { foldWorker: true; work: FoldWork };
 export type FoldThreadInit = { once: ChainSession[]; stats: [string, unknown][] };
 /**
  * What a fold thread computes of each fold: the check's rows (`foldRows`), or the closure's reads (`closureFoldReads`,
- * CLOSURETHREADS: the values the held round's rows read; the rows built in the main thread, which holds the projections).
+ * CLOSURETHREADS: the values the held round's rows read, as of each window start `asOf` names per session, D6; the rows
+ * built in the main thread, which holds the projections).
  */
-export type FoldJob = { kind: 'rows' } | { kind: 'closure'; levels: readonly string[] };
+export type FoldJob = { kind: 'rows' } | { kind: 'closure'; levels: readonly string[]; asOf: Readonly<Record<string, readonly number[]>> };
 /** The messages to a fold thread: its init (first, once), then each fold to run by its index in fold order. */
 export type ToFoldWorker = ({ kind: 'init' } & FoldThreadInit) | { kind: 'fold'; index: number; unit: FoldUnit; job: FoldJob };
 /** A fold's result (the job's: `FoldRows` or the closure's reads), or the error that stopped it. */
@@ -669,7 +670,8 @@ export async function startFoldThreads(work: FoldWork, count: number): Promise<F
       let left = units.length;
       let next = 0;
       if (left === 0) return resolve(out);
-      const once = init.once.map((s) => ({ ...s, slice: { ...s.slice, projection: undefined } })) as unknown as ChainSession[];
+      // an empty projection: a held session's copy as of a window start (D6) is cut from it, its statistics handed over
+      const once = init.once.map((s) => ({ ...s, slice: { ...s.slice, projection: {} } })) as unknown as ChainSession[];
       const give = (w: FoldThread): void => {
         if (next >= units.length) return;
         const index = next++;
