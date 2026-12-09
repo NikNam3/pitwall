@@ -23,14 +23,14 @@ function catalogueEntry(): EntryDeclaration {
 const num = (v: ProfileValue): number => (v.value.known ? v.value.value : Number.NaN);
 const sourcesOf = (tracks: TrackFiles): DefaultSources => ({ tracks, ratings: RATINGS });
 
-/** A file's green lane loss, read here through its `Known` and `TrackDefault` wrappers; `undefined` where it holds none. */
+/** A committed file's green lane loss (R86: `defaults.pitLaneLossMs.green`, the catalogue's field), read here through its `Known` and `TrackDefault` wrappers; `undefined` where it holds none. */
 function greenOf(file: TrackFile): number | undefined {
-  const g = file.defaults.pitLossMs.green;
+  const g = file.defaults.pitLaneLossMs.green;
   return g.known ? g.value.value : undefined;
 }
 
 describe("the track population's declared default of a track-file entry (POPFILE; ruling (a))", () => {
-  it('is the mean of defaults.pitLossMs.green over every committed track file holding it, ± the declaration\'s spread', () => {
+  it('is the mean of defaults.pitLaneLossMs.green over every committed track file holding it, ± the declaration\'s spread', () => {
     const tracks = committedTrackFiles(TRACKS_DIR, (id, dir) => loadTrackFile(id, dir));
     const values = tracks.ids().flatMap((id) => {
       const f = tracks.get(id);
@@ -40,11 +40,12 @@ describe("the track population's declared default of a track-file entry (POPFILE
     expect(values.length).toBeGreaterThan(1);
     const mean = values.reduce((a, b) => a + b, 0) / values.length;
     const entry = catalogueEntry();
+    expect(entry.declared).toMatchObject({ file: 'track', field: 'defaults.pitLaneLossMs.green' });
     const v = declaredValue(entry, POP, sourcesOf(tracks));
     expect(v.value.known).toBe(true);
     expect(num(v)).toBeCloseTo(mean, 9);
     expect([v.total, v.own, v.df]).toEqual([entry.declared.spread, entry.declared.spread, 0]);
-    expect(v.source).toEqual({ kind: 'declared', from: `track files: mean of defaults.pitLossMs.green over ${values.length} files` });
+    expect(v.source).toEqual({ kind: 'declared', from: `track files: mean of defaults.pitLaneLossMs.green over ${values.length} files` });
   });
 
   it('the synthetic files 17 019 and 21 000 give 19 009.5, the declaration\'s spread, over 2 files', () => {
