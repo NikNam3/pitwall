@@ -55,6 +55,7 @@ import { chainCovariance, rateLevel, tUpdate } from '../estimation/index.ts';
 import { progressLapsAt, type LapState } from '../lap-formula/index.ts';
 import { roundIdOf } from '../slices/rounds.ts';
 import { sliceOf } from '../slices/slice.ts';
+import { jointOdds, shiftedBy, type CategoricalSession, type JointLevel } from './categorical.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Types
@@ -817,14 +818,61 @@ const termAt = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind, s
 /** A moving value's learned number (movingOf keeps known values only). */
 const learnedNumber = (m: Moving): number => (m.learned.value.known ? m.learned.value.value : Number.NaN);
 
-/** A session value, normal or count, by the moving value's kind. */
-const valueIn = (m: Moving, termVar: number, round: readonly RoundObservation[], target: string | 'new'): ProfileValue =>
-  m.rate || round.some((o) => o.obs.kind === 'counts')
+/**
+ * What a categorical observation's joint refinement reads in one pass (R87): every moving value by ref (the odds it
+ * refines together), each one's term variance, and the values the posteriors read (their spreads, by secants).
+ */
+type JointCtx = { byRef: ReadonlyMap<ValueRef, Moving>; termVar: (m: Moving) => number; read: ReadValue };
+
+/** The secant step of a read value `x` the posteriors read (math §8.1): small against the value, the posterior mean being smooth in it. */
+const secantStep = (x: number): number => 1e-4 * Math.max(1, Math.abs(x));
+
+/**
+ * A value refined jointly with its odds' partners by its categorical observations (R87, run5 revision §2.4;
+ * `categorical.ts`): at `target` ('session') or its round level ('round'), its spread widened by each read value's spread
+ * through the secant of the refined mean in it (math §8.1). Null where no categorical observation reaches it; the
+ * learned value where a partner of the joint does not move.
+ */
+const jointValue = (m: Moving, round: readonly RoundObservation[], target: string | 'new', joint: JointCtx, which: 'session' | 'round'): ProfileValue | null => {
+  const sessions: CategoricalSession[] = round.flatMap((o) => (o.obs.kind === 'categorical' ? [{ session: o.session, obs: o.obs }] : []));
+  if (sessions.length === 0) return null;
+  const refs = (sessions[0] as CategoricalSession).obs.joint;
+  const ms = refs.map((r) => joint.byRef.get(r));
+  const at = refs.indexOf(m.ref);
+  if (at < 0 || ms.some((x) => x === undefined)) return m.learned;
+  const levels: JointLevel[] = (ms as Moving[]).map((x) => ({ value: learnedNumber(x), termVar: joint.termVar(x), tauRound: x.levels.tauRound, tauSession: x.levels.tauSession, nu: x.levels.nu }));
+  const meanOf = (ss: readonly CategoricalSession[]): { mean: number; variance: number } => {
+    const r = jointOdds(levels, ss, target)[which];
+    return { mean: r.mean[at] as number, variance: (r.cov[at] as number[])[at] as number };
+  };
+  const base = meanOf(sessions);
+  let readVar = 0;
+  const read = new Set(sessions.flatMap((s) => Object.keys(s.obs.sensitivities)));
+  for (const ref of [...read].sort()) {
+    const [profile, key] = splitRef(ref as ValueRef);
+    const rv = joint.read(profile, key);
+    if (rv === undefined || !rv.value.known || !(rv.total > 0)) continue;
+    const h = secantStep(rv.value.value);
+    const shifted = (by: number) => meanOf(sessions.map((s) => ({ ...s, obs: shiftedBy(s.obs, ref, by) }))).mean;
+    const d = (shifted(h) - shifted(-h)) / (2 * h);
+    readVar += (d * rv.total) ** 2;
+  }
+  return withValue(m.learned, base.mean, Math.sqrt(Math.max(0, base.variance) + readVar));
+};
+
+/** A session value, normal, count or categorical (joint, R87), by the moving value's kind and its observations. */
+const valueIn = (m: Moving, termVar: number, round: readonly RoundObservation[], target: string | 'new', joint?: JointCtx): ProfileValue => {
+  const categorical = joint === undefined ? null : jointValue(m, round, target, joint, 'session');
+  if (categorical !== null) return categorical;
+  return m.rate || round.some((o) => o.obs.kind === 'counts')
     ? rateSessionValue(m.learned, termVar, m.levels, round, target)
     : sessionValue(m.learned, termVar, m.levels, round, target);
+};
 
 /** The round level's own value (no session widening), in the entry's unit. */
-const roundValue = (m: Moving, termVar: number, round: readonly RoundObservation[]): ProfileValue => {
+const roundValue = (m: Moving, termVar: number, round: readonly RoundObservation[], joint?: JointCtx): ProfileValue => {
+  const categorical = joint === undefined ? null : jointValue(m, round, 'new', joint, 'round');
+  if (categorical !== null) return categorical;
   const x = learnedNumber(m);
   if (m.rate || round.some((o) => o.obs.kind === 'counts')) {
     if (!(x > 0)) return m.learned;
@@ -934,11 +982,13 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
       }
       const round = new Map<ValueRef, ProfileValue>();
       const bySession = new Map<string, Map<ValueRef, ProfileValue>>(names.map((n) => [n, new Map()]));
+      const kind = run.kind === 'none' ? 'practice' : run.kind;
+      const joint: JointCtx = { byRef, termVar: (x) => termOf(e, x, run, kind).termVar, read: (p, k) => held(run.values, p, k) };
       for (const m of moving) {
-        const { termVar } = termOf(e, m, run, run.kind === 'none' ? 'practice' : run.kind);
+        const { termVar } = termOf(e, m, run, kind);
         const obs = observations[m.ref] ?? [];
-        round.set(m.ref, roundValue(m, termVar, obs));
-        for (const n of names) bySession.get(n)?.set(m.ref, valueIn(m, termVar, obs, n));
+        round.set(m.ref, roundValue(m, termVar, obs, joint));
+        for (const n of names) bySession.get(n)?.set(m.ref, valueIn(m, termVar, obs, n, joint));
       }
       const base = memoOf(e, run).base;
       return known(
@@ -969,8 +1019,8 @@ const drawObservations = (m: Moving, round: readonly RoundObservation[]): LevelD
       const events = Math.max(o.obs.events, 0.5);
       return [{ session: o.session, value: Math.log(events / o.obs.exposure) - Math.log(x), variance: 1 / events, events: o.obs.events, exposure: o.obs.exposure, sensitivities: { ...o.obs.sensitivities, [m.ref]: -1 } }];
     }
-    // R87's joint odds refinement (run5 revision §2.4): FIXRUN5's worker implements it; no estimator observes one yet
-    if (o.obs.kind === 'categorical') throw new Error(`drawObservations: a categorical observation of ${m.ref} is not supported yet (FIXRUN5)`);
+    // R87: a categorical observation refines its odds jointly (`jointValue`), never as a level draw of one value
+    if (o.obs.kind === 'categorical') return [];
     if (m.levels.scale.unit === 'log' && !(o.obs.value > 0)) return [];
     const y = onScale(m.levels.scale, o.obs.value, o.obs.variance);
     const d = m.levels.scale.unit === 'log' ? x / o.obs.value : 1;
@@ -1084,13 +1134,14 @@ const selectsUpstream = (members: readonly Member[], m: Moving, draws: readonly 
  * A moving value's figures in one pass: its level draws, θ_live and the next session's value; `part` where θ_live's
  * spread waits for the pass's `chainSpreads` (its `live` then holds sessionValue's spread until it is filled in).
  */
-const valueFigures = (m: Moving, all: readonly RoundObservation[], name: string, here: Term, race: Term, upLevels: readonly LevelDraw[], run: Run): { figures: Figures; part: ChainPart | null } => {
+const valueFigures = (m: Moving, all: readonly RoundObservation[], name: string, here: Term, race: Term, upLevels: readonly LevelDraw[], run: Run, joint: JointCtx): { figures: Figures; part: ChainPart | null } => {
   const observations = drawObservations(m, all);
   const draw = withMembers(levelDrawAt(m, all, observations, name), drawMembers(here.members, m));
   const nextDraw = withMembers(levelDrawAt(m, all, observations, 'new'), drawMembers(race.members, m));
-  const v = valueIn(m, here.termVar, all, name);
-  const n = valueIn(m, race.termVar, all, 'new');
-  if (draw.rate) return { figures: { draw, nextDraw, live: v, next: n }, part: null };
+  const v = valueIn(m, here.termVar, all, name, joint);
+  const n = valueIn(m, race.termVar, all, 'new', joint);
+  // a jointly refined odds (R87): its spread is the joint posterior's, widened by its read values' (`jointValue`)
+  if (draw.rate || all.some((o) => o.obs.kind === 'categorical')) return { figures: { draw, nextDraw, live: v, next: n }, part: null };
   // θ_live's total: the chain covariance's diagonal; next: sessionValue's predictive form (math §3), the race's term
   const spread = spreadOrPart(here.members, m, upLevels, draw, run);
   if ('draw' in spread) return { figures: { draw, nextDraw, live: v, next: n }, part: spread };
@@ -1160,6 +1211,7 @@ export function refinedCalculator(
       const kind = run.kind === 'none' ? 'practice' : run.kind;
       // θ_live spreads still to compute: one chainSpreads call for the whole pass (M8d), then filled in
       const pending: { ref: ValueRef; quiet: string | null; figures: Figures; part: ChainPart }[] = [];
+      const joint: JointCtx = { byRef: new Map(memo.moving.map((x) => [x.ref, x])), termVar: (x) => termOf(e, x, run, kind).termVar, read: (p, k) => held(run.values, p, k) };
       for (const m of memo.moving) {
         const basisObs = (round.observations[m.ref] ?? []) as RoundObservation[];
         const own = inProvenance(m.learned, name) ? [] : (liveObs.get(m.ref) ?? []);
@@ -1170,7 +1222,7 @@ export function refinedCalculator(
         const quiet = basisObs.length === 0 && own.length === 0 && here.key !== null && race.key !== null && !selectsUpstream(here.members, m, upLevels) ? `${here.key}|${race.key}|${name}` : null;
         let got = quiet === null ? undefined : memo.quiet.get(quiet);
         if (got === undefined) {
-          const { figures, part } = valueFigures(m, [...basisObs, ...own], name, here, race, upLevels, run);
+          const { figures, part } = valueFigures(m, [...basisObs, ...own], name, here, race, upLevels, run, joint);
           got = figures;
           if (part !== null) pending.push({ ref: m.ref, quiet, figures, part });
           else if (quiet !== null) memo.quiet.set(quiet, got);
