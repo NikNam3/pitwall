@@ -51,7 +51,6 @@ import {
   FIELD_LAP_NOISE,
   lapNoiseValues,
   plantedFieldNoise,
-  SCALE_TRACK,
   LOSS_SCALE,
   merged,
   noDataSlice,
