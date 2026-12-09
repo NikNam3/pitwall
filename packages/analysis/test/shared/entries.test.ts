@@ -352,6 +352,10 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
         expect(('file' in e.declared && e.declared.file === 'ratings') || 'ratingsMean' in e.declared || 'ratingsSd' in e.declared, `${e.key}: only the ratings stay game-stated`).toBe(true);
         continue;
       }
+      if ('fileStated' in n) {
+        expect('file' in e.declared && e.declared.file === 'track', `${e.key}: only a track-file default is file-stated`).toBe(true);
+        continue;
+      }
       const [lo, hi] = e.range;
       expect(n.value >= lo && n.value <= hi, `${e.key}: neutral ${n.value} in [${lo}, ${hi}]`).toBe(true);
       expect(n.spread >= (hi - lo) / 4 - 1e-12, `${e.key}: neutral spread ${n.spread} ≥ range / 4`).toBe(true);

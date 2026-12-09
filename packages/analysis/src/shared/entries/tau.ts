@@ -190,7 +190,7 @@ export function neutralWithTau(entries: readonly EntryDeclaration[], own: Neutra
     if (pooled === undefined) continue;
     const between = byKey.get(`${key}.${RACE_LENGTH_BETWEEN}`)?.declared.spread;
     const rate = isRateEntry(byKey.get(key) ?? e);
-    out[e.key] = 'gameStated' in pooled || between === undefined
+    out[e.key] = !('value' in pooled) || between === undefined
       ? pooled
       : {
           value: pooled.value,
