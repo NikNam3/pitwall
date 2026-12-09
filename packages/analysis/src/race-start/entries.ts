@@ -53,7 +53,7 @@ export const RACE_START_ENTRIES: readonly EntryDeclaration[] = withTau([
     range: [-5000, 5000],
     scope: 'each',
     frames: 'both',
-    declared: { value: known(0, 0), spread: 1000, from: { kind: 'neutral', note: "an offset: 0 (a driver role's own start against the field's lap 1 at its slot)" } },
+    declared: { value: known(0, 0), spread: 2500, from: { kind: 'neutral', note: "an offset: 0 (a driver role's own start against the field's lap 1 at its slot), ± the range / 4" } },
     kind: 1,
     between: true,
     teaches: ['race'],
@@ -66,5 +66,5 @@ export const RACE_START_NEUTRAL: NeutralValues = neutralWithTau(RACE_START_ENTRI
   'race-start.lap1Ms': { value: 0, spread: 4500, note: 'an offset: 0' },
   'race-start.gridSlopeMs': { value: 0, spread: 375, note: 'a slope: 0' },
   'race-start.lap2Ms': { value: 0, spread: 3250, note: 'an offset: 0' },
-  'race-start.driverMs': { value: 0, spread: 1000, note: 'a neutral default is its own neutral start: an offset, 0' },
+  'race-start.driverMs': { value: 0, spread: 2500, note: 'a neutral default is its own neutral start: an offset, 0' },
 });

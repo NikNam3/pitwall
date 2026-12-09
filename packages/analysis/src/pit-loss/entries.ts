@@ -45,10 +45,10 @@ export const PIT_LOSS_ENTRIES: readonly EntryDeclaration[] = withTau([
     scope: 'each',
     declared: {
       value: known(500, 0),
-      spread: 500,
+      spread: 750,
       from: {
         kind: 'neutral',
-        note: "run5 revision §2.4 (review 3 N3): one routine stop's scatter of its lane loss around its condition's centre in its session (each condition centred on its own, the scatter pooled; user, 2026-12-08), the lane loss's own scatter in place of σ_stop (R71's cutoff superseded); neutral",
+        note: "run5 revision §2.4 (review 3 N3): one routine stop's scatter of its lane loss around its condition's centre in its session (each condition centred on its own, the scatter pooled; user, 2026-12-08), the lane loss's own scatter in place of σ_stop (R71's cutoff superseded); neutral, ± the range / 4",
       },
     },
     kind: 1,
@@ -119,7 +119,7 @@ export const PIT_LOSS_ENTRIES: readonly EntryDeclaration[] = withTau([
 const FILE_STATED = { fileStated: true, note: "a track file's per-track statement (R85): kept as filed; its fileCorrection starts at its neutral" } as const;
 
 export const PIT_LOSS_NEUTRAL: NeutralValues = neutralWithTau(PIT_LOSS_ENTRIES, {
-  'pit-loss.laneMs.noise': { value: 500, spread: 500, note: 'neutral (its declared default)' },
+  'pit-loss.laneMs.noise': { value: 500, spread: 750, note: 'neutral (its declared default)' },
   'pit-loss.laneMs.green': FILE_STATED,
   'pit-loss.laneMs.vsc': FILE_STATED,
   'pit-loss.laneMs.sc': FILE_STATED,

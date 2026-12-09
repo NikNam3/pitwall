@@ -1,7 +1,7 @@
 // The lane loss's own scatter and the track files' lane loss (run5 revision §2.4 "the lane loss's own scatter", review 3
 // N3; §4 R86; §3 R85's file parent; D16; C62a, C62b, C86):
-// - `pit-loss.laneMs.noise` (track each, ms [0, 3000], kind 1 field, parent the track population's, declared 500 ± 500
-//   neutral, teaches races), learned by `pit-loss.lane-noise`: the robust spread of a session's lane losses around their
+// - `pit-loss.laneMs.noise` (track each, ms [0, 3000], kind 1 field, parent the track population's, declared 500 ± 750
+//   neutral, the spread the range / 4 as every neutral default's, teaches races), learned by `pit-loss.lane-noise`: the robust spread of a session's lane losses around their
 //   condition's centre, each condition (green, VSC, SC) centred on its own and the scatter pooled (user, 2026-12-08), as
 //   `pit-loss.inLapShare.noise`; it runs before the lane-loss estimators, which read it for the Huber cutoff
 //   k · σ and the variance Σhσ²/(Σh)² in place of `pit-stop.noiseMs` (R71's cutoff superseded);
@@ -70,7 +70,7 @@ const laneValues = (noise: number): ProfileValues =>
 // The entry and its estimator
 
 describe('pit-loss.laneMs.noise (run5 revision §2.4)', () => {
-  it('a track each entry in ms [0, 3000], kind 1, between, declared 500 ± 500 neutral, taught by races, learned by pit-loss.lane-noise', () => {
+  it('a track each entry in ms [0, 3000], kind 1, between, declared 500 ± 750 neutral, taught by races, learned by pit-loss.lane-noise', () => {
     const d = entryOf(LANE_NOISE_KEY);
     expect(d).toBeDefined();
     expect(d?.type).toBe('track');
@@ -84,7 +84,7 @@ describe('pit-loss.laneMs.noise (run5 revision §2.4)', () => {
     expect(d?.teaches).toEqual(['race']);
     expect(d !== undefined && 'value' in d.declared ? { value: d.declared.value, spread: d.declared.spread, kind: d.declared.from.kind } : undefined).toEqual({
       value: { known: true, value: 500, at: 0 },
-      spread: 500,
+      spread: 750,
       kind: 'neutral',
     });
     // a kind-1 field term: its own round and session τ (generated), its between spread on the track population

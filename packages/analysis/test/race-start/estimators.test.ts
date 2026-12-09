@@ -167,10 +167,10 @@ describe('race-start entries: the catalogue (run5 revision §2.1; entry keys "Ad
     expect(declared(KEYS.lap2)).toEqual({ value: 1500, spread: 3000 });
   });
 
-  it('race-start.driverMs: each driver, both frames, ms, [−5000, 5000], kind 1, 0 ± 1000, estimator race-start.driver', () => {
+  it('race-start.driverMs: each driver, both frames, ms, [−5000, 5000], kind 1, 0 ± 2500 (neutral: the range / 4), estimator race-start.driver', () => {
     const e = entry(KEYS.driver);
     expect([e.type, e.scope, e.frames, e.unit, e.range, e.kind, e.estimator, e.between]).toEqual(['driver', 'each', 'both', 'ms', [-5000, 5000], 1, IDS.driver, true]);
-    expect(declared(KEYS.driver)).toEqual({ value: 0, spread: 1000 });
+    expect(declared(KEYS.driver)).toEqual({ value: 0, spread: 2500 });
   });
 
   it('the kind-1 entries carry their generated level spreads; the slope (kind 2) none', () => {

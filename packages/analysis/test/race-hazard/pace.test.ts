@@ -182,7 +182,8 @@ describe('R83 entries: the catalogue (run5 revision §2.2; entry keys "Added by 
   };
   const ROWS = [
     { id: 'scPace', unit: 'factor', range: [1, 2], declared: { value: 1.27, spread: 0.15 } },
-    { id: 'scDelta', unit: 'factor', range: [1, 2], declared: { value: 1.1, spread: 0.15 } },
+    // a neutral default: its spread the range / 4 (the catalogue's rule)
+    { id: 'scDelta', unit: 'factor', range: [1, 2], declared: { value: 1.1, spread: 0.25 } },
     { id: 'scQueue', unit: 'ms', range: [0, 3000], declared: { value: 800, spread: 800 } },
     { id: 'vscPace', unit: 'factor', range: [1, 2], declared: { value: 1.19, spread: 0.15 } },
   ] as const;

@@ -113,7 +113,7 @@ const PACE_ENTRIES: readonly EntryDeclaration[] = [
   pace('race-hazard.scDeltaFactor', 'race-hazard.sc-delta', {
     unit: 'factor',
     range: [1, 2],
-    declared: { value: known(1.1, 0), spread: 0.15, from: { kind: 'neutral', note: 'run5 revision §2.2 (R83): between the green lap and the SC pace' } },
+    declared: { value: known(1.1, 0), spread: 0.25, from: { kind: 'neutral', note: 'run5 revision §2.2 (R83): between the green lap and the SC pace; ± the range / 4' } },
   }),
   pace('race-hazard.scQueueGapMs', 'race-hazard.sc-queue', {
     unit: 'ms',
@@ -137,7 +137,7 @@ export const RACE_HAZARD_NEUTRAL: NeutralValues = neutralWithTau(RACE_HAZARD_ENT
   'race-hazard.scLaps.noise': { value: 1.25, spread: 1.25, note: 'the middle of the range' },
   'race-hazard.vscLaps.noise': { value: 1.25, spread: 1.25, note: 'the middle of the range' },
   'race-hazard.scPaceFactor': { value: 1.5, spread: 0.25, note: 'the middle of the range' },
-  'race-hazard.scDeltaFactor': { value: 1.1, spread: 0.15, note: 'a neutral default is its own neutral start: between the green lap and the SC pace' },
+  'race-hazard.scDeltaFactor': { value: 1.1, spread: 0.25, note: 'a neutral default is its own neutral start: between the green lap and the SC pace' },
   'race-hazard.scQueueGapMs': { value: 800, spread: 800, note: 'a neutral default is its own neutral start: a gap of under a second, ± itself' },
   'race-hazard.vscPaceFactor': { value: 1.5, spread: 0.25, note: 'the middle of the range' },
 });
