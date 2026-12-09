@@ -17,6 +17,7 @@ import { noDataTauValue, profileTaus, robust, storedTau, tauPosterior, tauValue,
 import { dropTail } from '../shared/estimation/matrix.ts';
 import { logStudent } from '../shared/estimation/quadrature.ts';
 import { levelState, moments, nestedLaplace, thetaLogLik, type LevelObs, type LevelRounds, type LevelState } from './levels.ts';
+import { RACE_HAZARD_PACE_ESTIMATORS } from './pace.ts';
 import { racePeriods } from './periods.ts';
 
 const UNIT = 'race-hazard';
@@ -558,7 +559,7 @@ function scatterEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC'): Estima
 const SC_NOISE = { id: 'race-hazard.sc-duration-noise', key: 'race-hazard.scLaps.noise' };
 const VSC_NOISE = { id: 'race-hazard.vsc-duration-noise', key: 'race-hazard.vscLaps.noise' };
 
-/** The hazards, the durations and their scatters (Q4 A). */
+/** The hazards, the durations and their scatters (Q4 A), then R83's neutralised pace and SC queue (`pace.ts`). */
 export const RACE_HAZARD_ESTIMATORS: readonly Estimator<unknown>[] = [
   rateEstimator('race-hazard.sc', 'race-hazard.sc', 'SC'),
   rateEstimator('race-hazard.vsc', 'race-hazard.vsc', 'VSC'),
@@ -566,4 +567,5 @@ export const RACE_HAZARD_ESTIMATORS: readonly Estimator<unknown>[] = [
   durationEstimator('race-hazard.vsc-duration', 'race-hazard.vscLaps', 'VSC', VSC_NOISE),
   scatterEstimator(SC_NOISE.id, SC_NOISE.key, 'SC'),
   scatterEstimator(VSC_NOISE.id, VSC_NOISE.key, 'VSC'),
+  ...RACE_HAZARD_PACE_ESTIMATORS,
 ] as unknown as readonly Estimator<unknown>[];
