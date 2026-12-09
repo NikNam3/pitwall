@@ -30,25 +30,67 @@ const SESSION_NODES = 7;
 
 const tFactor = (nu: number): number => (Number.isFinite(nu) && nu > 2 ? nu / (nu - 2) : 1);
 
-/** One event's log-likelihood at the odds `theta` (+ its offsets): log Σ_i w_i softmax(θ + o)_i, the last level the reference. */
-function eventLog(theta: readonly number[], w: readonly number[], o: readonly number[]): number {
-  const k = w.length;
-  const z: number[] = [];
-  for (let j = 0; j < k - 1; j++) z.push((theta[j] as number) + ((o[j] as number | undefined) ?? 0));
-  z.push(0);
-  const lse = logSumExp(z);
-  const terms: number[] = [];
-  for (let i = 0; i < k; i++) {
-    const wi = w[i] as number;
-    if (wi > 0) terms.push(Math.log(wi) + (z[i] as number) - lse);
+/**
+ * An observation's events grouped: each distinct (posteriors, offsets) row once with its count (events of one row add the
+ * same log-likelihood), flat, so a likelihood evaluation allocates nothing.
+ */
+type Compiled = { k: number; rows: number; w: Float64Array; o: Float64Array; count: Float64Array; z: Float64Array };
+
+const compiledOf = new WeakMap<CategoricalObservation, Compiled>();
+
+function compile(obs: CategoricalObservation): Compiled {
+  const hit = compiledOf.get(obs);
+  if (hit !== undefined) return hit;
+  const k = obs.levels;
+  const index = new Map<string, number>();
+  const ws: number[] = [];
+  const os: number[] = [];
+  const counts: number[] = [];
+  for (let e = 0; e < obs.posteriors.length; e++) {
+    const w = obs.posteriors[e] as readonly number[];
+    const o = (obs.offsets[e] as readonly number[] | undefined) ?? [];
+    const wRow = Array.from({ length: k }, (_, i) => (w[i] as number | undefined) ?? 0);
+    const oRow = Array.from({ length: k - 1 }, (_, j) => (o[j] as number | undefined) ?? 0);
+    const key = `${wRow.join(',')}|${oRow.join(',')}`;
+    const at = index.get(key);
+    if (at !== undefined) counts[at] = (counts[at] as number) + 1;
+    else {
+      index.set(key, counts.length);
+      counts.push(1);
+      ws.push(...wRow);
+      os.push(...oRow);
+    }
   }
-  return terms.length === 0 ? Number.NEGATIVE_INFINITY : logSumExp(terms);
+  const c: Compiled = { k, rows: counts.length, w: Float64Array.from(ws), o: Float64Array.from(os), count: Float64Array.from(counts), z: new Float64Array(k) };
+  compiledOf.set(obs, c);
+  return c;
 }
 
-/** A session's log-likelihood of `theta`: Σ_e its events'. */
+/**
+ * A session's log-likelihood of `theta`: Σ_e log Σ_i w_ei softmax(θ + o_e)_i over its events, the last level the
+ * reference (log-odds 0).
+ */
 const sessionLog = (theta: readonly number[], obs: CategoricalObservation): number => {
+  const c = compile(obs);
+  const { k, w, o, count, z } = c;
   let s = 0;
-  for (let e = 0; e < obs.posteriors.length; e++) s += eventLog(theta, obs.posteriors[e] as number[], (obs.offsets[e] as number[] | undefined) ?? []);
+  for (let r = 0; r < c.rows; r++) {
+    let zMax = 0;
+    for (let j = 0; j < k - 1; j++) {
+      const zj = (theta[j] as number) + (o[r * (k - 1) + j] as number);
+      z[j] = zj;
+      if (zj > zMax) zMax = zj;
+    }
+    z[k - 1] = 0;
+    let den = 0;
+    let num = 0;
+    for (let i = 0; i < k; i++) {
+      const ez = Math.exp((z[i] as number) - zMax);
+      den += ez;
+      num += (w[r * k + i] as number) * ez;
+    }
+    s += (count[r] as number) * (num > 0 ? Math.log(num / den) : Number.NEGATIVE_INFINITY);
+  }
   return s;
 };
 
