@@ -17,7 +17,7 @@ describe('neutral starts of count rates (NEUTRALRATE)', () => {
     for (const e of RATES) {
       const n = neutralOf(e.key);
       expect(n, e.key).toBeDefined();
-      if (n === undefined || 'gameStated' in n) throw new Error(`${e.key}: a count rate is no game input`);
+      if (n === undefined || !('value' in n)) throw new Error(`${e.key}: a count rate is no game input`);
       const [lo, hi] = e.range;
       expect(n.value, `${e.key}: a positive neutral rate`).toBeGreaterThan(0);
       expect(n.value, `${e.key}: the middle of its range`).toBeCloseTo((lo + hi) / 2, 12);
@@ -28,7 +28,7 @@ describe('neutral starts of count rates (NEUTRALRATE)', () => {
     for (const e of RATES) {
       if (e.key.includes('#')) continue; // a per-setting copy: the pooled spread widened by raceLengthBetween (R76)
       const n = neutralOf(e.key);
-      if (n === undefined || 'gameStated' in n) throw new Error(`${e.key}: no neutral start`);
+      if (n === undefined || !('value' in n)) throw new Error(`${e.key}: no neutral start`);
       const [lo, hi] = e.range;
       expect(n.spread, e.key).toBeCloseTo((hi - lo) / 4, 12);
     }

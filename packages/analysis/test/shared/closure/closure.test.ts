@@ -15,6 +15,7 @@ import {
   HUMAN_SLOT,
   inLapOf,
   LAPS,
+  mixtureStopCostOf,
   raceSlice,
   SC_LAPS,
   stopCostOf,
@@ -292,23 +293,123 @@ describe('closure', () => {
     });
   });
 
+  // ported (FIXRUN5 D14): a race's first stint's stintStart window points at no warm-up term (its laps 1–2 are the
+  // start's), so the table holds per kind but for that window
   it('each row names the entries of a fixed table per window kind', () => {
     const rows = rowsOf(raceSlice());
+    const firstStint = (r: ClosureRow): boolean => r.window.kind === 'stintStart' && r.window.laps.every((n) => n <= inLapOf(r.car as number));
     for (const kind of KINDS) {
-      const own = ofKind(rows, kind);
+      const own = ofKind(rows, kind).filter((r) => !firstStint(r));
       expect(own.length, kind).toBeGreaterThan(0);
       const first = [...(own[0] as ClosureRow).entries].sort();
       expect(first.length, kind).toBeGreaterThan(0);
       for (const r of own) expect([...r.entries].sort(), kind).toEqual(first);
       for (const key of first) expect(declaredKeys.has(key), `${kind}: ${key} is a declared entry`).toBe(true);
     }
-    const entriesOf = (kind: WindowKind): readonly EntryKey[] => (ofKind(rows, kind)[0] as ClosureRow).entries;
+    const entriesOf = (kind: WindowKind): readonly EntryKey[] => (ofKind(rows, kind).filter((r) => !firstStint(r))[0] as ClosureRow).entries;
     expect(entriesOf('stop').some((k) => k.startsWith('pit-loss.laneMs.'))).toBe(true);
-    expect(entriesOf('stop')).toContain('pit-stop.stopMs');
     expect(entriesOf('stop').some((k) => k.startsWith('tyre-warmup.'))).toBe(true);
     expect(entriesOf('stintStart').some((k) => k.startsWith('tyre-warmup.'))).toBe(true);
     expect(entriesOf('stint')).toContain('tyre-pace.lossScale');
     expect(entriesOf('stint').some((k) => k.startsWith('tyre-warmup.') || k.startsWith('pit-'))).toBe(false);
+  });
+
+  describe('the table points at the run5 terms (FIXRUN5 D14; run5 revision §2.1, §2.2, §2.4)', () => {
+    const rows = rowsOf(raceSlice());
+    const entriesOf = (kind: WindowKind, pick: (r: ClosureRow) => boolean = () => true): EntryKey[] => [...((ofKind(rows, kind).filter(pick)[0] as ClosureRow).entries)].sort();
+
+    it('a start window points at the standing start: race-start.lap1Ms, .gridSlopeMs, .lap2Ms, .driverMs (R82)', () => {
+      expect(entriesOf('start')).toEqual(['race-start.driverMs', 'race-start.gridSlopeMs', 'race-start.lap1Ms', 'race-start.lap2Ms']);
+    });
+
+    it("a neutralised window points at R83's terms: the SC queue's pace, the closing pace, the queue gap, the VSC pace", () => {
+      expect(entriesOf('neutralised')).toEqual(['race-hazard.scDeltaFactor', 'race-hazard.scPaceFactor', 'race-hazard.scQueueGapMs', 'race-hazard.vscPaceFactor']);
+    });
+
+    it("a stop window points at the stop mixture (R87), not the retired pit-stop.stopMs / .noiseMs; the lane loss's keys stay", () => {
+      const stop = entriesOf('stop');
+      for (const k of ['pit-stop.levelMs.1', 'pit-stop.levelMs.2', 'pit-stop.levelMs.3', 'pit-stop.levelJitterMs', 'pit-stop.levelOdds.1', 'pit-stop.levelOdds.2', 'pit-stop.driverLevelOdds.1', 'pit-stop.driverLevelOdds.2'])
+        expect(stop, k).toContain(k);
+      expect(stop).not.toContain('pit-stop.stopMs');
+      expect(stop).not.toContain('pit-stop.noiseMs');
+      for (const k of ['pit-loss.laneMs.green', 'pit-loss.laneMs.vsc', 'pit-loss.laneMs.sc', 'pit-loss.inLapShare']) expect(stop, k).toContain(k);
+    });
+
+    it("a race's first stint's stintStart window (after the start's laps 1–2) points at no tyre-warmup.* term; a later stint's does", () => {
+      const first = entriesOf('stintStart', (r) => r.window.laps.every((n) => n <= inLapOf(r.car as number)));
+      const later = entriesOf('stintStart', (r) => r.window.laps.every((n) => n > inLapOf(r.car as number)));
+      expect(first.some((k) => k.startsWith('tyre-warmup.'))).toBe(false);
+      expect(later.some((k) => k.startsWith('tyre-warmup.'))).toBe(true);
+      // the fresh offset still acts on the first stint's laps
+      expect(first).toContain('tyre-pace.freshOffset');
+    });
+  });
+
+  describe("a stop window's row carries its stop's cost as subtracted: lane, stationary, remainder (FIXRUN5 D10; R87)", () => {
+    const LEVELS = [2000, 2500, 3000] as const;
+    const CHANCES = [0.2, 0.3, 0.5] as const;
+    const MEAN = LEVELS.reduce((a, l, i) => a + l * (CHANCES[i] as number), 0);
+    const mixture = (): Known<StopCost> =>
+      known(mixtureStopCostOf({ laneMs: TRUE_STOP.laneMs, levelMs: LEVELS, probabilities: CHANCES, jitterMs: 20, releaseGapMs: TRUE_STOP.releaseGapMs, inLapShare: TRUE_STOP.inLapShare }), 0);
+    // every car's stationary time the mixture's mean: the planted model closes every stop window exactly
+    const slice = raceSlice({ noiseMs: 0, stopOf: () => ({ laneMs: TRUE_STOP.laneMs, stationaryMs: MEAN, inLapShare: TRUE_STOP.inLapShare }) });
+    const rows = rowsOf(slice, valuesBy(), mixture);
+
+    it("the mixture's mean closes every stop window", () => {
+      const stops = ofKind(rows, 'stop');
+      expect(stops).toHaveLength(CARS);
+      for (const r of stops) expect(r.residualMs, `car ${r.car}`).toBeCloseTo(0, 3);
+    });
+
+    it("each stop row's detail: the lane loss, the stationary time (the mixture's mean), the remainder (the out-lap's lap-1 warm-up outside the stretch)", () => {
+      for (const r of ofKind(rows, 'stop')) {
+        expect(r.stop, `car ${r.car}`).toBeDefined();
+        expect(r.stop?.laneMs).toBeCloseTo(TRUE_STOP.laneMs, 6);
+        expect(r.stop?.stationaryMs).toBeCloseTo(MEAN, 6);
+        expect(r.stop?.remainderMs).toBeCloseTo(trueValues(r.car as number).warmupMs[0], 6);
+      }
+    });
+
+    it('a row without a modelled stop carries no stop detail', () => {
+      for (const r of rows) if (r.window.kind !== 'stop') expect(r.stop, `${r.window.kind} car ${r.car}`).toBeUndefined();
+    });
+  });
+
+  describe('a stop under SC inside a neutralised window subtracts its own condition\'s cost (FIXRUN5 D7)', () => {
+    // slot 0 stops under the SC: in-lap 20, out-lap 21, both SC laps, so both in its SC window
+    const SC_STOPPER = 0;
+    const slice = raceSlice({ stopLap: (slot) => (slot === SC_STOPPER ? SC_LAPS[0] : inLapOf(slot)) });
+    const scLane = 12_000;
+    const byCondition =
+      (lane: number) =>
+      (_car: CarId, condition: 'green' | 'vsc' | 'sc'): Known<StopCost> =>
+        known(stopCostOf({ ...TRUE_STOP, laneMs: condition === 'sc' ? lane : TRUE_STOP.laneMs }), 0);
+
+    it('the premise: the stop lies inside the car\'s SC window and in no stop window', () => {
+      const windows = windowsOf(slice.projection).filter((w) => w.car === carId(SC_STOPPER));
+      expect(windows.some((w) => w.kind === 'stop')).toBe(false);
+      expect(windows.find((w) => w.kind === 'neutralised' && w.laps.includes(SC_LAPS[0]))?.laps).toEqual([...SC_LAPS]);
+    });
+
+    it("the stop cost is asked for the stop's own condition, sc", () => {
+      const asked: string[] = [];
+      rowsOf(slice, valuesBy(), (car, condition) => {
+        if (car === carId(SC_STOPPER)) asked.push(condition);
+        return trueStop(car, condition);
+      });
+      expect(asked).toContain('sc');
+    });
+
+    it("the SC window holding the stop moves by its SC lane loss, every other window not at all", () => {
+      const right = rowsOf(slice, valuesBy(), byCondition(scLane));
+      const wrong = rowsOf(slice, valuesBy(), byCondition(2 * scLane));
+      const d = diffsByKind(right, wrong);
+      for (const { row, diff } of d.get('neutralised') ?? []) {
+        const holds = row.car === carId(SC_STOPPER) && row.window.laps.includes(SC_LAPS[0]);
+        expect(diff, `neutralised car ${row.car} laps ${row.window.laps.join(',')}`).toBeCloseTo(holds ? -scLane : 0, 6);
+      }
+      for (const kind of ['stop', 'stintStart', 'stint', 'start'] as const) for (const { diff } of d.get(kind) ?? []) expect(diff, kind).toBeCloseTo(0, 6);
+    });
   });
 });
 
@@ -343,6 +444,38 @@ describe('closureSummary', () => {
     expect(t3?.meanMs).toBeCloseTo(25, 9);
     expect(t5?.meanMs).toBeCloseTo(25, 9);
     expect(s.byTrack.find((c) => c.kind === 'stop' && c.track === 'track:5')?.n).toBe(2);
+  });
+
+  describe('per-row detail and the ± by session (FIXRUN5 D10)', () => {
+    const sessions = [
+      { slice: raceSlice({ uid: 'a-short', track: 'track:3', raceLength: 'short' }), rows: rowsWith('stint', [90, 110]) },
+      { slice: raceSlice({ uid: 'b-short', track: 'track:5', raceLength: 'short' }), rows: rowsWith('stint', [80, 120]) },
+      { slice: raceSlice({ uid: 'a-full', track: 'track:3', raceLength: 'full' }), rows: rowsWith('stint', [-40, -60]) },
+      { slice: raceSlice({ uid: 'b-full', track: 'track:5', raceLength: 'full' }), rows: [...rowsWith('stint', [-50, -50]), ...rowsWith('stop', [300, 500])] },
+    ];
+    const s = closureSummary(sessions);
+
+    it('bySession: every session in order, its name, track and setting, its rows as closure gave them (the --json detail)', () => {
+      expect(s.bySession?.map((x) => x.session)).toEqual(['a-short/w-a-short', 'b-short/w-b-short', 'a-full/w-a-full', 'b-full/w-b-full']);
+      expect(s.bySession?.map((x) => x.track)).toEqual(['track:3', 'track:5', 'track:3', 'track:5']);
+      expect(s.bySession?.map((x) => x.raceLength)).toEqual(['short', 'short', 'full', 'full']);
+      s.bySession?.forEach((x, i) => expect(x.rows).toEqual((sessions[i] as { rows: ClosureRow[] }).rows));
+    });
+
+    it("each cell's effective n by session and its ± from the sessions' mean residuals", () => {
+      // track 3's stint cell: sessions a-short (mean 100) and a-full (mean −50)
+      const t3 = s.byTrack.find((c) => c.kind === 'stint' && c.track === 'track:3');
+      expect(t3?.sessions).toBe(2);
+      expect(t3?.sessionSeMs).toBeCloseTo(Math.sqrt(((100 - 25) ** 2 + (-50 - 25) ** 2) / 1) / Math.sqrt(2), 9);
+      // the short setting's stint cell: two sessions, both at mean 100
+      const short = s.bySetting.find((c) => c.kind === 'stint' && c.raceLength === 'short');
+      expect(short?.sessions).toBe(2);
+      expect(short?.sessionSeMs).toBeCloseTo(0, 9);
+      // one session: an infinite ±
+      const stop = s.byTrack.find((c) => c.kind === 'stop' && c.track === 'track:5');
+      expect(stop?.sessions).toBe(1);
+      expect(stop?.sessionSeMs).toBe(Infinity);
+    });
   });
 
   it("a session without a known setting is its own 'unknown' cell, never merged into a setting", () => {

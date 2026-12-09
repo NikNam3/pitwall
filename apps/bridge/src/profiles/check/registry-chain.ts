@@ -32,7 +32,8 @@ export function registryChain(o: RegistryChainArgs & { warn: (text: string) => v
     if (e === undefined || !holds(e, profile)) return undefined;
     const value = declaredValue(e, profile, sources);
     const neutral = o.fromNeutral ? neutralOf(key) : undefined;
-    if (neutral === undefined || 'gameStated' in neutral) return value;
+    // FIXRUN5 stub: a file-stated entry (R85, run5 revision §3) keeps its declared default until lane CHECK's implement phase
+    if (neutral === undefined || !('value' in neutral)) return value;
     return { ...value, value: known(neutral.value, 0), total: neutral.spread, own: neutral.spread, source: { kind: 'declared' as const, from: `neutral: ${neutral.note}` } };
   };
   // each profile's excluded sessions, as its profile file lists them (C62a)
