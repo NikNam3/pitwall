@@ -5,8 +5,9 @@
 // (the gap in ms). Estimators `race-hazard.sc-pace`, `.sc-delta` (after `sc-pace`, reading it), `.sc-queue`,
 // `.vsc-pace`: AI frames, after `session-levels` (they read `T_s` at the race's session value, `levelReads`). Fully
 // neutralised laps teach (wet ones included), never an in- or out-lap. A queue lap (the knobs of `race-hazard/config.ts`,
-// C47) teaches `scPaceFactor` and its gaps `scQueueGapMs`; the queue's leader's laps are queue laps; every other fully
-// SC lap teaches `scDeltaFactor`. Through `checkEstimator` (C86), then the rows' own tests. The planted numbers are the
+// C47) teaches `scPaceFactor` and its gaps `scQueueGapMs`; the queue's leader's laps are queue laps, and a car's lap is
+// one only when its car ahead's same lap is one too (queue laps chain from the leader; user 2026-12-08); every other
+// fully SC lap teaches `scDeltaFactor`. Through `checkEstimator` (C86), then the rows' own tests. The planted numbers are the
 // support's own; no research number is a correct output here.
 import { describe, expect, it } from 'vitest';
 import type { EntryKey, ProfileId, ProfileValue } from '@pitwall/domain';
@@ -34,6 +35,7 @@ import {
   ref,
   simulatePace,
   TRACK_POPULATION,
+  type Pace,
   type PaceId,
   type PaceRaceOptions,
 } from './pace-support.ts';
@@ -108,22 +110,33 @@ const LAST = carAt(N_CARS);
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-describe('the world (premises of the tests below)', () => {
-  /** Each car's fully SC laps with their gaps to the car ahead at both ends (line crossings), by the knobs a queue lap or not. */
-  const fullLaps = (slice: DeepReadonly<SessionSlice>) => {
-    const laps = slice.projection.laps;
-    const at = new Map(laps.map((l) => [`${l.positionAtEnd}|${l.lapNumber}`, l.completedAt]));
-    const { scQueueMaxGapMs, scQueueMaxGapChangeMs } = RACE_HAZARD_CONFIG.defaults;
-    return laps
-      .filter((l) => l.scShare === 1)
-      .map((l) => {
-        if (l.positionAtEnd === 1) return { car: l.carId, lap: l.lapNumber, queue: true, gap1: null };
-        const gap0 = at.get(`${l.positionAtEnd}|${l.lapNumber - 1}`)! - at.get(`${l.positionAtEnd - 1}|${l.lapNumber - 1}`)!;
-        const gap1 = l.completedAt - at.get(`${l.positionAtEnd - 1}|${l.lapNumber}`)!;
-        return { car: l.carId, lap: l.lapNumber, queue: gap0 <= scQueueMaxGapMs && gap1 <= scQueueMaxGapMs && Math.abs(gap1 - gap0) <= scQueueMaxGapChangeMs, gap1 };
-      });
+/**
+ * Each car's fully SC laps with their gaps to the car ahead at both ends (line crossings) and the gap rule of the
+ * knobs alone (`queue`: the leader's laps, or both gaps within `scQueueMaxGapMs` and their change within
+ * `scQueueMaxGapChangeMs`); `chained`: the gap rule holds and the car ahead's same lap is `chained` too (the queue's
+ * leader's laps are), the queue lap of run5 revision §2.2 "Queue laps chain from the leader".
+ */
+const fullLaps = (slice: DeepReadonly<SessionSlice>) => {
+  const laps = slice.projection.laps;
+  const at = new Map(laps.map((l) => [`${l.positionAtEnd}|${l.lapNumber}`, l.completedAt]));
+  const { scQueueMaxGapMs, scQueueMaxGapChangeMs } = RACE_HAZARD_CONFIG.defaults;
+  const rows = laps
+    .filter((l) => l.scShare === 1)
+    .map((l) => {
+      if (l.positionAtEnd === 1) return { car: l.carId, position: 1, lap: l.lapNumber, queue: true, gap0: null, gap1: null };
+      const gap0 = at.get(`${l.positionAtEnd}|${l.lapNumber - 1}`)! - at.get(`${l.positionAtEnd - 1}|${l.lapNumber - 1}`)!;
+      const gap1 = l.completedAt - at.get(`${l.positionAtEnd - 1}|${l.lapNumber}`)!;
+      return { car: l.carId, position: l.positionAtEnd, lap: l.lapNumber, queue: gap0 <= scQueueMaxGapMs && gap1 <= scQueueMaxGapMs && Math.abs(gap1 - gap0) <= scQueueMaxGapChangeMs, gap0, gap1 };
+    });
+  const byKey = new Map(rows.map((r) => [`${r.position}|${r.lap}`, r]));
+  const chained = (position: number, lap: number): boolean => {
+    const r = byKey.get(`${position}|${lap}`);
+    return r !== undefined && r.queue && (position === 1 || chained(position - 1, lap));
   };
+  return rows.map((r) => ({ ...r, chained: chained(r.position, r.lap) }));
+};
 
+describe('the world (premises of the tests below)', () => {
   it('an SC race: every car runs fully SC laps; every car behind the leader closes (non-queue laps) and then queues (queue laps at its slot)', () => {
     const { slice } = paceRace({ ref: 'world', rng: createRng(1) });
     const full = fullLaps(slice);
@@ -139,6 +152,13 @@ describe('the world (premises of the tests below)', () => {
       const mine = full.filter((x) => x.car === carAt(p));
       const firstQueue = mine.findIndex((x) => x.queue);
       expect(mine.slice(firstQueue).every((x) => x.queue), `position ${p}`).toBe(true);
+    }
+  });
+
+  it('the chain changes nothing in the default world (the tests above read the same laps as queue laps under it): a car’s lap passing the gap rule always has its car ahead’s same lap a queue lap', () => {
+    for (const seed of [1, 3, 5, 7, 11]) {
+      const full = fullLaps(paceRace({ ref: 'world-chain', rng: createRng(seed) }).slice);
+      for (const x of full) expect(x.chained, `seed ${seed}: position ${x.position} lap ${x.lap}`).toBe(x.queue);
     }
   });
 
@@ -380,5 +400,105 @@ describe('R83 estimators: which laps teach (fully neutralised, AI-driven, no in-
       (id) => races(id, 25, { extraMs: (_c, l, run) => (run === 'green' && l > GREEN_BEFORE + NEUTRALISED_LAPS ? 4_000 : 0) }),
       (id) => races(id, 25),
     );
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Queue laps chain from the leader (run5 revision §2.2; user 2026-12-08, option b): a car's fully SC lap is a queue lap
+// only when the gap rule holds and the car ahead's same lap is a queue lap too; the queue's leader (no car ahead) laps
+// queue laps. Two cars still closing up together at the delta pace never read as queue laps.
+
+/** The pair worlds' delta pace: 1.26 (closing 5.4 s a lap on the queue at T 90 s), so a car 60 s back never reaches its slot under the SC. */
+const SLOW_CLOSE: Pace = { ...PLANTED, scDelta: 1.26 };
+/** Lap-1 gaps by position (from 2): `gaps[p]`. */
+const gapsOf =
+  (gaps: readonly number[]) =>
+  (p: number): number =>
+    gaps[p]!;
+
+/** The pair worlds' lap noise (ms sd): low, so a pair's gap drifts little over the race (it stays a pair, never reaching its slot). */
+const PAIR_NOISE_MS = 60;
+
+/**
+ * A close pair closing together behind a gap to the queue: the leader, a car 5 s behind it (it reaches its slot on the
+ * SC's first lap), then 60 s further back a pair 2 s apart, both closing at the delta pace throughout the SC.
+ */
+const pairRace = (seed: number, o: Partial<PaceRaceOptions> = {}) =>
+  paceRace({ ref: `pair-${seed}`, rng: createRng(seed), cars: 4, pace: SLOW_CLOSE, noiseMs: PAIR_NOISE_MS, gapMs: gapsOf([0, 0, 5_000, 60_000, 2_000]), ...o });
+/** The pair's back car (position 4, the last: no car behind it, so its laps move no other car's). */
+const PAIR_BACK = carAt(4);
+
+/** A chain of closing cars: the leader, 60 s back a car closing, then two cars each 2 s behind the car ahead. */
+const chainRace = (seed: number, cars = 4) =>
+  paceRace({ ref: `chain-${seed}`, rng: createRng(seed), cars, pace: SLOW_CLOSE, noiseMs: PAIR_NOISE_MS, gapMs: gapsOf([0, 0, 60_000, 2_000, 2_000]) });
+
+/** A queue from the SC's first lap: every car behind the leader at its slot (the planted gap) from lap 1, low lap noise. */
+const queueRace = (seed: number, cars: number) => paceRace({ ref: `queue-${seed}`, rng: createRng(seed), cars, noiseMs: 40, gapMs: () => PLANTED.scQueue });
+
+describe('R83 estimators: queue laps chain from the leader (run5 revision §2.2; user 2026-12-08)', () => {
+  const PAIR_SEED = 40;
+  const CHAIN_SEED = 41;
+  const QUEUE_SEED = 42;
+  const at = (full: ReturnType<typeof fullLaps>, position: number) => full.filter((x) => x.position === position);
+
+  it('premises: the pair’s back car passes the gap rule on most of its fully SC laps, its front car on none, neither reaches its slot, the car behind the leader queues; in the chain world the two back cars pass the gap rule, the car ahead of them never', () => {
+    const pair = fullLaps(pairRace(PAIR_SEED).slice);
+    expect(at(pair, 4).length).toBeGreaterThanOrEqual(7);
+    expect(at(pair, 4).filter((x) => x.queue).length).toBeGreaterThanOrEqual(at(pair, 4).length - 1);
+    expect(at(pair, 3).some((x) => x.queue)).toBe(false);
+    for (const x of [...at(pair, 3), ...at(pair, 4)]) expect(x.gap1!, `position ${x.position} lap ${x.lap}`).toBeGreaterThan(SLOW_CLOSE.scQueue + 500);
+    expect(at(pair, 2).filter((x) => x.chained).length).toBeGreaterThanOrEqual(5);
+    for (const x of pair.filter((y) => y.position >= 3)) expect(x.chained, `position ${x.position} lap ${x.lap}`).toBe(false);
+
+    const chain = fullLaps(chainRace(CHAIN_SEED).slice);
+    for (const p of [3, 4]) expect(at(chain, p).filter((x) => x.queue).length, `position ${p}`).toBeGreaterThanOrEqual(5);
+    expect(at(chain, 2).some((x) => x.queue)).toBe(false);
+    expect(chain.filter((x) => x.chained).every((x) => x.position === 1)).toBe(true);
+  });
+
+  it('premise: in the queue world every fully SC lap of every car passes the gap rule, chained from the leader', () => {
+    const full = fullLaps(queueRace(QUEUE_SEED, N_CARS).slice);
+    for (let p = 1; p <= N_CARS; p++) expect(at(full, p).length, `position ${p}`).toBeGreaterThanOrEqual(7);
+    for (const x of full) expect(x.chained, `position ${x.position} lap ${x.lap}`).toBe(true);
+  });
+
+  it('a close pair closing together teaches scPaceFactor and scQueueGapMs nothing: both come back unbiased with the pair present (the back car’s 2 s gap and its delta pace never enter)', () => {
+    const slice = pairRace(PAIR_SEED).slice;
+    const pace = obsOf('scPace', slice)!;
+    expect(Math.abs(pace.value - SLOW_CLOSE.scPace), `scPace ${pace.value} ± ${pace.sd}`).toBeLessThanOrEqual(3 * pace.sd + 0.002);
+    const gap = obsOf('scQueue', slice)!;
+    expect(Math.abs(gap.value - SLOW_CLOSE.scQueue), `scQueue ${gap.value} ± ${gap.sd}`).toBeLessThanOrEqual(3 * gap.sd + 30);
+  });
+
+  it('the pair’s laps teach scDeltaFactor at the delta pace: it comes back unbiased; 300 ms more on each of the back car’s fully SC laps raises it and moves neither scPaceFactor nor scQueueGapMs', () => {
+    const slice = pairRace(PAIR_SEED).slice;
+    const delta = obsOf('scDelta', slice)!;
+    expect(Math.abs(delta.value - SLOW_CLOSE.scDelta), `scDelta ${delta.value} ± ${delta.sd}`).toBeLessThanOrEqual(3 * delta.sd + 0.002);
+    const slower = pairRace(PAIR_SEED, { extraMs: (c, _l, run) => (c === PAIR_BACK && run === 'full' ? 300 : 0) }).slice;
+    // 300 ms on a 90 s T is 0.0033 of a factor on each of the back car's laps, about half the race's delta laps
+    expect(obsOf('scDelta', slower)!.value - delta.value).toBeGreaterThan(0.0008);
+    for (const id of ['scPace', 'scQueue'] as const) sameValues(estimateOf(id, [slower]), estimateOf(id, [slice]));
+  });
+
+  it('the chain: a car whose car ahead’s lap is no queue lap has none, even within the knobs; the leader’s laps are queue laps: scQueueGapMs goes unobserved, scPaceFactor is the leader’s alone, the closing cars teach scDeltaFactor', () => {
+    const slice = chainRace(CHAIN_SEED).slice;
+    expect(obsOf('scQueue', slice)).toBeUndefined();
+    // the same seed's leader alone (its draws are the same, whatever the cars behind it)
+    const alone = chainRace(CHAIN_SEED, 1).slice;
+    sameValues(estimateOf('scPace', [slice]), estimateOf('scPace', [alone]));
+    const delta = obsOf('scDelta', slice)!;
+    expect(Math.abs(delta.value - SLOW_CLOSE.scDelta), `scDelta ${delta.value} ± ${delta.sd}`).toBeLessThanOrEqual(3 * delta.sd + 0.002);
+  });
+
+  it('a queue of n cars behind the leader: every lap is a queue lap; scDeltaFactor goes unobserved, scQueueGapMs and scPaceFactor come back, the gap the narrower the more cars queue', () => {
+    const six = queueRace(QUEUE_SEED, N_CARS).slice;
+    expect(obsOf('scDelta', six)).toBeUndefined();
+    const gap = obsOf('scQueue', six)!;
+    expect(Math.abs(gap.value - PLANTED.scQueue), `scQueue ${gap.value} ± ${gap.sd}`).toBeLessThanOrEqual(3 * gap.sd + 30);
+    const pace = obsOf('scPace', six)!;
+    expect(Math.abs(pace.value - PLANTED.scPace), `scPace ${pace.value} ± ${pace.sd}`).toBeLessThanOrEqual(3 * pace.sd + 0.002);
+    // the same seed with one car behind the leader: five times fewer queue gaps
+    const two = obsOf('scQueue', queueRace(QUEUE_SEED, 2).slice)!;
+    expect(gap.sd, `${gap.sd} against ${two.sd}`).toBeLessThan(0.8 * two.sd);
   });
 });

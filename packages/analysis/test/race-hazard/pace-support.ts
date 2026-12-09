@@ -12,9 +12,10 @@
 // Every lap's noise is drawn up front per position and lap, so two worlds that differ only in one lap's extra time
 // (`extraMs`) draw the same noise everywhere.
 // Positions never change; a car's gap to the car ahead at a lap's end is the difference of the two cars' crossing times
-// at the line on that lap (`completedAt`, the car ahead by `positionAtEnd`), at its start the previous lap's. The cars
-// start the SC far apart (more than the queue knob, `RACE_HAZARD_CONFIG.scQueueMaxGapMs`, and more than one lap's
-// closing), so a lap is a queue lap exactly when its car has reached its slot. T_s is the race's T (the field's level
+// at the line on that lap (`completedAt`, the car ahead by `positionAtEnd`), at its start the previous lap's. By default
+// the cars start the SC far apart (more than the queue knob, `RACE_HAZARD_CONFIG.scQueueMaxGapMs`, and more than one
+// lap's closing), so a lap is a queue lap exactly when its car has reached its slot; a test may set each car's gap on
+// lap 1 itself (`gapMs`: a close pair closing together, a queue from the SC's start). T_s is the race's T (the field's level
 // E in it): the values the tests hand `observe` hold it as `session-levels.base`'s session value (R88). Every planted
 // number is this file's own; research numbers appear only as declared defaults read from the catalogue.
 import {
@@ -124,6 +125,8 @@ export type PaceRaceOptions = {
   /** Rain from the start. */
   rain?: boolean;
   cars?: number;
+  /** Each car's gap to the car ahead at the end of lap 1 (ms, positions from 2; default far apart, `GREEN_GAP_MS`). */
+  gapMs?: (position: number) => number;
   laps?: number;
 };
 
@@ -146,7 +149,7 @@ function simulate(o: PaceRaceOptions): { laps: LapRecord[]; span: { start: numbe
   // lap 1 from the grid (lights out at 0): the leader's green lap, every car behind its gap behind the car ahead
   if (n >= 1) {
     for (let p = 1; p <= cars; p++) {
-      const end = p === 1 ? tMs + noise * draws[p]![1]!.green : ends[p - 1]![1]! + GREEN_GAP_MS(p);
+      const end = p === 1 ? tMs + noise * draws[p]![1]!.green : ends[p - 1]![1]! + (o.gapMs ?? GREEN_GAP_MS)(p);
       times[p]![1] = end;
       ends[p]![1] = end;
     }
@@ -226,7 +229,10 @@ export const paceRace = (o: PaceRaceOptions): { slice: DeepReadonly<SessionSlice
   const { laps, span, runs } = simulate(o);
   const endAt = Math.max(0, ...laps.map((l) => l.completedAt)) + 1_000;
   const end = frameOf(endAt);
-  const ids = Array.from({ length: cars }, (_, c) => c);
+  // car slots 0 … the highest car id of a position (`carAt`), so a race of fewer than `N_CARS` cars still holds a slot
+  // for every car that laps (a slot no car laps in holds no lap)
+  const slots = cars === 0 ? 0 : Math.max(...Array.from({ length: cars }, (_, i) => carAt(i + 1))) + 1;
+  const ids = Array.from({ length: slots }, (_, c) => c);
   const drivers: Span[] = ids.map((c) => ({ machine: carDriverSpans.machine, id: 0, carId: carId(c), kind: human.has(c) ? 'human' : 'ai', start: 0, end: endAt, confirmed: true, detail: undefined, startFrame: 0, endFrame: end }) as Span);
   const located: Span[] = ids.map((c) => ({ machine: carLocationSpans.machine, id: 0, carId: carId(c), kind: 'track', start: 0, end: endAt, confirmed: true, detail: undefined, startFrame: 0, endFrame: end }) as Span);
   const phase: Span[] =
