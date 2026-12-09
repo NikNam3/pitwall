@@ -667,15 +667,16 @@ export const genSession: Readonly<Record<keyof typeof IDS, (rng: Rng, i: number)
   lossScale: (rng, i) => scaleRace({ ref: `gen-${i}`, rng }),
 };
 
-const POPULATIONS: readonly ProfileId[] = ['tyre:population', 'driver:ai-population', 'driver:defaults'];
+const POPULATIONS: readonly ProfileId[] = ['tyre:population', 'driver:ai-population', 'driver:defaults', 'track:population'];
 
 /**
- * A session concerning profile `profile` that holds no data of it: a race on track 3 whose association names it (a
- * tyre for a tyre role, game id = the profile's; an AI driver or a person for slot 0's AI or human role) and which has
- * no lap run. A population: `null` (no session concerns it).
+ * A session concerning profile `profile` that holds no data of it: a race whose association names it (a track: the
+ * race on that track; a tyre for a tyre role, game id = the profile's; an AI driver or a person for slot 0's AI or
+ * human role, on track 3) and which has no lap run. A population: `null` (no session concerns it).
  */
 export const noDataSlice = (profile: ProfileId): DeepReadonly<SessionSlice> | null => {
   if (POPULATIONS.includes(profile)) return null;
+  if (profile.startsWith('track:')) return session({ ref: `nodata-${profile}`, track: profile, tMs: SCALE_T_MS, allocation: SOFT_ALLOCATION, seats: aiSeats(1), laps: [] });
   if (profile.startsWith('driver:')) {
     const seat: Seat = profile.startsWith('driver:ai:') ? { ai: profile, car: 'car:0' } : { human: profile, car: 'car:0' };
     return session({ ref: `nodata-${profile}`, track: SCALE_TRACK, tMs: SCALE_T_MS, allocation: SOFT_ALLOCATION, seats: [seat], laps: [] });

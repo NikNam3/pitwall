@@ -76,6 +76,12 @@ const runBoth = (e: Estimator<unknown>, view: EngineView) => {
   return { round: value<RoundOutput>(roundOut), live: value<LiveOutput>(liveOut), outputs: new Map([...withRound.outputs, [refinedId(e.id), liveOut]]) };
 };
 
+/**
+ * `view`'s outputs with what `id`'s refined calculator reads upstream run first, as the chain does: the driver's burn
+ * factor reads the field's round and refined values (R84, R88); every other estimator reads none.
+ */
+const upstreamOf = (id: string, view: EngineView): EngineView['outputs'] => (id === 'fuel.driver-burn-noise' ? runBoth(byId('fuel.field-burn-noise'), view).outputs : view.outputs);
+
 /** Each estimator's entry and the profile the tests read it in. */
 const CASES = [
   ['fuel.base', 'fuel.base', 'track:3'],
@@ -116,8 +122,7 @@ describe('with no basis and no live data (R35; design §10)', () => {
     it(`${key}: the learned value widened by its round and session τ (kind 1, log scale); its τs and the populations unchanged`, () => {
       // the driver's burn factor reads the field's refined value (R84, R88): the field runs first, as the chain does
       const view = fuelView(RACE, { laps: 0 });
-      const before = id === 'fuel.driver-burn-noise' ? runBoth(byId('fuel.field-burn-noise'), view).outputs : view.outputs;
-      const { live } = runBoth(byId(id), { ...view, outputs: before });
+      const { live } = runBoth(byId(id), { ...view, outputs: upstreamOf(id, view) });
       const learnedValue = VALUES[profile]![key]!;
       const expected = sessionValue(learnedValue, learnedValue.total ** 2, { tauRound: TAU_ROUND, tauSession: TAU_SESSION, nu: 1000, scale: { unit: 'log' } }, [], 'new');
       const got = at(live.live, profile, key);
@@ -157,7 +162,8 @@ describe('declared reads (C41; batch-5 lesson 2: the guarded view run WITH profi
   for (const [id] of CASES) {
     it(`${id}: its refined calculator reads only what it declares (the guarded view does not throw)`, () => {
       const e = byId(id);
-      const view = fuelView({ ...RACE, sc: { laps: [3, 4], factor: 0.6 }, vsc: { laps: [6], factor: 0.65 } }, { basis: [basisOf({ ...RACE, uid: 'fp1', kind: 'practice' })] });
+      const plain = fuelView({ ...RACE, sc: { laps: [3, 4], factor: 0.6 }, vsc: { laps: [6], factor: 0.65 } }, { basis: [basisOf({ ...RACE, uid: 'fp1', kind: 'practice' })] });
+      const view = { ...plain, outputs: upstreamOf(id, plain) };
       const roundOut = roundCalculator(e).compute(view);
       const calc = refinedCalculator(e, { live: ['laps', 'weather'] });
       const guarded = guardedView({ ...view, outputs: new Map([...view.outputs, [roundId(id), roundOut]]) }, calc.reads, { unit: calc.id });
@@ -172,8 +178,10 @@ describe('rewinds (C30, C31, C33)', () => {
       const e = byId(id);
       const s = { ...RACE, sc: { laps: [2, 6], factor: 0.6 }, vsc: { laps: [3], factor: 0.65 } };
       const basis = [basisOf({ ...RACE, uid: 'fp1', kind: 'practice', base: 1.85 })];
-      const rewound = fuelView(s, { laps: 4, basis, delta: { before: { laps: 48 }, after: { laps: 24 }, rewound: { frameId: 450, at: 405_000 } } as unknown as EngineView['delta'] });
-      const fresh = fuelView(s, { laps: 4, basis });
+      const rewoundView = fuelView(s, { laps: 4, basis, delta: { before: { laps: 48 }, after: { laps: 24 }, rewound: { frameId: 450, at: 405_000 } } as unknown as EngineView['delta'] });
+      const freshView = fuelView(s, { laps: 4, basis });
+      const rewound = { ...rewoundView, outputs: upstreamOf(id, rewoundView) };
+      const fresh = { ...freshView, outputs: upstreamOf(id, freshView) };
       expect(runBoth(e, rewound).live).toEqual(runBoth(e, fresh).live);
     });
   }

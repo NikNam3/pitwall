@@ -202,7 +202,11 @@ describe('stop-cost: the calculator (C42: no topic)', () => {
     const human = mixtureOf(costOf(HUMAN_CAR));
     const ai = mixtureOf(costOf(AI_CAR));
     expect([...human.levelMs]).toEqual([...ai.levelMs]);
-    expect(human.probabilities[0]).toBeGreaterThan(ai.probabilities[0] + 0.5);
+    expect(human.probabilities[0]).toBeGreaterThan(ai.probabilities[0]);
+    // the gap this file's odds imply (the person's level-1 chance about 0.74, the AI driver's about 0.25)
+    const implied = (probabilitiesFor('driver:person:asym')[0] as number) - (probabilitiesFor('driver:ai:9')[0] as number);
+    expect(implied).toBeGreaterThan(0.4);
+    expect(human.probabilities[0] - ai.probabilities[0]).toBeCloseTo(implied, 12);
   });
 
   it('the role is the one at the frame: after a handover the AI’s, never the human who drove before', () => {

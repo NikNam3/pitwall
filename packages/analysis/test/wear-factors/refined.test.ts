@@ -161,7 +161,7 @@ describe('wear-factors-refined (C43; M8 unitRefinedCalculator)', () => {
 });
 
 describe('each refined calculator reads only what it declares (C41; batch 5 lesson 2: the guarded view run WITH profiles)', () => {
-  const IDS = ['wear-factors.lap-noise', 'wear-factors.tyre', 'wear-factors.track-correction', ...SLICKS.map((c) => `wear-factors.track-correction-${c}`), 'wear-factors.driver'];
+  const IDS = ['wear-factors.field-lap-noise', 'wear-factors.driver-lap-noise', 'wear-factors.tyre', 'wear-factors.track-correction', ...SLICKS.map((c) => `wear-factors.track-correction-${c}`), 'wear-factors.driver'];
 
   for (const id of IDS) {
     it(`${id}: round and refined over wear laps, wear-factors-live's output among the reads, through the guarded view, do not throw and are known`, () => {
