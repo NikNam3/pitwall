@@ -1,8 +1,8 @@
 // `wear-factors`' refinement (race model Plan 1 F8, Plan 2 E12 on M8; C41, C43, C62a): per estimator M8's round
 // calculator (`round:<id>`, the basis) and refined calculator (`refined:<id>`, this session), and `wear-factors-refined`,
 // the one owner of the unit's refined values: the union of the `refined:<id>` outputs (M8's `unitRefinedCalculator`);
-// `unknown` without profiles (C3). Only kind-1 levels move: the lap noise, the field's level per slick compound and the
-// driver's factor.
+// `unknown` without profiles (C3). Only kind-1 levels move: the field's lap noise and the driver's factor against it
+// (R84), the field's level per slick compound and the driver's factor; field-swing's τs (D8, kind 3) never do.
 import type { EntryKey, Known, ProfileId, ProfileValue } from '@pitwall/domain';
 import type { CalculatorId, ChangeTrigger, DeepReadonly, Estimator, QuickCalculator, SessionSlice } from '@pitwall/engine/readers';
 import { refinedCalculator, roundCalculator, unitRefinedCalculator, type LiveOutput, type RoundOutput } from '../shared/refine/index.ts';
@@ -40,8 +40,12 @@ const round = (id: string): QuickCalculator<Known<DeepReadonly<RoundOutput>>> =>
 const refined = (id: string): QuickCalculator<Known<DeepReadonly<LiveOutput>>> => refinedCalculator(estimator(id), WEAR_FACTORS_REFINED_SPEC);
 
 // one export each, so every registry the package's exports feed finds them (the generic tests, C41, C44)
-export const wearFactorsLapNoiseRoundCalculator = round('wear-factors.lap-noise');
-export const wearFactorsLapNoiseRefinedCalculator = refined('wear-factors.lap-noise');
+export const wearFactorsFieldSwingRoundCalculator = round('wear-factors.field-swing');
+export const wearFactorsFieldSwingRefinedCalculator = refined('wear-factors.field-swing');
+export const wearFactorsFieldLapNoiseRoundCalculator = round('wear-factors.field-lap-noise');
+export const wearFactorsFieldLapNoiseRefinedCalculator = refined('wear-factors.field-lap-noise');
+export const wearFactorsDriverLapNoiseRoundCalculator = round('wear-factors.driver-lap-noise');
+export const wearFactorsDriverLapNoiseRefinedCalculator = refined('wear-factors.driver-lap-noise');
 export const wearFactorsTyreRoundCalculator = round('wear-factors.tyre');
 export const wearFactorsTyreRefinedCalculator = refined('wear-factors.tyre');
 export const wearFactorsTrackCorrectionRoundCalculator = round('wear-factors.track-correction');
@@ -65,8 +69,12 @@ export const wearFactorsDriverRefinedCalculator = refined('wear-factors.driver')
 
 /** Every round and refined calculator of the unit, in chain order: what its feature registers. */
 export const WEAR_FACTORS_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [
-  wearFactorsLapNoiseRoundCalculator,
-  wearFactorsLapNoiseRefinedCalculator,
+  wearFactorsFieldSwingRoundCalculator,
+  wearFactorsFieldSwingRefinedCalculator,
+  wearFactorsFieldLapNoiseRoundCalculator,
+  wearFactorsFieldLapNoiseRefinedCalculator,
+  wearFactorsDriverLapNoiseRoundCalculator,
+  wearFactorsDriverLapNoiseRefinedCalculator,
   wearFactorsTyreRoundCalculator,
   wearFactorsTyreRefinedCalculator,
   wearFactorsTrackCorrectionRoundCalculator,

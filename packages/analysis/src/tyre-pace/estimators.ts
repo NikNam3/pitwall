@@ -9,9 +9,11 @@
 // - `loss-curve` → `tyre-pace.lossCurve.<knot>` and `.lossCurve.spread` (kind 3): the game's stated loss of the fitted set
 //   (minus the delta of a new set of its own compound) against the fitted set's wear %, a piecewise-linear table at the
 //   knots (L1's `lossCurveAtMs`), each session's whole curve a log factor `u ~ N(0, spread²)` off it (Q9 A);
-// - `lap-noise` → `tyre-pace.lapNoiseMs` (kind 1, a driver value, Q10 B): the residual scale of each driver role's clean
-//   dry laps in the within-race fit, fitted as feasible GLS with REML scales (round 2 Q1 c, round 3 Q1; `race-fit.ts`),
-//   reading the curve only;
+// - `field-lap-noise` → `tyre-pace.fieldLapNoiseMs` (kind 1, a track value, R84): the residual scale of each AI role's
+//   clean dry laps in the within-race fit, fitted as feasible GLS with REML scales (round 2 Q1 c, round 3 Q1;
+//   `race-fit.ts`), pooled over the race's AI roles as the lap-count-weighted mean of their log scatters (review 3 N5);
+// - `driver-lap-noise` → `tyre-pace.driverLapNoiseFactor` (kind 1, a driver value, R84): each driver role's scatter in
+//   the same fit ÷ the field's session value (`levelReads`, R88); a role's lap noise = field × factor (`lap-noise.ts`);
 // - `loss-scale` → `tyre-pace.lossScale` (kind 1 by Q10 B, per race-length setting, races only, Q5 A): each compound's
 //   free scale on the learned curve in the same fit, at the learned lap noise (its cutoff and standard error), the
 //   learned fuel effect subtracted (R44).
@@ -41,7 +43,10 @@ import {
   IDS,
   kind1Stage,
   kind3Pool,
-  LAP_NOISE,
+  AI_LAP_NOISE_ZERO,
+  DRIVER_LAP_NOISE,
+  FIELD_LAP_NOISE,
+  TRACK_POPULATION,
   learned,
   logPrior,
   LOSS_SCALE,
@@ -61,6 +66,7 @@ import {
   type Own,
   type Role,
 } from './common.ts';
+import { driverLapNoiseMs } from './lap-noise.ts';
 import { fitNoise } from './noise-fit.ts';
 import { curveBasis, fitScales, measureRace, raceFamily, sweepInverse, type RaceSession, type RaceStat } from './race-fit.ts';
 
@@ -534,24 +540,113 @@ const unweightedRaces = { ...raceFamily, discount: (s: RaceStat): RaceStat => s 
 const POPULATION_OF: Readonly<Record<Role, ProfileId>> = { ai: AI_POPULATION, human: DRIVER_DEFAULTS };
 
 // ---------------------------------------------------------------------------------------------------------------------
-// lap-noise
+// field-lap-noise and driver-lap-noise (R84)
 
-/** One race's observation of each driver role's lap noise (ms), as `fitNoise` gives it. */
+/** One race's observation of each driver role's lap scatter (ms), as `fitNoise` gives it. */
 const noiseOf = (race: RaceSession, read: ReadValue) => fitNoise(race, curveRead(read));
 
-function lapNoiseEstimator(): Estimator<RaceStat> {
-  const entries = entriesOf(IDS.lapNoise);
+/**
+ * The field's scatter in one race (R84, review 3 N5): the AI roles' log scatters, their lap-count-weighted mean, back in
+ * ms; its variance and sensitivities by the delta method (the roles' observations independent). Null without an AI role.
+ */
+const fieldOf = (obs: ReturnType<typeof noiseOf>): { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> } | null => {
+  const ai = [...obs].filter(([who, o]) => who.startsWith('ai|') && o.value > 0 && o.laps > 0).map(([, o]) => o);
+  const n = ai.reduce((s, o) => s + o.laps, 0);
+  if (ai.length === 0 || !(n > 0)) return null;
+  let logMean = 0;
+  let logVar = 0;
+  let df = 0;
+  const dLog: Record<ValueRef, number> = {};
+  for (const o of ai) {
+    const w = o.laps / n;
+    logMean += w * Math.log(o.value);
+    logVar += (w * w * o.variance) / (o.value * o.value);
+    df += o.df;
+    for (const [r, x] of Object.entries(o.sensitivities) as [ValueRef, number][]) dLog[r] = (dLog[r] ?? 0) + (w * x) / o.value;
+  }
+  const value = Math.exp(logMean);
+  const sensitivities: Record<ValueRef, number> = {};
+  for (const [r, x] of Object.entries(dLog) as [ValueRef, number][]) sensitivities[r] = value * x;
+  return { value, variance: value * value * logVar, df, sensitivities };
+};
+
+/** The field's lap noise a race reads (its session value in learning, R88), or undefined (C3: the race teaches no factor). */
+const fieldRead = (read: ReadValue, race: RaceSession): number | undefined => {
+  const v = numberOf(read(race.track, FIELD_LAP_NOISE, race.ref));
+  return v !== undefined && v > 0 ? v : undefined;
+};
+
+/** A driver role's factor in one race: its scatter ÷ the field read, ∂ / ∂ the field −factor / field (R44). */
+const factorOf = (o: { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> }, field: number, track: ProfileId) => {
+  const value = o.value / field;
+  const sensitivities: Record<ValueRef, number> = {};
+  for (const [r, x] of Object.entries(o.sensitivities) as [ValueRef, number][]) sensitivities[r] = x / field;
+  sensitivities[refOf(track, FIELD_LAP_NOISE)] = -value / field;
+  return { value, variance: o.variance / (field * field), df: o.df, sensitivities };
+};
+
+/** One observation on the level's scale (logs): `log x ± √(var / x²)`, ∂ log x / ∂ each read value. */
+const logGroup = (o: { value: number; variance: number; sensitivities: Record<ValueRef, number> }, race: RaceSession): Group => {
+  const dy: Record<ValueRef, number> = {};
+  for (const [r, x] of Object.entries(o.sensitivities) as [ValueRef, number][]) dy[r] = x / o.value;
+  return { y: Math.log(o.value), v: o.variance / (o.value * o.value), a: race.weight, round: race.round, ref: race.ref, dy };
+};
+
+const NOISE_FIT =
+  "a race's dry clean laps outside warm-up windows in one fit (car and lap fixed effects, each compound's offset and free scale on the learned curve's stated loss at the lap's middle wear): each AI driver's residual scale by feasible GLS (each driver weighted by 1/σ², its σ² by REML, its variance from the REML information); a person's laps against that AI fit";
+
+function fieldLapNoiseEstimator(): Estimator<RaceStat> {
+  const entries = entriesOf(IDS.fieldLapNoise);
   return {
-    id: IDS.lapNoise,
+    id: IDS.fieldLapNoise,
     unit: UNIT,
     entries: entries.map((e) => e.key),
-    isolatedBy:
-      "a race's dry clean laps outside warm-up windows in one fit (car and lap fixed effects, each compound's offset and free scale on the learned curve's stated loss at the lap's middle wear): each AI driver's residual scale by feasible GLS (each driver weighted by 1/σ², its σ² by REML, its variance from the REML information); a person's laps against that AI fit",
+    isolatedBy: `${NOISE_FIT}; the race's AI roles' log scatters pooled by their lap counts (R84)`,
     reads: [IDS.lossCurve],
     kind: 'quick',
     version: VERSION,
     parents: parentsOf(entries),
-    measure: (slice) => measureRace(slice, LAP_NOISE, 'both'),
+    measure: (slice) => measureRace(slice, FIELD_LAP_NOISE, 'ai'),
+    ...unweightedRaces,
+    estimate: (s, prior, read, ctx) => {
+      const out: ProfileValues = {};
+      const data = new Map<ProfileId, Group[]>();
+      for (const race of s) {
+        if (!(race.weight > 0) || race.track === null) continue;
+        const o = fieldOf(noiseOf(race, read));
+        if (o === null) continue;
+        data.set(race.track, [...(data.get(race.track) ?? []), logGroup(o, race)]);
+      }
+      const named = sortedIds(s.flatMap((r) => (r.track === null ? [] : [r.track])));
+      kind1Stage({ key: FIELD_LAP_NOISE, population: TRACK_POPULATION, named, data, log: true, prior, read, ctx, out });
+      return out;
+    },
+    fromValue: () => raceFamily.empty,
+    observe: (s, read) => {
+      const values: Record<ValueRef, Observation> = {};
+      for (const race of s) {
+        if (race.track === null) continue;
+        const o = fieldOf(noiseOf(race, read));
+        if (o !== null) values[refOf(race.track, FIELD_LAP_NOISE)] = { kind: 'normal', ...o };
+      }
+      return { values, blocks: [] };
+    },
+  };
+}
+
+function driverLapNoiseEstimator(): Estimator<RaceStat> {
+  const entries = entriesOf(IDS.driverLapNoise);
+  return {
+    id: IDS.driverLapNoise,
+    unit: UNIT,
+    entries: entries.map((e) => e.key),
+    isolatedBy: `${NOISE_FIT}; each role's scatter ÷ the field's lap noise at the race's session value (R84, R88)`,
+    reads: [IDS.lossCurve, IDS.fieldLapNoise],
+    levelReads: [IDS.fieldLapNoise],
+    kind: 'quick',
+    version: VERSION,
+    parents: parentsOf(entries),
+    measure: (slice) => measureRace(slice, DRIVER_LAP_NOISE, 'both'),
     ...weighted,
     estimate: (s, prior, read, ctx) => {
       const out: ProfileValues = {};
@@ -560,18 +655,18 @@ function lapNoiseEstimator(): Estimator<RaceStat> {
         const data = new Map<ProfileId, Group[]>();
         for (const race of s) {
           if (!(race.weight > 0)) continue;
+          const field = fieldRead(read, race);
+          if (field === undefined) continue;
           const obs = noiseOf(race, read);
           for (const d of race.drivers) {
             if (d.role !== role) continue;
             const o = obs.get(`${role}|${d.profile}`);
             if (o === undefined || !(o.value > 0)) continue;
-            const dy: Record<ValueRef, number> = {};
-            for (const [r, x] of Object.entries(o.sensitivities) as [ValueRef, number][]) dy[r] = x / o.value;
-            data.set(d.profile, [...(data.get(d.profile) ?? []), { y: Math.log(o.value), v: o.variance / (o.value * o.value), a: race.weight, round: race.round, ref: race.ref, dy }]);
+            data.set(d.profile, [...(data.get(d.profile) ?? []), logGroup(factorOf(o, field, race.track), race)]);
           }
         }
         const named = sortedIds(s.flatMap((r) => r.drivers.filter((d) => d.role === role).map((d) => d.profile)));
-        kind1Stage({ key: LAP_NOISE, population: POPULATION_OF[role], named, data, log: true, prior, read, ctx, out });
+        kind1Stage({ key: DRIVER_LAP_NOISE, population: POPULATION_OF[role], named, data, log: true, prior, read, ctx, out, ...(role === 'ai' && { zero: AI_LAP_NOISE_ZERO.value }) });
       }
       return out;
     },
@@ -579,9 +674,12 @@ function lapNoiseEstimator(): Estimator<RaceStat> {
     observe: (s, read) => {
       const values: Record<ValueRef, Observation> = {};
       for (const race of s) {
+        const field = fieldRead(read, race);
+        if (field === undefined) continue;
         for (const [who, o] of noiseOf(race, read)) {
+          if (!(o.value > 0)) continue;
           const profile = who.slice(who.indexOf('|') + 1);
-          values[refOf(profile, LAP_NOISE)] = { kind: 'normal', value: o.value, variance: o.variance, df: o.df, sensitivities: o.sensitivities };
+          values[refOf(profile, DRIVER_LAP_NOISE)] = { kind: 'normal', ...factorOf(o, field, race.track) };
         }
       }
       return { values, blocks: [] };
@@ -597,7 +695,7 @@ const scalesOf = (race: RaceSession, read: ReadValue) => {
   const gammaKey = atSetting(FUEL_EFFECT, race.raceLength);
   return fitScales(race, {
     curve: curveRead(read),
-    sigma: (driver) => numberOf(read(driver, LAP_NOISE)) ?? null,
+    sigma: (driver) => driverLapNoiseMs(read, race.track, driver) ?? null,
     gamma: numberOf(read(race.track, gammaKey)) ?? 0,
     gammaKey,
   });
@@ -633,7 +731,7 @@ function lossScaleEstimator(): Estimator<RaceStat> {
     entries: entries.map((e) => e.key),
     isolatedBy:
       "a race's dry clean AI-driven laps outside warm-up windows, cars on different set ages in the same laps (research 27's method): one fit with car and lap fixed effects and each compound's offset, the learned fuel effect subtracted; each compound's free scale on the learned curve's stated loss at the lap's middle wear (Q4 A), Huber at the learned lap noise",
-    reads: [IDS.lapNoise, IDS.lossCurve],
+    reads: [IDS.fieldLapNoise, IDS.driverLapNoise, IDS.lossCurve],
     subtracts: [FUEL_EFFECT],
     kind: 'quick',
     version: VERSION,
@@ -687,6 +785,7 @@ function lossScaleEstimator(): Estimator<RaceStat> {
 export const TYRE_PACE_ESTIMATORS: readonly Estimator<unknown>[] = [
   freshOffsetEstimator() as Estimator<unknown>,
   lossCurveEstimator() as Estimator<unknown>,
-  lapNoiseEstimator() as Estimator<unknown>,
+  fieldLapNoiseEstimator() as Estimator<unknown>,
+  driverLapNoiseEstimator() as Estimator<unknown>,
   lossScaleEstimator() as Estimator<unknown>,
 ];

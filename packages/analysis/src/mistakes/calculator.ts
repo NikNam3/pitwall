@@ -1,9 +1,10 @@
 // `mistakes` (F6): per mini-sector per car, the time lost against the car's own reference for that segment (the 20th
 // percentile of its times of the segment over its last 5 clean green laps before the segment's lap; a rolling window
 // stands in for a state correction, which would read the lap model, C31.2), classified, first match wins:
-// `neutralised` (an SC, VSC or red flag, or a yellow in the segment's marshal zone), `contact` (a collision or a damage
-// jump in the segment), `traffic` (within `trafficGapMs` behind another car at its start), else `own`; `big` over
-// `bigLossMs`. A segment without a reference has no entry (C3), nor one with no racing pace (a pit visit: the behaviour
+// `neutralised` (an SC, VSC or red flag, or a yellow in the segment's marshal zone, covering its start frame; one
+// opening inside it only with a loss not over `bigLossMs`, D15), `contact` (a collision or a damage jump in the
+// segment), `traffic` (within `trafficGapMs` behind another car at its start; never with such a span opening inside
+// it, D15), else `own`; `big` over `bigLossMs`. A segment without a reference has no entry (C3), nor one with no racing pace (a pit visit: the behaviour
 // table's `excluded`). Incremental (C31): the accumulator folds the projection alone (`fold.ts`); `output` adds what the
 // open spans say (C20), and per car and lap the summary of the lap's entries (`lapSummaries`, F6SUM), built in the same
 // pass as the entries, so equal to them by construction. A calculator: no topic (C42).
@@ -12,6 +13,7 @@ import { openSpansOf, type DeepReadonly, type EngineView, type IncrementalCalcul
 import { DAMAGE_CONFIG } from '../damage/config.ts';
 import {
   covers,
+  coversStart,
   emptyMistakes,
   foldMistakes,
   referenceLapsOf,
@@ -71,9 +73,13 @@ function zoneEndsOf(acc: MistakesAcc, view: EngineView): (zone: number) => numbe
   };
 }
 
-/** Per mini-sector of the car (by index) what the open spans covering it say, `excluded` over `neutralised`. */
-function openOverlay(car: { segments: readonly Segment[] }, carId: CarId, effects: readonly OpenEffect[], zoneEnd: (zone: number) => number): Map<number, OpenEffect['effect']> {
-  const overlay = new Map<number, OpenEffect['effect']>();
+/** What the open spans say of one mini-sector: `masked` a neutralising span opening inside it, not covering its start (D15). */
+type Overlay = OpenEffect['effect'] | 'masked';
+const OVERLAY_RANK: Record<Overlay, number> = { excluded: 2, neutralised: 1, masked: 0 };
+
+/** Per mini-sector of the car (by index) what the open spans covering it say, `excluded` over `neutralised` over `masked`. */
+function openOverlay(car: { segments: readonly Segment[] }, carId: CarId, effects: readonly OpenEffect[], zoneEnd: (zone: number) => number): Map<number, Overlay> {
+  const overlay = new Map<number, Overlay>();
   for (const { machine, span, effect } of effects) {
     if (span.carId !== undefined && span.carId !== carId) continue;
     for (const [i, seg] of segmentsAround(car.segments, span.startFrame, Number.POSITIVE_INFINITY)) {
@@ -83,7 +89,9 @@ function openOverlay(car: { segments: readonly Segment[] }, carId: CarId, effect
         const start = zoneStartOf(span);
         if (start === undefined || !(segmentEnd(seg.segment) > start && segmentStart(seg.segment) < zoneEnd(span.zone))) continue;
       }
-      if (effect === 'excluded' || !overlay.has(i)) overlay.set(i, effect);
+      const says: Overlay = effect === 'neutralised' && !coversStart(machine, span, seg) ? 'masked' : effect;
+      const had = overlay.get(i);
+      if (had === undefined || OVERLAY_RANK[says] > OVERLAY_RANK[had]) overlay.set(i, says);
     }
   }
   return overlay;
@@ -112,9 +120,13 @@ function output(acc: MistakesAcc, view: EngineView): MistakesOutput {
       const seg = segments[i] as Segment;
       const open = overlay.size === 0 ? undefined : overlay.get(i);
       if (seg.lossMs === null || seg.excluded || open === 'excluded') continue;
-      const yellow = seg.yellowZones.length > 0 && seg.yellowZones.some((zone) => segmentStart(seg.segment) < zoneEnd(zone));
-      const kind = seg.neutralised || yellow || open === 'neutralised' ? 'neutralised' : seg.contact ? 'contact' : seg.traffic ? 'traffic' : 'own';
+      const inZone = (zones: readonly number[]): boolean => zones.length > 0 && zones.some((zone) => segmentStart(seg.segment) < zoneEnd(zone));
       const big = seg.lossMs > bigLossMs;
+      // D15: a neutralising span covering its start neutralises it; one opening inside it leaves a big loss own or
+      // contact (the car's own incident raised it) and neutralises a small one
+      const neutralised = seg.neutralised || inZone(seg.yellowZones) || open === 'neutralised';
+      const masked = seg.masked || inZone(seg.maskedZones) || open === 'masked';
+      const kind = neutralised || (masked && !big) ? 'neutralised' : seg.contact ? 'contact' : masked ? 'own' : seg.traffic ? 'traffic' : 'own';
       entries.push({ carId, lap: seg.lap, segment: seg.segment, at: seg.endAt, frame: seg.endFrame, lossMs: seg.lossMs, kind, big });
       summarise(summaries, counts, seg.lap, seg.endFrame, kind === 'own' && !big ? seg.lossMs : null);
     }

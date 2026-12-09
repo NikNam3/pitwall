@@ -100,7 +100,7 @@ const PUSH: readonly SessionKind[] = ['practice', 'qualifying'];
 const D_REF = 90;
 
 /** The estimators it reads (the plan's row; `tyre-pace.*` = its four estimators). */
-const READS = [TAU_SESSION_ID, 'car-pace.offset', 'driver-pace.offset', 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.lap-noise', 'tyre-pace.loss-scale', FUEL_EVOLUTION_ID] as const;
+const READS = [TAU_SESSION_ID, 'car-pace.offset', 'driver-pace.offset', 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.field-lap-noise', 'tyre-pace.driver-lap-noise', 'tyre-pace.loss-scale', FUEL_EVOLUTION_ID] as const;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The statistic

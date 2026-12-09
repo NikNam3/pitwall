@@ -8,7 +8,8 @@ import { chainOrder, type DeepReadonly, type EngineView, type Estimator, type Pr
 import { PIT_STOP_ESTIMATORS, PIT_STOP_REFINED, pitStopRefinedCalculator, refinedCalculator, refinedId, roundCalculator, roundId, type PitStopRefined } from '../../src/index.ts';
 import { engineView } from '../../../../test-support/builders/index.ts';
 import { learned } from '../shared/refine/support.ts';
-import { AI, KEYS, LIVE, NOISE_MS, num, PERSON, populationValues, raceSlice, RELEASE_GAP_MS, REPAIR_MS, SEATS, STOP_MS, type Stop } from './support.ts';
+import { DRIVER_ODDS, JITTER_MS, LEVEL_MS, LEVEL_ODDS, merged, repairValues } from './mixture.ts';
+import { AI, KEYS, LIVE, num, PERSON, populationValues, raceSlice, RELEASE_GAP_MS, REPAIR_MS, SEATS, type Stop } from './support.ts';
 
 type AnyEstimator = Estimator<unknown>;
 
@@ -24,27 +25,38 @@ const ASSOCIATION: Association = {
 };
 const DRIVERS: readonly ProfileId[] = [...AI, PERSON];
 
-/** Each kind-1 entry's learned value, total spread and τs (stop time in ms, the others on logs: their levelUnit). */
+/** Each driver role's kind-1 entry's learned value, total spread and τs (on logs: their levelUnit). */
 const LEARNED: Readonly<Record<EntryKey, { value: (d: ProfileId) => number; total: number; tauRound: number; tauSession: number; log: boolean }>> = {
-  [STOP_MS]: { value: (d) => (d === PERSON ? 2500 : 3320), total: 30, tauRound: 20, tauSession: 40, log: false },
-  [NOISE_MS]: { value: () => 250, total: 25, tauRound: 0.1, tauSession: 0.2, log: true },
   [REPAIR_MS]: { value: () => 5200, total: 400, tauRound: 0.1, tauSession: 0.2, log: true },
   [RELEASE_GAP_MS]: { value: () => 1500, total: 200, tauRound: 0.1, tauSession: 0.2, log: true },
 };
 
-/** The run snapshot's values: every driver the association names with its four values and their τs, the populations as declared. */
+/**
+ * The run snapshot's values: every driver the association names with its values, its stop odds (R87) and their τs, track
+ * 3's stop mixture with its τs, the populations as declared.
+ */
 const VALUES: ProfileValues = (() => {
-  const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = { ...(populationValues() as Record<ProfileId, Record<EntryKey, ProfileValue>>) };
+  const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = { ...(merged(populationValues(), repairValues()) as Record<ProfileId, Record<EntryKey, ProfileValue>>) };
   for (const d of DRIVERS) {
-    const byKey: Record<EntryKey, ProfileValue> = {};
+    const byKey: Record<EntryKey, ProfileValue> = { ...out[d] };
     for (const key of KEYS) {
       const l = LEARNED[key]!;
       byKey[key] = learned(l.value(d), l.total);
       byKey[`${key}.tauRound`] = learned(l.tauRound, 0);
       byKey[`${key}.tauSession`] = learned(l.tauSession, 0);
     }
+    for (const key of DRIVER_ODDS) {
+      byKey[`${key}.tauRound`] = learned(0.2, 0);
+      byKey[`${key}.tauSession`] = learned(0.2, 0);
+    }
     out[d] = byKey;
   }
+  const track: Record<EntryKey, ProfileValue> = { ...out['track:3'] };
+  for (const key of [...LEVEL_ODDS, ...LEVEL_MS, JITTER_MS]) {
+    track[`${key}.tauRound`] = learned(0.2, 0);
+    track[`${key}.tauSession`] = learned(0.3, 0);
+  }
+  out['track:3'] = track;
   return out;
 })();
 
@@ -98,15 +110,11 @@ describe('pit-stop-refined (M8: unitRefinedCalculator over the four estimators)'
     }
   });
 
-  it("this race's stops move its drivers' stop times: AI 1's slow stops raise its value, the person's own stops move no AI value", () => {
-    const slow: Stop[] = [2, 4, 6].map((lap) => ({ slot: 0, lap, stationaryMs: 3800 }));
+  it("the person's own stops move no AI driver's value (the cut)", () => {
     const human: Stop[] = [2, 4, 6].map((lap) => ({ slot: 4, lap, stationaryMs: 2400 }));
     const none = runUnit(raceView([]));
-    const moved = runUnit(raceView([...slow, ...human]));
-    expect(num(moved.byProfile[AI[0]]?.[STOP_MS])).toBeGreaterThan(num(none.byProfile[AI[0]]?.[STOP_MS]));
-    expect(num(moved.byProfile[PERSON]?.[STOP_MS])).toBeLessThan(num(none.byProfile[PERSON]?.[STOP_MS]));
     const humanOnly = runUnit(raceView(human));
-    for (const d of AI) for (const key of KEYS) expect(humanOnly.byProfile[d]?.[key], `${d} ${key}`).toEqual(none.byProfile[d]?.[key]);
+    for (const d of AI) for (const key of [...KEYS, ...DRIVER_ODDS]) expect(humanOnly.byProfile[d]?.[key], `${d} ${key}`).toEqual(none.byProfile[d]?.[key]);
   });
 
   it('refined = from scratch after a rewind (C31, C33)', () => {

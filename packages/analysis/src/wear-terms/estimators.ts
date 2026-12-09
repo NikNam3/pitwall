@@ -8,8 +8,8 @@
 // one formula `greenWearPct` (E13 Q3 a, C43), read, never rewritten. A session's own factor of a compound is the
 // weighted least-squares fit of its laps' log wear on that compound, net of the green prediction (every learned factor
 // it holds, R44) and of the other neutralisation's learned factor where a lap has a share of it (`subtracts`), each lap
-// weighted by its driver's learned lap noise `wear-factors.lapNoise` (E13 Q5 a, the batch-5 rule: a noise is a learned
-// entry). In-laps, out-laps and race lap 1 give none (Q2 a); only a race teaches (`teaches`), and only one whose cars'
+// weighted by its driver's learned lap noise (E13 Q5 a, the batch-5 rule: a noise is a learned entry), R84's
+// `driverWearNoise`: the track's `wear-factors.fieldLapNoise` × the role's `wear-factors.driverLapNoiseFactor`. In-laps, out-laps and race lap 1 give none (Q2 a); only a race teaches (`teaches`), and only one whose cars'
 // performance is known not to be equal (`teachesWear`, design §4); slick laps only, dry ones (`dryLaps`), the wear the
 // mean of the four corners known on both ends (realism-hidden wear is skipped, C8), the fitted set's usable life known.
 //
@@ -30,7 +30,8 @@ import { entryOf } from '../shared/entries/index.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { greenWearPct, WEAR_FACTORS_ESTIMATORS } from '../wear-factors/index.ts';
-import { compoundCode, greenLapOf, meanWearPctOf, NOISE_KEY, SLICK_CODES, teachesWear, usableLifeOf } from '../wear-factors/wear.ts';
+import { driverWearNoise } from '../wear-factors/lap-noise.ts';
+import { compoundCode, greenLapOf, meanWearPctOf, SLICK_CODES, teachesWear, usableLifeOf } from '../wear-factors/wear.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys and ids
@@ -169,10 +170,10 @@ type Stage = 'ai' | 'all';
 
 /**
  * One lap at the fit: `y` its log wear net of its green prediction, `s`, `t` its shares, `w` its weight 1 / σ_d², `σ`
- * its driver's lap noise and that ref; `factors` the read values its green prediction multiplies (each `d log G / d x
- * = 1 / x`, math §2.2's product).
+ * its driver's lap noise and `∂σ / ∂x` of each value it read (R84: field × factor); `factors` the read values its green
+ * prediction multiplies (each `d log G / d x = 1 / x`, math §2.2's product).
  */
-type FitLap = { y: number; s: number; t: number; w: number; sigma: number; sigmaRef: ValueRef; factors: readonly { ref: ValueRef; x: number }[] };
+type FitLap = { y: number; s: number; t: number; w: number; sigma: number; sigmaSens: Readonly<Record<ValueRef, number>>; factors: readonly { ref: ValueRef; x: number }[] };
 
 /**
  * A session's own value of one compound's factor on the log scale: `y = log k ± √v`, its degrees of freedom, and per
@@ -185,8 +186,9 @@ function fitLaps(s: SessionN, code: number, tyre: ProfileId, stage: Stage, read:
   const out: FitLap[] = [];
   for (const l of s.laps) {
     if (l.code !== code || (stage === 'ai' && l.role !== 'ai')) continue;
-    const sigma = positive(read, l.driver, NOISE_KEY);
-    if (sigma === undefined) continue;
+    const noise = s.track === null ? undefined : driverWearNoise(read, s.track, l.driver);
+    if (noise === undefined || !(noise.value > 0)) continue;
+    const sigma = noise.value;
     const factors: { ref: ValueRef; x: number }[] = [];
     const recording: ReadValue = (profile, key) => {
       const v = read(profile, key);
@@ -197,7 +199,7 @@ function fitLaps(s: SessionN, code: number, tyre: ProfileId, stage: Stage, read:
     const lapIn = greenLapOf(actualCompoundFromCode(code), l.life);
     const green = greenWearPct(lapIn, recording, { track: s.track, tyre, driver: l.driver });
     if (!green.known || !(green.value > 0) || factors.some((f) => !(f.x > 0))) continue;
-    out.push({ y: l.x - Math.log(green.value), s: l.s, t: l.t, w: 1 / (sigma * sigma), sigma, sigmaRef: refOf(l.driver, NOISE_KEY), factors });
+    out.push({ y: l.x - Math.log(green.value), s: l.s, t: l.t, w: 1 / (sigma * sigma), sigma, sigmaSens: noise.sensitivities, factors });
   }
   return out;
 }
@@ -269,9 +271,12 @@ function sessionObs(s: SessionN, code: number, tyre: ProfileId, stage: Stage, re
     jj += l.w * J * J;
     dFdko -= (l.w * J * l.t * (1 + e)) / r;
     for (const f of l.factors) add(dF, f.ref, (-l.w * J) / f.x);
-    add(dF, l.sigmaRef, (-2 * l.w * J * e) / l.sigma);
-    // Σ w J²'s direct derivative in σ_d (the weight's)
-    add(dS, l.sigmaRef, (-2 * l.w * J * J) / l.sigma);
+    // through σ_d = field × factor (R84): dF/dx = dF/dσ_d · ∂σ_d/∂x for each of the two values read
+    for (const [ref, ds] of Object.entries(l.sigmaSens) as [ValueRef, number][]) {
+      add(dF, ref, ((-2 * l.w * J * e) / l.sigma) * ds);
+      // Σ w J²'s direct derivative in σ_d (the weight's)
+      add(dS, ref, ((-2 * l.w * J * J) / l.sigma) * ds);
+    }
   });
   if (!(jj > 0) || dFdu === 0) return undefined;
   if (kOther !== undefined && laps.some((l) => l.t > 0)) add(dF, refOf(tyre, otherKey), dFdko);

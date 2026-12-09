@@ -30,24 +30,37 @@ import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPo
 // Keys and ids
 
 export const UNIT = 'tyre-pace';
-export const VERSION = 1;
+/** D16 (run5 revision §6): the lap noise's measure moved into the field and driver estimators (R84). */
+export const VERSION = 2;
 
 export const FRESH_OFFSET = 'tyre-pace.freshOffset';
 export const FRESH_SPREAD = 'tyre-pace.freshOffset.spread';
 export const CURVE_SPREAD = 'tyre-pace.lossCurve.spread';
 export const LOSS_SCALE = 'tyre-pace.lossScale';
-export const LAP_NOISE = 'tyre-pace.lapNoiseMs';
+/** R84 (run5 revision §2.3): the field's lap noise (track each, ms) and a driver role's factor against it (driver each). */
+export const FIELD_LAP_NOISE = 'tyre-pace.fieldLapNoiseMs';
+export const DRIVER_LAP_NOISE = 'tyre-pace.driverLapNoiseFactor';
 export const FUEL_EFFECT = 'track-evolution.fuelEffect';
 
 /** The curve's knots in wear % (R80), as L1's `LOSS_CURVE_KNOTS_PCT`; the curve is 0 at 0 %. */
 export const KNOTS = [3, 6, 9, 12, 15, 20, 30] as const;
 export const CURVE_KEYS: readonly EntryKey[] = KNOTS.map((k) => `tyre-pace.lossCurve.${k}`);
 
-export const IDS = { freshOffset: 'tyre-pace.fresh-offset', lossCurve: 'tyre-pace.loss-curve', lapNoise: 'tyre-pace.lap-noise', lossScale: 'tyre-pace.loss-scale' } as const;
+export const IDS = {
+  freshOffset: 'tyre-pace.fresh-offset',
+  lossCurve: 'tyre-pace.loss-curve',
+  fieldLapNoise: 'tyre-pace.field-lap-noise',
+  driverLapNoise: 'tyre-pace.driver-lap-noise',
+  lossScale: 'tyre-pace.loss-scale',
+} as const;
 
 export const TYRE_POPULATION: ProfileId = 'tyre:population';
 export const AI_POPULATION: ProfileId = 'driver:ai-population';
 export const DRIVER_DEFAULTS: ProfileId = 'driver:defaults';
+export const TRACK_POPULATION: ProfileId = 'track:population';
+
+/** R84: an AI driver's lap-noise factor shrinks toward the zero point `ai-lap-noise-1` (the AI field's factor is 1). */
+export const AI_LAP_NOISE_ZERO = { id: 'ai-lap-noise-1', value: 1 } as const;
 
 /** C3 (game id 18): every fresh offset is against it (zero point `tyre-c3-0`). */
 export const C3_PROFILE: ProfileId = 'tyre:18';
@@ -153,8 +166,13 @@ export const parentsOf = (entries: readonly EntryDeclaration[]): Record<EntryKey
         const pop = { profile: TYRE_POPULATION, key: e.key };
         return [e.key, isLevelTau(e.key) ? { slick: pop, inter: pop, wet: pop, tyrePopulation: null } : { slick: pop, inter: null, wet: null, tyrePopulation: null }];
       }
+      if (e.type === 'track') {
+        if (e.scope === 'population') return [e.key, { trackPopulation: null }];
+        return [e.key, { track: { profile: TRACK_POPULATION, key: e.key }, trackPopulation: null }];
+      }
       if (e.scope === 'population') return [e.key, { aiPopulation: null, driverDefaults: null }];
-      return [e.key, { aiDriver: { profile: AI_POPULATION, key: e.key }, person: { profile: DRIVER_DEFAULTS, key: e.key }, aiPopulation: null, driverDefaults: null }];
+      const ai: ParentRef = e.key === DRIVER_LAP_NOISE ? { zeroPoint: AI_LAP_NOISE_ZERO.id } : { profile: AI_POPULATION, key: e.key };
+      return [e.key, { aiDriver: ai, person: { profile: DRIVER_DEFAULTS, key: e.key }, aiPopulation: null, driverDefaults: null }];
     }),
   );
 
@@ -341,6 +359,28 @@ export const pulledValue = (own: Own, parent: ProfileValue, parentRef: ValueRef,
   return learned(p.value, total, p.sd, { ctx, sessions: own.sessions, sensitivities, ...(df !== undefined && { df }) });
 };
 
+/** `own` pulled toward a zero point `zero` (exact: no spread, no sensitivity of its own), its read values' sensitivities through the pull's slope. */
+const pulledToZero = (own: Own, zero: number, tb: number, read: ReadValue, ctx: EstimatorCtx, df: number): ProfileValue => {
+  const nu = ctx.hyper.nu;
+  const at = (value: number) => tShrink({ value, se: own.se }, { mean: zero, tauBetween: tb }, nu);
+  const p = at(own.value);
+  const sensitivities: Record<ValueRef, number> = {};
+  let readVar = 0;
+  const readSens = Object.entries(own.sensitivities ?? {}) as [ValueRef, number][];
+  if (readSens.length > 0) {
+    const hv = 1e-4 * Math.max(Math.abs(own.value), own.se, 1e-9);
+    const slope = (at(own.value + hv).value - at(own.value - hv).value) / (2 * hv);
+    for (const [ref, s] of readSens) {
+      const sens = slope * s;
+      if (sens === 0 || !Number.isFinite(sens)) continue;
+      sensitivities[ref] = sens;
+      const rv = read(ref.slice(0, ref.indexOf('|')), ref.slice(ref.indexOf('|') + 1));
+      if (rv !== undefined) readVar += (sens * rv.total) ** 2;
+    }
+  }
+  return learned(p.value, Math.sqrt(p.sd * p.sd + readVar), p.sd, { ctx, sessions: own.sessions, sensitivities, df });
+};
+
 /** A spread's own data-only value from sessions' values `y ± √v` about a common mean (`tauPosterior`, wide log prior about the declared default). */
 export const ownSpread = (groups: readonly { y: number; v: number }[], key: EntryKey): { value: number; se: number } | null => {
   if (groups.length < 2) return null;
@@ -440,6 +480,8 @@ export function kind1Stage(o: {
   read: ReadValue;
   ctx: EstimatorCtx;
   out: ProfileValues;
+  /** A zero point the stage's profiles shrink toward instead of their population's value (R84: an AI driver's noise factor, 1). */
+  zero?: number;
 }): void {
   const { key, population: pop, ctx, out } = o;
   const nu = ctx.hyper.nu;
@@ -481,9 +523,10 @@ export function kind1Stage(o: {
       });
       own.set(id, { value: back.value, se: back.se, sessions: groups.map((g) => g.ref), sensitivities, df: Math.max(0, groups.length - 1) });
     }
+    // the between spread about the parent: the population's value integrated out, a zero point subtracted
     const groups = withData.map((id) => {
       const w = own.get(id) as Own;
-      return { y: w.value, v: w.se * w.se };
+      return { y: w.value - (o.zero ?? 0), v: w.se * w.se };
     });
     const tbPost = tauPosterior(groups, logPrior(readOr(o.prior, pop, k.between)), 401, nu);
     const tb = tbPost.median;
@@ -520,13 +563,14 @@ export function kind1Stage(o: {
     }
     const w = own.get(id);
     if (w === undefined || taus === null) {
-      out[id] = { ...out[id], [key]: noDataValue(popValue, popRef, tb, ctx), ...noDataTaus() };
+      const none = o.zero === undefined ? noDataValue(popValue, popRef, tb, ctx) : learned(o.zero, tb, tb, { ctx, sessions: [], noData: true, df: 0 });
+      out[id] = { ...out[id], [key]: none, ...noDataTaus() };
       continue;
     }
     const t = taus.byProfile[id] ?? taus.population;
     out[id] = {
       ...out[id],
-      [key]: pulledValue(w, popValue, popRef, tb, o.read, ctx, w.df),
+      [key]: o.zero === undefined ? pulledValue(w, popValue, popRef, tb, o.read, ctx, w.df) : pulledToZero(w, o.zero, tb, o.read, ctx, w.df),
       [k.tauRound]: tauOf(t.round, ctx, w.sessions),
       [k.tauSession]: tauOf(t.session, ctx, w.sessions),
     };

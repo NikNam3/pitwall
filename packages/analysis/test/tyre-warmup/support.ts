@@ -69,7 +69,9 @@ export const LIVE = ['laps', 'miniSectors'] as const;
 export const REQUIRED_READS: readonly string[] = [
   'tyre-pace.fresh-offset',
   'tyre-pace.loss-curve',
-  'tyre-pace.lap-noise',
+  // R84: the lap noise is the field's × the driver role's factor
+  'tyre-pace.field-lap-noise',
+  'tyre-pace.driver-lap-noise',
   'tyre-pace.loss-scale',
   'track-evolution.fuel-evolution',
   'car-pace.offset',
@@ -123,7 +125,7 @@ export const WARM: Readonly<Record<number, readonly [number, number]>> = {
 export const N_CARS = 10;
 /** Laps per car (default). */
 export const N_LAPS = 11;
-/** One lap's noise sd (ms), every driver's learned `tyre-pace.lapNoiseMs`. */
+/** One lap's noise sd (ms), every driver's learned lap noise (R84: the field's × a factor 1). */
 export const LAP_NOISE_MS = 150;
 /** The field's level E of a session (pctLap sd): planted in the session's T. */
 export const LEVEL_SD = 0.004;

@@ -241,7 +241,7 @@ const row = (profile: ProfileId, type: ProfileType, moved: number, key: EntryKey
 /** The run's summary (learning-run.html): the Suzuka round's sessions new; Leclerc and Texas only one race older. */
 export const SUMMARY: SummaryRow[] = [
   row(ID.dr, 'driver', 6, KEY.offset, pv(0.0024, 0.0014), pv(0.0037, 0.0012), 0.9, true),
-  row(ID.asym, 'driver', 5, 'pit-stop.stopMs', pv(2620, 200), pv(2490, 120), 0.7, true),
+  row(ID.asym, 'driver', 5, 'pit-stop.driverLevelOdds.1', pv(0, 2, 'declared'), pv(1.4, 0.8), 0.7, true),
   row(ai('Tsunoda'), 'driver', 3, KEY.offset, pv(0.0031, 0.0009), pv(0.0043, 0.0008), 1.3, true),
   row(ai('Colapinto'), 'driver', 2, 'incident-rates.bigMistake', pv(0.008, 0.004), pv(0.014, 0.004), 1.5, true),
   row(ai('Leclerc'), 'driver', 1, KEY.offset, pv(-0.0008, 0.0006), pv(-0.0007, 0.0006), 0.2, false),

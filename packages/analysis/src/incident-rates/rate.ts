@@ -190,8 +190,8 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
   };
 }
 
-/** What a rate estimator needs beyond the family: its id, entry, isolating measurement and one session's counts. */
-export type RateSpec = { id: string; key: EntryKey; isolatedBy: string; parents: Record<EntryKey, Partial<Record<ProfileKind, ParentRef>>>; measure: (slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx) => SessionCounts };
+/** What a rate estimator needs beyond the family: its id, entry, isolating measurement and one session's counts; its version (default 1, D16). */
+export type RateSpec = { id: string; key: EntryKey; isolatedBy: string; parents: Record<EntryKey, Partial<Record<ProfileKind, ParentRef>>>; measure: (slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx) => SessionCounts; version?: number };
 
 /** Sums a statistic's counts per profile (weights applied): what one session's observation reports. */
 const countsOf = (s: RateStat): Map<ProfileId, Counts> => {
@@ -216,7 +216,7 @@ export function rateEstimator(spec: RateSpec): Estimator<RateStat> {
     isolatedBy: spec.isolatedBy,
     reads: [],
     kind: 'incremental',
-    version: 1,
+    version: spec.version ?? 1,
     parents: spec.parents,
     measure: (slice, ctx) => [spec.measure(slice, ctx)],
     empty: [],

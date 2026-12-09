@@ -43,7 +43,8 @@ export const KEY = 'car-pace.offset';
 export const TAU_BETWEEN = 'car-pace.offset.tauBetween';
 export const CAR_POPULATION = 'car:population';
 /** The estimator ids of `tyre-pace` (`tyre-pace.*`: the row's reads) and E4's block (not on the base: its values planted). */
-export const TYRE_PACE_IDS = ['tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.lap-noise', 'tyre-pace.loss-scale'] as const;
+// R84: the lap noise is the field's × the driver role's factor (tyre-pace's two noise estimators)
+export const TYRE_PACE_IDS = ['tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.field-lap-noise', 'tyre-pace.driver-lap-noise', 'tyre-pace.loss-scale'] as const;
 export const FUEL_EVOLUTION_ID = 'track-evolution.fuel-evolution';
 
 /** The live tags of `car-pace`'s refined calculator (the estimator table's row). */
@@ -65,7 +66,7 @@ export const num = (v: DeepReadonly<ProfileValue> | undefined): number => {
 
 /** The spread of the planted car offsets (pctLap): the simulation's own. */
 export const CAR_SPREAD = 0.002;
-/** One lap's noise sd (ms), every AI driver's learned `tyre-pace.lapNoiseMs`. */
+/** One lap's noise sd (ms), every AI driver's learned lap noise (R84: the field's `tyre-pace.fieldLapNoiseMs` × the driver's factor 1). */
 export const LAP_NOISE_MS = 150;
 /** The field's session level E per session (pctLap sd): common to every car, it cancels against the field. */
 export const LEVEL_SD = 0.004;

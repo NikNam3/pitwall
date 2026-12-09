@@ -23,7 +23,8 @@ import {
   FRESH_SPREAD,
   fuelValues,
   INTER,
-  LAP_NOISE,
+  DRIVER_LAP_NOISE,
+  FIELD_LAP_NOISE,
   LIVE,
   LOSS_SCALE,
   merged,
@@ -55,7 +56,10 @@ const NAMED_SLICKS: readonly ProfileId[] = [CODE.C3, CODE.C4, CODE.C5].map(tyreO
 
 /** The kind-1 values' learned value, total and τs (log levels). */
 const SCALE = { value: 1.3, total: 0.08, tauRound: 0.1, tauSession: 0.15 } as const;
-const NOISE = { value: 120, total: 15, tauRound: 0.1, tauSession: 0.2 } as const;
+/** R84: each AI driver's learned lap-noise factor against the field, and track 3's learned field lap noise (ms). */
+const NOISE = { value: 1.2, total: 0.15, tauRound: 0.1, tauSession: 0.2 } as const;
+const FIELD_NOISE = { value: 100, total: 12, tauRound: 0.1, tauSession: 0.2 } as const;
+const LAP_NOISE = DRIVER_LAP_NOISE;
 const tFactor = NU_NORMAL / (NU_NORMAL - 2);
 /** A log level's widening: x · √((t / x)² + τ_W² + τ_S² · ν / (ν − 2)), in the entry's unit. */
 const widened = (l: { value: number; total: number; tauRound: number; tauSession: number }): number => l.value * Math.sqrt((l.total / l.value) ** 2 + l.tauRound ** 2 + l.tauSession ** 2 * tFactor);
@@ -77,6 +81,11 @@ const valuesWith = (scale: { value: number; total: number; tauRound: number; tau
     own[tyreOf(code)] = byKey;
   }
   for (const d of AI_DRIVERS) own[d] = { [LAP_NOISE]: learned(NOISE.value, NOISE.total), [`${LAP_NOISE}.tauRound`]: learned(NOISE.tauRound, 0), [`${LAP_NOISE}.tauSession`]: learned(NOISE.tauSession, 0) };
+  own[SCALE_TRACK] = {
+    [FIELD_LAP_NOISE]: learned(FIELD_NOISE.value, FIELD_NOISE.total),
+    [`${FIELD_LAP_NOISE}.tauRound`]: learned(FIELD_NOISE.tauRound, 0),
+    [`${FIELD_LAP_NOISE}.tauSession`]: learned(FIELD_NOISE.tauSession, 0),
+  };
   return merged(unitValues(), fuelValues(), own);
 };
 const VALUES = valuesWith();
@@ -152,6 +161,18 @@ describe('tyre-pace-refined (M8: unitRefinedCalculator over the four estimators)
       expect(num(v), d).toBeCloseTo(NOISE.value, 6);
       expect(v.total / widened(NOISE), `${d}: total ${v.total}`).toBeCloseTo(1, 4);
     }
+    // R84: the field's lap noise of the race's track is kind 1 too
+    const f = at(out, SCALE_TRACK, FIELD_LAP_NOISE);
+    expect(num(f)).toBeCloseTo(FIELD_NOISE.value, 6);
+    expect(f.total / widened(FIELD_NOISE), `field: total ${f.total}`).toBeCloseTo(1, 4);
+  });
+
+  it("this race's laps move the field's lap noise and each driver's factor (R84: the field entry's session level and each driver entry's level)", () => {
+    const none = runUnit(raceView({ laps: false }));
+    const moved = runUnit(raceView());
+    expect(num(at(moved, SCALE_TRACK, FIELD_LAP_NOISE))).not.toBeCloseTo(num(at(none, SCALE_TRACK, FIELD_LAP_NOISE)), 3);
+    const shifted = AI_DRIVERS.filter((d) => Math.abs(num(at(moved, d, LAP_NOISE)) - num(at(none, d, LAP_NOISE))) > 1e-3);
+    expect(shifted.length).toBeGreaterThan(0);
   });
 
   it('with no basis and no live data the kind-3 values (offsets, curves, their spreads, every τ) and the populations pass through unchanged', () => {

@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { PIT_STOP_ESTIMATORS, refinedCalculator, refinedId, roundCalculator, roundId } from '../../src/index.ts';
 import { basisOf, learned, openDriverSpan, seatOf } from '../shared/refine/support.ts';
+import { DRIVER_ODDS, JITTER_MS, LEVEL_MS, LEVEL_ODDS, merged, repairValues } from './mixture.ts';
 import { KEYS, LIVE, populationValues } from './support.ts';
 
 const PASSES = 5;
@@ -22,18 +23,29 @@ const final = race.viewAt(race.lastFrame).history;
 const cars = Array.from({ length: 20 }, (_, c) => c);
 const assoc: Association = { track: 'track:3', car: cars.map((c) => `car:${c % 10}`), tyre: { 16: 'tyre:16' }, aiDriver: cars.map((c) => `driver:ai:${c}`), humanDriver: cars.map(() => null) };
 
-/** Every value of `pit-stop` per AI driver (and its τs), the populations as declared. */
+/** Every value of `pit-stop` per AI driver (and its τs) and of track 3 (the stop mixture, R87), the populations as declared. */
 const VALUES = (() => {
-  const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = { ...(populationValues() as Record<ProfileId, Record<EntryKey, ProfileValue>>) };
+  const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = { ...(merged(populationValues(), repairValues()) as Record<ProfileId, Record<EntryKey, ProfileValue>>) };
   for (const d of assoc.aiDriver as ProfileId[]) {
     const byKey: Record<EntryKey, ProfileValue> = {};
     for (const key of KEYS) {
-      byKey[key] = learned(key === 'pit-stop.stopMs' ? 3320 : key === 'pit-stop.noiseMs' ? 250 : key === 'pit-stop.repairMs' ? 5200 : 1500, 50);
-      byKey[`${key}.tauRound`] = learned(key === 'pit-stop.stopMs' ? 20 : 0.1, 0);
-      byKey[`${key}.tauSession`] = learned(key === 'pit-stop.stopMs' ? 40 : 0.2, 0);
+      byKey[key] = learned(key === 'pit-stop.repairMs' ? 5200 : 1500, 50);
+      byKey[`${key}.tauRound`] = learned(0.1, 0);
+      byKey[`${key}.tauSession`] = learned(0.2, 0);
+    }
+    for (const key of DRIVER_ODDS) {
+      byKey[key] = learned(0, 0.3);
+      byKey[`${key}.tauRound`] = learned(0.2, 0);
+      byKey[`${key}.tauSession`] = learned(0.2, 0);
     }
     out[d] = byKey;
   }
+  const track: Record<EntryKey, ProfileValue> = { ...out['track:3'] };
+  for (const key of [...LEVEL_ODDS, ...LEVEL_MS, JITTER_MS]) {
+    track[`${key}.tauRound`] = learned(0.2, 0);
+    track[`${key}.tauSession`] = learned(0.3, 0);
+  }
+  out['track:3'] = track;
   return out;
 })();
 

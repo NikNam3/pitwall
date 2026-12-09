@@ -23,6 +23,7 @@ import {
   dropCar,
   equalOf,
   FIELD_TAU,
+  fieldNoiseValues,
   gauss,
   IDS,
   K,
@@ -87,9 +88,28 @@ const worldValues = (o: {
     Object.fromEntries(Object.entries(o.tyre ?? {}).map(([c, f]) => [`tyre:${c}`, { [K.tyre]: learned(f, 0.003) }])),
     Object.fromEntries(Object.entries(o.overall ?? {}).map(([t, x]) => [`track:${t}`, { [K.overall]: learned(x, 0.003) }])),
     Object.fromEntries(Object.entries(o.perCompound ?? {}).map(([t, byC]) => [`track:${t}`, Object.fromEntries(Object.entries(byC).map(([c, x]) => [K.compound(Number(c)), learned(x, 0.003)]))])),
+    // R84: the field's lap noise NOISE.ai on every track, each driver's factor its planted scatter ÷ that
+    fieldNoiseValues(NOISE.ai),
+    // D8: each track's correction τs per compound (field-swing's), at the field's planted levels
+    swingValues(FIELD_TAU),
     Object.fromEntries(
-      Object.entries(o.drivers ?? {}).map(([p, d]) => [p, { [K.driver]: learned(d, 0.003), [K.lapNoise]: learned(typeof o.noise === 'number' ? o.noise : (o.noise[p] ?? NOISE.ai), 0.001) }]),
+      Object.entries(o.drivers ?? {}).map(([p, d]) => [
+        p,
+        { [K.driver]: learned(d, 0.003), [K.driverLapNoise]: learned((typeof o.noise === 'number' ? o.noise : (o.noise[p] ?? NOISE.ai)) / NOISE.ai, 0.001 / NOISE.ai) },
+      ]),
     ),
+  );
+
+/** Every track a test plants (track:0…99) with its correction τs per slick compound (D8: field-swing's entries). */
+const swingValues = (tau: { round: number; session: number }): ProfileValues =>
+  Object.fromEntries(
+    Array.from({ length: 100 }, (_, t) => [
+      `track:${t}`,
+      Object.fromEntries(SLICKS.flatMap((c) => [
+        [K.compoundTauRound(c), learned(tau.round, 0)],
+        [K.compoundTauSession(c), learned(tau.session, 0)],
+      ])),
+    ]),
   );
 
 /** Every AI driver of `cars` at factor 1 (the AI field). */
@@ -213,38 +233,97 @@ const simulateDriver = (rng: Rng): Simulated => {
 
 const NOISE_PERSON = 'driver:person:n1';
 
+const NOISE_TRACKS = [3, 5] as const;
+
 /**
- * The lap noise (E12 Q1 (a)): 8 AI drivers (around the AI population's 0.03) and one person (around driver defaults'
- * 0.05), on two compounds, each driver's own log scatter of a lap's wear around its session's centre planted with its
- * round and session levels; the factors and levels move too, which the scatter around the centre never sees.
+ * The lap noise as R84 holds it: on each of two tracks the field's own lap noise (around the track population's 0.03),
+ * 8 AI drivers whose factors against it have a mean log of 0 (the AI field is the reference) and one person (around
+ * driver defaults' 0.05 / 0.03), on two compounds; each driver's log scatter of a lap's wear around its session's
+ * centre = the track's field × its factor, with its round and session levels; the wear factors and levels move too,
+ * which the scatter around the centre never sees.
  */
-const simulateLapNoise = (rng: Rng): Simulated => {
+const noiseWorld = (rng: Rng) => {
   const cars: PlantCar[] = [...aiCars(8, (s) => (s % 2 === 0 ? 16 : 18)), { slot: 8, role: 'human', driver: NOISE_PERSON, compound: 16 }];
-  const sd: Record<ProfileId, number> = Object.fromEntries(cars.map((c) => [c.driver, Math.max(0.005, (c.role === 'ai' ? NOISE.ai : NOISE.person) + NOISE.between * gauss(rng))]));
+  const logs = cars.filter((c) => c.role === 'ai').map(() => (NOISE.between / NOISE.ai) * gauss(rng));
+  const mean = logs.reduce((a, x) => a + x, 0) / logs.length;
+  const factor: Record<ProfileId, number> = Object.fromEntries(
+    cars.map((c, i) => [c.driver, c.role === 'ai' ? Math.exp((logs[i] ?? 0) - mean) : (NOISE.person / NOISE.ai) * Math.exp(0.15 * gauss(rng))]),
+  );
+  const field: Record<number, number> = Object.fromEntries(NOISE_TRACKS.map((t) => [t, NOISE.ai * Math.exp(0.2 * gauss(rng))]));
   const d: Record<ProfileId, number> = Object.fromEntries(cars.map((c) => [c.driver, Math.exp((c.role === 'ai' ? BETWEEN.ai : BETWEEN.person) * gauss(rng))]));
-  const p = plant(rng, {
-    prefix: prefixOf(rng, 'noise'),
-    tracks: [3, 5],
-    rounds: 3,
-    cars,
-    laps: 6,
-    lapSd: NOISE.ai,
-    noise: (x) => sd[x] ?? NOISE.ai,
-    noiseTau: NOISE_TAU,
-    factor: (c) => F_FIXED[c] ?? 1,
-    correction: () => 1.05,
-    driver: (x) => d[x] ?? 1,
-    fieldTau: FIELD_TAU,
-    driverTau: DRIVER_TAU,
+  const prefix = prefixOf(rng, 'noise');
+  const planted = NOISE_TRACKS.map((t) =>
+    plant(rng, {
+      prefix: `${prefix}-${t}`,
+      tracks: [t],
+      rounds: 3,
+      cars,
+      laps: 6,
+      lapSd: NOISE.ai,
+      noise: (x) => (field[t] ?? NOISE.ai) * (factor[x] ?? 1),
+      noiseTau: NOISE_TAU,
+      factor: (c) => F_FIXED[c] ?? 1,
+      correction: () => 1.05,
+      driver: (x) => d[x] ?? 1,
+      fieldTau: FIELD_TAU,
+      driverTau: DRIVER_TAU,
+    }),
+  );
+  // a driver's session value against the field it reads (the track's learned field, `field`), not the session's own
+  const driverSessions = planted.flatMap((p, i) => {
+    const t = NOISE_TRACKS[i] ?? 3;
+    return p.noise.map((byRef, s) => {
+      const own = p.fieldNoise[s]?.[ref(`track:${t}`, K.fieldLapNoise)] ?? Number.NaN;
+      return Object.fromEntries(Object.entries(byRef).map(([r, x]) => [r, (x * own) / (field[t] ?? NOISE.ai)]));
+    });
   });
+  return { factor, field, sessions: planted.flatMap((p) => p.sessions), fieldSessions: planted.flatMap((p) => p.fieldNoise), driverSessions };
+};
+
+/** The field's lap noise: recovered per track from its AI drivers' scatters (a person's never enter); it reads nothing. */
+const simulateFieldLapNoise = (rng: Rng): Simulated => {
+  const w = noiseWorld(rng);
   return {
-    truth: Object.fromEntries(Object.entries(sd).map(([x, v]) => [x, { [K.lapNoise]: v }])),
-    sessions: p.sessions,
-    sessionTruth: p.noise,
-    // the lap noise reads nothing: the populations only (its parents and between spreads)
+    truth: Object.fromEntries(NOISE_TRACKS.map((t) => [`track:${t}`, { [K.fieldLapNoise]: w.field[t] ?? NOISE.ai }])),
+    sessions: w.sessions,
+    sessionTruth: w.fieldSessions,
+    // the field reads nothing: the populations only (its parents and between spreads)
     values: populationValues(),
   };
 };
+
+/** A driver's factor against the field: each driver's factor recovered, reading each track's field. */
+const simulateDriverLapNoise = (rng: Rng): Simulated => {
+  const w = noiseWorld(rng);
+  return {
+    truth: Object.fromEntries(Object.entries(w.factor).map(([x, v]) => [x, { [K.driverLapNoise]: v }])),
+    sessions: w.sessions,
+    sessionTruth: w.driverSessions,
+    values: merged(populationValues(), Object.fromEntries(NOISE_TRACKS.map((t) => [`track:${t}`, { [K.fieldLapNoise]: learned(w.field[t] ?? NOISE.ai, 0.001) }]))),
+  };
+};
+
+const SWING_COMPOUNDS = [16, 18] as const;
+/** D8: each track's planted race-to-race τs of the field's wear (in logs), one track swinging twice the other's. */
+const SWING_TAU: Readonly<Record<number, { round: number; session: number }>> = { 3: { round: 0.04, session: 0.06 }, 5: { round: 0.02, session: 0.03 } };
+
+/** Field-swing's draw (D8): on each track the field's wear against the game's rate moves by round and session by that track's planted τs. */
+const swingSessions = (rng: Rng, tau: Readonly<Record<number, { round: number; session: number }>>, rounds = 12, laps = 4): DeepReadonly<SessionSlice>[] => {
+  const cars = aiCars(8, (s) => SWING_COMPOUNDS[s % 2] ?? 16);
+  const prefix = prefixOf(rng, 'swing');
+  return Object.entries(tau).flatMap(([t, ft]) =>
+    plant(rng, { prefix: `${prefix}-${t}`, tracks: [Number(t)], rounds, cars, laps, lapSd: 0.03, factor: (c) => F_FIXED[c] ?? 1, correction: () => 1.05, driver: () => 1, fieldTau: ft }).sessions,
+  );
+};
+
+const simulateSwing = (rng: Rng): Simulated => ({
+  truth: Object.fromEntries(
+    Object.entries(SWING_TAU).map(([t, ft]) => [`track:${t}`, Object.fromEntries(SWING_COMPOUNDS.flatMap((c) => [[K.compoundTauRound(c), ft.round], [K.compoundTauSession(c), ft.session]]))]),
+  ),
+  sessions: swingSessions(rng, SWING_TAU),
+  // field-swing reads nothing (first in the chain): the populations only (its parents and between spreads)
+  values: populationValues(),
+});
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The entry-keys document's parents (§3)
@@ -280,46 +359,76 @@ const docParents = (key: EntryKey): Partial<Record<ProfileKind, ParentRef>> => {
 /** The catalogue's own (not generated, not per-setting) keys of estimator `id`. */
 const ownKeys = (id: string): EntryKey[] => ALL_ENTRIES.filter((d) => d.estimator === id && !/\.(tauRound|tauSession|tauBetween|raceLengthBetween)$/.test(d.key) && !d.key.includes('#')).map((d) => d.key);
 
-const ALL_IDS = [IDS.lapNoise, IDS.tyre, IDS.overall, ...SLICKS.map(IDS.compound), IDS.driver];
+/** The noise pair (R84): the field's lap noise, then each driver's factor against it. */
+const NOISE_IDS = [IDS.fieldLapNoise, IDS.driverLapNoise];
+/** The wear estimators whose measure or input changes in run5 (D8: the race weighting; R84: the noise read). */
+const WEAR_IDS = [IDS.tyre, IDS.overall, ...SLICKS.map(IDS.compound), IDS.driver];
+const ALL_IDS = [IDS.fieldSwing, ...NOISE_IDS, ...WEAR_IDS];
 
 /** `ids` as a sorted list (reads are a set: their order is not the row's). */
 const sorted = (ids: Iterable<string>): string[] => [...ids].sort();
 
+/** D8: field-swing's own keys, each slick compound's round and session τ of the track's correction. */
+const SWING_KEYS = SLICKS.flatMap((c) => [K.compoundTauRound(c), K.compoundTauSession(c)]);
+
 // ---------------------------------------------------------------------------------------------------------------------
 
-describe('the estimators (entry keys §1, §3; design §8; R31)', () => {
-  it('one estimator per entry: the lap noise, the tyre factor, the overall correction, the seven slick corrections, the driver factor; none for the inter and the wet (deferred, R31, R57)', () => {
+describe('the estimators (entry keys §1, §3; design §8; R31; run5 R84, D8, D16)', () => {
+  it('the field swing, the field lap noise, the driver lap-noise factor, the tyre factor, the overall correction, the seven slick corrections, the driver factor; none for the inter and the wet (deferred, R31, R57)', () => {
     expect(WEAR_FACTORS_ESTIMATORS.map((e) => e.id).sort()).toEqual([...ALL_IDS].sort());
     expect(WEAR_FACTORS_ESTIMATORS.some((e) => e.entries.includes(K.compound(7)) || e.entries.includes(K.compound(8)))).toBe(false);
   });
 
-  it('each holds its catalogue entry, is the unit\'s, version 1, and states its isolating measurement', () => {
-    for (const id of ALL_IDS) {
+  it("each holds its catalogue entry, is the unit's and states its isolating measurement; every changed estimator bumps its version (D16)", () => {
+    for (const id of [...NOISE_IDS, ...WEAR_IDS]) {
       const e = est(id);
       expect(e.unit, id).toBe('wear-factors');
-      expect(e.version, id).toBe(1);
       expect([...e.entries], id).toEqual(ownKeys(id));
       expect(e.isolatedBy.trim().length, id).toBeGreaterThan(0);
     }
+    for (const id of WEAR_IDS) expect(est(id).version, id).toBeGreaterThanOrEqual(2);
+    for (const id of [IDS.fieldSwing, ...NOISE_IDS]) expect(est(id).version, id).toBeGreaterThanOrEqual(1);
   });
 
-  it("reads: the lap noise none (first in the chain, E12 Q1 (a)); the tyre factor the lap noise; the overall correction the tyre factor and the lap noise; each compound's correction the overall one and the lap noise; the driver the tyre factor, the corrections and the lap noise; no levelReads (the table's row)", () => {
-    expect([...est(IDS.lapNoise).reads]).toEqual([]);
-    expect(sorted(est(IDS.tyre).reads)).toEqual(sorted([IDS.lapNoise]));
-    expect(sorted(est(IDS.overall).reads)).toEqual(sorted([IDS.tyre, IDS.lapNoise]));
-    for (const c of SLICKS) expect(sorted(est(IDS.compound(c)).reads), String(c)).toEqual(sorted([IDS.overall, IDS.lapNoise]));
+  it("D8: field-swing owns every slick compound's trackCorrection.<c>.tauRound and .tauSession (moved from track-correction-<c>)", () => {
+    const e = est(IDS.fieldSwing);
+    expect(e.unit).toBe('wear-factors');
+    expect(e.isolatedBy.trim().length).toBeGreaterThan(0);
+    expect(sorted(e.entries)).toEqual(sorted(SWING_KEYS));
+    for (const key of SWING_KEYS) {
+      const d = ALL_ENTRIES.find((x) => x.key === key);
+      expect(d?.estimator, key).toBe(IDS.fieldSwing);
+      expect(d?.type, key).toBe('track');
+    }
+    for (const c of SLICKS) {
+      expect(est(IDS.compound(c)).entries, String(c)).not.toContain(K.compoundTauRound(c));
+      expect(est(IDS.compound(c)).entries, String(c)).not.toContain(K.compoundTauSession(c));
+    }
+  });
+
+  it("reads: field-swing none and first in the chain (D8); the field lap noise none; the driver factor the field's session value (levelReads, R84); the tyre factor, the overall and each compound's correction the noise pair and the field swing (D8: each race weighted by 1/(v + τ²)); the driver the tyre factor, the corrections and the noise pair", () => {
+    expect([...est(IDS.fieldSwing).reads]).toEqual([]);
+    expect([...est(IDS.fieldLapNoise).reads]).toEqual([]);
+    expect([...est(IDS.driverLapNoise).reads]).toEqual([IDS.fieldLapNoise]);
+    expect([...(est(IDS.driverLapNoise).levelReads ?? [])]).toEqual([IDS.fieldLapNoise]);
+    expect(sorted(est(IDS.tyre).reads)).toEqual(sorted([...NOISE_IDS, IDS.fieldSwing]));
+    expect(sorted(est(IDS.overall).reads)).toEqual(sorted([IDS.tyre, ...NOISE_IDS, IDS.fieldSwing]));
+    for (const c of SLICKS) expect(sorted(est(IDS.compound(c)).reads), String(c)).toEqual(sorted([IDS.overall, ...NOISE_IDS, IDS.fieldSwing]));
     const driver = new Set(est(IDS.driver).reads);
     expect(driver.has(IDS.tyre)).toBe(true);
-    expect(driver.has(IDS.lapNoise)).toBe(true);
+    for (const id of NOISE_IDS) expect(driver.has(id), id).toBe(true);
     for (const c of SLICKS) expect(driver.has(IDS.compound(c)), String(c)).toBe(true);
     for (const r of driver) expect(ALL_IDS).toContain(r);
-    for (const id of ALL_IDS) expect(est(id).levelReads ?? [], id).toEqual([]);
+    for (const id of [IDS.fieldSwing, IDS.fieldLapNoise, ...WEAR_IDS]) expect(est(id).levelReads ?? [], id).toEqual([]);
     expect(() => chainOrder(WEAR_FACTORS_ESTIMATORS)).not.toThrow();
-    expect(chainOrder(WEAR_FACTORS_ESTIMATORS)[0]?.id).toBe(IDS.lapNoise);
+    const order = chainOrder(WEAR_FACTORS_ESTIMATORS).map((e) => e.id);
+    expect(order[0]).toBe(IDS.fieldSwing);
+    expect(order.indexOf(IDS.fieldLapNoise)).toBeLessThan(order.indexOf(IDS.driverLapNoise));
+    for (const id of WEAR_IDS) expect(order.indexOf(IDS.driverLapNoise), id).toBeLessThan(order.indexOf(id));
   });
 
   it('parents exactly entry keys §3 (contract change 4)', () => {
-    for (const id of ALL_IDS) {
+    for (const id of [...NOISE_IDS, ...WEAR_IDS]) {
       const e = est(id);
       for (const key of e.entries) expect(e.parents[key], key).toEqual(docParents(key));
     }
@@ -333,16 +442,26 @@ describe('the estimators (entry keys §1, §3; design §8; R31)', () => {
   });
 
   it('every per-setting entry has its data-only group estimate (R68; review M1)', () => {
-    for (const id of ALL_IDS) expect(typeof est(id).estimateGroup, id).toBe('function');
+    for (const id of WEAR_IDS) expect(typeof est(id).estimateGroup, id).toBe('function');
   });
 });
 
 describe('checkEstimator (C86; M8 observe properties)', () => {
   const base = { entries: ALL_ENTRIES, zeroPoints: ZERO_POINTS, ctx: CTX, draws: 100 };
 
-  it('wear-factors.lap-noise: planted scatter recovered (each driver and each session), no data → parent ± spread', () => {
-    const e = est(IDS.lapNoise);
-    checkEstimator(e, { ...base, gen: genOf(e), simulate: simulateLapNoise, noData: (p) => e.measure(namingOnly(p), CTX), values: simulateLapNoise(createRng(1)).values ?? {} });
+  it('wear-factors.field-lap-noise: each track\'s planted field scatter recovered (each track and each session), no data → parent ± spread', () => {
+    const e = est(IDS.fieldLapNoise);
+    checkEstimator(e, { ...base, gen: genOf(e), simulate: simulateFieldLapNoise, noData: (p) => e.measure(namingOnly(p), CTX), values: simulateFieldLapNoise(createRng(1)).values ?? {} });
+  }, 300_000);
+
+  it("wear-factors.driver-lap-noise: each driver's planted factor recovered (each driver and each session), no data → parent ± spread", () => {
+    const e = est(IDS.driverLapNoise);
+    checkEstimator(e, { ...base, gen: genOf(e), simulate: simulateDriverLapNoise, noData: (p) => e.measure(namingOnly(p), CTX), values: simulateDriverLapNoise(createRng(1)).values ?? {} });
+  }, 300_000);
+
+  it('wear-factors.field-swing: planted race-to-race τs recovered, no data → parent ± spread (D8)', () => {
+    const e = est(IDS.fieldSwing);
+    checkEstimator(e, { ...base, gen: genOf(e), simulate: simulateSwing, noData: (p) => e.measure(namingOnly(p), CTX), values: simulateSwing(createRng(1)).values ?? {} });
   }, 300_000);
 
   it('wear-factors.tyre', () => {
@@ -542,45 +661,185 @@ const observeOf = (e: AnyEstimator, slice: DeepReadonly<SessionSlice>, values: P
 const scattered = (cars: readonly PlantCar[], n: number, sd: (slot: number) => number, centre: (slot: number) => number = () => (F_FIXED[16] ?? 1) * 1.05): SessionCar[] =>
   cars.map((c) => ({ ...c, ratios: Array.from({ length: n }, (_, i) => centre(c.slot) * Math.exp((i % 2 === 0 ? 1 : -1) * sd(c.slot))) }));
 
-describe("the lap noise: one lap's log wear around its own session's centre for that driver and compound (E12 Q1 (a))", () => {
+describe("the driver's lap-noise factor: one lap's log wear around its own session's centre for that driver and compound, against the field it reads (E12 Q1 (a); R84)", () => {
   const ai = aiCars(6, () => 16);
+  /** The field the driver estimator reads on track:3 (the populations + NOISE.ai on every track). */
+  const VALUES = merged(populationValues(), fieldNoiseValues(NOISE.ai));
+  const D_REF = (d: ProfileId): ValueRef => ref(d, K.driverLapNoise);
 
   it('a session with one such lap per driver gives no observation; two laps give one', () => {
-    const noise = est(IDS.lapNoise);
-    const one = observeOf(noise, wearSession({ uid: 'n1', weekend: 'n1-w', track: 3, cars: scattered(ai, 1, () => 0.03) }), populationValues());
-    for (const c of ai) expect(one[ref(c.driver, K.lapNoise)], c.driver).toBeUndefined();
-    const two = observeOf(noise, wearSession({ uid: 'n2', weekend: 'n2-w', track: 3, cars: scattered(ai, 2, () => 0.03) }), populationValues());
-    for (const c of ai) expect(normalOf(two[ref(c.driver, K.lapNoise)]).value, c.driver).toBeGreaterThan(0);
+    const noise = est(IDS.driverLapNoise);
+    const one = observeOf(noise, wearSession({ uid: 'n1', weekend: 'n1-w', track: 3, cars: scattered(ai, 1, () => 0.03) }), VALUES);
+    for (const c of ai) expect(one[D_REF(c.driver)], c.driver).toBeUndefined();
+    const two = observeOf(noise, wearSession({ uid: 'n2', weekend: 'n2-w', track: 3, cars: scattered(ai, 2, () => 0.03) }), VALUES);
+    for (const c of ai) expect(normalOf(two[D_REF(c.driver)]).value, c.driver).toBeGreaterThan(0);
   });
 
-  it("a planted scatter comes back: many laps at a driver's ±σ observe σ", () => {
-    const noise = est(IDS.lapNoise);
+  it("a planted scatter comes back as a factor: many laps at a driver's ±σ observe σ ÷ the field read", () => {
+    const noise = est(IDS.driverLapNoise);
     const sds = [0.01, 0.02, 0.03, 0.04, 0.06, 0.08];
-    const obs = observeOf(noise, wearSession({ uid: 'n40', weekend: 'n40-w', track: 3, cars: scattered(ai, 40, (s) => sds[s] ?? 0.03) }), populationValues());
-    for (const c of ai) expect(normalOf(obs[ref(c.driver, K.lapNoise)]).value / (sds[c.slot] ?? 0.03), c.driver).toBeCloseTo(1, 1);
+    const obs = observeOf(noise, wearSession({ uid: 'n40', weekend: 'n40-w', track: 3, cars: scattered(ai, 40, (s) => sds[s] ?? 0.03) }), VALUES);
+    for (const c of ai) expect((normalOf(obs[D_REF(c.driver)]).value * NOISE.ai) / (sds[c.slot] ?? 0.03), c.driver).toBeCloseTo(1, 1);
   });
 
-  it("the scatter is around the driver's own centre: a driver wearing 1.4 × its prediction, or another driver's wider scatter, leaves its noise as it is", () => {
-    const noise = est(IDS.lapNoise);
-    const base = observeOf(noise, wearSession({ uid: 'c0', weekend: 'c-w', track: 3, cars: scattered(ai, 8, () => 0.03) }), populationValues());
-    const offset = observeOf(noise, wearSession({ uid: 'c1', weekend: 'c-w', track: 3, cars: scattered(ai, 8, () => 0.03, (s) => (F_FIXED[16] ?? 1) * 1.05 * (s === 0 ? 1.4 : 1)) }), populationValues());
-    const wider = observeOf(noise, wearSession({ uid: 'c2', weekend: 'c-w', track: 3, cars: scattered(ai, 8, (s) => (s === 1 ? 0.12 : 0.03)) }), populationValues());
-    const d0 = ref(ai[0]?.driver ?? '', K.lapNoise);
+  it("the scatter is around the driver's own centre: a driver wearing 1.4 × its prediction, or another driver's wider scatter, leaves its factor as it is", () => {
+    const noise = est(IDS.driverLapNoise);
+    const base = observeOf(noise, wearSession({ uid: 'c0', weekend: 'c-w', track: 3, cars: scattered(ai, 8, () => 0.03) }), VALUES);
+    const offset = observeOf(noise, wearSession({ uid: 'c1', weekend: 'c-w', track: 3, cars: scattered(ai, 8, () => 0.03, (s) => (F_FIXED[16] ?? 1) * 1.05 * (s === 0 ? 1.4 : 1)) }), VALUES);
+    const wider = observeOf(noise, wearSession({ uid: 'c2', weekend: 'c-w', track: 3, cars: scattered(ai, 8, (s) => (s === 1 ? 0.12 : 0.03)) }), VALUES);
+    const d0 = D_REF(ai[0]?.driver ?? '');
     expect(normalOf(offset[d0]).value).toBeCloseTo(normalOf(base[d0]).value, 9);
     expect(normalOf(wider[d0]).value).toBeCloseTo(normalOf(base[d0]).value, 9);
   });
 
-  it("no data → its parent ± its spread: an AI driver's noise is the AI population's, a person's driver defaults' (R63)", () => {
+  it('the factor is against the field read: twice the read field halves every observation', () => {
+    const noise = est(IDS.driverLapNoise);
+    const slice = wearSession({ uid: 'h0', weekend: 'h-w', track: 3, cars: scattered(ai, 8, () => 0.03) });
+    const a = observeOf(noise, slice, VALUES);
+    const b = observeOf(noise, slice, merged(VALUES, fieldNoiseValues(2 * NOISE.ai)));
+    for (const c of ai) expect(normalOf(b[D_REF(c.driver)]).value / normalOf(a[D_REF(c.driver)]).value, c.driver).toBeCloseTo(0.5, 9);
+  });
+
+  it("no data → its parent ± its spread: an AI driver's factor is its zero point 1, a person's driver defaults' (R63, R84)", () => {
     for (const [profile, parent] of [
-      ['driver:ai:777', NOISE.ai],
-      ['driver:person:new', NOISE.person],
+      ['driver:ai:777', 1],
+      ['driver:person:new', NOISE.person / NOISE.ai],
     ] as const) {
-      const noise = est(IDS.lapNoise);
-      const out = noise.estimate(noise.measure(namingOnly(profile), CTX), readOf(populationValues()), readOf(populationValues()), CTX);
-      const v = at(out, profile, K.lapNoise);
+      const noise = est(IDS.driverLapNoise);
+      const out = noise.estimate(noise.measure(namingOnly(profile), CTX), readOf(VALUES), readOf(VALUES), CTX);
+      const v = at(out, profile, K.driverLapNoise);
       expect(num(v), profile).toBeCloseTo(parent, 9);
-      expect(v.total, profile).toBeGreaterThanOrEqual(NOISE.between - 1e-12);
+      expect(v.total, profile).toBeGreaterThanOrEqual(NOISE.between / NOISE.ai - 1e-12);
     }
+  });
+});
+
+describe("the field's lap noise: the AI roles' scatters pooled per track, in logs (R84)", () => {
+  const ai = aiCars(6, () => 16);
+  const person: PlantCar = { slot: 6, role: 'human', driver: NOISE_PERSON, compound: 16 };
+  const FIELD = ref('track:3', K.fieldLapNoise);
+  const sds = [0.01, 0.02, 0.03, 0.04, 0.06, 0.08];
+
+  it("the field's observation is the lap-count-weighted mean of the AI roles' log scatters (equal laps here: their geometric mean)", () => {
+    const obs = observeOf(est(IDS.fieldLapNoise), wearSession({ uid: 'f40', weekend: 'f40-w', track: 3, cars: scattered(ai, 40, (s) => sds[s] ?? 0.03) }), populationValues());
+    const geometric = Math.exp(sds.reduce((a, x) => a + Math.log(x), 0) / sds.length);
+    expect(normalOf(obs[FIELD]).value / geometric).toBeCloseTo(1, 1);
+  });
+
+  it('a role with more laps weighs more: doubling one role\'s laps moves the pooled log toward its scatter', () => {
+    const even = scattered(ai, 20, (s) => sds[s] ?? 0.03);
+    const more = even.map((c) => (c.slot === 5 ? scattered([c], 40, () => sds[5] ?? 0.08)[0] ?? c : c));
+    const a = normalOf(observeOf(est(IDS.fieldLapNoise), wearSession({ uid: 'w0', weekend: 'w-w', track: 3, cars: even }), populationValues())[FIELD]).value;
+    const b = normalOf(observeOf(est(IDS.fieldLapNoise), wearSession({ uid: 'w1', weekend: 'w-w', track: 3, cars: more }), populationValues())[FIELD]).value;
+    expect(b).toBeGreaterThan(a);
+  });
+
+  it("a person's laps never enter the field (AI roles only): the person's laps 10 × as scattered leave the field's observation", () => {
+    const a = observeOf(est(IDS.fieldLapNoise), wearSession({ uid: 'p0', weekend: 'p-w', track: 3, cars: scattered([...ai, person], 8, (s) => (s === 6 ? 0.03 : (sds[s] ?? 0.03))) }), populationValues());
+    const b = observeOf(est(IDS.fieldLapNoise), wearSession({ uid: 'p1', weekend: 'p-w', track: 3, cars: scattered([...ai, person], 8, (s) => (s === 6 ? 0.3 : (sds[s] ?? 0.03))) }), populationValues());
+    expect(normalOf(b[FIELD]).value).toBeCloseTo(normalOf(a[FIELD]).value, 9);
+  });
+
+  it("no data → its parent ± its spread: a track's field is the track population's (R63)", () => {
+    const e = est(IDS.fieldLapNoise);
+    const out = e.estimate(e.measure(namingOnly('track:77'), CTX), readOf(populationValues()), readOf(populationValues()), CTX);
+    const v = at(out, 'track:77', K.fieldLapNoise);
+    expect(num(v)).toBeCloseTo(NOISE.ai, 9);
+    expect(v.total).toBeGreaterThanOrEqual(NOISE.between - 1e-12);
+  });
+});
+
+describe("field-swing (D8): each track's race-to-race τ of the field's wear against the game's rate, per compound", () => {
+  const tau = (out: ProfileValues, t: number, c: number) => ({ round: num(at(out, `track:${t}`, K.compoundTauRound(c))), session: num(at(out, `track:${t}`, K.compoundTauSession(c))) });
+
+  it('the planted τs come back within a factor of 2, the swinging track above the steady one', () => {
+    const out = estimateOver(est(IDS.fieldSwing), swingSessions(createRng(41), SWING_TAU, 16), populationValues());
+    for (const c of SWING_COMPOUNDS) {
+      for (const t of [3, 5]) {
+        const x = tau(out, t, c);
+        const planted = SWING_TAU[t] ?? { round: 0, session: 0 };
+        const total = Math.hypot(x.round, x.session);
+        const truth = Math.hypot(planted.round, planted.session);
+        expect(Math.abs(Math.log(total / truth)), `${t}/${c}`).toBeLessThan(Math.log(2));
+      }
+      expect(Math.hypot(tau(out, 3, c).round, tau(out, 3, c).session), String(c)).toBeGreaterThan(Math.hypot(tau(out, 5, c).round, tau(out, 5, c).session));
+    }
+  });
+
+  it('a field that never moves between races gives τs far below a swinging one', () => {
+    const steady = estimateOver(est(IDS.fieldSwing), swingSessions(createRng(43), { 3: { round: 0, session: 0 } }, 16), populationValues());
+    const swinging = estimateOver(est(IDS.fieldSwing), swingSessions(createRng(43), { 3: { round: 0.06, session: 0.09 } }, 16), populationValues());
+    const total = (o: ProfileValues) => Math.hypot(tau(o, 3, 16).round, tau(o, 3, 16).session);
+    expect(total(steady)).toBeLessThan(total(swinging) / 3);
+  });
+
+  it("more laps per race never shrink τ: the race-to-race scatter, not the lap count, sets it", () => {
+    const four = estimateOver(est(IDS.fieldSwing), swingSessions(createRng(47), SWING_TAU, 16, 4), populationValues());
+    const twelve = estimateOver(est(IDS.fieldSwing), swingSessions(createRng(47), SWING_TAU, 16, 12), populationValues());
+    const total = (o: ProfileValues) => Math.hypot(tau(o, 3, 16).round, tau(o, 3, 16).session);
+    expect(Math.abs(Math.log(total(twelve) / total(four)))).toBeLessThan(Math.log(1.5));
+  });
+});
+
+describe('D8: the tyre factor, the overall and each compound correction weight each race by 1/(v + τ²): their spreads count races, not laps', () => {
+  const cars = aiCars(9, (s) => TYRE_COMPOUNDS[s % 3] ?? 16);
+  const draw = (laps: number) =>
+    plant(createRng(53), { prefix: `d8-${laps}`, tracks: [3, 5], rounds: 3, cars, laps, lapSd: 0.03, factor: (c) => F_FIXED[c] ?? 1, correction: () => 1.05, driver: () => 1, fieldTau: FIELD_TAU }).sessions;
+  const values = (tau: { round: number; session: number }) => merged(worldValues({ tyre: F_FIXED, overall: { 3: 1, 5: 1 }, perCompound: { 3: { 16: 1.05 }, 5: { 16: 1.05 } }, drivers: atOne(cars), noise: 0.03 }), swingValues(tau));
+  const ROWS: readonly (readonly [string, ProfileId, EntryKey])[] = [
+    [IDS.tyre, 'tyre:16', K.tyre],
+    [IDS.overall, 'track:3', K.overall],
+    [IDS.compound(16), 'track:3', K.compound(16)],
+  ];
+
+  for (const [id, profile, key] of ROWS) {
+    it(`${id}: with the field's τ read, 4 × the laps per race leave the spread nearly as it is (the race-to-race swing dominates)`, () => {
+      const few = at(estimateOver(est(id), draw(4), values(FIELD_TAU)), profile, key).total;
+      const many = at(estimateOver(est(id), draw(16), values(FIELD_TAU)), profile, key).total;
+      expect(many / few).toBeGreaterThan(0.8);
+    });
+
+    it(`${id}: a larger τ read widens the spread`, () => {
+      const narrow = at(estimateOver(est(id), draw(4), values({ round: 0.005, session: 0.005 })), profile, key).total;
+      const wide = at(estimateOver(est(id), draw(4), values({ round: 0.06, session: 0.1 })), profile, key).total;
+      expect(wide).toBeGreaterThan(1.5 * narrow);
+    });
+  }
+});
+
+describe('D9: df from the sessions the value rests on (sessions, not laps)', () => {
+  const DRAWS: readonly (readonly [string, (rng: Rng) => Simulated])[] = [
+    [IDS.tyre, simulateTyre],
+    [IDS.overall, simulateOverall],
+    [IDS.compound(16), simulateCompound(16)],
+    [IDS.driver, simulateDriver],
+    [IDS.fieldLapNoise, simulateFieldLapNoise],
+    [IDS.driverLapNoise, simulateDriverLapNoise],
+  ];
+
+  for (const [id, simulate] of DRAWS) {
+    it(`${id}: every learned value with sessions has df ≥ 1 and at most its sessions' count`, () => {
+      const draw = simulate(createRng(59));
+      const out = estimateOver(est(id), draw.sessions, draw.values ?? {});
+      let n = 0;
+      for (const [p, byKey] of Object.entries(out)) {
+        for (const [k, v] of Object.entries(byKey)) {
+          if (v.source.kind !== 'learned' || v.source.noData === true || v.source.sessions.length === 0 || !v.value.known) continue;
+          n += 1;
+          expect(v.df, `${p}|${k}`).toBeGreaterThanOrEqual(1);
+          expect(v.df, `${p}|${k}`).toBeLessThanOrEqual(v.source.sessions.length);
+        }
+      }
+      expect(n, id).toBeGreaterThan(0);
+    });
+  }
+
+  it('the tyre factor: 4 × the laps per session leave df as it is', () => {
+    const cars = aiCars(9, (s) => TYRE_COMPOUNDS[s % 3] ?? 16);
+    const df = (laps: number) =>
+      at(estimateOver(est(IDS.tyre), plant(createRng(61), { prefix: `df-${laps}`, tracks: [3, 5], rounds: 3, cars, laps, lapSd: 0.03, factor: (c) => F_FIXED[c] ?? 1, correction: () => 1, driver: () => 1 }).sessions, worldValues({ drivers: atOne(cars), noise: 0.03 })), 'tyre:16', K.tyre).df;
+    expect(df(4)).toBeGreaterThanOrEqual(1);
+    expect(df(16)).toBe(df(4));
   });
 });
 
@@ -647,7 +906,9 @@ describe("every wear observation's variance reads the learned lap noise, never t
 
 describe('an equal-car session changes no wear value (E12 Q2 (c))', () => {
   const DRAWS: readonly (readonly [string, (rng: Rng) => Simulated])[] = [
-    [IDS.lapNoise, simulateLapNoise],
+    [IDS.fieldSwing, simulateSwing],
+    [IDS.fieldLapNoise, simulateFieldLapNoise],
+    [IDS.driverLapNoise, simulateDriverLapNoise],
     [IDS.tyre, simulateTyre],
     [IDS.overall, simulateOverall],
     ...SLICKS.map((c) => [IDS.compound(c), simulateCompound(c)] as const),

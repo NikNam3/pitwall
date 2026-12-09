@@ -1,23 +1,28 @@
-// `pit-stop`'s estimators (race model Plan 2 E1; design §8, math §2.4, §3.2, §4.3, §8.1; R41, R41a, R44, R52, R60–R65,
-// R71; C31, C62a): `stop-time` (the game's stationary time of routine stops), `stop-noise` (σ_stop, the spread of a
-// session's routine stops around their own robust centre), `repair` (a repair stop's stationary time minus the driver's
-// stop time) and `release-gap` (a double stack's second car: its box exit minus its stop time minus the first car's box
-// exit, math §2.4's wait solved for the gap). Each a driver role's term with its own level (kind 1, R62).
+// `pit-stop`'s estimators (race model Plan 2 E1; R87, run5 revision §2.4, §2.5; design §8, math §2.4, §3.2, §4.3,
+// §8.1, §8.2; R41, R41a, R44, R52, R60–R65; C31, C62a): a routine stop's stationary time is a mixture of three levels of
+// the track with a jitter, the level drawn by the track's log-odds plus the driver role's (R87):
+// - `stop-levels` (a block: the three levels and the jitter, one mixture fit over every routine AI stop of the track,
+//   labels by the ordering; it reads nothing);
+// - `stop-odds` (the track's log-odds of levels 1 and 2 against level 3, AI stage: each race's routine AI stops, net of
+//   the stopping roles' learned odds, R44; the race's shift its session level);
+// - `driver-stop-odds` (a driver role's odds against the track's, AI drivers then persons: each role's routine stops,
+//   against the track's odds at the race's session value, `levelReads`, R88);
+// - `repair` (a repair stop's stationary time minus the role's routine stop as the mixture gives it) and `release-gap`
+//   (a double stack's second car: its box exit minus that routine stop minus the first car's box exit, math §2.4).
+// The odds estimators observe a race as `categorical` draws (each stop's posterior of each level at the read levels,
+// its offsets the log-odds outside the observed pair); refinement updates the pair jointly.
 //
-// The chain (ruling change, 2026-11-24): `stop-noise` first, reading nothing (a session with one stop gives no
-// observation of it); `stop-time`, `repair` and `release-gap` read its learned σ_stop: a stop-time observation's variance
-// is σ_stop² / n_eff, its robust cutoff k · σ_stop; repair's and release-gap's spread σ_stop per value.
-//
-// One statistic for all four (`measure`, quick: the raw stops per driver role and session, no read value, C31). Per
-// stage (AI drivers, then persons, R44, R60: the cut; the two stages share nothing, so a person's stops never move an AI
-// value) `estimate`:
-// 1. per profile and session its own observation (the session's value θ_s, on the level's scale: ms for the stop time,
-//    logs for the others, `levelUnit`), pooled across sessions through `perSessionPooled` with each profile's round and
-//    session τ from `profileTaus`, pulled toward its population's (R61);
+// One statistic for all (`measure`, quick: the raw stops per driver role and session with the session's track, no read
+// value, C31). Per stage (AI drivers, then persons, R44, R60: the cut; a person's stops never move an AI value or a
+// track's) `estimate`:
+// 1. per profile and session its own observation on the level's scale (a race's odds: its log-odds' maximum under
+//    Jeffreys' prior on the level probabilities, `fitOdds`), pooled across sessions through `perSessionPooled` with each
+//    profile's round and session τ from `profileTaus` (R61); the levels: the mixture fit over all the track's sessions;
 // 2. the population's value from its profiles' data-only values (a normal–normal mean with the learned between spread
 //    `<key>.tauBetween`), shrunk toward its declared default (the population is a root);
-// 3. each profile's value pulled toward its population's through `tShrink` (Student-t, R65); a profile the session
-//    names without data of its own is exactly its parent ± its between spread (C86).
+// 3. each profile's value pulled toward its parent (its population's, an AI driver's odds their zero point 0) through
+//    `tShrink` (Student-t, R65); a profile the session names without data of its own is exactly its parent ± its
+//    between spread (C86).
 import {
   carActivityRaceSpans,
   known,
@@ -25,51 +30,49 @@ import {
   type EntryDeclaration,
   type EntryKey,
   type ProfileId,
+  type ProfileKind,
+  type ParentRef,
   type ProfileValue,
   type SessionRef,
   type ValueRef,
 } from '@pitwall/domain';
-import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import type { CategoricalObservation, DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import {
-  HUBER_PROPOSAL_2,
-  huberSpread,
-  noDataTauValue,
-  perSessionPooled,
-  profileTaus,
-  robust,
-  shrink,
-  tauPosterior,
-  tauValue,
-  tShrink,
-  type TauPosterior,
-  type TauPrior,
-} from '../shared/estimation/index.ts';
+import { noDataTauValue, perSessionPooled, profileTaus, shrink, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { stopClasses } from '../shared/slices/index.ts';
 import { PIT_STOP_BEHAVIOUR } from './behaviour.ts';
+import { DRIVER_LEVEL_ODDS, LEVEL_JITTER_MS, LEVEL_MS, LEVEL_ODDS } from './entries.ts';
+import { fitLevels, fitOdds, levelPosterior, routineReference, type OddsEvent } from './mixture.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys and ids
 
-const STOP_MS = 'pit-stop.stopMs';
-const NOISE_MS = 'pit-stop.noiseMs';
 const REPAIR_MS = 'pit-stop.repairMs';
 const RELEASE_GAP_MS = 'pit-stop.releaseGapMs';
 
-const STOP_TIME = 'pit-stop.stop-time';
-const STOP_NOISE = 'pit-stop.stop-noise';
+const STOP_LEVELS = 'pit-stop.stop-levels';
+const STOP_ODDS = 'pit-stop.stop-odds';
+const DRIVER_STOP_ODDS = 'pit-stop.driver-stop-odds';
 const REPAIR = 'pit-stop.repair';
 const RELEASE_GAP = 'pit-stop.release-gap';
 
+/** D16: every estimator's version (R87 changed what repair and release-gap subtract). */
+const VERSION = 2;
+
 const AI_POPULATION = 'driver:ai-population';
 const DRIVER_DEFAULTS = 'driver:defaults';
+const TRACK_POPULATION = 'track:population';
+
+/** R87: an AI driver's odds against the track's shrink toward the zero points `ai-stop-odds-<i>-0`. */
+const AI_ODDS_ZERO = ['ai-stop-odds-1-0', 'ai-stop-odds-2-0'] as const;
 
 type Role = 'ai' | 'human';
+type Stage = Role | 'track';
 
 const ACTIVITY = carActivityRaceSpans.machine;
 /** The car-activity-race kinds whose spans are box stops (`PIT_STOP_BEHAVIOUR`, C44). */
 const isBoxStop = (kind: string): boolean => PIT_STOP_BEHAVIOUR[ACTIVITY]?.[kind]?.boxStop ?? false;
-const POPULATION_OF: Readonly<Record<Role, ProfileId>> = { ai: AI_POPULATION, human: DRIVER_DEFAULTS };
+const POPULATION_OF: Readonly<Record<Stage, ProfileId>> = { ai: AI_POPULATION, human: DRIVER_DEFAULTS, track: TRACK_POPULATION };
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The statistic
@@ -77,8 +80,8 @@ const POPULATION_OF: Readonly<Record<Role, ProfileId>> = { ai: AI_POPULATION, hu
 /** One driver role's raw stops in one session: routine stationary times, repair stops' stationary times, double stacks as the second car (its box exit − the first car's box exit). */
 type RoleStops = { profile: ProfileId; role: Role; routine: readonly number[]; repair: readonly number[]; stackedAfter: readonly number[] };
 
-/** One session: its ref, its round (`SessionSlice.round`, C62: never its weekend id), its age weight and every driver role it names (data or none), by profile. */
-type SessionStops = { ref: SessionRef; round: string; weight: number; roles: readonly RoleStops[] };
+/** One session: its ref, its round (`SessionSlice.round`, C62: never its weekend id), its age weight, its track and every driver role it names (data or none), by profile. */
+type SessionStops = { ref: SessionRef; round: string; weight: number; track: ProfileId | null; roles: readonly RoleStops[] };
 
 /** The statistic: the sessions in the order combined (raw values: mergeable where a median is not, math §8.2). */
 export type PitStopStat = readonly SessionStops[];
@@ -146,7 +149,7 @@ function measureStops(slice: DeepReadonly<SessionSlice>): PitStopStat {
   for (const s of classes.repair) add(s.carId, s.frame, (r) => r.repair.push(s.stationaryTimeMs));
   for (const d of classes.doubleStacks) add(d.second.carId, d.second.frame, (r) => r.stackedAfter.push(d.secondBoxExit - d.firstBoxExit));
   const roles = [...byRole.values()].sort((x, y) => (x.role === y.role ? (x.profile < y.profile ? -1 : x.profile > y.profile ? 1 : 0) : x.role === 'ai' ? -1 : 1));
-  return [{ ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.round, weight: 1, roles }];
+  return [{ ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.round, weight: 1, track: a.track ?? null, roles }];
 }
 
 /** The statistic's algebra (math §8.1): concatenation; `subtract` removes the last sessions; `discount` scales each session's age weight. */
@@ -164,122 +167,61 @@ const subtract = (a: PitStopStat, b: PitStopStat): PitStopStat => {
 const discount = (s: PitStopStat, factor: number): PitStopStat => (factor === 1 ? s : s.map((x) => ({ ...x, weight: x.weight * factor })));
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Robust location and scale of one role's stops in one session
-
-/** A flat prior: the data alone. */
-const FLAT = { mean: 0, sd: Number.POSITIVE_INFINITY };
-/** Huber's tuning constant (95 % efficiency at the normal), as `robust` and proposal 2. */
-const HUBER_K = HUBER_PROPOSAL_2.k;
-
-/**
- * The robust centre of one role's routine stops (ruling change 2026-11-24): the Huber centre with its cutoff k · σ_stop
- * from the learned σ_stop; its variance σ_stop² / n_eff; its sensitivity to σ_stop (math §8.1) from the centre's
- * estimating equation Σ ψ_c(x_i − μ) = 0: dμ/dc = Σ_outside sign(x_i − μ) / n_inside, c = k · σ_stop.
- */
-const centreOf = (xs: readonly number[], sigma: number): { value: number; variance: number; dSigma: number } => {
-  const r = robust.estimate(robust.of(xs), FLAT, sigma, HUBER_K);
-  const c = HUBER_K * sigma;
-  let inside = 0;
-  let outside = 0;
-  for (const x of xs) {
-    const d = x - r.centre;
-    if (Math.abs(d) <= c) inside += 1;
-    else outside += Math.sign(d);
-  }
-  return { value: r.centre, variance: (sigma * sigma) / r.nEff, dSigma: inside > 0 ? (HUBER_K * outside) / inside : 0 };
-};
-
-// ---------------------------------------------------------------------------------------------------------------------
-// The estimators' own observations
-
-/** A session's own value of one entry for one role (in the entry's unit, review F2), or none. */
-type Own = { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> };
+// Values read
 
 const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key}`;
 
 const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
 
 /** A learned value the estimator reads: it always exists (R33, R63: learning saves one without data as its parent ± spread; a run's snapshot holds every key). */
-const readNumber = (r: RoleStops, key: EntryKey, read: ReadValue): { x: number; df: number } => {
-  const v = read(r.profile, key);
+const readNumber = (read: ReadValue, profile: ProfileId, key: EntryKey, session?: DeepReadonly<SessionRef>): { x: number; df: number } => {
+  const v = read(profile, key, session);
   const x = numberOf(v);
-  if (v === undefined || x === undefined) throw new Error(`pit-stop: no learned ${key} for ${r.profile}`);
+  if (v === undefined || x === undefined) throw new Error(`pit-stop: no learned ${key} for ${profile}`);
   return { x, df: v.df };
 };
 
-/** `xs` minus the role's learned stop time, averaged (R44: an observation subtracts the learned value); its spread σ_stop per value (ruling change 2026-11-24). */
-const lessStopTime = (r: RoleStops, xs: readonly number[], read: ReadValue): Own | null => {
-  if (xs.length === 0) return null;
-  const stop = readNumber(r, STOP_MS, read).x;
-  const noise = readNumber(r, NOISE_MS, read);
-  const mean = xs.reduce((s, x) => s + x, 0) / xs.length;
-  return { value: mean - stop, variance: (noise.x * noise.x) / xs.length, df: noise.df, sensitivities: { [refOf(r.profile, STOP_MS)]: -1 } };
+/** A track's learned levels and jitter (R87). */
+const levelsOf = (read: ReadValue, track: ProfileId): { levels: number[]; jitter: number; jitterDf: number } => {
+  const j = readNumber(read, track, LEVEL_JITTER_MS);
+  return { levels: LEVEL_MS.map((k) => readNumber(read, track, k).x), jitter: j.x, jitterDf: j.df };
 };
 
-type Spec = {
-  id: string;
-  key: EntryKey;
-  isolatedBy: string;
-  reads: readonly string[];
-  /** One role's own observation in one session (`read`: the learned values it subtracts), or none. */
-  own(r: RoleStops, read: ReadValue): Own | null;
-};
-
-/** The entry of each estimator another one reads (one entry each). */
-const keyOfEstimator = (id: string): EntryKey => {
-  const spec = SPECS.find((s) => s.id === id);
-  if (spec === undefined) throw new Error(`pit-stop: no estimator ${id}`);
-  return spec.key;
-};
-
-const SPECS: readonly Spec[] = [
-  {
-    id: STOP_NOISE,
-    key: NOISE_MS,
-    isolatedBy: "the spread of a session's routine stops around their own robust centre (Huber's proposal 2), per driver role; a session with one stop gives none",
-    reads: [],
-    own: (r) => {
-      const s = huberSpread(r.routine);
-      // proposal 2's sampling variance at the normal, n − 1 for the centre it is taken around
-      return s > 0 ? { value: s, variance: (HUBER_PROPOSAL_2.variance * s * s) / (r.routine.length - 1), df: r.routine.length - 1, sensitivities: {} } : null;
-    },
-  },
-  {
-    id: STOP_TIME,
-    key: STOP_MS,
-    isolatedBy: "the game's stationary time of routine stops (no penalty served, no repair, not a double stack's second car; realism-hidden damage routine, R41, R52), its robust centre per session with its cutoff from the learned σ_stop",
-    reads: [STOP_NOISE],
-    own: (r, read) => {
-      if (r.routine.length === 0) return null;
-      const noise = readNumber(r, NOISE_MS, read);
-      const c = centreOf(r.routine, noise.x);
-      // no stop beyond the cutoff: the centre does not move with σ_stop (a zero sensitivity is none)
-      return { value: c.value, variance: c.variance, df: noise.df, sensitivities: c.dSigma === 0 ? {} : { [refOf(r.profile, NOISE_MS)]: c.dSigma } };
-    },
-  },
-  {
-    id: REPAIR,
-    key: REPAIR_MS,
-    isolatedBy: "a repair stop's stationary time (front-wing damage before the stop, none after) minus the driver's stop time",
-    reads: [STOP_NOISE, STOP_TIME],
-    own: (r, read) => lessStopTime(r, r.repair, read),
-  },
-  {
-    id: RELEASE_GAP,
-    key: RELEASE_GAP_MS,
-    isolatedBy: "a double stack's second car, arrived before the first left: (its box exit − its stop time) − the first car's box exit (math §2.4's wait, solved for the gap)",
-    reads: [STOP_NOISE, STOP_TIME],
-    own: (r, read) => lessStopTime(r, r.stackedAfter, read),
-  },
-];
+/** The refs of a track's levels and jitter, in the order of `levelPosterior`'s derivatives. */
+const levelRefs = (track: ProfileId): { levels: ValueRef[]; jitter: ValueRef } => ({ levels: LEVEL_MS.map((k) => refOf(track, k)), jitter: refOf(track, LEVEL_JITTER_MS) });
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The level's scale (P0's levelUnit; M8's levelScale): ms for the stop time, logs for the others
+// The estimators' own observations (repair, release-gap)
+
+/** A session's own value of one entry for one role (in the entry's unit, review F2), the values it moved with and read. */
+type Own = { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number>; reads: readonly ValueRef[] };
+
+/**
+ * `xs` minus the role's routine stop as the mixture gives it (R44, R87: `routineReference` at the track's levels and
+ * jitter and the track's + the role's odds), averaged; its spread the routine stop's per value (the levels' spread
+ * around the expected time plus the jitter); none without values or a track.
+ */
+const lessRoutine = (s: SessionStops, r: RoleStops, xs: readonly number[], read: ReadValue): Own | null => {
+  if (xs.length === 0 || s.track === null) return null;
+  const track = s.track;
+  const { levels, jitter, jitterDf } = levelsOf(read, track);
+  const z = LEVEL_ODDS.map((k, j) => readNumber(read, track, k).x + readNumber(read, r.profile, DRIVER_LEVEL_ODDS[j] as string).x);
+  const ref = routineReference(levels, jitter, z);
+  const mean = xs.reduce((a, x) => a + x, 0) / xs.length;
+  const sensitivities: Record<ValueRef, number> = {};
+  LEVEL_MS.forEach((k, i) => (sensitivities[refOf(track, k)] = -(ref.dLevel[i] as number)));
+  LEVEL_ODDS.forEach((k, j) => (sensitivities[refOf(track, k)] = -(ref.dOdds[j] as number)));
+  DRIVER_LEVEL_ODDS.forEach((k, j) => (sensitivities[refOf(r.profile, k)] = -(ref.dOdds[j] as number)));
+  return { value: mean - ref.mean, variance: ref.variance / xs.length, df: jitterDf, sensitivities, reads: [...(Object.keys(sensitivities) as ValueRef[]), refOf(track, LEVEL_JITTER_MS)] };
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Numbers: the level's scale (P0's levelUnit; M8's levelScale): logs for repair and release gap, else the entry's unit
 
 const isLog = (key: EntryKey): boolean => entryOf(key)?.levelUnit === 'dimensionless';
 
 /** A session's observation on the level's scale, or none (a log level of a value ≤ 0). */
-const onScale = (key: EntryKey, o: Own): { y: number; v: number } | null => {
+const onScale = (key: EntryKey, o: { value: number; variance: number }): { y: number; v: number } | null => {
   if (!isLog(key)) return { y: o.value, v: o.variance };
   return o.value > 0 ? { y: Math.log(o.value), v: o.variance / (o.value * o.value) } : null;
 };
@@ -291,8 +233,9 @@ const offScale = (key: EntryKey, m: number, sd: number): { value: number; se: nu
   return { value, se: value * sd };
 };
 
-// ---------------------------------------------------------------------------------------------------------------------
-// The estimate
+const Z95 = 1.959963984540054;
+/** A flat prior: the data alone. */
+const FLAT = { mean: 0, sd: Number.POSITIVE_INFINITY };
 
 /** A positive value ± spread as a log-normal prior on it. */
 const logPrior = (v: DeepReadonly<ProfileValue> | undefined, fallback: { value: number; spread: number }): TauPrior => {
@@ -303,7 +246,10 @@ const logPrior = (v: DeepReadonly<ProfileValue> | undefined, fallback: { value: 
 };
 
 /** A τ posterior as a log-normal prior (its median and central 95 % interval). */
-const fromPosterior = (p: TauPosterior): TauPrior => ({ logMean: Math.log(p.median), logSd: Math.max((Math.log(p.hi) - Math.log(p.lo)) / (2 * 1.959963984540054), 1e-6) });
+const fromPosterior = (p: TauPosterior): TauPrior => ({ logMean: Math.log(p.median), logSd: Math.max((Math.log(p.hi) - Math.log(p.lo)) / (2 * Z95), 1e-6) });
+
+/** A log-normal prior as a τ posterior (no data). */
+const asPosterior = (p: TauPrior): TauPosterior => ({ median: Math.exp(p.logMean), lo: Math.exp(p.logMean - Z95 * p.logSd), hi: Math.exp(p.logMean + Z95 * p.logSd) });
 
 const declaredOf = (key: EntryKey): { value: number; spread: number } => {
   const d: EntryDeclaration | undefined = entryOf(key);
@@ -351,12 +297,12 @@ const nestedLogLik = (groups: readonly Group[]): ((lr: number, ls: number) => nu
   };
 };
 
-const value = (x: number, total: number, own: number, o: { df?: number; spreadKind?: ProfileValue['spreadKind']; sensitivities?: Record<ValueRef, number>; sessions?: readonly SessionRef[]; noData?: boolean; ctx: EstimatorCtx }): ProfileValue => ({
+const value = (x: number, total: number, own: number, o: { df?: number; sensitivities?: Record<ValueRef, number>; sessions?: readonly SessionRef[]; noData?: boolean; ctx: EstimatorCtx }): ProfileValue => ({
   value: known(x, 0),
   total,
   own,
   df: o.df ?? 0,
-  spreadKind: o.spreadKind ?? 'parameter',
+  spreadKind: 'parameter',
   sensitivities: o.sensitivities ?? {},
   source: {
     kind: 'learned',
@@ -365,41 +311,15 @@ const value = (x: number, total: number, own: number, o: { df?: number; spreadKi
     hyper: o.ctx.hyper,
     against: '',
     gameVersion: null,
-    estimatorVersion: 1,
+    estimatorVersion: VERSION,
     learnedAt: '',
     ...(o.noData === true && { noData: true as const }),
   },
   stale: false,
 });
 
-/** One profile's sessions on the level's scale with the refs of the sessions it learned from. */
+/** One profile's sessions on the level's scale with the refs of the sessions it learned from and of the values its observations read. */
 type ProfileData = { groups: Group[]; sessions: SessionRef[]; reads: Set<ValueRef> };
-
-/** Each profile's data in `s` for one stage, and every profile the stage names (data or none). */
-function stageData(spec: Spec, s: PitStopStat, role: Role, read: ReadValue): { named: ProfileId[]; data: Map<ProfileId, ProfileData> } {
-  const named = new Set<ProfileId>();
-  const data = new Map<ProfileId, ProfileData>();
-  for (const session of s) {
-    for (const r of session.roles) {
-      if (r.role !== role) continue;
-      named.add(r.profile);
-      const own = spec.own(r, read);
-      if (own === null) continue;
-      const at = onScale(spec.key, own);
-      if (at === null || !(session.weight > 0)) continue;
-      let d = data.get(r.profile);
-      if (d === undefined) {
-        d = { groups: [], sessions: [], reads: new Set() };
-        data.set(r.profile, d);
-      }
-      d.groups.push({ y: at.y, v: at.v, a: session.weight, round: session.round });
-      d.sessions.push(session.ref);
-      // every value it reads, also one its value does not move with: the sessions' weights do (σ_stop² / n)
-      for (const id of spec.reads) d.reads.add(refOf(r.profile, keyOfEstimator(id)));
-    }
-  }
-  return { named: [...named].sort(), data };
-}
 
 /** One profile's data-only value in the entry's unit from its sessions, its τs given (`perSessionPooled`, design §6). */
 const ownValue = (key: EntryKey, groups: readonly Group[], taus: { round: TauPosterior; session: TauPosterior }, nu: number): { value: number; se: number } => {
@@ -413,33 +333,25 @@ const ownValue = (key: EntryKey, groups: readonly Group[], taus: { round: TauPos
   return offScale(key, est.value, est.spread);
 };
 
-/** The estimate of one stage (AI drivers or persons): the stage's population and every profile it names. */
-function estimateStage(spec: Spec, s: PitStopStat, role: Role, prior: ReadValue, read: ReadValue, ctx: EstimatorCtx, out: ProfileValues): void {
-  const key = spec.key;
+type Taus = { population: { round: TauPosterior; session: TauPosterior }; spread: TauPosterior; byProfile: Record<ProfileId, { round: TauPosterior; session: TauPosterior }> };
+
+/** Per profile a data-only value with its sessions and the values it read; `again` recomputes it with one read value moved (the secants). */
+type OwnOf = { value: number; se: number; sessions: readonly SessionRef[]; df: number; reads: ReadonlySet<ValueRef>; again?: (moved: ReadValue) => { value: number; se: number } | undefined };
+
+/**
+ * Steps 2 and 3 of one key in one stage (see the header): the population's value and between spread from the profiles'
+ * data-only values `own` (the population a root on its declared default), its τs from `taus`; each named profile with
+ * data pulled toward its parent (the population's value, or the zero point `zero`), its sensitivities to the parent and
+ * to every read value by central secants (step the read's own spread); without data exactly its parent ± its between
+ * spread (C86), its τs its population's widened by the spread of log τ between profiles (R61).
+ */
+function pullStage(o: { key: EntryKey; pop: ProfileId; named: readonly ProfileId[]; own: ReadonlyMap<ProfileId, OwnOf>; taus: Taus; prior: ReadValue; read: ReadValue; ctx: EstimatorCtx; out: ProfileValues; zero?: number }): void {
+  const { key, pop, ctx, out, taus } = o;
   const nu = ctx.hyper.nu;
-  const { named, data } = stageData(spec, s, role, read);
-  if (named.length === 0) return;
-  const pop = POPULATION_OF[role];
-  const neutral = (k: EntryKey) => declaredOf(k);
-
-  // 1. each profile's round and session τ, pulled toward the population's (R61)
-  const tauR = logPrior(prior(pop, `${key}.tauRound`), neutral(`${key}.tauRound`));
-  const tauS = logPrior(prior(pop, `${key}.tauSession`), neutral(`${key}.tauSession`));
-  const spread = logPrior(prior(pop, `${key}.tauSession.tauBetween`), neutral(`${key}.tauSession.tauBetween`));
-  const withData = [...data.keys()].sort();
-  const taus = profileTaus(
-    withData.map((id) => ({ id, logLik: nestedLogLik((data.get(id) as ProfileData).groups) })),
-    { round: tauR, session: tauS },
-    spread,
-  );
-  const tausOf = (id: ProfileId) => taus.byProfile[id] ?? taus.population;
-
-  // 2. each profile's data-only value; the between spread and the population's value from them (the population a root)
-  const own = new Map<ProfileId, { value: number; se: number }>();
-  for (const id of withData) own.set(id, ownValue(key, (data.get(id) as ProfileData).groups, tausOf(id), nu));
-  const tbPrior = logPrior(prior(pop, `${key}.tauBetween`), neutral(`${key}.tauBetween`));
-  const groups = withData.map((id) => ({ y: (own.get(id) as { value: number }).value, v: (own.get(id) as { se: number }).se ** 2 }));
-  const tbPost: TauPosterior = groups.length === 0 ? { median: Math.exp(tbPrior.logMean), lo: Math.exp(tbPrior.logMean - 1.959963984540054 * tbPrior.logSd), hi: Math.exp(tbPrior.logMean + 1.959963984540054 * tbPrior.logSd) } : tauPosterior(groups, tbPrior, 401, nu);
+  const withData = [...o.own.keys()].sort();
+  const tbPrior = logPrior(o.prior(pop, `${key}.tauBetween`), declaredOf(`${key}.tauBetween`));
+  const groups = withData.map((id) => ({ y: (o.own.get(id) as OwnOf).value, v: (o.own.get(id) as OwnOf).se ** 2 }));
+  const tbPost: TauPosterior = groups.length === 0 ? asPosterior(tbPrior) : tauPosterior(groups, tbPrior, 401, nu);
   const tb = tbPost.median;
   const root = declaredOf(key);
   const population = (() => {
@@ -455,8 +367,9 @@ function estimateStage(spec: Spec, s: PitStopStat, role: Role, prior: ReadValue,
     return { value: r.value, sd: r.spread };
   })();
   const popRef = refOf(pop, key);
-  const popSessions = withData.flatMap((id) => (data.get(id) as ProfileData).sessions);
-  const popValues: Record<EntryKey, ProfileValue> = {
+  const popSessions = withData.flatMap((id) => [...(o.own.get(id) as OwnOf).sessions]);
+  out[pop] = {
+    ...out[pop],
     [key]: value(population.value, population.sd, population.sd, { ctx, sessions: popSessions, ...(groups.length === 0 && { noData: true }) }),
     [`${key}.tauRound`]: tauValue(taus.population.round, ctx),
     [`${key}.tauSession`]: tauValue(taus.population.session, ctx),
@@ -464,83 +377,195 @@ function estimateStage(spec: Spec, s: PitStopStat, role: Role, prior: ReadValue,
     [`${key}.tauRound.tauBetween`]: tauValue(taus.spread, ctx),
     [`${key}.tauSession.tauBetween`]: tauValue(taus.spread, ctx),
   };
-  out[pop] = { ...out[pop], ...popValues };
-
-  // 3. each profile pulled toward the population (R65); without data exactly its parent ± its between spread (C86)
-  const pulled = (o: { value: number; se: number }, mean: number) => tShrink(o, { mean, tauBetween: tb }, nu);
-  for (const id of named) {
-    const t = tausOf(id);
-    // a profile without data: its population's τs widened by the spread of log τ between profiles (R61, C86)
+  const pulled = (w: { value: number; se: number }, mean: number) => tShrink(w, { mean: o.zero ?? mean, tauBetween: tb }, nu);
+  for (const id of o.named) {
+    const t = taus.byProfile[id];
     const levelTaus =
-      taus.byProfile[id] === undefined
+      t === undefined
         ? {
             [`${key}.tauRound`]: noDataTauValue(taus.population.round, taus.spread, ctx, refOf(pop, `${key}.tauRound`)),
             [`${key}.tauSession`]: noDataTauValue(taus.population.session, taus.spread, ctx, refOf(pop, `${key}.tauSession`)),
           }
         : { [`${key}.tauRound`]: tauValue(t.round, ctx), [`${key}.tauSession`]: tauValue(t.session, ctx) };
-    const o = own.get(id);
-    if (o === undefined) {
-      out[id] = { ...out[id], [key]: value(population.value, Math.hypot(tb, population.sd), tb, { ctx, sensitivities: { [popRef]: 1 }, noData: true }), ...levelTaus };
+    const w = o.own.get(id);
+    if (w === undefined) {
+      const none =
+        o.zero === undefined
+          ? value(population.value, Math.hypot(tb, population.sd), tb, { ctx, sensitivities: { [popRef]: 1 }, noData: true })
+          : value(o.zero, tb, tb, { ctx, noData: true });
+      out[id] = { ...out[id], [key]: none, ...levelTaus };
       continue;
     }
-    const d = data.get(id) as ProfileData;
-    const p = pulled(o, population.value);
-    // the sensitivities (math §8.1): central secants, step the read's own spread
+    const p = pulled(w, population.value);
     const sensitivities: Record<ValueRef, number> = {};
-    const h = population.sd > 0 ? population.sd : 1e-6 * Math.max(1, Math.abs(population.value));
-    sensitivities[popRef] = (pulled(o, population.value + h).value - pulled(o, population.value - h).value) / (2 * h);
-    let readVar = 0;
-    for (const ref of [...d.reads].sort()) {
-      const [profile, rk] = [ref.slice(0, ref.indexOf('|')), ref.slice(ref.indexOf('|') + 1)];
-      const rv = read(profile, rk);
-      const x = numberOf(rv);
-      if (rv === undefined || x === undefined) continue;
-      const step = rv.own > 0 ? Math.min(rv.own, 0.5 * Math.abs(x) || rv.own) : 1e-6 * Math.max(1, Math.abs(x));
-      const at = (by: number): number => {
-        const moved: ReadValue = (pp, kk) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : read(pp, kk));
-        const groupsAt = stageData(spec, s.map((session) => ({ ...session, roles: session.roles.filter((r) => r.profile === id && r.role === role) })), role, moved).data.get(id);
-        if (groupsAt === undefined) return p.value;
-        return pulled(ownValue(key, groupsAt.groups, t, nu), population.value).value;
-      };
-      const sens = (at(step) - at(-step)) / (2 * step);
-      sensitivities[ref] = sens;
-      readVar += (sens * rv.total) ** 2;
+    if (o.zero === undefined) {
+      const h = population.sd > 0 ? population.sd : 1e-6 * Math.max(1, Math.abs(population.value));
+      sensitivities[popRef] = (pulled(w, population.value + h).value - pulled(w, population.value - h).value) / (2 * h);
     }
-    const total = Math.sqrt(p.sd * p.sd + (sensitivities[popRef] * population.sd) ** 2 + readVar);
-    out[id] = { ...out[id], [key]: value(p.value, total, p.sd, { ctx, sensitivities, sessions: d.sessions, df: Math.max(0, d.groups.length - 1) }), ...levelTaus };
+    let readVar = 0;
+    if (w.again !== undefined) {
+      for (const ref of [...w.reads].sort()) {
+        const [profile, rk] = [ref.slice(0, ref.indexOf('|')), ref.slice(ref.indexOf('|') + 1)];
+        const rv = o.read(profile, rk);
+        const x = numberOf(rv);
+        if (rv === undefined || x === undefined) continue;
+        const step = rv.own > 0 ? Math.min(rv.own, 0.5 * Math.abs(x) || rv.own) : 1e-6 * Math.max(1, Math.abs(x));
+        const at = (by: number): number => {
+          const moved: ReadValue = (pp, kk, ss) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : o.read(pp, kk, ss));
+          const again = (w.again as NonNullable<OwnOf['again']>)(moved);
+          return again === undefined ? p.value : pulled(again, population.value).value;
+        };
+        const sens = (at(step) - at(-step)) / (2 * step);
+        if (sens === 0) continue;
+        sensitivities[ref] = sens;
+        readVar += (sens * rv.total) ** 2;
+      }
+    }
+    const total = Math.sqrt(p.sd * p.sd + ((sensitivities[popRef] ?? 0) * population.sd) ** 2 + readVar);
+    out[id] = { ...out[id], [key]: value(p.value, total, p.sd, { ctx, sensitivities, sessions: w.sessions, df: w.df }), ...levelTaus };
   }
 }
 
-/** The estimator of `spec` (C62a): parents per entry-keys §3, an AI driver's the AI driver population's, a person's driver defaults'; both populations roots. */
-function pitStopEstimator(spec: Spec): Estimator<PitStopStat> {
+/** The τ priors of `key` in population `pop` (the prior's values, else declared). */
+const tauPriorsOf = (prior: ReadValue, pop: ProfileId, key: EntryKey): { round: TauPrior; session: TauPrior; spread: TauPrior } => ({
+  round: logPrior(prior(pop, `${key}.tauRound`), declaredOf(`${key}.tauRound`)),
+  session: logPrior(prior(pop, `${key}.tauSession`), declaredOf(`${key}.tauSession`)),
+  spread: logPrior(prior(pop, `${key}.tauSession.tauBetween`), declaredOf(`${key}.tauSession.tauBetween`)),
+});
+
+/**
+ * Step 1 of one key in one stage (see the header) from each profile's sessions `data` on the level's scale, then
+ * `pullStage`; `again(id, moved)` gives a profile's sessions again with a read value moved (the secants).
+ */
+function poolStage(o: {
+  key: EntryKey;
+  stage: Stage;
+  named: readonly ProfileId[];
+  data: ReadonlyMap<ProfileId, ProfileData>;
+  again: (id: ProfileId, moved: ReadValue) => Group[] | undefined;
+  prior: ReadValue;
+  read: ReadValue;
+  ctx: EstimatorCtx;
+  out: ProfileValues;
+  zero?: number;
+}): void {
+  const { key, ctx } = o;
+  const pop = POPULATION_OF[o.stage];
+  const nu = ctx.hyper.nu;
+  const p = tauPriorsOf(o.prior, pop, key);
+  const withData = [...o.data.keys()].sort();
+  const taus: Taus =
+    withData.length === 0
+      ? { population: { round: asPosterior(p.round), session: asPosterior(p.session) }, spread: asPosterior(p.spread), byProfile: {} }
+      : profileTaus(
+          withData.map((id) => ({ id, logLik: nestedLogLik((o.data.get(id) as ProfileData).groups) })),
+          { round: p.round, session: p.session },
+          p.spread,
+        );
+  const tausOf = (id: ProfileId) => taus.byProfile[id] ?? taus.population;
+  const own = new Map<ProfileId, OwnOf>();
+  for (const id of withData) {
+    const d = o.data.get(id) as ProfileData;
+    own.set(id, {
+      ...ownValue(key, d.groups, tausOf(id), nu),
+      sessions: d.sessions,
+      df: Math.max(0, d.groups.length - 1),
+      reads: d.reads,
+      again: (moved) => {
+        const gs = o.again(id, moved);
+        return gs === undefined || gs.length === 0 ? undefined : ownValue(key, gs, tausOf(id), nu);
+      },
+    });
+  }
+  pullStage({ key, pop, named: o.named, own, taus, prior: o.prior, read: o.read, ctx, out: o.out, ...(o.zero !== undefined && { zero: o.zero }) });
+}
+
+/** The estimator's declaration shared by all: unit, kind, version, the statistic's algebra. */
+const COMMON = {
+  unit: 'pit-stop',
+  kind: 'quick',
+  version: VERSION,
+  measure: (slice: DeepReadonly<SessionSlice>) => measureStops(slice),
+  empty: [] as PitStopStat,
+  combine,
+  subtract,
+  discount,
+  fromValue: () => [] as PitStopStat,
+} as const;
+
+const trackParent = (key: EntryKey): Partial<Record<ProfileKind, ParentRef>> => ({ track: { profile: TRACK_POPULATION, key }, trackPopulation: null });
+const driverParent = (key: EntryKey, ai: ParentRef): Partial<Record<ProfileKind, ParentRef>> => ({ aiDriver: ai, person: { profile: DRIVER_DEFAULTS, key }, aiPopulation: null, driverDefaults: null });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// repair and release-gap
+
+type Spec = { id: string; key: EntryKey; isolatedBy: string; xs: (r: RoleStops) => readonly number[] };
+
+const RESIDUAL_SPECS: readonly Spec[] = [
+  {
+    id: REPAIR,
+    key: REPAIR_MS,
+    isolatedBy: "a repair stop's stationary time (front-wing damage before the stop, none after) minus the driver role's routine stop as the stop mixture gives it (R87)",
+    xs: (r) => r.repair,
+  },
+  {
+    id: RELEASE_GAP,
+    key: RELEASE_GAP_MS,
+    isolatedBy: "a double stack's second car, arrived before the first left: (its box exit − its routine stop as the stop mixture gives it) − the first car's box exit (math §2.4's wait, solved for the gap; R87)",
+    xs: (r) => r.stackedAfter,
+  },
+];
+
+/** Each driver role's sessions of `spec` in one stage (`only`: one profile's), and every profile the stage names. */
+function residualData(spec: Spec, s: PitStopStat, role: Role, read: ReadValue, only?: ProfileId): { named: ProfileId[]; data: Map<ProfileId, ProfileData> } {
+  const named = new Set<ProfileId>();
+  const data = new Map<ProfileId, ProfileData>();
+  for (const session of s) {
+    for (const r of session.roles) {
+      if (r.role !== role || (only !== undefined && r.profile !== only)) continue;
+      named.add(r.profile);
+      if (!(session.weight > 0)) continue;
+      const own = lessRoutine(session, r, spec.xs(r), read);
+      if (own === null) continue;
+      const at = onScale(spec.key, own);
+      if (at === null) continue;
+      let d = data.get(r.profile);
+      if (d === undefined) {
+        d = { groups: [], sessions: [], reads: new Set() };
+        data.set(r.profile, d);
+      }
+      d.groups.push({ y: at.y, v: at.v, a: session.weight, round: session.round });
+      d.sessions.push(session.ref);
+      for (const ref of own.reads) d.reads.add(ref);
+    }
+  }
+  return { named: [...named].sort(), data };
+}
+
+function residualEstimator(spec: Spec): Estimator<PitStopStat> {
   const key = spec.key;
   return {
+    ...COMMON,
     id: spec.id,
-    unit: 'pit-stop',
     entries: [key],
     isolatedBy: spec.isolatedBy,
-    reads: spec.reads,
-    kind: 'quick',
-    version: 1,
-    parents: { [key]: { aiDriver: { profile: AI_POPULATION, key }, person: { profile: DRIVER_DEFAULTS, key }, aiPopulation: null, driverDefaults: null } },
-    measure: (slice) => measureStops(slice),
-    empty: [],
-    combine,
-    subtract,
-    discount,
+    reads: [STOP_LEVELS, STOP_ODDS, DRIVER_STOP_ODDS],
+    parents: { [key]: driverParent(key, { profile: AI_POPULATION, key }) },
     estimate: (s, prior, read, ctx) => {
       const out: ProfileValues = {};
-      // the AI stage, then the persons with the AI stage fixed (the cut): the two read nothing of each other
-      estimateStage(spec, s, 'ai', prior, read, ctx, out);
-      estimateStage(spec, s, 'human', prior, read, ctx, out);
+      // the AI stage, then the persons (the cut): the two read nothing of each other
+      for (const role of ['ai', 'human'] as const) {
+        const { named, data } = residualData(spec, s, role, read);
+        if (named.length === 0) continue;
+        poolStage({ key, stage: role, named, data, again: (id, moved) => residualData(spec, s, role, moved, id).data.get(id)?.groups, prior, read, ctx, out });
+      }
       return out;
     },
-    fromValue: () => [],
     observe: (s, read) => {
       const values: Record<ValueRef, Observation> = {};
       for (const session of s) {
         for (const r of session.roles) {
-          const own = spec.own(r, read);
+          const own = lessRoutine(session, r, spec.xs(r), read);
           if (own === null) continue;
           values[refOf(r.profile, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: own.sensitivities };
         }
@@ -550,5 +575,269 @@ function pitStopEstimator(spec: Spec): Estimator<PitStopStat> {
   };
 }
 
-/** The unit's estimators, one per entry (C62a), in chain order: σ_stop first, then the stop time. */
-export const PIT_STOP_ESTIMATORS: readonly Estimator<unknown>[] = SPECS.map((spec) => pitStopEstimator(spec) as Estimator<unknown>);
+// ---------------------------------------------------------------------------------------------------------------------
+// stop-levels: the three levels and the jitter of a track (a block)
+
+/** Every track the statistic names, sorted. */
+const namedTracks = (s: PitStopStat): ProfileId[] => [...new Set(s.flatMap((x) => (x.track === null ? [] : [x.track])))].sort();
+
+const LEVEL_KEYS: readonly EntryKey[] = [...LEVEL_MS, LEVEL_JITTER_MS];
+
+/** The values a track's fit starts from: its prior's, else its population's, else declared. */
+const startOf = (prior: ReadValue, track: ProfileId): { levels: number[]; jitter: number } => {
+  const at = (k: EntryKey): number => numberOf(prior(track, k)) ?? numberOf(prior(TRACK_POPULATION, k)) ?? declaredOf(k).value;
+  return { levels: LEVEL_MS.map(at), jitter: at(LEVEL_JITTER_MS) };
+};
+
+const stopLevelsEstimator: Estimator<PitStopStat> = {
+  ...COMMON,
+  id: STOP_LEVELS,
+  entries: LEVEL_KEYS,
+  blockBecause: "a stop's level is never observed: one mixture fit labels every stop, so the three levels' times and the jitter come out together",
+  isolatedBy: "every routine AI stop's stationary time on the track (R87; no penalty, repair or double stack's second car, R41, R52), one mixture of three levels with a jitter fitted by EM over the track's races (labels by the ordering); a person's stops never enter",
+  reads: [],
+  parents: Object.fromEntries(LEVEL_KEYS.map((k) => [k, trackParent(k)])),
+  estimate: (s, prior, read, ctx) => {
+    const out: ProfileValues = {};
+    const named = namedTracks(s);
+    if (named.length === 0) return out;
+    const fits = new Map<ProfileId, { fit: NonNullable<ReturnType<typeof fitLevels>>; sessions: SessionRef[] }>();
+    for (const track of named) {
+      const stops: { x: number; a: number }[] = [];
+      const sessions: SessionRef[] = [];
+      for (const session of s) {
+        if (session.track !== track || !(session.weight > 0)) continue;
+        let any = false;
+        for (const r of session.roles) {
+          if (r.role !== 'ai') continue;
+          for (const x of r.routine) stops.push({ x, a: session.weight });
+          any ||= r.routine.length > 0;
+        }
+        if (any) sessions.push(session.ref);
+      }
+      const fit = fitLevels(stops, startOf(prior, track));
+      if (fit !== null) fits.set(track, { fit, sessions });
+    }
+    LEVEL_KEYS.forEach((key, i) => {
+      const own = new Map<ProfileId, OwnOf>();
+      for (const [track, { fit, sessions }] of fits) {
+        const isJitter = key === LEVEL_JITTER_MS;
+        const v = isJitter ? fit.jitter : (fit.levels[i] as number);
+        const se = isJitter ? fit.jitterSe : (fit.levelSe[i] as number);
+        if (!Number.isFinite(se)) continue;
+        own.set(track, { value: v, se, sessions, df: Math.max(0, sessions.length - 1), reads: new Set() });
+      }
+      // the levels are the track's (no session observation of them): their τs pass through from the population's
+      const p = tauPriorsOf(prior, TRACK_POPULATION, key);
+      const taus: Taus = { population: { round: asPosterior(p.round), session: asPosterior(p.session) }, spread: asPosterior(p.spread), byProfile: {} };
+      pullStage({ key, pop: TRACK_POPULATION, named, own, taus, prior, read, ctx, out });
+    });
+    return out;
+  },
+  // a race's own levels are the track's: no session value to observe (the race's variation is the odds' session level)
+  observe: () => ({ values: {}, blocks: [] }),
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// stop-odds and driver-stop-odds: the categorical draws
+
+/** One categorical draw's events with their sensitivities to the read levels and jitter. */
+type Draw = { events: OddsEvent[]; dLevel: number[][][]; dJitter: number[][] };
+
+/** `xs`' events at the track's read levels and jitter, each with offsets `offsets`. */
+const drawOf = (xs: readonly number[], at: { levels: number[]; jitter: number }, offsets: readonly number[]): Draw => {
+  const out: Draw = { events: [], dLevel: LEVEL_MS.map(() => []), dJitter: [] };
+  for (const x of xs) {
+    const p = levelPosterior(x, at.levels, at.jitter);
+    out.events.push({ post: p.post, offsets, w: 1 });
+    p.dLevel.forEach((row, i) => (out.dLevel[i] as number[][]).push(row));
+    out.dJitter.push(p.dJitter);
+  }
+  return out;
+};
+
+/** Draws concatenated. */
+const joinDraws = (ds: readonly Draw[]): Draw => ({
+  events: ds.flatMap((d) => d.events),
+  dLevel: LEVEL_MS.map((_, i) => ds.flatMap((d) => d.dLevel[i] as number[][])),
+  dJitter: ds.flatMap((d) => d.dJitter),
+});
+
+/** The categorical observation of `draw` for the pair `joint` (R87; CategoricalObservation). */
+const categoricalOf = (draw: Draw, joint: readonly ValueRef[], track: ProfileId): CategoricalObservation => {
+  const refs = levelRefs(track);
+  const sensitivities: Record<ValueRef, number[][]> = { [refs.jitter]: draw.dJitter };
+  refs.levels.forEach((ref, i) => (sensitivities[ref] = draw.dLevel[i] as number[][]));
+  return { kind: 'categorical', levels: LEVEL_MS.length + 0, joint: [...joint], posteriors: draw.events.map((e) => [...e.post]), offsets: draw.events.map((e) => [...e.offsets]), sensitivities };
+};
+
+/** The track's draw in one session (stop-odds): every AI role's routine stops, offsets its read odds (R44); none without one. */
+const trackDraw = (session: SessionStops, read: ReadValue): Draw | null => {
+  if (session.track === null) return null;
+  const ai = session.roles.filter((r) => r.role === 'ai' && r.routine.length > 0);
+  if (ai.length === 0) return null;
+  const at = levelsOf(read, session.track);
+  return joinDraws(ai.map((r) => drawOf(r.routine, at, DRIVER_LEVEL_ODDS.map((k) => readNumber(read, r.profile, k).x))));
+};
+
+/** A role's draw in one session (driver-stop-odds): its routine stops, offsets the track's odds at the session (R88); none without one. */
+const roleDraw = (session: SessionStops, r: RoleStops, read: ReadValue): Draw | null => {
+  if (session.track === null || r.routine.length === 0) return null;
+  const track = session.track;
+  return drawOf(r.routine, levelsOf(read, track), LEVEL_ODDS.map((k) => readNumber(read, track, k, session.ref).x));
+};
+
+/** The refs a track's draw reads: its levels and jitter, and each AI role's odds. */
+const trackDrawReads = (session: SessionStops): ValueRef[] => {
+  const track = session.track as ProfileId;
+  const refs = levelRefs(track);
+  return [...refs.levels, refs.jitter, ...session.roles.filter((r) => r.role === 'ai' && r.routine.length > 0).flatMap((r) => DRIVER_LEVEL_ODDS.map((k) => refOf(r.profile, k)))];
+};
+
+/** The refs a role's draw reads: the track's levels, jitter and odds. */
+const roleDrawReads = (session: SessionStops): ValueRef[] => {
+  const track = session.track as ProfileId;
+  const refs = levelRefs(track);
+  return [...refs.levels, refs.jitter, ...LEVEL_ODDS.map((k) => refOf(track, k))];
+};
+
+/** One session's own odds (`fitOdds`) as groups per key on the level's scale. */
+const oddsGroups = (draw: Draw, session: SessionStops): Group[] | null => {
+  const fit = fitOdds(draw.events, LEVEL_ODDS.map(() => 0));
+  if (fit === null) return null;
+  return fit.theta.map((y, j) => ({ y, v: (fit.cov[j] as number[])[j] as number, a: session.weight, round: session.round }));
+};
+
+/** Each profile's sessions per key of the pair (`only`: one profile's), from the draws `drawsOf` gives per session. */
+function oddsData(
+  s: PitStopStat,
+  drawsOf: (session: SessionStops, read: ReadValue) => { profile: ProfileId; draw: Draw; reads: ValueRef[] }[],
+  read: ReadValue,
+  only?: ProfileId,
+): Map<ProfileId, ProfileData>[] {
+  const perKey = LEVEL_ODDS.map(() => new Map<ProfileId, ProfileData>());
+  for (const session of s) {
+    if (!(session.weight > 0)) continue;
+    for (const { profile, draw, reads } of drawsOf(session, read)) {
+      if (only !== undefined && profile !== only) continue;
+      const groups = oddsGroups(draw, session);
+      if (groups === null) continue;
+      groups.forEach((g, j) => {
+        const m = perKey[j] as Map<ProfileId, ProfileData>;
+        let d = m.get(profile);
+        if (d === undefined) {
+          d = { groups: [], sessions: [], reads: new Set() };
+          m.set(profile, d);
+        }
+        d.groups.push(g);
+        d.sessions.push(session.ref);
+        for (const r of reads) d.reads.add(r);
+      });
+    }
+  }
+  return perKey;
+}
+
+const trackDrawsOf = (session: SessionStops, read: ReadValue) => {
+  const draw = trackDraw(session, read);
+  return draw === null ? [] : [{ profile: session.track as ProfileId, draw, reads: trackDrawReads(session) }];
+};
+
+const roleDrawsOf = (role: Role) => (session: SessionStops, read: ReadValue) =>
+  session.roles.flatMap((r) => {
+    if (r.role !== role) return [];
+    const draw = roleDraw(session, r, read);
+    return draw === null ? [] : [{ profile: r.profile, draw, reads: roleDrawReads(session) }];
+  });
+
+const stopOddsEstimator: Estimator<PitStopStat> = {
+  ...COMMON,
+  id: STOP_ODDS,
+  entries: [...LEVEL_ODDS],
+  blockBecause: "a stop draws one level of three: the two log-odds against level 3 are one categorical draw's, never observed apart",
+  isolatedBy:
+    "each race's routine AI stops on the track (R87), each its posterior of each level at the track's learned levels and jitter, net of the stopping role's learned odds (R44); the race's log-odds at their maximum under Jeffreys' prior on the level probabilities; a person's stops never enter",
+  reads: [STOP_LEVELS],
+  subtracts: [...DRIVER_LEVEL_ODDS],
+  parents: Object.fromEntries(LEVEL_ODDS.map((k) => [k, trackParent(k)])),
+  estimate: (s, prior, read, ctx) => {
+    const out: ProfileValues = {};
+    const named = namedTracks(s);
+    if (named.length === 0) return out;
+    const data = oddsData(s, trackDrawsOf, read);
+    LEVEL_ODDS.forEach((key, j) =>
+      poolStage({ key, stage: 'track', named, data: data[j] as Map<ProfileId, ProfileData>, again: (id, moved) => oddsData(s, trackDrawsOf, moved, id)[j]?.get(id)?.groups, prior, read, ctx, out }),
+    );
+    return out;
+  },
+  observe: (s, read) => {
+    const values: Record<ValueRef, Observation> = {};
+    for (const session of s) {
+      const draw = trackDraw(session, read);
+      if (draw === null) continue;
+      const track = session.track as ProfileId;
+      const joint = LEVEL_ODDS.map((k) => refOf(track, k));
+      const o = categoricalOf(draw, joint, track);
+      for (const ref of joint) values[ref] = o;
+    }
+    return { values, blocks: [] };
+  },
+};
+
+const driverStopOddsEstimator: Estimator<PitStopStat> = {
+  ...COMMON,
+  id: DRIVER_STOP_ODDS,
+  entries: [...DRIVER_LEVEL_ODDS],
+  blockBecause: "a stop draws one level of three: a role's two log-odds against level 3 are one categorical draw's, never observed apart",
+  isolatedBy:
+    "each race's routine stops of a driver role (R87), each its posterior of each level at the track's learned levels and jitter, against the track's odds at the race's session value (R88); the race's log-odds at their maximum under Jeffreys' prior on the level probabilities",
+  reads: [STOP_LEVELS, STOP_ODDS],
+  levelReads: [STOP_ODDS],
+  parents: Object.fromEntries(DRIVER_LEVEL_ODDS.map((k, j) => [k, driverParent(k, { zeroPoint: AI_ODDS_ZERO[j] as string })])),
+  estimate: (s, prior, read, ctx) => {
+    const out: ProfileValues = {};
+    // the AI stage, then the persons (the cut)
+    for (const role of ['ai', 'human'] as const) {
+      const named = [...new Set(s.flatMap((x) => x.roles.filter((r) => r.role === role).map((r) => r.profile)))].sort();
+      if (named.length === 0) continue;
+      const drawsOf = roleDrawsOf(role);
+      const data = oddsData(s, drawsOf, read);
+      DRIVER_LEVEL_ODDS.forEach((key, j) =>
+        poolStage({
+          key,
+          stage: role,
+          named,
+          data: data[j] as Map<ProfileId, ProfileData>,
+          again: (id, moved) => oddsData(s, drawsOf, moved, id)[j]?.get(id)?.groups,
+          prior,
+          read,
+          ctx,
+          out,
+          ...(role === 'ai' && { zero: 0 }),
+        }),
+      );
+    }
+    return out;
+  },
+  observe: (s, read) => {
+    const values: Record<ValueRef, Observation> = {};
+    for (const session of s) {
+      for (const r of session.roles) {
+        const draw = roleDraw(session, r, read);
+        if (draw === null) continue;
+        const joint = DRIVER_LEVEL_ODDS.map((k) => refOf(r.profile, k));
+        const o = categoricalOf(draw, joint, session.track as ProfileId);
+        for (const ref of joint) values[ref] = o;
+      }
+    }
+    return { values, blocks: [] };
+  },
+};
+
+/** The unit's estimators (C62a), in chain order: the levels, the track's odds, the roles' odds, then repair and release gap. */
+export const PIT_STOP_ESTIMATORS: readonly Estimator<unknown>[] = [
+  stopLevelsEstimator,
+  stopOddsEstimator,
+  driverStopOddsEstimator,
+  ...RESIDUAL_SPECS.map(residualEstimator),
+] as readonly Estimator<unknown>[];

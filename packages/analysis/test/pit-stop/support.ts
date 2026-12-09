@@ -47,7 +47,8 @@ export const STOP_MS = 'pit-stop.stopMs';
 export const NOISE_MS = 'pit-stop.noiseMs';
 export const REPAIR_MS = 'pit-stop.repairMs';
 export const RELEASE_GAP_MS = 'pit-stop.releaseGapMs';
-export const KEYS = [STOP_MS, NOISE_MS, REPAIR_MS, RELEASE_GAP_MS] as const;
+/** The driver roles' kind-1 entries that stay after the stop mixture (R87): `pit-stop.stopMs` and `.noiseMs` are retired. */
+export const KEYS = [REPAIR_MS, RELEASE_GAP_MS] as const;
 
 export const STOP_TIME = 'pit-stop.stop-time';
 export const STOP_NOISE = 'pit-stop.stop-noise';
@@ -105,7 +106,7 @@ const damageAt = (s: Stop | undefined, end: 'in' | 'out', at: number): Known<Dam
  * A race slice `ref` (its own round: weekend id `w-<ref>`) of `seats` with `stops`: laps of every slot up to two after
  * its last stop (at least `laps`), the stop records, their boxStop spans, and one closed car-driver span per slot.
  */
-export const raceSlice = (o: { ref: string; seats: readonly Seat[]; stops: readonly Stop[]; laps?: number; startedAt?: string }): DeepReadonly<SessionSlice> => {
+export const raceSlice = (o: { ref: string; seats: readonly Seat[]; stops: readonly Stop[]; laps?: number; startedAt?: string; track?: ProfileId; round?: string }): DeepReadonly<SessionSlice> => {
   const nLaps = Math.max(o.laps ?? 4, ...o.stops.map((s) => s.lap + 2));
   const end = (nLaps + 1) * LAP_MS;
   const laps: LapRecord[] = [];
@@ -159,7 +160,7 @@ export const raceSlice = (o: { ref: string; seats: readonly Seat[]; stops: reado
       ({ machine: carDriverSpans.machine, id: 0, carId: carId(slot), kind: seat.ai !== undefined ? 'ai' : 'human', start: 0, end, confirmed: true, detail: undefined, startFrame: 0, endFrame: end }) as Span,
   );
   const association: Association = {
-    track: 'track:3',
+    track: o.track ?? 'track:3',
     car: o.seats.map((s) => s.car),
     tyre: {},
     aiDriver: o.seats.map((s) => s.ai ?? null),
@@ -167,7 +168,7 @@ export const raceSlice = (o: { ref: string; seats: readonly Seat[]; stops: reado
   };
   return sliceOf({
     ref: { sessionUid: o.ref as never, weekendId: `w-${o.ref}` },
-    round: `round:w-${o.ref}`,
+    round: o.round ?? `round:w-${o.ref}`,
     feedCar: carId(0),
     kind: 'race',
     startedAt: o.startedAt ?? '2026-11-20T10:00:00Z',
@@ -208,8 +209,11 @@ export const SEATS: readonly Seat[] = [
 ];
 const DRIVERS: readonly ProfileId[] = [...AI.slice(0, 4), PERSON, AI[4]];
 
-/** The planted values (research 26 §2, research 23c; the user's game observation; R41): AI 3.32 s, person 2.5 s stationary. */
-export const TRUTH = { stopAi: 3320, stopHuman: 2500, noise: 250, repair: 5200, gap: 1500, levelSd: 20 } as const;
+/**
+ * The planted values (R41; the stop mixture R87): AI routine stops at one level 3.32 s, the person's at 2.5 s, each with
+ * a 20 ms jitter (`noise`); repair 5.2 s, release gap 1.5 s.
+ */
+export const TRUTH = { stopAi: 3320, stopHuman: 2500, noise: 20, repair: 5200, gap: 1500, levelSd: 20 } as const;
 
 /** Races per draw (each its own round), routine stops per driver and race. */
 const RACES = 6;

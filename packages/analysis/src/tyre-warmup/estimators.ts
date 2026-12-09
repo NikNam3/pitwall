@@ -42,6 +42,7 @@ import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfC
 import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
+import { driverLapNoiseMs } from '../tyre-pace/lap-noise.ts';
 import { deferred, entriesOf, kind1Stage, namedTyres, parentsOf, refOf, refOfSlice, tyreProfileOf, TYRE_POPULATION, type Group } from '../tyre-pace/common.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -62,7 +63,6 @@ const FUEL_EFFECT = 'track-evolution.fuelEffect';
 const FRESH_OFFSET = 'tyre-pace.freshOffset';
 const LOSS_SCALE = 'tyre-pace.lossScale';
 const CURVE_KEYS: readonly EntryKey[] = LOSS_CURVE_KNOTS_PCT.map((k) => `tyre-pace.lossCurve.${k}`);
-const LAP_NOISE = 'tyre-pace.lapNoiseMs';
 const CAR_OFFSET = 'car-pace.offset';
 const DRIVER_PACE = 'driver-pace.offset';
 const RACE_MODE = 'driver-pace.raceMode';
@@ -77,7 +77,8 @@ const LEVELS = 'session-levels.levels';
 const READS: readonly string[] = [
   'tyre-pace.fresh-offset',
   'tyre-pace.loss-curve',
-  'tyre-pace.lap-noise',
+  'tyre-pace.field-lap-noise',
+  'tyre-pace.driver-lap-noise',
   'tyre-pace.loss-scale',
   'track-evolution.fuel-evolution',
   'car-pace.offset',
@@ -322,7 +323,9 @@ function sessionObs(s: WarmSession, setLap: 0 | 1, read: ReadValue): Map<Profile
     const fresh = get(l.tyre, FRESH_OFFSET);
     const scale = get(l.tyre, LOSS_SCALE);
     const knots = CURVE_KEYS.map((k) => get(l.tyre, k));
-    const sigma = get(l.driver, LAP_NOISE);
+    // R84: the role's lap noise = the track's field noise × its factor (`driverLapNoiseMs`, the one reader)
+    const noise = driverLapNoiseMs(read, track, l.driver);
+    const sigma = noise === undefined ? null : { x: noise.value };
     const car = get(l.car, CAR_OFFSET);
     const driver = get(l.driver, DRIVER_PACE);
     const mode = s.race ? get(l.driver, RACE_MODE) : { x: 0, ref: null };

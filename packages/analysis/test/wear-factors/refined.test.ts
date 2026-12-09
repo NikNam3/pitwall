@@ -13,7 +13,7 @@ import { WEAR_FACTORS_LIVE_ID, wearFactorsLiveCalculator } from '../../src/wear-
 import { history } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
 import { learned, refineView } from '../shared/refine/support.ts';
-import { aiCars, associationOf, DRIVER_TAU, FIELD_TAU, K, merged, NOISE_TAU, noiseValues, num, populationValues, projectionOf, SLICKS, tausOf, type SessionCar } from './support.ts';
+import { aiCars, associationOf, DRIVER_TAU, FIELD_TAU, K, merged, NOISE, NOISE_TAU, noiseValues, num, populationValues, projectionOf, SLICKS, tausOf, type SessionCar } from './support.ts';
 
 /** The tyre factor per compound of the snapshot. */
 const F: Readonly<Record<number, number>> = { 16: 0.62, 17: 0.63, 18: 0.66, 19: 0.68, 20: 0.7, 21: 0.72, 22: 0.6, 7: 0.64, 8: 0.64 };
@@ -29,9 +29,13 @@ const SNAPSHOT: ProfileValues = merged(
       [K.overall]: learned(1, 0.03),
       ...Object.fromEntries([...SLICKS, 7, 8].map((c) => [K.compound(c), learned(1.05, 0.04)])),
       ...[...SLICKS, 7, 8].reduce<Record<EntryKey, ProfileValue>>((acc, c) => ({ ...acc, ...tausOf(K.compound(c), FIELD_TAU.round, FIELD_TAU.session) }), {}),
+      // R84: the field's lap noise is kind 1 with the field's levels
+      ...tausOf(K.fieldLapNoise, NOISE_TAU.round, NOISE_TAU.session),
     },
   },
-  Object.fromEntries(CARS.map((c) => [c.driver, { [K.driver]: learned(1, 0.02), ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session), ...tausOf(K.lapNoise, NOISE_TAU.round, NOISE_TAU.session) }])),
+  Object.fromEntries(
+    CARS.map((c) => [c.driver, { [K.driver]: learned(1, 0.02), ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session), ...tausOf(K.driverLapNoise, NOISE_TAU.round / NOISE.ai, NOISE_TAU.session / NOISE.ai) }]),
+  ),
   noiseValues(
     CARS.map((c) => c.driver),
     0.03,
@@ -84,7 +88,8 @@ const carsAt = (n: number, ratio: (slot: number, lap: number) => number): Sessio
 describe('wear-factors-refined (C43; M8 unitRefinedCalculator)', () => {
   it("is the unit's calculator over every estimator's refined output", () => {
     expect(wearFactorsRefinedCalculator.id).toBe(WEAR_FACTORS_REFINED);
-    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(11);
+    // field-swing (D8), the field lap noise and the driver factor (R84), the tyre factor, the overall, 7 slick corrections, the driver
+    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(13);
     for (const e of WEAR_FACTORS_ESTIMATORS) expect(wearFactorsRefinedCalculator.reads, e.id).toEqual(expect.arrayContaining([{ calculator: refinedId(e.id) }]));
   });
 
@@ -105,11 +110,15 @@ describe('wear-factors-refined (C43; M8 unitRefinedCalculator)', () => {
     expect(num(d)).toBeCloseTo(1, 9);
     expect(d.total).toBeGreaterThan(snap('driver:ai:100', K.driver).total);
     expect(d.total).toBeGreaterThanOrEqual(0.99 * Math.hypot(DRIVER_TAU.round, DRIVER_TAU.session));
-    // the lap noise (kind 1, E12 Q1 (a)): its value stays, its spread widens by its levels
-    const n = at(out, 'driver:ai:100', K.lapNoise);
-    expect(num(n)).toBeCloseTo(0.03, 9);
-    expect(n.total).toBeGreaterThan(snap('driver:ai:100', K.lapNoise).total);
-    expect(at(out, 'driver:ai-population', K.lapNoise)).toEqual(snap('driver:ai-population', K.lapNoise));
+    // the lap noise (kind 1, E12 Q1 (a); R84): the driver's factor and the track's field each stay, each spread widens by its levels
+    const n = at(out, 'driver:ai:100', K.driverLapNoise);
+    expect(num(n)).toBeCloseTo(1, 9);
+    expect(n.total).toBeGreaterThan(snap('driver:ai:100', K.driverLapNoise).total);
+    const fn = at(out, 'track:3', K.fieldLapNoise);
+    expect(num(fn)).toBeCloseTo(0.03, 9);
+    expect(fn.total).toBeGreaterThan(snap('track:3', K.fieldLapNoise).total);
+    expect(at(out, 'driver:ai-population', K.driverLapNoise)).toEqual(snap('driver:ai-population', K.driverLapNoise));
+    expect(at(out, 'track:population', K.fieldLapNoise)).toEqual(snap('track:population', K.fieldLapNoise));
   });
 
   it('a deferred value never moves (R57): the track\'s inter and wet corrections stay as the snapshot holds them', () => {
@@ -139,7 +148,7 @@ describe('wear-factors-refined (C43; M8 unitRefinedCalculator)', () => {
 
   it('no profiles: the unit passes the unknown through (C3)', () => {
     const view = { ...viewOf([]), profiles: { known: false, reason: 'notApplicable' } as EngineView['profiles'] };
-    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(11);
+    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(13);
     const outputs = runLevels(view);
     expect(wearFactorsRefinedCalculator.compute({ ...view, outputs }).known).toBe(false);
   });
