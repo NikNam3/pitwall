@@ -199,6 +199,8 @@ export class LearnService {
         rulesVersion,
         dataDir,
         compare: statsWanted(profiles, store.entries(), chosen),
+        // every profile in the store gets a value of each entry of its type (R85)
+        profiles: profiles.map((p) => p.id),
       },
       host,
     );

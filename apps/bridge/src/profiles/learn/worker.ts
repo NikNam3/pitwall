@@ -26,6 +26,8 @@ export type LearnJob = {
   rulesVersion: string;
   dataDir: string;
   compare: StatWanted[];
+  /** The profiles in the store (R85): each gets a value of every entry of its type; absent, only those the sessions name. */
+  profiles?: ProfileId[];
 };
 
 /** A chosen session as the learn found it: read (current, complete), of an open round, equal cars, and the profiles its association names. */
@@ -95,7 +97,8 @@ const newestGameVersion = (sessions: readonly StoredSlice[]): string | null => {
 
 /**
  * Every normal or counts observation of `o` as a number per ref (a block's as its marginals, a count as its rate); a
- * categorical one (R87) has no one number and is left out (FIXRUN5's worker decides what the preview shows of it).
+ * categorical one (R87: a session's stops, each with its level posterior) has no one number of its own: the preview
+ * shows its odds' learned values only, never a per-session own value.
  */
 function observedNumbers(o: ReturnType<Estimator<unknown>['observe']>): [ValueRef, number][] {
   const out: [ValueRef, number][] = [];
@@ -143,7 +146,7 @@ export function learnWork(work: LearnWork): Omit<LearnRunner, 'close'> {
       const excluded = (profile: ProfileId, ref: SessionRef): boolean => (job.excluded[profile] ?? []).some((x) => sameRef(x, ref));
       const result = read.length === 0
         ? null
-        : runChain({ estimators: work.estimators, sessions: read, hyper: job.hyper, excluded, declared: work.declared, ctx, stats, entries: work.entries, rulesVersion: job.rulesVersion });
+        : runChain({ estimators: work.estimators, sessions: read, hyper: job.hyper, excluded, declared: work.declared, ctx, stats, entries: work.entries, rulesVersion: job.rulesVersion, ...(job.profiles !== undefined && { profiles: job.profiles }) });
       // each session's own value (R37): observe(measure(session)) against the run's values
       const own: LearnOutcome['own'] = {};
       if (result !== null) {

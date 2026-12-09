@@ -1165,7 +1165,7 @@ function subtractSessions<T>(a: readonly T[], b: readonly T[]): readonly T[] {
 // reference (review F1), and the race's shared E ignored: each driver's race observation independent (R55). A driver
 // role's race value is the mean over its laps, its variance its lap noise over them ÷ T² (`observe`); `estimate` pools
 // a driver's races by precision, each race's variance widened by the role's race-session level (ν / (ν − 2) · τ_d,S²) (age weights multiplying it), each race taught only when its round has a push session
-// in the statistic, the read values' spreads carried by their sensitivities (a race's own reads, its session values,
+// (D3: one in the statistic, or the race's own push reference in the read), the read values' spreads carried by their sensitivities (a race's own reads, its session values,
 // independent between races; the learned ones shared). The cut (R60): the AI stage on AI-driven laps, persons after
 // on human-driven ones; no value of one stage reads the other's. Each driver pulled toward its population's race mode;
 // the populations' values from their drivers' toward their roots.
