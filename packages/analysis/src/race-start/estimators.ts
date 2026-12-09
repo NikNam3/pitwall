@@ -21,7 +21,8 @@
 // warm-up and no start term, R46): T at the race's own session value (`session-levels.levels`, R88), evolution by session
 // progress and fuel effect, the compound's fresh offset and scaled stated loss, the car's offset, the driver role's push
 // pace at its race-day session value (`driver-pace.offset`, R88), its race mode and, on AI frames, its difficulty term.
-// Its variance is the driver's learned lap noise. `observe` reads `read` (in a run: the snapshot's values and the
+// Its variance is the driver role's learned lap noise (R84: the track's field noise × the role's factor,
+// `driverLapNoiseMs`). `observe` reads `read` (in a run: the snapshot's values and the
 // upstream levels' session values); `estimate` reads each race's levels through `read(…, session)`. Raw laps per
 // session: quick (C31.1).
 import {
@@ -45,6 +46,7 @@ import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfC
 import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
+import { driverLapNoiseMs } from '../tyre-pace/lap-noise.ts';
 import { keysOf, poolGroup, type Member, type PooledSession } from '../race-interaction/pooling.ts';
 import { declaredValue, entriesOf, kind1Stage, learned, namedDrivers, refOf, refOfSlice, roleAt, tyreProfileOf, type Group } from '../tyre-pace/common.ts';
 
@@ -71,7 +73,6 @@ const FUEL_EFFECT = 'track-evolution.fuelEffect';
 const FRESH_OFFSET = 'tyre-pace.freshOffset';
 const LOSS_SCALE = 'tyre-pace.lossScale';
 const CURVE_KEYS: readonly EntryKey[] = LOSS_CURVE_KNOTS_PCT.map((k) => `tyre-pace.lossCurve.${k}`);
-const LAP_NOISE = 'tyre-pace.lapNoiseMs';
 const CAR_OFFSET = 'car-pace.offset';
 const DRIVER_PACE = 'driver-pace.offset';
 const RACE_MODE = 'driver-pace.raceMode';
@@ -93,7 +94,8 @@ const READS: readonly string[] = [
   'driver-pace.difficulty-slope',
   'tyre-pace.fresh-offset',
   'tyre-pace.loss-curve',
-  'tyre-pace.lap-noise',
+  'tyre-pace.field-lap-noise',
+  'tyre-pace.driver-lap-noise',
   'tyre-pace.loss-scale',
   'tyre-warmup.lap-1',
   'tyre-warmup.lap-2',
@@ -251,8 +253,11 @@ const readerOf = (s: StartSession, read: ReadValue): ((profile: ProfileId, key: 
   };
 };
 
-/** `l`'s residual against its full learned prediction (see the header); null where the prediction misses a read value. */
-function residualOf(s: StartSession, l: StartLap, get: (profile: ProfileId, key: EntryKey) => Got | null): Residual | null {
+/**
+ * `l`'s residual against its full learned prediction (see the header); null where the prediction misses a read value.
+ * Its variance: the driver role's lap noise, read through `read` (R84, `driverLapNoiseMs`, the one reader).
+ */
+function residualOf(s: StartSession, l: StartLap, get: (profile: ProfileId, key: EntryKey) => Got | null, read: ReadValue): Residual | null {
   if (s.track === null) return null;
   const base = get(s.track, BASE);
   const evolution = get(s.track, EVOLUTION);
@@ -260,7 +265,8 @@ function residualOf(s: StartSession, l: StartLap, get: (profile: ProfileId, key:
   const fresh = get(l.tyre, FRESH_OFFSET);
   const scale = get(l.tyre, LOSS_SCALE);
   const knots = CURVE_KEYS.map((k) => get(l.tyre, k));
-  const sigma = get(l.driver, LAP_NOISE);
+  const noise = driverLapNoiseMs(read, s.track, l.driver);
+  const sigma = noise === undefined ? null : { x: noise.value };
   const car = get(l.car, CAR_OFFSET);
   const driver = get(l.driver, DRIVER_PACE);
   const mode = get(l.driver, RACE_MODE);
@@ -322,7 +328,7 @@ function rowsOf(s: StartSession, lap: 1 | 2, read: ReadValue, role?: 'ai' | 'hum
   const out: Row[] = [];
   for (const l of s.laps) {
     if (l.lap !== lap || (role !== undefined && l.role !== role)) continue;
-    const res = residualOf(s, l, get);
+    const res = residualOf(s, l, get, read);
     if (res !== null) out.push({ ...res, x: l.slot - 1 });
   }
   return out;
@@ -562,7 +568,7 @@ function driverStarts(s: StartSession, read: ReadValue): Own[] {
   const out: Own[] = [];
   for (const l of s.laps) {
     if (l.lap !== 1) continue;
-    const res = residualOf(s, l, get);
+    const res = residualOf(s, l, get, read);
     if (res === null) continue;
     const x = l.slot - 1;
     const sensitivities: Record<ValueRef, number> = { ...res.dy };
