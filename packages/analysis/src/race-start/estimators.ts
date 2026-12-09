@@ -26,7 +26,6 @@
 // upstream levels' session values); `estimate` reads each race's levels through `read(…, session)`. Raw laps per
 // session: quick (C31.1).
 import {
-  carLocationSpans,
   currentLaps,
   isPerRaceLength,
   type EntryKey,
@@ -39,12 +38,13 @@ import {
   type SessionRef,
   type ValueRef,
 } from '@pitwall/domain';
-import { situationAt, type DeepReadonly, type Estimator, type EstimatorCtx, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import { type DeepReadonly, type Estimator, type EstimatorCtx, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
 import { shrink } from '../shared/estimation/index.ts';
 import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
+import { startedFromPitLane } from '../shared/neutralised.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
 import { driverLapNoiseMs } from '../tyre-pace/lap-noise.ts';
 import { keysOf, poolGroup, type Member, type PooledSession } from '../race-interaction/pooling.ts';
@@ -141,14 +141,13 @@ const TEACHES: readonly string[] = entryOf(KEYS.lap1)?.teaches ?? [];
 
 /**
  * Each grid-slot starter's slot (C26): the race's `grid` facts, less the cars in the pit lane at the frame the fact
- * describes (a `pitLane` car-location span there, the projection's `situationAt`).
+ * describes (`startedFromPitLane`, the one owner, C43).
  */
 function gridSlots(slice: DeepReadonly<SessionSlice>): Map<number, number> {
   const out = new Map<number, number>();
   const history = slice.projection;
   for (const g of history.grid) {
-    const location = situationAt({ history } as never, g.frame)[carLocationSpans.machine] ?? [];
-    if (location.some((s) => s.carId === g.carId && s.kind === 'pitLane')) continue;
+    if (startedFromPitLane({ history }, g.carId, g.frame)) continue;
     out.set(g.carId, g.slot);
   }
   return out;
