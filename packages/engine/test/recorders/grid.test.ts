@@ -13,6 +13,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { feedId, type FeedId } from '@pitwall/domain';
 import type { Packet } from '@pitwall/protocol';
 import { SessionRunner, SessionTracker, situationOf, type EngineState, type Frame, type StepResult } from '../../src/index.ts';
+import { CAR_STATUS, carsInSessionOf } from '../../src/situations/car-status/in-session.ts';
 import { RECORDERS } from '../../src/step/step.ts';
 import { segmentPackets } from '../../../../test-support/segments.ts';
 import { ScenarioBuilder, type FrameDraft } from '../builders/index.ts';
@@ -189,28 +190,36 @@ describe('race-singapore-wet-start: a wet race’s grid, formation lap and start
   };
   /** A step's output with its tag set sorted (the set's order is the order the modules ran in). */
   const outputOf = ({ state: _state, changed, ...rest }: StepResult) => ({ ...rest, changed: [...changed].sort() });
-  /** The segment through a `SessionRunner`: its state, every applied frame's output and each car's live grid position (and whether it had LapData) per frame number. */
+  /**
+   * The segment through a `SessionRunner`: its state, every applied frame's output and each car's live grid position
+   * (whether it had LapData, and whether it is in the session by its car-status span, C43) per frame number.
+   */
   const runSegment = () => {
     const frames = framesOf();
     const runner = new SessionRunner({ feedId: SEGMENT as FeedId, sessionUid: frames[0]!.sessionUid, session: frames[0]!.session! });
     const outputs: Array<ReturnType<typeof outputOf>> = [];
-    const live = new Map<number, Array<{ slot: number; lapData: boolean }>>();
+    const live = new Map<number, Array<{ slot: number; lapData: boolean; inSession: boolean }>>();
     const keep = (result: StepResult) => {
       outputs.push(outputOf(result));
-      live.set(result.state.frameNumber, result.state.cars.map((c) => ({ slot: c.timing.gridPosition, lapData: c.updatedAt.lapData !== undefined })));
+      const inSession = new Set<number>(carsInSessionOf(situationOf(result.state).byMachine[CAR_STATUS]));
+      live.set(
+        result.state.frameNumber,
+        result.state.cars.map((c, carId) => ({ slot: c.timing.gridPosition, lapData: c.updatedAt.lapData !== undefined, inSession: inSession.has(carId) })),
+      );
     };
     for (const f of frames) runner.apply(f, keep);
     runner.end(keep);
     return { state: runner.state as EngineState, outputs, live };
   };
 
-  it('records once, at the frame racing opens on from the start lights: one record per car with LapData, each with that frame’s live slot', () => {
+  it('records once, at the frame racing opens on from the start lights: one record per car in the session with LapData, each with that frame’s live slot', () => {
     const { state, live } = runSegment();
     const racing = (state.history.spans[RACE_PHASE] ?? []).find((s) => s.kind === 'racing') ?? situationOf(state).byMachine[RACE_PHASE]?.find((s) => s.kind === 'racing');
     // the segment's premise: the race starts in it
     expect(racing).toBeDefined();
     const at = live.get(racing!.startFrame)!;
-    const cars = at.flatMap((c, carId) => (c.lapData && c.slot > 0 ? [carId] : []));
+    // the session's cars by car status (an empty slot is `absent`), with LapData and a slot
+    const cars = at.flatMap((c, carId) => (c.inSession && c.lapData && c.slot > 0 ? [carId] : []));
     expect(cars.length).toBeGreaterThan(1);
     const records = byCar(state.log.grid);
     expect(records.map((r) => r.carId)).toEqual(cars);
