@@ -72,7 +72,8 @@ import { cleanLap, membershipSourceOf } from '../shared/slices/index.ts';
 // Keys and ids
 
 const UNIT = 'track-evolution';
-const VERSION = 1;
+/** D16 (run5 revision §6): bumped with D4 (the block fitted over the union of its entries' sessions). */
+const VERSION = 2;
 const ID = 'track-evolution.fuel-evolution';
 
 const FUEL_EFFECT = 'track-evolution.fuelEffect';

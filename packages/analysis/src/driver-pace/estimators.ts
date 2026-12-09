@@ -59,7 +59,8 @@ import { DRIVER_PACE_CONFIG } from './config.ts';
 // Keys and ids
 
 const UNIT = 'driver-pace';
-const VERSION = 1;
+/** D16 (run5 revision §6): bumped with D3 (race mode taught whenever its round has a push session) and R88. */
+const VERSION = 2;
 const ID = 'driver-pace.offset';
 const KEY = 'driver-pace.offset';
 const TAU_ROUND = `${KEY}.tauRound`;
@@ -1332,6 +1333,9 @@ function modeEstimator(): Estimator<ModeStat> {
       "a round's race laps outside warm-up windows against the round's absolute push prediction: every learned value the lap formula holds plus the round levels given the round's push sessions (T and the driver's push pace through levelReads, review I5), never against the field reference (review F1); each driver's race observation independent, the race's shared E ignored (R55); only rounds with a push session and a race; equal-car races none (Q2 a); AI-driven laps for AI drivers, persons after on human-driven laps (the cut)",
     reads: [CAR_OFFSET, 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution', LEVELS_ID, ID, SLOPE_ID],
     levelReads: [ID, LEVELS_ID],
+    // R88 (run5 revision §1): race mode is the gap between race pace and push pace, so it alone reads its upstream levels
+    // at its round's push sessions (review 3 N2: the race's own observation never enters that reference)
+    levelsAt: 'roundPush',
     kind: 'quick',
     version: VERSION,
     parents: {

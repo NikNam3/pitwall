@@ -617,12 +617,12 @@ const readWith = (run: Run, levelValues: readonly Values[]): ReadValue => {
   };
 };
 
-/** Whether the estimator learns from races only (race mode): its observation reads its levelReads' round level, the round's push sessions' (review I5). */
-const raceOnly = (e: Estimator<unknown>): boolean =>
-  e.entries.every((k) => {
-    const d = entryOf(k);
-    return d === undefined || d.teaches.length === 0 || d.teaches.every((t) => t === 'race');
-  }) && e.entries.some((k) => (entryOf(k)?.teaches.length ?? 0) > 0);
+/**
+ * Whether the estimator reads its levelReads at its round's push sessions (R88, run5 revision §1: race mode alone declares
+ * `levelsAt: 'roundPush'`): its observation reads their round output. Every other estimator reads each session's own
+ * session values (a race's included), whatever its entries teach.
+ */
+const readsRoundPush = (e: Estimator<unknown>): boolean => e.levelsAt === 'roundPush';
 
 /** One moving value: its ref, profile, held key, entry, learned value and levels. */
 type Moving = { ref: ValueRef; profile: ProfileId; key: EntryKey; entry: EntryDeclaration; learned: ProfileValue; levels: Levels; rate: boolean };
@@ -924,7 +924,7 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
         const name = sessionName(slice.ref);
         const b = stored[i] as DeepReadonly<StoredSession>;
         names.push(name);
-        const levelValues = raceOnly(e) ? ups.map((u) => u.round as Values) : ups.map((u) => (u.bySession[name] ?? {}) as Values);
+        const levelValues = readsRoundPush(e) ? ups.map((u) => u.round as Values) : ups.map((u) => (u.bySession[name] ?? {}) as Values);
         const stat = e.measure(slice, run.ctx);
         for (const [ref, obs] of observationsAt(e.observe(stat, readWith(run, levelValues), run.ctx), run)) {
           const m = byRef.get(ref);
@@ -1108,7 +1108,7 @@ export function refinedCalculator(
   const reads: Dependency[] = [
     { calculator: roundId(e.id) },
     ...upstream.map((id) => ({ calculator: refinedId(id) })),
-    ...(raceOnly(e) ? upstream.map((id) => ({ calculator: roundId(id) })) : []),
+    ...(readsRoundPush(e) ? upstream.map((id) => ({ calculator: roundId(id) })) : []),
     ...(spec.liveFrom === undefined ? [] : [{ calculator: spec.liveFrom.unit }]),
     'decisions',
     'session',
@@ -1136,7 +1136,7 @@ export function refinedCalculator(
         ups.push((out as { value: DeepReadonly<LiveOutput> }).value);
       }
       const upRounds: DeepReadonly<RoundOutput>[] = [];
-      if (raceOnly(e)) {
+      if (readsRoundPush(e)) {
         for (const id of upstream) {
           const out = view.outputs.get(roundId(id));
           const bad = unknownOf<DeepReadonly<LiveOutput>>(out);
@@ -1149,7 +1149,7 @@ export function refinedCalculator(
       const name = sessionName({ sessionUid: view.live.sessionUid, weekendId: String(view.live.session.link.weekend) });
       const slice = liveSlice(view);
       const stat = spec.liveFrom === undefined ? e.measure(slice, run.ctx) : spec.liveFrom.statistic(view.outputs.get(spec.liveFrom.unit), slice);
-      const levelValues = raceOnly(e) ? upRounds.map((u) => u.round as Values) : ups.map((u) => u.live as Values);
+      const levelValues = readsRoundPush(e) ? upRounds.map((u) => u.round as Values) : ups.map((u) => u.live as Values);
       const liveObs = new Map<ValueRef, RoundObservation[]>();
       for (const [ref, o] of observationsAt(e.observe(stat, readWith(run, levelValues), run.ctx), run)) liveObs.set(ref, [...(liveObs.get(ref) ?? []), { session: name, obs: o }]);
       const upLevels = ups.flatMap((u) => u.levels as LevelDraw[]);
