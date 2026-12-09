@@ -13,18 +13,27 @@
 // An in- or out-lap of no stop (a garage run's) is in no window: no model term holds its pit-lane time.
 //
 // The closure (`closure`): per window the sum over its laps of the lap time less the lap formula (`lapFormulaMs`) at
-// the lap's state, with the values `values(car, role, compound)` gives for the lap's driver role (`driverRoleAt`, C39)
-// and compound; a stop window's laps less C2's stop cost over its in- and out-lap (`stopCostOverLaps`, ruling Q4 a; C43:
-// the out-lap's warm-up and its fresh offset outside the stretch are C2's, so the out-lap's lap formula holds neither;
-// the stretch ends at the out-lap's first mini-sector boundary after pit exit, `pitExitBoundaryOf`, and a stop whose
-// boundary is unknown has no row).
+// the lap's state, with the values `values(car, role, compound, asOf)` gives for the lap's driver role (`driverRoleAt`,
+// C39) and compound as of its window's start (`asOf`, D6: the session's last checkpoint at or before the window's first
+// frame, `checkpointsOf`); on a race's laps 1–2 with the
+// standing start's term at the car's grid slot (R82; a pit-lane starter's slot `null`), on a neutralised lap R83's
+// neutralised lap mixed with the green formula by the lap's SC and VSC shares (`mixedLapMs`; the car's gap to the car
+// ahead at the lap's start from the two cars' line crossings), each where the values hold the term (FIXRUN5 D14). Every
+// window's laps less C2's stop cost over each routine stop's in- and out-lap it holds, at the stop's own condition, so a
+// stop under SC or VSC inside its neutralised window too (D7; `stopCostOverLaps`, ruling Q4 a; C43: the out-lap's
+// warm-up and its fresh offset outside the stretch are C2's, so the out-lap's lap formula holds neither, and on a
+// neutralised out-lap only its green share of them, no tyre term acting on a neutralised lap, R83; the stretch ends at
+// the out-lap's first mini-sector boundary after pit exit, `pitExitBoundaryOf`, and a stop whose boundary is unknown
+// has no row).
 // Against the field: each lap's residual with the levels at 0 less the field reference of its same laps
 // (`fieldReference`, R42: the other cars' clean laps outside warm-up windows that started in a race-clock window around
 // it, each against its car's full learned prediction, R46); a window with a lap without a reference has none
 // (`unknown('notApplicable')`, ruling Q5; C3). A window holding a lap the model cannot predict (no role, values,
-// fuel or wear unknown, not dry, AI difficulty unknown on an AI lap), or a stop that is not routine (a penalty, a repair,
-// an unclassified one: C2 holds none of them, R41, R52), has no row.
+// fuel or wear unknown, not dry, AI difficulty unknown on an AI lap, a start or neutralised term the values hold but do
+// not know, a race's lap 1 or 2 of a car without a grid fact), or a stop that is not routine (a penalty, a repair, an
+// unclassified one: C2 holds none of them, R41, R52), has no row.
 import {
+  carLocationSpans,
   currentLaps,
   known,
   unknown,
@@ -39,13 +48,16 @@ import {
   type ProfileId,
   type RaceLength,
   type StopCost,
+  type StopTimeMixture,
 } from '@pitwall/domain';
-import { driverRoleAt, type DeepReadonly, type Projection, type SessionSlice } from '@pitwall/engine/readers';
-import { touchesNeutralisation } from '../../lap-classes/index.ts';
+import { driverRoleAt, situationAt, type DeepReadonly, type Projection, type SessionSlice } from '@pitwall/engine/readers';
+import { neutralisedMsByKind, touchesNeutralisation } from '../../lap-classes/index.ts';
+import { DRIVER_LEVEL_ODDS, LEVEL_JITTER_MS, LEVEL_MS, LEVEL_ODDS } from '../../pit-stop/entries.ts';
 import { doubleStackWaitMs, stopCostOverLaps } from '../../stop-cost/index.ts';
 import { FIELD_WINDOW_DEFAULT_MS, fieldReferences, type LapResidual } from '../field-reference/index.ts';
-import { fullResidualMs, lapFormulaMs, progressLapsIndexOfCurrent, warmupWindow, type LapState, type LapValues } from '../lap-formula/index.ts';
+import { fullResidualMs, lapFormulaMs, progressLapsIndexOfCurrent, warmupWindow, type LapState, type LapValues, type RaceStartValues } from '../lap-formula/index.ts';
 import { neutralisationsOverlapping } from '../neutralised.ts';
+import { mixedLapMs, type NeutralisedValues, type QueueState } from '../neutralised-lap/index.ts';
 import { cleanLap, stopCondition, type StopCondition } from '../slices/conditions.ts';
 import type { DriverRole } from '../slices/driven.ts';
 import { dryLaps } from '../slices/dry.ts';
@@ -73,11 +85,23 @@ export type ClosureRow = {
   fieldResidualMs: Known<number>;
   entries: EntryKey[];
   /**
-   * A window holding a modelled stop: the stop's cost over its laps as the row subtracted it (D10; FIXRUN5 test-phase
-   * type): its lane loss, its stationary time (the mixture's mean, plus a double stack's wait) and the remainder (the
-   * rest of the cost over the in- and out-lap: the out-lap's tyre part outside the pit-exit stretch).
+   * A window holding a modelled stop: the stop's cost over its laps as the row subtracted it (D10): its lane loss, its
+   * stationary time (the mixture's mean, plus a double stack's wait) and the remainder (the rest of the cost over the
+   * in- and out-lap: the out-lap's tyre part outside the pit-exit stretch; on a neutralised out-lap its green share);
+   * summed over the stops a window holds.
    */
   stop?: { laneMs: number; stationaryMs: number; remainderMs: number };
+};
+
+/**
+ * A lap's values as `closure` takes them: C1's lap values, and where the model holds them the standing start's values
+ * of the car's driver role (`start`, R82) and the track's neutralised-lap values (`neutralised`, R83; `baseMs` the lap's
+ * T). Absent: no such term (a start lap without the start term, a neutralised lap by the lap formula); unknown: a lap
+ * that needs it has no prediction (C3).
+ */
+export type ClosureLapValues = LapValues & {
+  start?: Known<RaceStartValues>;
+  neutralised?: Known<Omit<NeutralisedValues, 'baseMs'>>;
 };
 
 /** How many laps of a stint are its start (the plan: "a stint's first 3 laps"). */
@@ -89,18 +113,33 @@ const START_LAPS = 2;
 const LOSS_CURVE_KEYS: readonly EntryKey[] = [3, 6, 9, 12, 15, 20, 30].map((k) => `tyre-pace.lossCurve.${k}`);
 
 /**
- * The entries a residual in each window kind points at (the fixed table): the terms acting on that kind's laps that act
- * on no other kind's (stop: the lane loss, its split, the stop time, the out-lap's warm-up and fresh offset; stintStart:
- * warm-up and fresh offset; stint: the wear term, item 23, and the terms of every green lap; neutralised: no term holds
- * an SC's pace, so the terms of every lap; start: the standing start has no term, so the race's heavy-fuel and race-mode terms).
+ * The entries a residual in each window kind points at (the fixed table, FIXRUN5 D14): the terms acting on that kind's
+ * laps that act on no other kind's (stop: the lane loss, its split, the stop mixture's levels, jitter and odds, R87,
+ * the release gap, the out-lap's warm-up and fresh offset; stintStart: warm-up and fresh offset; stint: the wear term,
+ * item 23, and the terms of every green lap; neutralised: R83's neutralised pace; start: the standing start, R82).
  */
 const ENTRIES: Readonly<Record<WindowKind, readonly EntryKey[]>> = {
-  stop: ['pit-loss.laneMs.green', 'pit-loss.laneMs.vsc', 'pit-loss.laneMs.sc', 'pit-loss.inLapShare', 'pit-stop.stopMs', 'pit-stop.releaseGapMs', 'tyre-warmup.lap1', 'tyre-pace.freshOffset'],
+  stop: [
+    'pit-loss.laneMs.green',
+    'pit-loss.laneMs.vsc',
+    'pit-loss.laneMs.sc',
+    'pit-loss.inLapShare',
+    ...LEVEL_MS,
+    LEVEL_JITTER_MS,
+    ...LEVEL_ODDS,
+    ...DRIVER_LEVEL_ODDS,
+    'pit-stop.releaseGapMs',
+    'tyre-warmup.lap1',
+    'tyre-pace.freshOffset',
+  ],
   stintStart: ['tyre-warmup.lap1', 'tyre-warmup.lap2', 'tyre-pace.freshOffset'],
   stint: ['tyre-pace.lossScale', ...LOSS_CURVE_KEYS, 'track-evolution.fuelEffect', 'track-evolution.evolution', 'car-pace.offset', 'driver-pace.offset', 'driver-pace.raceMode'],
-  neutralised: ['session-levels.base', 'track-evolution.evolution', 'track-evolution.fuelEffect'],
-  start: ['track-evolution.fuelEffect', 'driver-pace.raceMode', 'session-levels.base'],
+  neutralised: ['race-hazard.scPaceFactor', 'race-hazard.scDeltaFactor', 'race-hazard.scQueueGapMs', 'race-hazard.vscPaceFactor'],
+  start: ['race-start.lap1Ms', 'race-start.gridSlopeMs', 'race-start.lap2Ms', 'race-start.driverMs'],
 };
+
+/** A race's first stint's (from lap 1) stintStart window: its set's laps 1–2 are the start's (no warm-up acts on them, R82), so only the fresh offset. */
+const FIRST_STINT_START: readonly EntryKey[] = ['tyre-pace.freshOffset'];
 
 const lapKey = (car: number, lap: number): string => `${car}/${lap}`;
 
@@ -179,18 +218,78 @@ export function windowsOf(projection: DeepReadonly<Projection>): Window[] {
 const meanCorner = (c: DeepReadonly<LapRecord>['wearAtStartPct']): number | null =>
   c.fl.known && c.fr.known && c.rl.known && c.rr.known ? (c.fl.value + c.fr.value + c.rl.value + c.rr.value) / 4 : null;
 
-/** A lap the model predicts: its record, values, state and start on the race clock. */
-type Predicted = { lap: DeepReadonly<LapRecord>; role: DriverRole; v: LapValues; s: LapState; startAt: Ms };
+/**
+ * Each grid-slot starter's slot (R82, C26): the race's `grid` facts, a car in the pit lane at the frame its fact
+ * describes (a `pitLane` car-location span there) a pit-lane starter (`null`).
+ */
+function gridSlotsOf(projection: DeepReadonly<Projection>): Map<number, number | null> {
+  const out = new Map<number, number | null>();
+  for (const g of projection.grid) {
+    const location = situationAt({ history: projection } as never, g.frame)[carLocationSpans.machine] ?? [];
+    out.set(g.carId, location.some((s) => s.carId === g.carId && s.kind === 'pitLane') ? null : g.slot);
+  }
+  return out;
+}
+
+/**
+ * Each current lap's queue state at its start (R83): its gap to the car that crossed the line on the same lap number
+ * last before it (the car one position ahead; `null`: none, the leader, and on lap 1, which starts at no crossing).
+ */
+function queueStates(current: readonly DeepReadonly<LapRecord>[]): Map<string, QueueState> {
+  const byLap = new Map<number, DeepReadonly<LapRecord>[]>();
+  for (const l of current) byLap.set(l.lapNumber, [...(byLap.get(l.lapNumber) ?? []), l]);
+  const out = new Map<string, QueueState>();
+  for (const laps of byLap.values()) {
+    const sorted = [...laps].sort((a, b) => a.completedAt - b.completedAt || a.frame - b.frame);
+    sorted.forEach((l, i) => {
+      // lap n's start is the car's crossing that completed lap n − 1
+      const ahead = i === 0 ? null : (sorted[i - 1] as DeepReadonly<LapRecord>);
+      out.set(lapKey(l.carId, l.lapNumber + 1), { gapAheadMs: ahead === null ? null : l.completedAt - ahead.completedAt, inQueue: false });
+    });
+  }
+  return out;
+}
+
+/**
+ * The frames a session's values are read as of (D6): frame 0 and, per lap number, the frame after the first car (the
+ * leader) completed it, ascending. A window reads its values as of the last one at or before its start: only laps
+ * before the window (out of sample), at most the laps the cars ahead completed since the leader's crossing fewer than a
+ * run at the window's start knows; one chain copy per lap of the session, not per window (run5 revision §5, speed).
+ */
+function checkpointsOf(current: readonly DeepReadonly<LapRecord>[]): number[] {
+  const first = new Map<number, number>();
+  for (const l of current) first.set(l.lapNumber, Math.min(first.get(l.lapNumber) ?? Infinity, l.frame + 1));
+  return [...new Set([0, ...first.values()])].sort((a, b) => a - b);
+}
+
+/** The last of the ascending `xs` at or before `x` (the first when none is). */
+function lastAtOrBefore(xs: readonly number[], x: number): number {
+  let lo = 0;
+  let hi = xs.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if ((xs[mid] as number) <= x) lo = mid;
+    else hi = mid - 1;
+  }
+  return xs[lo] as number;
+}
+
+/** A mixture's mean stationary time Σ p_i · level_i (R87; `stopCostOverLaps`' stationary part). */
+const meanLevelMs = (m: DeepReadonly<StopTimeMixture>): number => m.levelMs.reduce((sum, level, i) => sum + (m.probabilities[i] ?? 0) * level, 0);
+
+/** A lap the model predicts: its record, values, state, start on the race clock, the start term's values on a start lap. */
+type Predicted = { lap: DeepReadonly<LapRecord>; role: DriverRole; v: ClosureLapValues; s: LapState; startAt: Ms; start?: RaceStartValues };
 
 /**
  * Per window the closure row: what happened minus the model's terms. `values` gives a car's learned lap values for a
- * driver role on a compound (ruling Q3 a), `stop` a car's stop cost in a condition for the stopping driver's role; an
- * unknown one leaves the window out (C3).
+ * driver role on a compound as of a frame (ruling Q3 a; D6: its window's start, `undefined` for a lap in no window),
+ * `stop` a car's stop cost in a condition for the stopping driver's role as of its window's start; an unknown one
+ * leaves the window out (C3).
  */
 export function closure(
   slice: DeepReadonly<SessionSlice>,
-  values: (car: CarId, role: DriverRole, compound: ActualCompound) => Known<LapValues>,
-  stop: (car: CarId, condition: StopCondition, role: DriverRole) => Known<StopCost>,
+  values: (car: CarId, role: DriverRole, compound: ActualCompound, asOf: number | undefined) => Known<ClosureLapValues>,
+  stop: (car: CarId, condition: StopCondition, role: DriverRole, asOf: number | undefined) => Known<StopCost>,
   windows: readonly Window[],
 ): ClosureRow[] {
   const projection = slice.projection;
@@ -201,14 +300,26 @@ export function closure(
   const race = slice.kind === 'race';
   const difficulty = slice.settings.aiDifficulty;
   const crossings = new Map<string, number>(current.map((l) => [lapKey(l.carId, l.lapNumber), l.completedAt]));
+  const slots = race ? gridSlotsOf(projection) : new Map<number, number | null>();
+  const queues = queueStates(current);
 
-  // each car's values per role and compound, asked once
-  const asked = new Map<string, Known<LapValues>>();
-  const valuesOf = (car: CarId, role: DriverRole, compound: ActualCompound): Known<LapValues> => {
-    const k = `${car}/${role}/${compound}`;
+  // each lap's as-of frame (D6): the session's last checkpoint at or before its window's start (its window's first lap's
+  // first frame: after the frame its car's previous current lap described; a car's first lap from frame 0)
+  const frames = lapFrames(current);
+  const checkpoints = checkpointsOf(current);
+  const asOfLap = new Map<string, number>();
+  for (const w of windows) {
+    const from = frames.get(lapKey(w.car, w.laps[0] as number))?.from;
+    if (from !== undefined) for (const n of w.laps) asOfLap.set(lapKey(w.car, n), lastAtOrBefore(checkpoints, from));
+  }
+
+  // each car's values per role, compound and window start, asked once
+  const asked = new Map<string, Known<ClosureLapValues>>();
+  const valuesOf = (car: CarId, role: DriverRole, compound: ActualCompound, asOf: number | undefined): Known<ClosureLapValues> => {
+    const k = `${car}/${role}/${compound}/${asOf ?? '-'}`;
     let v = asked.get(k);
     if (v === undefined) {
-      v = values(car, role, compound);
+      v = values(car, role, compound, asOf);
       asked.set(k, v);
     }
     return v;
@@ -223,8 +334,20 @@ export function closure(
     const role = driverRoleAt(source, l.carId, l.frame);
     if (ws === null || we === null || role === undefined) return;
     if (role === 'ai' && !difficulty.known) return;
-    const v = valuesOf(l.carId, role, l.actualCompound);
+    const v = valuesOf(l.carId, role, l.actualCompound, asOfLap.get(lapKey(l.carId, l.lapNumber)));
     if (!v.known) return;
+    // a race's laps 1–2: the standing start at the car's grid slot (R82); a car without a grid fact has no prediction
+    let start: RaceStartValues | undefined;
+    let raceStart: LapState['raceStart'];
+    if (race && (l.lapNumber === 1 || l.lapNumber === 2)) {
+      if (!slots.has(l.carId)) return;
+      raceStart = { lap: l.lapNumber, slot: slots.get(l.carId) as number | null };
+      if (v.value.start !== undefined) {
+        if (!v.value.start.known) return;
+        start = v.value.start.value;
+      }
+    }
+    if (touchesNeutralisation(l) && v.value.neutralised !== undefined && !v.value.neutralised.known) return;
     const startAt = crossings.get(lapKey(l.carId, l.lapNumber - 1)) ?? l.completedAt - l.lapTimeMs;
     const s: LapState = {
       progressLaps: progressAt(startAt),
@@ -233,8 +356,9 @@ export function closure(
       wearPct: (ws + we) / 2,
       difficulty: role === 'ai' && difficulty.known ? difficulty.value : null,
       race,
+      ...(raceStart !== undefined && { raceStart }),
     };
-    predicted.set(lapKey(l.carId, l.lapNumber), { lap: l, role, v: v.value, s, startAt });
+    predicted.set(lapKey(l.carId, l.lapNumber), { lap: l, role, v: v.value, s, startAt, ...(start !== undefined && { start }) });
   });
 
   // the field reference of every predicted lap (R42, R46): the other cars' clean, dry laps outside warm-up windows; each
@@ -243,7 +367,7 @@ export function closure(
   const queries = new Map<string, number>();
   for (const p of predicted.values()) {
     const l = p.lap;
-    field.push({ car: l.carId, lap: l.lapNumber, startAt: p.startAt, residualMs: fullResidualMs(l.lapTimeMs, p.v, p.s), clean: cleanLap(l), ai: p.role === 'ai', warmup: warmupWindow(l, projection.stints) });
+    field.push({ car: l.carId, lap: l.lapNumber, startAt: p.startAt, residualMs: fullResidualMs(l.lapTimeMs, p.v, p.s, p.start), clean: cleanLap(l), ai: p.role === 'ai', warmup: warmupWindow(l, projection.stints) });
   }
   for (const w of windows) {
     for (const n of w.laps) {
@@ -273,34 +397,81 @@ export function closure(
   for (const d of classes.doubleStacks)
     modelled.set(lapKey(d.second.carId, d.second.lap), { stop: d.second, wait: (c) => doubleStackWaitMs(c, d.secondBoxArrival, d.firstBoxExit) });
 
+  // every stop's in- and out-lap, by car and lap: whether a window holds a lap of a stop C2 does not model
+  const stopLaps = new Map<string, DeepReadonly<PitStopRecord>>();
+  for (const s of projection.pitStops) {
+    stopLaps.set(lapKey(s.carId, s.lap), s);
+    stopLaps.set(lapKey(s.carId, s.lap + 1), s);
+  }
+
+  /** A lap's green time (the levels in it: fieldLevel · T; an out-lap of a modelled stop without warm-up and fresh offset, C2's). */
+  const greenMs = (p: Predicted, outLap: boolean): number => lapFormulaMs(outLap ? { ...p.v, warmupMs: [0, 0], freshOffset: 0 } : p.v, p.s, p.start);
+  /** A lap's neutralised share (its SC and VSC shares) where the values hold R83's term; else none (the lap formula). */
+  const sharesOf = (p: Predicted): { sc: number; vsc: number } | null => {
+    if (p.v.neutralised === undefined || !p.v.neutralised.known || !touchesNeutralisation(p.lap)) return null;
+    const ms = neutralisedMsByKind(p.lap);
+    return { sc: ms.sc / p.lap.lapTimeMs, vsc: ms.vsc / p.lap.lapTimeMs };
+  };
+
   const rows: ClosureRow[] = [];
-  for (const w of windows) {
+  windows: for (const w of windows) {
     const laps = w.laps.map((n) => predicted.get(lapKey(w.car, n)));
     if (laps.some((p) => p === undefined)) continue;
     const own = laps as Predicted[];
-    // each lap's modelled time, the levels in it (fieldLevel · T: the field residual takes the levels at 0)
-    const modelledMs: number[] = own.map((p) => lapFormulaMs(p.v, p.s));
-    if (w.kind === 'stop') {
-      const first = own[0] as Predicted;
-      const s = modelled.get(lapKey(w.car, first.lap.lapNumber)) ?? modelled.get(lapKey(w.car, first.lap.lapNumber - 1));
+    // the stops the window holds a lap of (in-lap order); one C2 does not model leaves the window out (C3)
+    const stops: { stop: DeepReadonly<PitStopRecord>; wait: (c: DeepReadonly<StopCost>) => Known<Ms> }[] = [];
+    for (const p of own) {
+      const k = lapKey(w.car, p.lap.lapNumber);
+      const s = stopLaps.get(k);
       if (s === undefined) continue;
+      const m = modelled.get(lapKey(s.carId, s.lap));
+      if (m === undefined) continue windows;
+      if (!stops.some((x) => x.stop === m.stop)) stops.push(m);
+    }
+    const outLaps = new Set(stops.map((s) => s.stop.lap + 1));
+    // each lap's modelled time: green, or on a neutralised lap mixed with R83's neutralised lap by its shares
+    const greenShare: number[] = [];
+    const modelledMs: number[] = own.map((p) => {
+      const green = greenMs(p, outLaps.has(p.lap.lapNumber));
+      const shares = sharesOf(p);
+      if (shares === null) {
+        greenShare.push(1);
+        return green;
+      }
+      greenShare.push(1 - shares.sc - shares.vsc);
+      const nv = (p.v.neutralised as { known: true; value: Omit<NeutralisedValues, 'baseMs'> }).value;
+      const queue = queues.get(lapKey(w.car, p.lap.lapNumber)) ?? { gapAheadMs: null, inQueue: false };
+      return mixedLapMs(green, shares, { ...nv, baseMs: p.v.baseMs * (1 + p.v.fieldLevel) }, queue);
+    });
+    // C2's cost of each stop, at the stop's own condition (D7), over its laps the window holds
+    let detail: ClosureRow['stop'];
+    for (const s of stops) {
       const condition = stopCondition(s.stop, current);
-      const inLap = own.find((p) => p.lap.lapNumber === s.stop.lap);
-      const outLap = own.find((p) => p.lap.lapNumber === s.stop.lap + 1);
-      const role = (inLap ?? outLap ?? first).role;
-      const cost = stop(w.car, condition, role);
-      if (!cost.known) continue;
+      const inAt = own.findIndex((p) => p.lap.lapNumber === s.stop.lap);
+      const outAt = own.findIndex((p) => p.lap.lapNumber === s.stop.lap + 1);
+      const inLap = inAt < 0 ? undefined : own[inAt];
+      const outLap = outAt < 0 ? undefined : own[outAt];
+      const first = own[0] as Predicted;
+      const cost = stop(w.car, condition, (inLap ?? outLap ?? first).role, asOfLap.get(lapKey(w.car, first.lap.lapNumber)));
+      if (!cost.known) continue windows;
       const wait = s.wait(cost.value);
-      if (!wait.known) continue;
+      if (!wait.known) continue windows;
       const lapV = (outLap ?? inLap ?? first).v;
       // the stretch ends at the out-lap's first mini-sector boundary after pit exit (round 2 ruling Q1 b; design §8)
       const over = stopCostOverLaps(cost.value, lapV, inLap?.v ?? lapV, outLap?.v ?? lapV, wait.value, pitExitBoundaryOf(source, s.stop));
-      if (!over.known) continue;
-      own.forEach((p, i) => {
-        if (p === inLap) modelledMs[i] = (modelledMs[i] as number) + over.value.inLapMs;
-        // the out-lap: C2 holds its warm-up and its fresh offset outside the stretch, so its lap formula holds neither
-        if (p === outLap) modelledMs[i] = lapFormulaMs({ ...p.v, warmupMs: [0, 0], freshOffset: 0 }, p.s) + over.value.outLapMs;
-      });
+      if (!over.known || !cost.value.laneMs.known || !cost.value.stationary.known || !cost.value.inLapShare.known) continue windows;
+      const laneMs = cost.value.laneMs.value;
+      const share = cost.value.inLapShare.value;
+      const stationaryMs = meanLevelMs(cost.value.stationary.value) + wait.value;
+      // the out-lap's tyre part outside the stretch: only on its green share (no tyre term acts on a neutralised lap, R83)
+      const remainderMs = over.value.outLapMs - (1 - share) * laneMs - stationaryMs;
+      const outShare = outAt < 0 ? 1 : (greenShare[outAt] as number);
+      if (inAt >= 0) modelledMs[inAt] = (modelledMs[inAt] as number) + over.value.inLapMs;
+      if (outAt >= 0) modelledMs[outAt] = (modelledMs[outAt] as number) + over.value.outLapMs - (1 - outShare) * remainderMs;
+      // the detail as the row subtracted it: the lane loss and stationary time over the laps it holds, the remainder
+      const lane = (inAt >= 0 ? share * laneMs : 0) + (outAt >= 0 ? (1 - share) * laneMs : 0);
+      const d = { laneMs: lane, stationaryMs: outAt >= 0 ? stationaryMs : 0, remainderMs: outAt >= 0 ? outShare * remainderMs : 0 };
+      detail = detail === undefined ? d : { laneMs: detail.laneMs + d.laneMs, stationaryMs: detail.stationaryMs + d.stationaryMs, remainderMs: detail.remainderMs + d.remainderMs };
     }
     let residualMs = 0;
     let fieldMs = 0;
@@ -312,12 +483,14 @@ export function closure(
       if (ref === undefined) fieldKnown = false;
       else fieldMs += r + p.v.baseMs * p.v.fieldLevel - ref;
     });
+    const firstStint = race && w.kind === 'stintStart' && stintFirstLap((own[0] as Predicted).lap, projection.stints) === 1;
     rows.push({
       window: w,
       car: w.car,
       residualMs,
       fieldResidualMs: fieldKnown ? known(fieldMs, 0) : unknown('notApplicable'),
-      entries: [...ENTRIES[w.kind]],
+      entries: [...(firstStint ? FIRST_STINT_START : ENTRIES[w.kind])],
+      ...(detail !== undefined && { stop: detail }),
     });
   }
   return rows;
@@ -364,33 +537,60 @@ const meanSe = (xs: readonly number[]): { mean: number; se: number } => {
   return { mean, se: Math.sqrt(ss / (n - 1) / n) };
 };
 
-function statOf(rows: readonly ClosureRow[]): ClosureStat {
+/** A cell's rows, each with its session's name. */
+type CellRows = { rows: ClosureRow[]; sessions: string[] };
+
+function statOf({ rows, sessions }: CellRows): ClosureStat {
   const own = meanSe(rows.map((r) => r.residualMs));
   const f: number[] = [];
   for (const r of rows) if (r.fieldResidualMs.known) f.push(r.fieldResidualMs.value);
   const none = unknown('notApplicable');
   const fs = f.length === 0 ? null : meanSe(f);
-  return { n: rows.length, meanMs: own.mean, seMs: own.se, fieldN: f.length, fieldMeanMs: fs === null ? none : known(fs.mean, 0), fieldSeMs: fs === null ? none : known(fs.se, 0) };
+  // the ± by session (D10): the sessions' mean residuals, each session one sample
+  const bySession = new Map<string, number[]>();
+  rows.forEach((r, i) => {
+    const name = sessions[i] as string;
+    bySession.set(name, [...(bySession.get(name) ?? []), r.residualMs]);
+  });
+  const means = [...bySession.values()].map((xs) => xs.reduce((a, x) => a + x, 0) / xs.length);
+  return {
+    n: rows.length,
+    meanMs: own.mean,
+    seMs: own.se,
+    fieldN: f.length,
+    fieldMeanMs: fs === null ? none : known(fs.mean, 0),
+    fieldSeMs: fs === null ? none : known(fs.se, 0),
+    sessions: means.length,
+    sessionSeMs: meanSe(means).se,
+  };
 }
 
-/** The report over sessions' rows: per window kind and track, and per window kind and race-length setting pooled across tracks. */
+/**
+ * The report over sessions' rows: per window kind and track, and per window kind and race-length setting pooled across
+ * tracks, each cell with its effective n and ± by session; and every session's rows (D10).
+ */
 export function closureSummary(sessions: readonly { slice: DeepReadonly<SessionSlice>; rows: readonly ClosureRow[] }[]): ClosureSummary {
-  const byTrack = new Map<string, { kind: WindowKind; track: ProfileId; rows: ClosureRow[] }>();
-  const bySetting = new Map<string, { kind: WindowKind; raceLength: RaceLength | 'unknown'; rows: ClosureRow[] }>();
+  const byTrack = new Map<string, { kind: WindowKind; track: ProfileId } & CellRows>();
+  const bySetting = new Map<string, { kind: WindowKind; raceLength: RaceLength | 'unknown' } & CellRows>();
+  const bySession: NonNullable<ClosureSummary['bySession']> = [];
   for (const { slice, rows } of sessions) {
     const track = slice.association.track;
     const raceLength = slice.settings.raceLength;
+    const name = `${slice.ref.sessionUid}/${slice.ref.weekendId}`;
+    bySession.push({ session: name, track: track ?? null, raceLength, rows: [...rows] });
     for (const r of rows) {
       const kind = r.window.kind;
       if (track !== null && track !== undefined) {
         const k = `${kind}|${track}`;
-        const cell = byTrack.get(k) ?? { kind, track, rows: [] };
+        const cell = byTrack.get(k) ?? { kind, track, rows: [], sessions: [] };
         cell.rows.push(r);
+        cell.sessions.push(name);
         byTrack.set(k, cell);
       }
       const k = `${kind}|${raceLength}`;
-      const cell = bySetting.get(k) ?? { kind, raceLength, rows: [] };
+      const cell = bySetting.get(k) ?? { kind, raceLength, rows: [], sessions: [] };
       cell.rows.push(r);
+      cell.sessions.push(name);
       bySetting.set(k, cell);
     }
   }
@@ -398,9 +598,10 @@ export function closureSummary(sessions: readonly { slice: DeepReadonly<SessionS
   return {
     byTrack: [...byTrack.values()]
       .sort((a, b) => order(a.kind) - order(b.kind) || a.track.localeCompare(b.track))
-      .map(({ kind, track, rows }) => ({ kind, track, ...statOf(rows) })),
+      .map(({ kind, track, ...cell }) => ({ kind, track, ...statOf(cell) })),
     bySetting: [...bySetting.values()]
       .sort((a, b) => order(a.kind) - order(b.kind) || a.raceLength.localeCompare(b.raceLength))
-      .map(({ kind, raceLength, rows }) => ({ kind, raceLength, ...statOf(rows) })),
+      .map(({ kind, raceLength, ...cell }) => ({ kind, raceLength, ...statOf(cell) })),
+    bySession,
   };
 }
