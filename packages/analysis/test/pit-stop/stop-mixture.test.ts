@@ -125,11 +125,11 @@ describe('R87 declarations (entry keys "Added by the run5 revision"; C62a)', () 
     ]);
   });
 
-  it("a driver role's odds: driver entries (each, both frames), logOdds, [−6, 6], 0 ± 2", () => {
+  it("a driver role's odds: driver entries (each, both frames), logOdds, [−6, 6], 0 ± 3 (range / 4)", () => {
     for (const key of DRIVER_ODDS) {
       const d = entry(key);
       expect([d.type, d.scope, d.frames, d.unit, d.range], key).toEqual(['driver', 'each', 'both', 'logOdds', [-6, 6]]);
-      expect(declared(key), key).toEqual({ value: 0, spread: 2 });
+      expect(declared(key), key).toEqual({ value: 0, spread: 3 });
     }
   });
 

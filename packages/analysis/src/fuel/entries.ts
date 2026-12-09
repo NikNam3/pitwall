@@ -171,7 +171,7 @@ export const FUEL_ENTRIES: readonly EntryDeclaration[] = withTau([
     range: [0.2, 5],
     scope: 'each',
     frames: 'both',
-    declared: { value: known(1, 0), spread: 0.5, from: { kind: 'neutral', note: "R84: a driver role's burn scatter against the field's (fitted in logs; the AI field's factor is 1, zero point ai-burn-noise-1)" } },
+    declared: { value: known(1, 0), spread: 1.2, from: { kind: 'neutral', note: "R84: a driver role's burn scatter against the field's (fitted in logs; the AI field's factor is 1, zero point ai-burn-noise-1)" } },
     kind: 1,
     levelUnit: 'dimensionless',
     between: true,
@@ -189,5 +189,5 @@ export const FUEL_NEUTRAL: NeutralValues = neutralWithTau(FUEL_ENTRIES, {
   'fuel.sc.noise': { value: 0.25, spread: 0.125, note: 'the middle of the range' },
   'fuel.vsc.noise': { value: 0.25, spread: 0.125, note: 'the middle of the range' },
   'fuel.fieldBurnNoise': { value: 0.25, spread: 0.125, note: 'the middle of the range' },
-  'fuel.driverBurnNoiseFactor': { value: 1, spread: 0.5, note: 'a factor: 1' },
+  'fuel.driverBurnNoiseFactor': { value: 1, spread: 1.2, note: 'a factor: 1' },
 });

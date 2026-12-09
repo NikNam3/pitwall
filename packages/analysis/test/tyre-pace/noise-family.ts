@@ -3,7 +3,7 @@
 // replaces its retired per-driver noise key by a **field entry** (track each, kind 1, the field's levels, parent the
 // track population's, declared as the retired key) and a **driver entry relative to the field** (driver each, a
 // `factor` [0.2, 5] fitted in logs, kind 1, the driver role's level; AI parent its zero point, a person's driver
-// defaults'; declared 1 ± 0.5). The field estimator runs in the AI stage before the driver estimator, which reads the
+// defaults'; declared 1 ± 1.2, the catalogue's neutral minimum range / 4, supervisor ruling 2026-12-09). The field estimator runs in the AI stage before the driver estimator, which reads the
 // field entry's session value (`levelReads`, R40's direction; R88). One function per family gives a driver role's
 // noise: field × driver factor, with its sensitivities to both.
 //
@@ -65,7 +65,7 @@ export function describeNoiseFamily(f: NoiseFamily): void {
       expect(declared(f.field.key)).toEqual(f.field.declared);
     });
 
-    it(`${f.driver.key}: a driver entry (each, both frames), a factor in [0.2, 5] fitted in logs, kind 1 with the driver role's level, declared 1 ± 0.5`, () => {
+    it(`${f.driver.key}: a driver entry (each, both frames), a factor in [0.2, 5] fitted in logs, kind 1 with the driver role's level, declared 1 ± 1.2 (range / 4)`, () => {
       const d = entry(f.driver.key);
       expect([d.owner, d.estimator, d.type, d.scope, d.frames, d.unit, d.range]).toEqual([f.unit, f.driver.estimator, 'driver', 'each', 'both', 'factor', [0.2, 5]]);
       expect(d.kind).toBe(1);
@@ -73,7 +73,7 @@ export function describeNoiseFamily(f: NoiseFamily): void {
       expect(d.between).toBe(true);
       expect([...d.teaches].sort()).toEqual([...f.teaches].sort());
       expect(d.conditions).toEqual([]);
-      expect(declared(f.driver.key)).toEqual({ value: 1, spread: 0.5 });
+      expect(declared(f.driver.key)).toEqual({ value: 1, spread: 1.2 });
     });
 
     it(`both are kind 1: each has its generated round and session τ (R61)`, () => {

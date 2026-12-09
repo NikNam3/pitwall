@@ -126,7 +126,7 @@ export const WEAR_FACTORS_ENTRIES: readonly EntryDeclaration[] = withTau([
     range: [0.2, 5],
     scope: 'each',
     frames: 'both',
-    declared: { value: known(1, 0), spread: 0.5, from: { kind: 'neutral', note: "R84: a driver role's wear scatter against the field's (fitted in logs; the AI field's factor is 1, zero point ai-wear-noise-1)" } },
+    declared: { value: known(1, 0), spread: 1.2, from: { kind: 'neutral', note: "R84: a driver role's wear scatter against the field's (fitted in logs; the AI field's factor is 1, zero point ai-wear-noise-1)" } },
     kind: 1,
     levelUnit: 'dimensionless',
     between: true,
@@ -141,5 +141,5 @@ export const WEAR_FACTORS_NEUTRAL: NeutralValues = neutralWithTau(WEAR_FACTORS_E
   ...Object.fromEntries(ACTUAL_COMPOUND_IDS.map((c) => [`wear-factors.trackCorrection.${c}`, FACTOR_NEUTRAL])),
   'wear-factors.driver': FACTOR_NEUTRAL,
   'wear-factors.fieldLapNoise': { value: 0.25, spread: 0.125, note: 'the middle of the range' },
-  'wear-factors.driverLapNoiseFactor': { value: 1, spread: 0.5, note: 'a factor: 1' },
+  'wear-factors.driverLapNoiseFactor': { value: 1, spread: 1.2, note: 'a factor: 1' },
 });

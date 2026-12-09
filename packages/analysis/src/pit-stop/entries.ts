@@ -33,7 +33,7 @@ const levelEntry = (i: number): EntryDeclaration => ({
   declared: {
     value: known(LEVEL_DECLARED[i] as number, 0),
     spread: 300,
-    from: { kind: 'research', note: `R87 (run5 revision §2.4): the game's routine stationary times cluster at three levels; level ${i + 1} of them, in level order` },
+    from: { kind: 'research', note: `research 28 §2 (R87, run5 revision §2.4): the game's routine stationary times cluster at three levels; level ${i + 1} of them, in level order` },
   },
   kind: 1,
   between: true,
@@ -52,7 +52,7 @@ const trackOddsEntry = (i: number): EntryDeclaration => ({
   declared: {
     value: known(ODDS_DECLARED[i] as number, 0),
     spread: 1,
-    from: { kind: 'research', note: `R87 (run5 revision §2.4): the log-odds of level ${i + 1} against level 3 of an AI routine stop on the track; the race's shift is its session level` },
+    from: { kind: 'research', note: `research 28 §2 (R87, run5 revision §2.4): the log-odds of level ${i + 1} against level 3 of an AI routine stop on the track; the race's shift is its session level` },
   },
   kind: 1,
   between: true,
@@ -71,7 +71,7 @@ const driverOddsEntry = (i: number): EntryDeclaration => ({
   frames: 'both',
   declared: {
     value: known(0, 0),
-    spread: 2,
+    spread: 3,
     from: { kind: 'neutral', note: `R87: a driver role's log-odds of level ${i + 1} against level 3 relative to the track's (an AI driver's parent its zero point, ai-stop-odds-${i + 1}-0)` },
   },
   kind: 1,
@@ -92,7 +92,7 @@ export const PIT_STOP_ENTRIES: readonly EntryDeclaration[] = withTau([
     unit: 'ms',
     range: [0, 500],
     scope: 'each',
-    declared: { value: known(20, 0), spread: 20, from: { kind: 'research', note: "R87 (run5 revision §2.4): a routine stop's spread around its level's time" } },
+    declared: { value: known(20, 0), spread: 20, from: { kind: 'research', note: "research 28 §2 (R87, run5 revision §2.4): a routine stop's spread around its level's time" } },
     kind: 1,
     between: true,
     teaches: ['race'],

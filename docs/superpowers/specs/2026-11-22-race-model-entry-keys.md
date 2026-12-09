@@ -82,29 +82,29 @@ Readers move to the new keys (run5 revision §2.5): `tyre-pace.lapNoiseMs` (car-
 
 ## Added by the run5 revision
 
-Run5 revision §2–§3 (R82–R87). FIXRUN5 declared them in the catalogue; their rows are in §1 (keys), §2 (defaults and expected values), §3 (parents) and, for a research default, §4, each kind-1 entry with its generated τ keys by the rules above (this table keeps the revision's statement); `–` = not stated by the revision, set by FIXRUN5's catalogue. Every new entry is learned in the chain's two stages: a track or tyre value on AI-driven frames in the AI stage, an AI driver's in the AI stage, a person's and driver defaults' in the human stage.
+Run5 revision §2–§3 (R82–R87). FIXRUN5 declared them in the catalogue; their rows are in §1 (keys), §2 (defaults and expected values), §3 (parents) and, for a research default, §4, each kind-1 entry with its generated τ keys by the rules above (this table keeps the revision's statement, except the neutral spreads the supervisor widened to the catalogue's minimum, each marked); `–` = not stated by the revision, set by FIXRUN5's catalogue. Every new entry is learned in the chain's two stages: a track or tyre value on AI-driven frames in the AI stage, an AI driver's in the AI stage, a person's and driver defaults' in the human stage.
 
 | Key | Meaning (run5 revision) | Owner unit | Profile type | Scope | Holder | Frames | Kind | Estimator | Unit | Range | Declared default | Parents |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `race-start.lap1Ms` | race lap 1's extra time at grid slot 1 (§2.1, R82) | `race-start` | track | each | – | – | 1 | `race-start.lap1` (block with `race-start.gridSlopeMs`) | ms | – | 1500 ± 3000 (research: run5 closure, per lap +1.4…+3.1 s); expected none known yet | track = track:population · same; trackPopulation = null |
 | `race-start.gridSlopeMs` | lap 1's extra time per slot behind slot 1: `lap1Ms + gridSlopeMs · (slot − 1)` (§2.1, R82) | `race-start` | track | population | `track:population` | – | 2 (in `race-start.lap1Ms`'s term) | `race-start.lap1` | msPerSlot | – | 384 ± 200 (research: `diag.md` §3); expected 384, never in a test | 0 |
 | `race-start.lap2Ms` | race lap 2's extra time (§2.1, R82) | `race-start` | track | each | – | – | 1 | `race-start.lap2` | ms | – | 1500 ± 3000 (as `lap1Ms`) | track = track:population · same; trackPopulation = null |
-| `race-start.driverMs` | a driver role's own start, against the field's lap 1 at its slot (§2.1, R82; one event per race, its levels at the population's τ) | `race-start` | driver | each | – | both | 1 | `race-start.driver` | ms | – | 0 ± 1000 | aiDriver = zeroPoint ai-start-0; person = driver:defaults · same |
+| `race-start.driverMs` | a driver role's own start, against the field's lap 1 at its slot (§2.1, R82; one event per race, its levels at the population's τ) | `race-start` | driver | each | – | both | 1 | `race-start.driver` | ms | – | 0 ± 2500 (supervisor ruling 2026-12-09: catalogue minimum range / 4) | aiDriver = zeroPoint ai-start-0; person = driver:defaults · same |
 | `race-hazard.scPaceFactor` | the SC queue's lap, a factor of the race's base lap `T_s` (§2.2, R83) | `race-hazard` | track | each | – | – | 1 | `race-hazard.sc-pace` | factor | [1, 2] | 1.27 ± 0.15 (today's `scPaceFactor`, SP4.3) | track = track:population · same; trackPopulation = null |
-| `race-hazard.scDeltaFactor` | the lap a car runs while it closes up to the queue (§2.2, R83) | `race-hazard` | track | each | – | – | 1 | `race-hazard.sc-delta` | factor | [1, 2] | 1.10 ± 0.15 (neutral: between green and SC pace) | track = track:population · same; trackPopulation = null |
+| `race-hazard.scDeltaFactor` | the lap a car runs while it closes up to the queue (§2.2, R83) | `race-hazard` | track | each | – | – | 1 | `race-hazard.sc-delta` | factor | [1, 2] | 1.10 ± 0.25 (neutral: between green and SC pace; supervisor ruling 2026-12-09: catalogue minimum range / 4) | track = track:population · same; trackPopulation = null |
 | `race-hazard.scQueueGapMs` | the gap each car keeps to the car ahead in the queue (§2.2, R83) | `race-hazard` | track | each | – | – | 1 | `race-hazard.sc-queue` | ms | [0, 3000] | 800 ± 800 (neutral) | track = track:population · same; trackPopulation = null |
 | `race-hazard.vscPaceFactor` | a VSC lap, a factor of `T_s` (§2.2, R83) | `race-hazard` | track | each | – | – | 1 | `race-hazard.vsc-pace` | factor | [1, 2] | 1.19 ± 0.15 (today's `vscPaceFactor`, SP4.3) | track = track:population · same; trackPopulation = null |
 | `tyre-pace.fieldLapNoiseMs` | the field's clean-lap scatter around its state's prediction, pooled over the session's AI roles (§2.3, R84) | `tyre-pace` | track | each | – | – | 1 | `tyre-pace.field-lap-noise` | ms | [0, 1000] | 500 ± 250 (neutral; declared as the retired key's) | track = track:population · same; trackPopulation = null |
-| `tyre-pace.driverLapNoiseFactor` | a driver role's lap scatter against the field's (§2.3, R84) | `tyre-pace` | driver | each | – | both | 1 | `tyre-pace.driver-lap-noise` | factor | – | 1 ± 0.5 | aiDriver = zeroPoint ai-lap-noise-1; person = driver:defaults · same |
+| `tyre-pace.driverLapNoiseFactor` | a driver role's lap scatter against the field's (§2.3, R84) | `tyre-pace` | driver | each | – | both | 1 | `tyre-pace.driver-lap-noise` | factor | – | 1 ± 1.2 (supervisor ruling 2026-12-09: catalogue minimum range / 4) | aiDriver = zeroPoint ai-lap-noise-1; person = driver:defaults · same |
 | `wear-factors.fieldLapNoise` | the field's log scatter of one lap's wear around its prediction, centred per driver and compound, pooled over the session's AI roles (§2.3, R84); no race-length condition, as the retired key | `wear-factors` | track | each | – | – | 1 | `wear-factors.field-lap-noise` | dimensionless | [0, 0.5] | declared as the retired key's | track = track:population · same; trackPopulation = null |
-| `wear-factors.driverLapNoiseFactor` | a driver role's wear scatter against the field's (§2.3, R84) | `wear-factors` | driver | each | – | both | 1 | `wear-factors.driver-lap-noise` | factor | – | 1 ± 0.5 | aiDriver = zeroPoint ai-wear-noise-1; person = driver:defaults · same |
+| `wear-factors.driverLapNoiseFactor` | a driver role's wear scatter against the field's (§2.3, R84) | `wear-factors` | driver | each | – | both | 1 | `wear-factors.driver-lap-noise` | factor | – | 1 ± 1.2 (supervisor ruling 2026-12-09: catalogue minimum range / 4) | aiDriver = zeroPoint ai-wear-noise-1; person = driver:defaults · same |
 | `fuel.fieldBurnNoise` | the field's log scatter of a lap's burn around the driver's own session mean, pooled over the session's AI roles (§2.3, R84) | `fuel` | track | each | – | – | 1 | `fuel.field-burn-noise` | dimensionless | – | declared as the retired key's | track = track:population · same; trackPopulation = null |
-| `fuel.driverBurnNoiseFactor` | a driver role's burn scatter against the field's (§2.3, R84) | `fuel` | driver | each | – | both | 1 | `fuel.driver-burn-noise` | factor | – | 1 ± 0.5 | aiDriver = zeroPoint ai-burn-noise-1; person = driver:defaults · same |
+| `fuel.driverBurnNoiseFactor` | a driver role's burn scatter against the field's (§2.3, R84) | `fuel` | driver | each | – | both | 1 | `fuel.driver-burn-noise` | factor | – | 1 ± 1.2 (supervisor ruling 2026-12-09: catalogue minimum range / 4) | aiDriver = zeroPoint ai-burn-noise-1; person = driver:defaults · same |
 | `pit-stop.levelMs.<i>` (i = 1, 2, 3; level 1 < level 2 < level 3) | level i's stationary time (§2.4, R87) | `pit-stop` | track | each | – | – | 1 | `pit-stop.stop-levels` (block with `pit-stop.levelJitterMs`) | ms | – | 2500, 2900, 3330, each ± 300 (research: `diag.md` §2; distinct starts, also for the from-neutral check) | track = track:population · same; trackPopulation = null |
 | `pit-stop.levelJitterMs` | a stop's scatter around its level (§2.4, R87) | `pit-stop` | track | each | – | – | 1 | `pit-stop.stop-levels` | ms | – | 20 ± 20 (research: `diag.md` §2) | track = track:population · same; trackPopulation = null |
 | `pit-stop.levelOdds.<i>` (i = 1, 2) | the track's baseline log-odds of level i against level 3; the race's shift is its session level, a once-per-race draw (§2.4, R87) | `pit-stop` | track | each | – | – | 1 | `pit-stop.stop-odds` | logOdds | – | −1.58, −1.33, each ± 1 (research: `diag.md` §2's shares) | track = track:population · same; trackPopulation = null |
-| `pit-stop.driverLevelOdds.<i>` (i = 1, 2) | a driver role's log-odds of level i against level 3, relative to the track's (§2.4, R87) | `pit-stop` | driver | each | – | both | 1 | `pit-stop.driver-stop-odds` | logOdds | – | 0 ± 2 | aiDriver = zeroPoint ai-stop-odds-0; person = driver:defaults · same |
-| `pit-loss.laneMs.noise` | the robust spread of a session's lane losses around their centre, as `pit-loss.inLapShare.noise`; teaches races (§2.4, R87) | `pit-loss` | track | each | – | – | 1 | `pit-loss.lane-noise` | ms | [0, 3000] | 500 ± 500 (neutral) | track = track:population · same; trackPopulation = null |
+| `pit-stop.driverLevelOdds.<i>` (i = 1, 2) | a driver role's log-odds of level i against level 3, relative to the track's (§2.4, R87) | `pit-stop` | driver | each | – | both | 1 | `pit-stop.driver-stop-odds` | logOdds | – | 0 ± 3 (supervisor ruling 2026-12-09: catalogue minimum range / 4) | aiDriver = zeroPoint ai-stop-odds-0; person = driver:defaults · same |
+| `pit-loss.laneMs.noise` | the robust spread of a session's lane losses around their centre, as `pit-loss.inLapShare.noise`; teaches races (§2.4, R87) | `pit-loss` | track | each | – | – | 1 | `pit-loss.lane-noise` | ms | [0, 3000] | 500 ± 750 (neutral; supervisor ruling 2026-12-09: catalogue minimum range / 4) | track = track:population · same; trackPopulation = null |
 | `<key>.fileCorrection`, for `<key>` = `pit-loss.laneMs.green`, `.vsc`, `.sc`, `pit-loss.inLapShare` | a learned correction of the committed file's statement (§3, R85; generated, the file layer rule above) | `pit-loss` | track | population | `track:population` | – | 3 | the entry's | factor (`inLapShare`: logOdds) | – | 1 ± 0.3 (neutral; `inLapShare`: 0 ± 1) | 1× (`inLapShare`: 0) |
 | `<key>.fileTauBetween`, for the same `<key>` | the spread of filed tracks around their corrected file value (§3, R85; generated) | `pit-loss` | track | population | `track:population` | – | 3 | the entry's | as `<key>.tauBetween` | – | as `<key>.tauBetween`'s declared default | – |
 
@@ -683,7 +683,7 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `fuel.fieldBurnNoise.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `fuel.fieldBurnNoise.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `fuel.fieldBurnNoise.tauBetween` | dimensionless | [0, 0.25] | 0.0625 ± 0.0625 (neutral) | 0.0625 ± 0.0625 | none known yet |
-| `fuel.driverBurnNoiseFactor` | factor | [0.2, 5] | 1 ± 0.5 (neutral) | 1 ± 0.5 | none known yet |
+| `fuel.driverBurnNoiseFactor` | factor | [0.2, 5] | 1 ± 1.2 (neutral) | 1 ± 1.2 | none known yet |
 | `fuel.driverBurnNoiseFactor.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `fuel.driverBurnNoiseFactor.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `fuel.driverBurnNoiseFactor.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
@@ -819,13 +819,13 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `pit-stop.levelOdds.2.tauSession` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
 | `pit-stop.levelOdds.2.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-stop.levelOdds.2.tauBetween` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
-| `pit-stop.driverLevelOdds.1` | logOdds | [-6, 6] | 0 ± 2 (neutral) | 0 ± 3 | none known yet (AI drivers at the zero point; humans always at level 1, research 28 §2) |
+| `pit-stop.driverLevelOdds.1` | logOdds | [-6, 6] | 0 ± 3 (neutral) | 0 ± 3 | none known yet (AI drivers at the zero point; humans always at level 1, research 28 §2) |
 | `pit-stop.driverLevelOdds.1.tauRound` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
 | `pit-stop.driverLevelOdds.1.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-stop.driverLevelOdds.1.tauSession` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
 | `pit-stop.driverLevelOdds.1.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-stop.driverLevelOdds.1.tauBetween` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
-| `pit-stop.driverLevelOdds.2` | logOdds | [-6, 6] | 0 ± 2 (neutral) | 0 ± 3 | none known yet (AI drivers at the zero point; humans always at level 1, research 28 §2) |
+| `pit-stop.driverLevelOdds.2` | logOdds | [-6, 6] | 0 ± 3 (neutral) | 0 ± 3 | none known yet (AI drivers at the zero point; humans always at level 1, research 28 §2) |
 | `pit-stop.driverLevelOdds.2.tauRound` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
 | `pit-stop.driverLevelOdds.2.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `pit-stop.driverLevelOdds.2.tauSession` | logOdds | [0, 6] | 1.5 ± 1.5 (neutral) | 1.5 ± 1.5 | none known yet |
@@ -969,7 +969,7 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `tyre-pace.fieldLapNoiseMs.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `tyre-pace.fieldLapNoiseMs.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `tyre-pace.fieldLapNoiseMs.tauBetween` | ms | [0, 500] | 125 ± 125 (neutral) | 125 ± 125 | none known yet |
-| `tyre-pace.driverLapNoiseFactor` | factor | [0.2, 5] | 1 ± 0.5 (neutral) | 1 ± 0.5 | none known yet |
+| `tyre-pace.driverLapNoiseFactor` | factor | [0.2, 5] | 1 ± 1.2 (neutral) | 1 ± 1.2 | none known yet |
 | `tyre-pace.driverLapNoiseFactor.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `tyre-pace.driverLapNoiseFactor.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `tyre-pace.driverLapNoiseFactor.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
@@ -1069,7 +1069,7 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `wear-factors.fieldLapNoise.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `wear-factors.fieldLapNoise.tauSession.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `wear-factors.fieldLapNoise.tauBetween` | dimensionless | [0, 0.25] | 0.0625 ± 0.0625 (neutral) | 0.0625 ± 0.0625 | none known yet |
-| `wear-factors.driverLapNoiseFactor` | factor | [0.2, 5] | 1 ± 0.5 (neutral) | 1 ± 0.5 | none known yet |
+| `wear-factors.driverLapNoiseFactor` | factor | [0.2, 5] | 1 ± 1.2 (neutral) | 1 ± 1.2 | none known yet |
 | `wear-factors.driverLapNoiseFactor.tauRound` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |
 | `wear-factors.driverLapNoiseFactor.tauRound.tauBetween` | dimensionless | [0, 2] | 0.5 ± 0.5 (neutral) | 0.5 ± 0.5 | none known yet |
 | `wear-factors.driverLapNoiseFactor.tauSession` | dimensionless | [0, 1] | 0.25 ± 0.25 (neutral) | 0.25 ± 0.25 | none known yet |

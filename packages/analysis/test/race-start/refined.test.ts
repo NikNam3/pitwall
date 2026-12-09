@@ -59,8 +59,12 @@ const tFactor = NU_NORMAL / (NU_NORMAL - 2);
 /** An ms level's widening: √(total² + τ_W² + τ_S² · ν / (ν − 2)). */
 const widened = (l: { total: number; tauRound: number; tauSession: number }): number => Math.sqrt(l.total ** 2 + l.tauRound ** 2 + l.tauSession ** 2 * tFactor);
 
-/** Each car's own start on lap 1 (ms): this file's own. */
-const OWN = (c: number): number => 350 * (c - 4.5);
+/**
+ * Each car's own start on lap 1 (ms): this file's own. Every one at least 600 ms from 0, well above the lap noise
+ * (150 ms), so one lap identifies its sign in any seed; alternating in sign, so they sum to 0 (the track's lap 1 stays
+ * the planted one).
+ */
+const OWN = (c: number): number => (c % 2 === 0 ? -1 : 1) * (600 + 150 * Math.floor(c / 2));
 
 /** `key` at `l` with its τs (and, on a population, their between spreads). */
 const levelled = (key: EntryKey, l: { value: number; total: number; tauRound: number; tauSession: number }, population = false): Record<EntryKey, ProfileValue> => ({

@@ -240,7 +240,7 @@ export const TYRE_PACE_ENTRIES: readonly EntryDeclaration[] = withTau([
     frames: 'both',
     declared: {
       value: known(1, 0),
-      spread: 0.5,
+      spread: 1.2,
       from: { kind: 'neutral', note: "R84: a driver role's lap scatter against the field's (fitted in logs; the AI field's factor is 1, zero point ai-lap-noise-1)" },
     },
     kind: 1,
@@ -299,7 +299,7 @@ export const TYRE_PACE_NEUTRAL: NeutralValues = neutralWithTau(TYRE_PACE_ENTRIES
   'tyre-pace.lossCurve.30': { value: 0, spread: 1500, note: 'a loss: 0' },
   'tyre-pace.lossScale': { value: 1, spread: 0.7, note: 'a factor: 1' },
   'tyre-pace.fieldLapNoiseMs': { value: 500, spread: 250, note: 'the middle of the range' },
-  'tyre-pace.driverLapNoiseFactor': { value: 1, spread: 0.5, note: 'a factor: 1' },
+  'tyre-pace.driverLapNoiseFactor': { value: 1, spread: 1.2, note: 'a factor: 1' },
   'tyre-pace.freshOffset.spread': { value: 0.0375, spread: 0.01875, note: 'the middle of the range' },
   'tyre-pace.lossCurve.spread': { value: 0.25, spread: 0.125, note: 'the middle of the range' },
 });

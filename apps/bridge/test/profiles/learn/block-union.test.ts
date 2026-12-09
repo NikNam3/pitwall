@@ -86,12 +86,20 @@ describe('D4: a block fits as one group over the union of its sessions (run5 rev
     }
   });
 
-  it('the planted γ and evolution come back', () => {
+  // evolution: one race-length setting per track, so a track's value is honestly pooled toward the population; the
+  // check is recovery within 2 of its reported total spreads, and an honest spread: narrower than the prior's (the
+  // data taught something)
+  it('the planted γ and evolution come back (evolution within 2 reported spreads, its spread narrower than the prior’s)', () => {
     for (const t of PLANTED) {
       const gamma = num(result.values[t.track as ProfileId]?.[FUEL_EFFECT]);
-      const evolution = num(result.values[t.track as ProfileId]?.[EVOLUTION]);
+      const evo = result.values[t.track as ProfileId]?.[EVOLUTION];
+      const evolution = num(evo);
+      const total = evo?.total ?? Infinity;
+      const prior = declared(t.track as ProfileId, EVOLUTION)?.total;
       expect(Math.abs(gamma - t.gamma), `${t.track} γ ${gamma} vs ${t.gamma}`).toBeLessThan(0.25 * t.gamma);
-      expect(Math.abs(evolution - t.evolution), `${t.track} evolution ${evolution} vs ${t.evolution}`).toBeLessThan(0.35 * Math.abs(t.evolution));
+      expect(Math.abs(evolution - t.evolution), `${t.track} evolution ${evolution} vs ${t.evolution}, total ${total}`).toBeLessThanOrEqual(2 * total);
+      expect(prior, `${t.track} evolution's prior`).toBeDefined();
+      expect(total, `${t.track} evolution's total ${total} vs the prior's ${prior}`).toBeLessThan(prior ?? 0);
     }
   });
 
