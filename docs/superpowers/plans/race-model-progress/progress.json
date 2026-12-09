@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-09T14:37+01:00",
+  "updated": "2026-12-09T14:47+01:00",
   "branch": "race-model/integ",
   "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
   "plans": [
@@ -397,8 +397,8 @@
         {
           "id": "FX-CHAIN",
           "name": "FIXRUN5 chain",
-          "state": "test",
-          "updated": "2026-12-08T15:36+01:00"
+          "state": "implement",
+          "updated": "2026-12-09T14:47+01:00"
         },
         {
           "id": "FX-CHECK",
@@ -409,14 +409,14 @@
         {
           "id": "FX-TERMS",
           "name": "FIXRUN5 terms",
-          "state": "test",
-          "updated": "2026-12-08T15:36+01:00"
+          "state": "implement",
+          "updated": "2026-12-09T14:47+01:00"
         },
         {
           "id": "FX-NOISE",
           "name": "FIXRUN5 noise",
-          "state": "test",
-          "updated": "2026-12-08T15:36+01:00"
+          "state": "implement",
+          "updated": "2026-12-09T14:47+01:00"
         },
         {
           "id": "H3",
