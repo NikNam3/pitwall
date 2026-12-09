@@ -25,7 +25,7 @@ const trackLap = (key: string, estimator: string, range: readonly [number, numbe
 });
 
 export const RACE_START_ENTRIES: readonly EntryDeclaration[] = withTau([
-  trackLap('race-start.lap1Ms', 'race-start.lap1', [-3000, 15000], 'run5 closure: the model 1.4–3.1 s per lap too optimistic over race laps 1–2 on every track; expected none known yet'),
+  trackLap('race-start.lap1Ms', 'race-start.lap1', [-3000, 15000], 'research 28 §5 (the run5 closure): the model 1.4–3.1 s per lap too optimistic over race laps 1–2 on every track; expected none known yet'),
   {
     key: 'race-start.gridSlopeMs',
     type: 'track',
@@ -35,15 +35,15 @@ export const RACE_START_ENTRIES: readonly EntryDeclaration[] = withTau([
     range: [0, 1500],
     scope: 'population',
     holder: 'track:population',
-    declared: { value: known(384, 0), spread: 200, from: { kind: 'research', note: 'run5 diag.md §3: lap 1 grows about 384 ± 23 ms per grid slot net of pace (220 cars, 12 races)' } },
-    expected: { value: 384, source: 'run5 diag.md §3 (220 cars, 12 races)' },
+    declared: { value: known(384, 0), spread: 200, from: { kind: 'research', note: 'research 28 §3: lap 1 grows about 384 ± 23 ms per grid slot net of pace (220 cars, 12 races)' } },
+    expected: { value: 384, source: 'research 28 §3 (220 cars, 12 races)' },
     kind: 2,
     in: 'race-start.lap1Ms',
     between: false,
     teaches: ['race'],
     conditions: [],
   },
-  trackLap('race-start.lap2Ms', 'race-start.lap2', [-3000, 10000], 'as race-start.lap1Ms: the run5 closure’s start windows; expected none known yet'),
+  trackLap('race-start.lap2Ms', 'race-start.lap2', [-3000, 10000], 'as race-start.lap1Ms: research 28 §5, the run5 closure’s start windows; expected none known yet'),
   {
     key: 'race-start.driverMs',
     type: 'driver',
