@@ -61,10 +61,10 @@ export const RACE_START_ENTRIES: readonly EntryDeclaration[] = withTau([
   },
 ]);
 
-/** The neutral starts (entry keys "Neutral starts"): offsets and slopes 0, each spread at least the range / 4. */
+/** The neutral starts (entry keys "Neutral starts"): offsets and slopes 0, each spread the range / 4; `driverMs`, a neutral default, its own. */
 export const RACE_START_NEUTRAL: NeutralValues = neutralWithTau(RACE_START_ENTRIES, {
   'race-start.lap1Ms': { value: 0, spread: 4500, note: 'an offset: 0' },
   'race-start.gridSlopeMs': { value: 0, spread: 375, note: 'a slope: 0' },
   'race-start.lap2Ms': { value: 0, spread: 3250, note: 'an offset: 0' },
-  'race-start.driverMs': { value: 0, spread: 2500, note: 'an offset: 0' },
+  'race-start.driverMs': { value: 0, spread: 1000, note: 'a neutral default is its own neutral start: an offset, 0' },
 });

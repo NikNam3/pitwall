@@ -108,7 +108,7 @@ const PACE_ENTRIES: readonly EntryDeclaration[] = [
   pace('race-hazard.scPaceFactor', 'race-hazard.sc-pace', {
     unit: 'factor',
     range: [1, 2],
-    declared: { value: known(1.27, 0), spread: 0.15, from: { kind: 'research', note: "run5 revision §2.2 (R83): today's scPaceFactor (SP4.3), the SC queue's lap over the green lap" } },
+    declared: { value: known(1.27, 0), spread: 0.15, from: { kind: 'research', note: "run5 revision §2.2 (R83): today's scPaceFactor (SP4.3; research 19 §2: 123 SC laps, 4 SCs in 4 races), the SC queue's lap over the green lap" } },
   }),
   pace('race-hazard.scDeltaFactor', 'race-hazard.sc-delta', {
     unit: 'factor',
@@ -123,7 +123,7 @@ const PACE_ENTRIES: readonly EntryDeclaration[] = [
   pace('race-hazard.vscPaceFactor', 'race-hazard.vsc-pace', {
     unit: 'factor',
     range: [1, 2],
-    declared: { value: known(1.19, 0), spread: 0.15, from: { kind: 'research', note: "run5 revision §2.2 (R83): today's vscPaceFactor (SP4.3), a VSC lap over the green lap" } },
+    declared: { value: known(1.19, 0), spread: 0.15, from: { kind: 'research', note: "run5 revision §2.2 (R83): today's vscPaceFactor (SP4.3; research 19 §2: 70 partial VSC laps, 3 VSCs, wet only), a VSC lap over the green lap" } },
   }),
 ];
 
@@ -137,7 +137,7 @@ export const RACE_HAZARD_NEUTRAL: NeutralValues = neutralWithTau(RACE_HAZARD_ENT
   'race-hazard.scLaps.noise': { value: 1.25, spread: 1.25, note: 'the middle of the range' },
   'race-hazard.vscLaps.noise': { value: 1.25, spread: 1.25, note: 'the middle of the range' },
   'race-hazard.scPaceFactor': { value: 1.5, spread: 0.25, note: 'the middle of the range' },
-  'race-hazard.scDeltaFactor': { value: 1.5, spread: 0.25, note: 'the middle of the range' },
-  'race-hazard.scQueueGapMs': { value: 1500, spread: 750, note: 'the middle of the range' },
+  'race-hazard.scDeltaFactor': { value: 1.1, spread: 0.15, note: 'a neutral default is its own neutral start: between the green lap and the SC pace' },
+  'race-hazard.scQueueGapMs': { value: 800, spread: 800, note: 'a neutral default is its own neutral start: a gap of under a second, ± itself' },
   'race-hazard.vscPaceFactor': { value: 1.5, spread: 0.25, note: 'the middle of the range' },
 });

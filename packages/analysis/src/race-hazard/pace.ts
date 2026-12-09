@@ -30,6 +30,7 @@ import { currentLaps, isPerRaceLength, type EntryKey, type LapRecord, type Paren
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
 import { dropTail } from '../shared/estimation/matrix.ts';
+import { neutralisedMsByKind } from '../lap-classes/index.ts';
 import { keysOf } from '../race-interaction/pooling.ts';
 import { entriesOf, kind1Stage, refOf, refOfSlice, roleAt, type Group } from '../tyre-pace/common.ts';
 import { RACE_HAZARD_CONFIG } from './config.ts';
@@ -67,6 +68,9 @@ const knobsOf = (ctx: EstimatorCtx): { maxGap: number; maxChange: number } => {
   return { maxGap: c.scQueueMaxGapMs, maxChange: c.scQueueMaxGapChangeMs };
 };
 
+/** Whether the whole lap ran under `kind`: its time under it (`lap-classes`' `neutralisedMsByKind`, C43) is its lap time. */
+const fully = (l: DeepReadonly<LapRecord>, kind: 'sc' | 'vsc'): boolean => l.lapTimeMs > 0 && neutralisedMsByKind(l)[kind] >= l.lapTimeMs;
+
 /** One race's statistic (see the header). */
 function measurePace(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx): PaceStat {
   const session: Omit<PaceSession, 'sc' | 'vsc'> = { ref: refOfSlice(slice), round: slice.round, track: slice.association.track ?? null, raceLength: slice.settings.raceLength };
@@ -75,7 +79,7 @@ function measurePace(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx): Pace
   const crossed = new Map<string, number>(laps.map((l) => [`${l.positionAtEnd}|${l.lapNumber}`, l.completedAt]));
   const at = (position: number, lap: number): number | undefined => crossed.get(`${position}|${lap}`);
   const { maxGap, maxChange } = knobsOf(ctx);
-  const fullSc = laps.filter((l) => l.scShare >= 1);
+  const fullSc = laps.filter((l) => fully(l, 'sc'));
   // the gap rule per position and lap; then the chain from the leader, position by position
   const rule = new Map<string, boolean>();
   const gapEnd = new Map<string, number | null>();
@@ -107,7 +111,7 @@ function measurePace(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx): Pace
   const sc: ScLap[] = fullSc
     .filter(teaching)
     .map((l) => ({ lap: l.lapNumber, ms: l.lapTimeMs, queue: queueLap(l.positionAtEnd, l.lapNumber), ahead: l.positionAtEnd > 1, gapEndMs: gapEnd.get(`${l.positionAtEnd}|${l.lapNumber}`) ?? null }));
-  const vsc = laps.filter((l) => l.vscShare >= 1 && teaching(l)).map((l) => l.lapTimeMs);
+  const vsc = laps.filter((l) => fully(l, 'vsc') && teaching(l)).map((l) => l.lapTimeMs);
   return [{ ...session, sc, vsc }];
 }
 
