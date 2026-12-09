@@ -191,12 +191,14 @@ describe('race-start-refined (unitRefinedCalculator over lap1, lap2, driver)', (
     expect(at(out, TRACK, KEYS.lap2)).toEqual(at(before, TRACK, KEYS.lap2));
   });
 
-  it('lap 2 done: the track’s lap2Ms moves toward the planted lap 2, within 2 reported spreads', () => {
+  // lap 2's bound is 3 reported spreads, as the estimator tests': one race's lap-2 noise mean lands beyond 2 spreads in
+  // about 1 seed in 20 (a probe over 24 seeds: z mean 0.25 ± 0.22, sd 1.07), this file's seed among them.
+  it('lap 2 done: the track’s lap2Ms moves toward the planted lap 2, within 3 reported spreads', () => {
     expectUnits();
     const out = runUnit(raceView({ upTo: 2 }));
     const l2 = at(out, TRACK, KEYS.lap2);
     expect((num(l2) - LEARNED_TRACK.value) / (START.lap2Ms - LEARNED_TRACK.value), `lap2 ${num(l2)} toward ${START.lap2Ms}`).toBeGreaterThan(0.5);
-    expect(Math.abs(num(l2) - START.lap2Ms), `lap2 ${num(l2)}`).toBeLessThanOrEqual(2 * l2.total);
+    expect(Math.abs(num(l2) - START.lap2Ms), `lap2 ${num(l2)}`).toBeLessThanOrEqual(3 * l2.total);
   });
 
   it('lap 1 done: each AI driver’s driverMs moves toward its own planted start, within 2 reported spreads; laps after lap 1 move it no further', () => {
@@ -217,9 +219,10 @@ describe('race-start-refined (unitRefinedCalculator over lap1, lap2, driver)', (
     const tS = T * 1.005;
     const right = runUnit(raceView({ tMs: tS, levelT: tS }));
     const stale = runUnit(raceView({ tMs: tS, levelT: T }));
-    for (const [key, planted] of [[KEYS.lap1, START.lap1Ms], [KEYS.lap2, START.lap2Ms]] as const) {
+    // lap 2 within 3 reported spreads, as the test above
+    for (const [key, planted, spreads] of [[KEYS.lap1, START.lap1Ms, 2], [KEYS.lap2, START.lap2Ms, 3]] as const) {
       const r = at(right, TRACK, key);
-      expect(Math.abs(num(r) - planted), `${key} at E's session value: ${num(r)}`).toBeLessThanOrEqual(2 * r.total);
+      expect(Math.abs(num(r) - planted), `${key} at E's session value: ${num(r)}`).toBeLessThanOrEqual(spreads * r.total);
       expect(num(at(stale, TRACK, key)) - num(r), key).toBeGreaterThan(200);
     }
   });

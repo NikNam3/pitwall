@@ -423,10 +423,11 @@ describe('pit-loss.in-lap-share-noise (round 2 ruling Q1 A; R62)', () => {
     expect(e.parents).toEqual(expectedParents(IN_LAP_SHARE_NOISE));
   });
 
-  it('chain order: the lane losses, then the share noise, then the share', () => {
+  it('chain order: the lane noise, then the lane losses, then the share noise, then the share', () => {
     const own = new Set(PIT_LOSS_ESTIMATORS.map((x) => x.id));
     const order = chainOrder([...PIT_STOP_ESTIMATORS, ...PIT_LOSS_ESTIMATORS]).map((x) => x.id).filter((id) => own.has(id));
-    expect([...order].sort()).toEqual([...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE, IN_LAP_SHARE_NOISE].sort());
+    expect([...order].sort()).toEqual([LANE_NOISE, ...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE, IN_LAP_SHARE_NOISE].sort());
+    expect(order[0]).toBe(LANE_NOISE);
     for (const c of CONDITIONS) expect(order.indexOf(LANE_LOSS(c))).toBeLessThan(order.indexOf(IN_LAP_SHARE_NOISE));
     expect(order.indexOf(IN_LAP_SHARE_NOISE)).toBeLessThan(order.indexOf(IN_LAP_SHARE));
   });
