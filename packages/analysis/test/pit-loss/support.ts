@@ -246,16 +246,19 @@ const declaredPv = (key: EntryKey, file?: { value: number; spread: number }): Pr
 export const populationValues = (id: string, main?: { value: number; spread: number }):Record<EntryKey, ProfileValue> =>
   Object.fromEntries(keysOf(id).map((k) => [k, declaredPv(k, main)]));
 
-/** The stopping drivers' values (R71): every AI driver's and the person's stop time and σ_stop, and their populations'. */
-export const driverValues = (noise: (d: ProfileId) => number = (d) => (d === PERSON ? 400 : 300)): ProfileValues => {
+/** The lane noise's estimator and key (run5 revision §2.4): the lane loss's cutoff and variance read it. */
+export const LANE_NOISE = 'pit-loss.lane-noise';
+export const LANE_NOISE_KEY = 'pit-loss.laneMs.noise';
+
+/**
+ * What the lane loss's cutoff and variance read (run5 revision §2.4; ported from R71's σ_stop, `pit-stop.noiseMs`
+ * retired): every track's learned lane noise `noise` ms (tracks 0–40, so every planted track holds one) with its level
+ * τs (in logs, as `pit-loss.inLapShare.noise`'s), and the track population's catalogue values of the lane noise.
+ */
+export const laneNoiseValues = (noise = 300): ProfileValues => {
   const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
-  for (const c of CARS) {
-    const d = c.human ?? c.ai;
-    if (d === undefined) continue;
-    out[d] = { 'pit-stop.stopMs': pv(d === PERSON ? 2500 : 3320, 30), 'pit-stop.noiseMs': pv(noise(d), 60) };
-  }
-  out['driver:ai-population'] = { 'pit-stop.stopMs': pv(3320, 30), 'pit-stop.noiseMs': pv(300, 100) };
-  out['driver:defaults'] = { 'pit-stop.stopMs': pv(2500, 300), 'pit-stop.noiseMs': pv(400, 150) };
+  for (let t = 0; t <= 40; t++) out[`track:${t}`] = { [LANE_NOISE_KEY]: pv(noise, 60), [`${LANE_NOISE_KEY}.tauRound`]: pv(0.2, 0), [`${LANE_NOISE_KEY}.tauSession`]: pv(0.1, 0) };
+  out['track:population'] = populationValues(LANE_NOISE);
   return out;
 };
 

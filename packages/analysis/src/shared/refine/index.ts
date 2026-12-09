@@ -55,6 +55,7 @@ import { chainCovariance, rateLevel, tUpdate } from '../estimation/index.ts';
 import { progressLapsAt, type LapState } from '../lap-formula/index.ts';
 import { roundIdOf } from '../slices/rounds.ts';
 import { sliceOf } from '../slices/slice.ts';
+import { jointOdds, shiftedBy, type CategoricalSession, type JointLevel } from './categorical.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Types
@@ -275,6 +276,26 @@ export function rateSessionValue(
   const t = own.length === 0 ? widened : rateLevel(widened, { round: 0, session: PINNED_SCALE }, levels.nu, own);
   const value = Math.exp(t.logMean);
   return withValue(learned, value, t.logSd * value);
+}
+
+/**
+ * The round level's own value given `round`'s observations (no session widening, no target of its own; R88's
+ * `roundPush` reference when `round` holds the round's push sessions only, review 3 N2), in the entry's unit; a count
+ * entry's on the log-rate (R43).
+ */
+export function roundLevelValue(learned: ProfileValue, termVar: number, levels: Levels, round: readonly RoundObservation[], rate: boolean): ProfileValue {
+  if (!learned.value.known) return learned;
+  const x = learned.value.value;
+  if (rate || round.some((o) => o.obs.kind === 'counts')) {
+    if (!(x > 0)) return learned;
+    const r = rateRound(x, termVar, levels, round, 'new');
+    const value = Math.exp(r.logMean);
+    return withValue(learned, value, r.logSd * value);
+  }
+  const r = roundOnScale(x, termVar, levels, round, 'new');
+  if (r === null) return learned;
+  const back = offScale(levels.scale, r.mean, r.sd);
+  return withValue(learned, back.value, back.sd);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -617,12 +638,12 @@ const readWith = (run: Run, levelValues: readonly Values[]): ReadValue => {
   };
 };
 
-/** Whether the estimator learns from races only (race mode): its observation reads its levelReads' round level, the round's push sessions' (review I5). */
-const raceOnly = (e: Estimator<unknown>): boolean =>
-  e.entries.every((k) => {
-    const d = entryOf(k);
-    return d === undefined || d.teaches.length === 0 || d.teaches.every((t) => t === 'race');
-  }) && e.entries.some((k) => (entryOf(k)?.teaches.length ?? 0) > 0);
+/**
+ * Whether the estimator reads its levelReads at its round's push sessions (R88, run5 revision §1: race mode alone declares
+ * `levelsAt: 'roundPush'`): its observation reads their round output. Every other estimator reads each session's own
+ * session values (a race's included), whatever its entries teach.
+ */
+const readsRoundPush = (e: Estimator<unknown>): boolean => e.levelsAt === 'roundPush';
 
 /** One moving value: its ref, profile, held key, entry, learned value and levels. */
 type Moving = { ref: ValueRef; profile: ProfileId; key: EntryKey; entry: EntryDeclaration; learned: ProfileValue; levels: Levels; rate: boolean };
@@ -817,25 +838,62 @@ const termAt = (e: Estimator<unknown>, m: Moving, run: Run, kind: SessionKind, s
 /** A moving value's learned number (movingOf keeps known values only). */
 const learnedNumber = (m: Moving): number => (m.learned.value.known ? m.learned.value.value : Number.NaN);
 
-/** A session value, normal or count, by the moving value's kind. */
-const valueIn = (m: Moving, termVar: number, round: readonly RoundObservation[], target: string | 'new'): ProfileValue =>
-  m.rate || round.some((o) => o.obs.kind === 'counts')
+/**
+ * What a categorical observation's joint refinement reads in one pass (R87): every moving value by ref (the odds it
+ * refines together), each one's term variance, and the values the posteriors read (their spreads, by secants).
+ */
+type JointCtx = { byRef: ReadonlyMap<ValueRef, Moving>; termVar: (m: Moving) => number; read: ReadValue };
+
+/** The secant step of a read value `x` the posteriors read (math §8.1): small against the value, the posterior mean being smooth in it. */
+const secantStep = (x: number): number => 1e-4 * Math.max(1, Math.abs(x));
+
+/**
+ * A value refined jointly with its odds' partners by its categorical observations (R87, run5 revision §2.4;
+ * `categorical.ts`): at `target` ('session') or its round level ('round'), its spread widened by each read value's spread
+ * through the secant of the refined mean in it (math §8.1). Null where no categorical observation reaches it; the
+ * learned value where a partner of the joint does not move.
+ */
+const jointValue = (m: Moving, round: readonly RoundObservation[], target: string | 'new', joint: JointCtx, which: 'session' | 'round'): ProfileValue | null => {
+  const sessions: CategoricalSession[] = round.flatMap((o) => (o.obs.kind === 'categorical' ? [{ session: o.session, obs: o.obs }] : []));
+  if (sessions.length === 0) return null;
+  const refs = (sessions[0] as CategoricalSession).obs.joint;
+  const ms = refs.map((r) => joint.byRef.get(r));
+  const at = refs.indexOf(m.ref);
+  if (at < 0 || ms.some((x) => x === undefined)) return m.learned;
+  const levels: JointLevel[] = (ms as Moving[]).map((x) => ({ value: learnedNumber(x), termVar: joint.termVar(x), tauRound: x.levels.tauRound, tauSession: x.levels.tauSession, nu: x.levels.nu }));
+  const meanOf = (ss: readonly CategoricalSession[]): { mean: number; variance: number } => {
+    const r = jointOdds(levels, ss, target)[which];
+    return { mean: r.mean[at] as number, variance: (r.cov[at] as number[])[at] as number };
+  };
+  const base = meanOf(sessions);
+  let readVar = 0;
+  const read = new Set(sessions.flatMap((s) => Object.keys(s.obs.sensitivities)));
+  for (const ref of [...read].sort()) {
+    const [profile, key] = splitRef(ref as ValueRef);
+    const rv = joint.read(profile, key);
+    if (rv === undefined || !rv.value.known || !(rv.total > 0)) continue;
+    const h = secantStep(rv.value.value);
+    const shifted = (by: number) => meanOf(sessions.map((s) => ({ ...s, obs: shiftedBy(s.obs, ref, by) }))).mean;
+    const d = (shifted(h) - shifted(-h)) / (2 * h);
+    readVar += (d * rv.total) ** 2;
+  }
+  return withValue(m.learned, base.mean, Math.sqrt(Math.max(0, base.variance) + readVar));
+};
+
+/** A session value, normal, count or categorical (joint, R87), by the moving value's kind and its observations. */
+const valueIn = (m: Moving, termVar: number, round: readonly RoundObservation[], target: string | 'new', joint?: JointCtx): ProfileValue => {
+  const categorical = joint === undefined ? null : jointValue(m, round, target, joint, 'session');
+  if (categorical !== null) return categorical;
+  return m.rate || round.some((o) => o.obs.kind === 'counts')
     ? rateSessionValue(m.learned, termVar, m.levels, round, target)
     : sessionValue(m.learned, termVar, m.levels, round, target);
+};
 
 /** The round level's own value (no session widening), in the entry's unit. */
-const roundValue = (m: Moving, termVar: number, round: readonly RoundObservation[]): ProfileValue => {
-  const x = learnedNumber(m);
-  if (m.rate || round.some((o) => o.obs.kind === 'counts')) {
-    if (!(x > 0)) return m.learned;
-    const r = rateRound(x, termVar, m.levels, round, 'new');
-    const value = Math.exp(r.logMean);
-    return withValue(m.learned, value, r.logSd * value);
-  }
-  const r = roundOnScale(x, termVar, m.levels, round, 'new');
-  if (r === null) return m.learned;
-  const back = offScale(m.levels.scale, r.mean, r.sd);
-  return withValue(m.learned, back.value, back.sd);
+const roundValue = (m: Moving, termVar: number, round: readonly RoundObservation[], joint?: JointCtx): ProfileValue => {
+  const categorical = joint === undefined ? null : jointValue(m, round, 'new', joint, 'round');
+  if (categorical !== null) return categorical;
+  return roundLevelValue({ ...m.learned, value: known(learnedNumber(m), 0) }, termVar, m.levels, round, m.rate);
 };
 
 /**
@@ -924,7 +982,7 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
         const name = sessionName(slice.ref);
         const b = stored[i] as DeepReadonly<StoredSession>;
         names.push(name);
-        const levelValues = raceOnly(e) ? ups.map((u) => u.round as Values) : ups.map((u) => (u.bySession[name] ?? {}) as Values);
+        const levelValues = readsRoundPush(e) ? ups.map((u) => u.round as Values) : ups.map((u) => (u.bySession[name] ?? {}) as Values);
         const stat = e.measure(slice, run.ctx);
         for (const [ref, obs] of observationsAt(e.observe(stat, readWith(run, levelValues), run.ctx), run)) {
           const m = byRef.get(ref);
@@ -934,11 +992,13 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
       }
       const round = new Map<ValueRef, ProfileValue>();
       const bySession = new Map<string, Map<ValueRef, ProfileValue>>(names.map((n) => [n, new Map()]));
+      const kind = run.kind === 'none' ? 'practice' : run.kind;
+      const joint: JointCtx = { byRef, termVar: (x) => termOf(e, x, run, kind).termVar, read: (p, k) => held(run.values, p, k) };
       for (const m of moving) {
-        const { termVar } = termOf(e, m, run, run.kind === 'none' ? 'practice' : run.kind);
+        const { termVar } = termOf(e, m, run, kind);
         const obs = observations[m.ref] ?? [];
-        round.set(m.ref, roundValue(m, termVar, obs));
-        for (const n of names) bySession.get(n)?.set(m.ref, valueIn(m, termVar, obs, n));
+        round.set(m.ref, roundValue(m, termVar, obs, joint));
+        for (const n of names) bySession.get(n)?.set(m.ref, valueIn(m, termVar, obs, n, joint));
       }
       const base = memoOf(e, run).base;
       return known(
@@ -969,8 +1029,8 @@ const drawObservations = (m: Moving, round: readonly RoundObservation[]): LevelD
       const events = Math.max(o.obs.events, 0.5);
       return [{ session: o.session, value: Math.log(events / o.obs.exposure) - Math.log(x), variance: 1 / events, events: o.obs.events, exposure: o.obs.exposure, sensitivities: { ...o.obs.sensitivities, [m.ref]: -1 } }];
     }
-    // R87's joint odds refinement (run5 revision §2.4): FIXRUN5's worker implements it; no estimator observes one yet
-    if (o.obs.kind === 'categorical') throw new Error(`drawObservations: a categorical observation of ${m.ref} is not supported yet (FIXRUN5)`);
+    // R87: a categorical observation refines its odds jointly (`jointValue`), never as a level draw of one value
+    if (o.obs.kind === 'categorical') return [];
     if (m.levels.scale.unit === 'log' && !(o.obs.value > 0)) return [];
     const y = onScale(m.levels.scale, o.obs.value, o.obs.variance);
     const d = m.levels.scale.unit === 'log' ? x / o.obs.value : 1;
@@ -1084,13 +1144,14 @@ const selectsUpstream = (members: readonly Member[], m: Moving, draws: readonly 
  * A moving value's figures in one pass: its level draws, θ_live and the next session's value; `part` where θ_live's
  * spread waits for the pass's `chainSpreads` (its `live` then holds sessionValue's spread until it is filled in).
  */
-const valueFigures = (m: Moving, all: readonly RoundObservation[], name: string, here: Term, race: Term, upLevels: readonly LevelDraw[], run: Run): { figures: Figures; part: ChainPart | null } => {
+const valueFigures = (m: Moving, all: readonly RoundObservation[], name: string, here: Term, race: Term, upLevels: readonly LevelDraw[], run: Run, joint: JointCtx): { figures: Figures; part: ChainPart | null } => {
   const observations = drawObservations(m, all);
   const draw = withMembers(levelDrawAt(m, all, observations, name), drawMembers(here.members, m));
   const nextDraw = withMembers(levelDrawAt(m, all, observations, 'new'), drawMembers(race.members, m));
-  const v = valueIn(m, here.termVar, all, name);
-  const n = valueIn(m, race.termVar, all, 'new');
-  if (draw.rate) return { figures: { draw, nextDraw, live: v, next: n }, part: null };
+  const v = valueIn(m, here.termVar, all, name, joint);
+  const n = valueIn(m, race.termVar, all, 'new', joint);
+  // a jointly refined odds (R87): its spread is the joint posterior's, widened by its read values' (`jointValue`)
+  if (draw.rate || all.some((o) => o.obs.kind === 'categorical')) return { figures: { draw, nextDraw, live: v, next: n }, part: null };
   // θ_live's total: the chain covariance's diagonal; next: sessionValue's predictive form (math §3), the race's term
   const spread = spreadOrPart(here.members, m, upLevels, draw, run);
   if ('draw' in spread) return { figures: { draw, nextDraw, live: v, next: n }, part: spread };
@@ -1108,7 +1169,7 @@ export function refinedCalculator(
   const reads: Dependency[] = [
     { calculator: roundId(e.id) },
     ...upstream.map((id) => ({ calculator: refinedId(id) })),
-    ...(raceOnly(e) ? upstream.map((id) => ({ calculator: roundId(id) })) : []),
+    ...(readsRoundPush(e) ? upstream.map((id) => ({ calculator: roundId(id) })) : []),
     ...(spec.liveFrom === undefined ? [] : [{ calculator: spec.liveFrom.unit }]),
     'decisions',
     'session',
@@ -1136,7 +1197,7 @@ export function refinedCalculator(
         ups.push((out as { value: DeepReadonly<LiveOutput> }).value);
       }
       const upRounds: DeepReadonly<RoundOutput>[] = [];
-      if (raceOnly(e)) {
+      if (readsRoundPush(e)) {
         for (const id of upstream) {
           const out = view.outputs.get(roundId(id));
           const bad = unknownOf<DeepReadonly<LiveOutput>>(out);
@@ -1149,7 +1210,7 @@ export function refinedCalculator(
       const name = sessionName({ sessionUid: view.live.sessionUid, weekendId: String(view.live.session.link.weekend) });
       const slice = liveSlice(view);
       const stat = spec.liveFrom === undefined ? e.measure(slice, run.ctx) : spec.liveFrom.statistic(view.outputs.get(spec.liveFrom.unit), slice);
-      const levelValues = raceOnly(e) ? upRounds.map((u) => u.round as Values) : ups.map((u) => u.live as Values);
+      const levelValues = readsRoundPush(e) ? upRounds.map((u) => u.round as Values) : ups.map((u) => u.live as Values);
       const liveObs = new Map<ValueRef, RoundObservation[]>();
       for (const [ref, o] of observationsAt(e.observe(stat, readWith(run, levelValues), run.ctx), run)) liveObs.set(ref, [...(liveObs.get(ref) ?? []), { session: name, obs: o }]);
       const upLevels = ups.flatMap((u) => u.levels as LevelDraw[]);
@@ -1160,6 +1221,7 @@ export function refinedCalculator(
       const kind = run.kind === 'none' ? 'practice' : run.kind;
       // θ_live spreads still to compute: one chainSpreads call for the whole pass (M8d), then filled in
       const pending: { ref: ValueRef; quiet: string | null; figures: Figures; part: ChainPart }[] = [];
+      const joint: JointCtx = { byRef: new Map(memo.moving.map((x) => [x.ref, x])), termVar: (x) => termOf(e, x, run, kind).termVar, read: (p, k) => held(run.values, p, k) };
       for (const m of memo.moving) {
         const basisObs = (round.observations[m.ref] ?? []) as RoundObservation[];
         const own = inProvenance(m.learned, name) ? [] : (liveObs.get(m.ref) ?? []);
@@ -1170,7 +1232,7 @@ export function refinedCalculator(
         const quiet = basisObs.length === 0 && own.length === 0 && here.key !== null && race.key !== null && !selectsUpstream(here.members, m, upLevels) ? `${here.key}|${race.key}|${name}` : null;
         let got = quiet === null ? undefined : memo.quiet.get(quiet);
         if (got === undefined) {
-          const { figures, part } = valueFigures(m, [...basisObs, ...own], name, here, race, upLevels, run);
+          const { figures, part } = valueFigures(m, [...basisObs, ...own], name, here, race, upLevels, run, joint);
           got = figures;
           if (part !== null) pending.push({ ref: m.ref, quiet, figures, part });
           else if (quiet !== null) memo.quiet.set(quiet, got);

@@ -20,8 +20,9 @@ export function parentOf(e: Estimator<unknown>, root: EntryKey, profile: Profile
     return undefined;
   }
   const ref = e.parents[root]?.[kind];
-  // a file parent (R85) starts, like a rating, from the profile's own declared default (its file value); FIXRUN5's
-  // worker adds the population's `<key>.fileCorrection`
+  // a file parent (R85) starts, like a rating, from the profile's own declared default (its file value); a filed track
+  // without data the estimator flags itself (its file value × the correction this fit learned, `noData`), so no
+  // declared correction enters here
   if (ref === undefined || ref === null || 'rating' in ref || 'file' in ref) return declared(profile, key);
   if ('zeroPoint' in ref) return undefined;
   return declared(ref.profile === 'self' ? profile : ref.profile, key === root ? ref.key : key);

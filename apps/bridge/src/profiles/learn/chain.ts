@@ -20,9 +20,12 @@ import {
   raceLengthBetween,
   rateSessionValue,
   sessionValue,
+  roundLevelValue,
   settingPool,
   settingPoolBlock,
   settingPoolRate,
+  shrink,
+  tauPosterior,
   termMembers,
   termVariance,
   ZERO_POINTS,
@@ -48,6 +51,7 @@ import {
   type ValueRef,
 } from '@pitwall/domain';
 import { chainOrder, type DeepReadonly, type Estimator, type EstimatorCtx, type EstimatorId, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
+import { holds } from '../defaults.ts';
 import { isNoData, parentOf } from './identify.ts';
 import { chainTotals, countLaplace, countLogLik, fingerprint, logPrior, nestedLogLik, tauNumbers, valueFingerprint, type CountSession, type LevelGroup } from './spreads.ts';
 
@@ -79,6 +83,8 @@ export type ChainInput = {
   stats: StatsCache;
   entries: readonly EntryDeclaration[];
   rulesVersion: string;
+  /** The profiles in the store (R85): every one of an entry's type gets a value, deferred entries excepted; one without data its parent ± spread. */
+  profiles?: readonly ProfileId[];
 };
 
 /**
@@ -114,7 +120,34 @@ export type SessionLevels = Record<Stage, Record<EstimatorId, Record<string, Pro
  * `listing`: the check's session listing (the stored order), which breaks a tie in start time: the session listed
  * earlier started before (supervisor Q1 a); default the run's sessions, then the held ones.
  */
-export type RunOptions = { held?: readonly ChainSession[]; listing?: readonly ChainSession[] };
+export type RunOptions = {
+  held?: readonly ChainSession[];
+  listing?: readonly ChainSession[];
+  /** D6: per held session (by `sessionName`), the window starts it also observes itself as of (only its laps on frames before each); results under `heldAsOfName(name, frame)`. */
+  heldAsOf?: Readonly<Record<string, readonly number[]>>;
+};
+
+/** D6: the `held` key of a held session observed as of a window start (its laps before `frame` only): never a session's name (`<uid>/<weekend>`). */
+export const heldAsOfName = (name: string, frame: number): string => `${name}@${frame}`;
+
+/**
+ * A held session as of a window start (D6; run5 revision §1): its slice with only the facts describing frames before
+ * `frame` and the spans opened before it, under the ref whose `sessionName` is `heldAsOfName` (so its statistic is
+ * cached apart and its reads name it), as a run at that moment sees it.
+ */
+function heldAsOf(s: ChainSession, frame: number): ChainSession {
+  const ref: SessionRef = { sessionUid: s.ref.sessionUid, weekendId: `${s.ref.weekendId}@${frame}` };
+  const cut: Record<string, unknown> = {};
+  for (const [list, entries] of Object.entries(s.slice.projection)) {
+    if (list === 'appendedAt') cut[list] = {};
+    else if (list === 'spans')
+      cut[list] = Object.fromEntries(Object.entries(entries as Record<string, readonly { startFrame: number }[]>).map(([m, spans]) => [m, spans.filter((x) => x.startFrame < frame)]));
+    else if (Array.isArray(entries)) cut[list] = (entries as readonly { frame?: unknown }[]).filter((x) => typeof x.frame !== 'number' || x.frame < frame);
+    else cut[list] = entries;
+  }
+  const slice = { ...s.slice, ref, projection: cut } as unknown as DeepReadonly<SessionSlice>;
+  return { ...s, ref, slice };
+}
 
 /** The two stages (math §9.4, R44): AI-driven frames first, then human-driven ones with every AI-stage value fixed. */
 export type Stage = 'ai' | 'human';
@@ -156,56 +189,107 @@ const rootOf = (key: EntryKey): EntryKey => {
 const RATING_PARENT = { holder: 'driver:ai-population', slope: 'driver-pace.ratingGuess', ref: 'ratings.paceRef', sd: 'ratings.paceSd', pace: 'ratings.pace' } as const;
 
 /**
- * The prior a per-setting pool shrinks `profile`'s `key` toward: its declared parent with no data of its own (math §4.2,
- * §4.3; entry keys §3; CHAINZP), τ_b the entry's between spread (`<key>.tauBetween` in `tauHolder`, when it has one):
+ * A parent with no data of its own: `mean ± sd`, `sd` = √(own² + Σ (sensitivity · the read value's total)²), `own` the
+ * part no read value carries, `sensitivities` to the read values it moves with (math §8.1).
+ */
+type ParentPrior = { mean: number; sd: number; own: number; sensitivities: Record<ValueRef, number> };
+
+const numOf = (v: ProfileValue | undefined): number | undefined => (v?.value.known === true ? v.value.value : undefined);
+
+/**
+ * The prior a per-setting pool shrinks `profile`'s `key` toward, and the value of a profile without data of its own
+ * (R85): its declared parent (math §4.2, §4.3; entry keys §3; CHAINZP), τ_b the entry's between spread
+ * (`<key>.tauBetween` in `tauHolder`, when it has one):
  * - `null`, a root: its declared default and spread, unwidened;
  * - a key in a profile: its value ± √(τ_b² + total²);
  * - `{ zeroPoint }`: the zero point's exact value ± τ_b;
  * - `{ rating }` (an AI driver): the shared `aiRatingDefault` β · (r − r_ref) ± √(τ_b² + ((r − r_ref) · β.total)²); unrated,
- *   the AI driver population's value of the key ± √(τ_b² + (sd · β)² + its total²).
+ *   the AI driver population's value of the key ± √(τ_b² + (sd · β)² + its total²);
+ * - `{ file }` (R85's file layer, run5 revision §3): the profile's file value F (its declared default, `declared`)
+ *   corrected by `tauHolder`'s `<key>.fileCorrection` c ± `<key>.fileTauBetween` f_b: a `factor` correction
+ *   F · c ± √(f_b² + (F · c.total)²), a `logOdds` one p = expit(logit(F) + c) ± √(f_b² + (p(1 − p) · c.total)²); no
+ *   file value: `tauHolder`'s value of the key as a key in a profile.
  * A string says what is missing (a bug, C3).
  */
-function parentPrior(e: Estimator<unknown>, d: EntryDeclaration, profile: ProfileId, key: EntryKey, tauHolder: ProfileId, read: ReadValue): { mean: number; sd: number } | string {
+function parentPrior(
+  e: Estimator<unknown>,
+  d: EntryDeclaration,
+  profile: ProfileId,
+  key: EntryKey,
+  tauHolder: ProfileId,
+  read: ReadValue,
+  declared: ReadValue,
+  declOfKey: (key: EntryKey) => EntryDeclaration | undefined,
+): ParentPrior | string {
   const ref = e.parents[key]?.[profileKindOf(profile)];
-  const num = (v: ProfileValue | undefined): number | undefined => (v?.value.known === true ? v.value.value : undefined);
   if (ref === undefined || ref === null) {
     const own = read(profile, key);
-    const value = num(own);
-    return value === undefined || own === undefined ? 'has no declared default' : { mean: value, sd: own.total };
+    const value = numOf(own);
+    return value === undefined || own === undefined ? 'has no declared default' : { mean: value, sd: own.total, own: own.total, sensitivities: {} };
   }
-  const tb = d.between ? num(read(tauHolder, `${key}.tauBetween`)) : undefined;
+  const tb = d.between ? numOf(read(tauHolder, `${key}.tauBetween`)) : undefined;
+  const inProfile = (holder: ProfileId, at: EntryKey): ParentPrior | string => {
+    const parent = read(holder, at);
+    const p = numOf(parent);
+    if (parent === undefined || p === undefined) return `has no declared parent ${at} in ${holder}`;
+    return { mean: p, sd: Math.hypot(parent.total, tb ?? 0), own: tb ?? 0, sensitivities: { [refOf(holder, at)]: 1 } };
+  };
   if ('zeroPoint' in ref) {
     const zp = ZERO_POINTS.find((z) => z.id === ref.zeroPoint);
     if (zp === undefined) return `names an unknown zero point ${ref.zeroPoint}`;
     if (tb === undefined) return `has a zero-point parent ${ref.zeroPoint} but no between spread ${key}.tauBetween in ${tauHolder}`;
-    return { mean: zp.value, sd: tb };
+    return { mean: zp.value, sd: tb, own: tb, sensitivities: {} };
   }
   if ('rating' in ref) {
     if (tb === undefined) return `has a rating parent but no between spread ${key}.tauBetween in ${tauHolder}`;
     const beta = read(RATING_PARENT.holder, RATING_PARENT.slope);
-    const b = num(beta);
+    const b = numOf(beta);
     if (beta === undefined || b === undefined) return `has a rating parent but no ${RATING_PARENT.slope} in ${RATING_PARENT.holder}`;
-    const r = num(read(profile, RATING_PARENT.pace));
+    const r = numOf(read(profile, RATING_PARENT.pace));
     if (r !== undefined) {
-      const rRef = num(read(RATING_PARENT.holder, RATING_PARENT.ref));
+      const rRef = numOf(read(RATING_PARENT.holder, RATING_PARENT.ref));
       if (rRef === undefined) return `has a rating parent but no ${RATING_PARENT.ref} in ${RATING_PARENT.holder}`;
       const value = aiRatingDefault(known(b, 0), known(r, 0), known(rRef, 0));
       if (!value.known) return 'has an unknown rating default';
-      return { mean: value.value, sd: Math.hypot(tb, (r - rRef) * beta.total) };
+      return { mean: value.value, sd: Math.hypot(tb, (r - rRef) * beta.total), own: tb, sensitivities: { [refOf(RATING_PARENT.holder, RATING_PARENT.slope)]: r - rRef } };
     }
     const pop = read(RATING_PARENT.holder, key);
-    const a = num(pop);
-    const sd = num(read(RATING_PARENT.holder, RATING_PARENT.sd));
+    const a = numOf(pop);
+    const sd = numOf(read(RATING_PARENT.holder, RATING_PARENT.sd));
     if (pop === undefined || a === undefined || sd === undefined) return `is unrated, and ${RATING_PARENT.holder} has no ${key} or ${RATING_PARENT.sd}`;
-    return { mean: a, sd: Math.hypot(tb, sd * b, pop.total) };
+    return { mean: a, sd: Math.hypot(tb, sd * b, pop.total), own: Math.hypot(tb, sd * b), sensitivities: { [refOf(RATING_PARENT.holder, key)]: 1 } };
   }
-  // R85's file parent (run5 revision §3): FIXRUN5's worker applies `<key>.fileCorrection` and `.fileTauBetween` here
-  if ('file' in ref) return 'has a file parent, which learning does not apply yet (FIXRUN5)';
-  const parent = read(ref.profile === 'self' ? profile : ref.profile, ref.key);
-  const p = num(parent);
-  if (parent === undefined || p === undefined) return `has no declared parent ${ref.key}`;
-  return { mean: p, sd: Math.hypot(parent.total, tb ?? 0) };
+  if ('file' in ref) {
+    const f = numOf(declared(profile, key));
+    if (f === undefined) return inProfile(tauHolder, key);
+    const corrKey = `${key}.fileCorrection`;
+    const corr = read(tauHolder, corrKey);
+    const c = numOf(corr);
+    if (corr === undefined || c === undefined) return `has a file parent but no ${corrKey} in ${tauHolder}`;
+    const fb = numOf(read(tauHolder, `${key}.fileTauBetween`));
+    if (fb === undefined) return `has a file parent but no ${key}.fileTauBetween in ${tauHolder}`;
+    const cRef = refOf(tauHolder, corrKey);
+    if (declOfKey(corrKey)?.unit === 'logOdds') {
+      if (!(f > 0 && f < 1)) return `has a log-odds file correction but a file value ${f} that is no share`;
+      const p = 1 / (1 + Math.exp(-(Math.log(f / (1 - f)) + c)));
+      const slope = p * (1 - p);
+      return { mean: p, sd: Math.hypot(fb, slope * corr.total), own: fb, sensitivities: { [cRef]: slope } };
+    }
+    return { mean: f * c, sd: Math.hypot(fb, f * corr.total), own: fb, sensitivities: { [cRef]: f } };
+  }
+  return inProfile(ref.profile === 'self' ? profile : ref.profile, ref.key);
 }
+
+/** Whether `e`'s value of `profile`'s `key` rests on its file value (R85: a file parent, the profile's file holding it). */
+const restsOnFile = (e: Estimator<unknown>, root: EntryKey, profile: ProfileId, key: EntryKey, declared: ReadValue): boolean => {
+  let ref;
+  try {
+    ref = e.parents[root]?.[profileKindOf(profile)];
+  } catch {
+    return false;
+  }
+  return ref !== undefined && ref !== null && 'file' in ref && numOf(declared(profile, key)) !== undefined;
+};
 
 /** The population that holds a per-setting entry's `raceLengthBetween` and τ spreads in this stage (review N3). */
 const populationOf = (e: EntryDeclaration, stage: Stage): ProfileId => {
@@ -281,8 +365,11 @@ type Learned = Map<ProfileId, Map<EntryKey, ProfileValue>>;
 /** A session of a group with its statistic weighted by age. */
 type Weighted = { s: ChainSession; name: string; raw: unknown; stat: unknown };
 
-/** One fit's output with what it read (provenance) and the sessions each profile learned from. */
-type Fit = { values: ProfileValues; used: Set<ValueRef>; sessionsOf: (profile: ProfileId) => readonly ChainSession[] };
+/**
+ * One fit's output with what it read (provenance), the part of that it read through its `read` (what a secant moves:
+ * a value only a prior or a declared default gave the fit has none) and the sessions each profile learned from.
+ */
+type Fit = { values: ProfileValues; used: Set<ValueRef>; moved: Set<ValueRef>; sessionsOf: (profile: ProfileId) => readonly ChainSession[] };
 
 /** What a run knows while it runs. */
 type Run = {
@@ -297,10 +384,21 @@ type Run = {
   provenance: Map<ValueRef, { sessions: readonly ChainSession[]; used: Set<ValueRef>; estimator: Estimator<unknown>; stage: Stage }>;
   /** Each estimator's session values per stage, by session name. */
   bySession: Record<Stage, Map<EstimatorId, Map<string, ProfileValues>>>;
-  /** The held sessions (`RunOptions.held`), learned from by no fit. */
+  /** The held sessions (`RunOptions.held`), learned from by no fit, and their copies as of each window start (D6). */
   held: readonly ChainSession[];
+  /** Each held copy as of a window start (by `heldAsOfName`): the held session it copies (D6). */
+  asOfOrigin: ReadonlyMap<string, ChainSession>;
   /** Each estimator's session values of the held sessions per stage, by session name. */
   heldBySession: Record<Stage, Map<EstimatorId, Map<string, ProfileValues>>>;
+  /**
+   * R88's `roundPush` reads (run5 revision §1, review 3 N2): per stage and estimator a `levelsAt: 'roundPush'` estimator
+   * reads, each session's round level given its round's push-session observations only, by session name (held ones too).
+   */
+  roundPush: Record<Stage, Map<EstimatorId, Map<string, ProfileValues>>>;
+  /** The estimators some `levelsAt: 'roundPush'` estimator's `levelReads` names. */
+  pushRead: ReadonlySet<EstimatorId>;
+  /** The values that rest on their profile's file value (R85): their provenance records its fingerprint (C62a). */
+  fileUsed: Set<ValueRef>;
   /** Each session's place in the check's listing (`RunOptions.listing`), by session name: breaks a tie in start time. */
   listed: ReadonlyMap<string, number>;
   /** The statistics read, per estimator and session name. */
@@ -331,7 +429,7 @@ const declOf = (run: Run, key: EntryKey): EntryDeclaration | undefined => run.by
  * estimator's `levelReads` entries (their `sessionValue`, by `heldName`), else `base`'s learned value; a call naming
  * none, or a key no `levelReads` estimator holds a session value of, `base`'s.
  */
-const levelRead = (run: Run, e: Estimator<unknown>, stage: Stage, base: ReadValue): ReadValue => levelReadOf((s, id, name) => runSessionValues(run, s, id, name), e, stage, base);
+const levelRead = (run: Run, e: Estimator<unknown>, stage: Stage, base: ReadValue): ReadValue => levelReadOf(valuesAtOf(run, e), e, stage, base);
 
 /** One stage's session values of estimator `id` in session `name`, if it holds any. */
 type SessionValuesAt = (stage: Stage, id: EstimatorId, name: string) => ProfileValues | undefined;
@@ -339,6 +437,13 @@ type SessionValuesAt = (stage: Stage, id: EstimatorId, name: string) => ProfileV
 /** A run's session values: the training sessions', else the held sessions' (their names never meet). */
 const runSessionValues = (run: Run, stage: Stage, id: EstimatorId, name: string): ProfileValues | undefined =>
   run.bySession[stage].get(id)?.get(name) ?? run.heldBySession[stage].get(id)?.get(name);
+
+/**
+ * Where `e` reads its `levelReads` in a session (R88, run5 revision §1): each session's own session values, a race's
+ * included; a `levelsAt: 'roundPush'` estimator (race mode) the round level given the round's push sessions.
+ */
+const valuesAtOf = (run: Run, e: Estimator<unknown>): SessionValuesAt =>
+  e.levelsAt === 'roundPush' ? (stage, id, name) => run.roundPush[stage].get(id)?.get(name) : (stage, id, name) => runSessionValues(run, stage, id, name);
 
 /** `levelRead` over session values `at`: a call naming a session gives its `levelReads` values, else `base`'s. */
 function levelReadOf(at: SessionValuesAt, e: Estimator<unknown>, stage: Stage, base: ReadValue): ReadValue {
@@ -412,6 +517,17 @@ export function runChain(i: ChainInput, o: RunOptions = {}): ChainResult {
   const learnable = once.filter((s) => !s.open);
   const pool = learnable.length > 0 ? learnable : once;
   const newest = pool.reduce((a, b) => (Date.parse(b.slice.startedAt) > Date.parse(a.slice.startedAt) ? b : a));
+  // a held session once, never one the run learns from or lists; then its copies as of each window start (D6)
+  const held = (o.held ?? []).filter((s) => !seen.has(sessionName(s.ref)) && seen.add(sessionName(s.ref)) !== undefined);
+  const asOfOrigin = new Map<string, ChainSession>();
+  const copies = held.flatMap((s) =>
+    [...new Set(o.heldAsOf?.[sessionName(s.ref)] ?? [])].map((frame) => {
+      const copy = heldAsOf(s, frame);
+      asOfOrigin.set(sessionName(copy.ref), s);
+      return copy;
+    }),
+  );
+  const roundPushEstimators = i.estimators.filter((e) => e.levelsAt === 'roundPush');
   const run: Run = {
     i,
     byKey: new Map(i.entries.map((e) => [e.key, e])),
@@ -421,15 +537,27 @@ export function runChain(i: ChainInput, o: RunOptions = {}): ChainResult {
     learned: { ai: new Map(), human: new Map() },
     provenance: new Map(),
     bySession: { ai: new Map(), human: new Map() },
-    // a held session once, never one the run learns from or lists
-    held: (o.held ?? []).filter((s) => !seen.has(sessionName(s.ref)) && seen.add(sessionName(s.ref)) !== undefined),
+    held: [...held, ...copies],
+    asOfOrigin,
     heldBySession: { ai: new Map(), human: new Map() },
+    roundPush: { ai: new Map(), human: new Map() },
+    pushRead: new Set(roundPushEstimators.flatMap((e) => e.levelReads ?? [])),
+    fileUsed: new Set(),
     listed: listedOf(o.listing ?? [...i.sessions, ...(o.held ?? [])]),
     statsRead: new Map(),
     levelRead: new Set(i.estimators.flatMap((e) => e.levelReads ?? [])),
   };
-  const order = chainOrder(i.estimators);
-  for (const stage of STAGES) for (const e of order) runEstimator(run, e, stage);
+  const order = roundPushFirst(chainOrder(i.estimators));
+  // race mode first (R88; review 3 N1): up to the last `roundPush` estimator, session values are formed for the push
+  // sessions from push-session observations only; once it has run, every session's of those estimators again, in chain
+  // order, each race observation now subtracting the stage's learned race mode
+  const last = order.reduce((at, e, k) => (e.levelsAt === 'roundPush' ? k : at), -1);
+  for (const stage of STAGES) {
+    order.forEach((e, k) => {
+      runEstimator(run, e, stage, k < last ? 'push' : 'all');
+      if (k === last) for (const early of order.slice(0, last)) formSessionValues(run, early, stage, 'all');
+    });
+  }
   const result = finish(run);
   if (o.held === undefined) return result;
   const plainOf = (m: Map<EstimatorId, Map<string, ProfileValues>>): Record<EstimatorId, Record<string, ProfileValues>> =>
@@ -462,7 +590,43 @@ const startedBefore = (run: Run, s: ChainSession, t: ChainSession): boolean => {
 /** What a target's session value reads of its round: every session (learning), or those before it and itself (a held one). */
 type RoundReads = (target: ChainSession, s: ChainSession) => boolean;
 const wholeRound: RoundReads = () => true;
-const earlierAndOwn = (run: Run): RoundReads => (t, s) => sessionName(s.ref) === sessionName(t.ref) || startedBefore(run, s, t);
+/**
+ * A held session's round reads (CHECKEARLY): itself and the sessions that started before it; a copy as of a window start
+ * (D6) reads itself and the sessions that started before the session it copies, never that session's later laps, and no
+ * copy is ever another session's.
+ */
+const earlierAndOwn =
+  (run: Run): RoundReads =>
+  (t, s) => {
+    const sn = sessionName(s.ref);
+    if (sn === sessionName(t.ref)) return true;
+    if (run.asOfOrigin.has(sn)) return false;
+    const origin = run.asOfOrigin.get(sessionName(t.ref)) ?? t;
+    return sn !== sessionName(origin.ref) && startedBefore(run, s, origin);
+  };
+
+/** A push session (R88's `roundPush`): a practice or a qualifying. */
+const isPush = (s: ChainSession): boolean => s.slice.kind === 'practice' || s.slice.kind === 'qualifying';
+
+/**
+ * Chain order with each `levelsAt: 'roundPush'` estimator as early as its reads allow (race mode first, R88; review 3
+ * N1): `order` stays a valid chain order, the others in their order.
+ */
+function roundPushFirst(order: readonly Estimator<unknown>[]): Estimator<unknown>[] {
+  const ids = new Set(order.map((e) => e.id));
+  const placed = new Set<EstimatorId>();
+  const out: Estimator<unknown>[] = [];
+  const ready = (e: Estimator<unknown>): boolean => e.reads.every((id) => !ids.has(id) || placed.has(id));
+  const place = (e: Estimator<unknown>): void => {
+    out.push(e);
+    placed.add(e.id);
+  };
+  while (out.length < order.length) {
+    const early = order.find((e) => e.levelsAt === 'roundPush' && !placed.has(e.id) && ready(e));
+    place(early ?? (order.find((e) => !placed.has(e.id)) as Estimator<unknown>));
+  }
+  return out;
+}
 
 /** The age weight of session `s` in `stage` (R16, R26; math §9.6): by the days to the run's newest session. */
 const ageOf = (run: Run, s: ChainSession, stage: Stage): number => {
@@ -470,21 +634,39 @@ const ageOf = (run: Run, s: ChainSession, stage: Stage): number => {
   return ageWeight(days, stage === 'ai' ? run.i.hyper.halfLifeAiDays : run.i.hyper.halfLifeHumanDays);
 };
 
-/** One estimator in one stage: its groups fitted, its values kept, its session values for the estimators downstream. */
-function runEstimator(run: Run, e: Estimator<unknown>, stage: Stage): void {
-  const roots = e.entries.map((k) => declOf(run, k)).filter((d): d is EntryDeclaration => d !== undefined);
-  // the sessions each entry learns from; entries with the same sessions and path fit together
+/**
+ * The groups an estimator's entries fit in (C86; D4): entries with the same sessions and path fit together; a generated
+ * spread (`<key>.tauBetween`, `.raceLengthBetween`, a τ) with its entry; a block's entries (`blockBecause`) as one group
+ * over the union of their sessions, the per-setting path when any of them is per setting, never a partial block;
+ * `teaches` still gates which sessions each value learns from (`keep`'s provenance).
+ */
+function groupsOf(run: Run, e: Estimator<unknown>, roots: readonly EntryDeclaration[]): { perSetting: boolean; roots: EntryDeclaration[]; sessions: ChainSession[] }[] {
+  const byKey = new Map(roots.map((d) => [d.key, d]));
+  const block = e.blockBecause !== undefined && roots.length > 1;
+  const perSettingAll = roots.some(isPerRaceLength);
+  const teachers = (ds: readonly EntryDeclaration[], perSetting: boolean): ChainSession[] =>
+    run.learnable.filter((s) => ds.some((d) => teaches(d, s)) && (!perSetting || s.slice.settings.raceLength !== 'unknown'));
+  if (block) return [{ perSetting: perSettingAll, roots: [...roots], sessions: teachers(roots, perSettingAll) }];
   const groups = new Map<string, { perSetting: boolean; roots: EntryDeclaration[]; sessions: ChainSession[] }>();
   for (const d of roots) {
-    const perSetting = isPerRaceLength(d);
-    const sessions = run.learnable.filter((s) => teaches(d, s) && (!perSetting || s.slice.settings.raceLength !== 'unknown'));
+    const root = rootOf(d.key);
+    const anchor = root !== d.key ? (byKey.get(root) ?? d) : d;
+    const perSetting = isPerRaceLength(anchor);
+    const sessions = teachers([anchor], perSetting);
     const key = `${perSetting}|${sessions.map((s) => sessionName(s.ref)).join(',')}`;
     const g = groups.get(key) ?? { perSetting, roots: [], sessions };
     g.roots.push(d);
     groups.set(key, g);
   }
+  return [...groups.values()];
+}
+
+/** One estimator in one stage: its groups fitted, its values kept, every profile in the store given one (R85), its session values for the estimators downstream (`mode`: R88's push pass or every session). */
+function runEstimator(run: Run, e: Estimator<unknown>, stage: Stage, mode: 'push' | 'all'): void {
+  const roots = e.entries.map((k) => declOf(run, k)).filter((d): d is EntryDeclaration => d !== undefined);
+  const groups = groupsOf(run, e, roots);
   const read = levelRead(run, e, stage, stageRead(run, stage));
-  for (const g of groups.values()) {
+  for (const g of groups) {
     const weighted: Weighted[] = g.sessions.flatMap((s) => {
       const raw = statOf(e, s, stage, run.i);
       if (raw === undefined) return [];
@@ -499,16 +681,96 @@ function runEstimator(run: Run, e: Estimator<unknown>, stage: Stage): void {
     const totals = groupTotals(e);
     const fitter = g.perSetting ? perSettingFitter(run, e, stage, g.roots, weighted, read, totals) : (r: ReadValue, list: readonly Weighted[]) => estimateFit(run, e, list, r, totals);
     const fit = withExclusions(run, weighted, (list, r) => fitter(r, list), read);
-    const sensitivities = secants(run, e, fit,(r) => withExclusions(run, weighted, (list, rr) => fitter(rr, list), r).values, read, stage);
+    const sensitivities = secants(run, e, fit, (r) => withExclusions(run, weighted, (list, rr) => fitter(rr, list), r).values, read, stage);
     keep(run, e, stage, fit, sensitivities, owned, !g.perSetting);
   }
-  // session values only where an estimator's levelReads reads them (user 2026-11-28 Q3)
-  const levelReadOne = run.levelRead.has(e.id);
-  if (levelReadOne) run.bySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, run.learnable, run.learnable, wholeRound));
-  // the held sessions' own values, from the observations of their rounds' sessions, training or held, that started
-  // before them, and their own (CHECKLEVEL, CLOSURELEVEL, CHECKEARLY): no fit reads a held session's value
-  if (run.held.length > 0 && levelReadOne)
-    run.heldBySession[stage].set(e.id, sessionValues(run, e, stage, roots, read, [...run.learnable, ...run.held], run.held, earlierAndOwn(run)));
+  fillNoData(run, e, stage, roots);
+  formSessionValues(run, e, stage, mode);
+}
+
+/**
+ * The estimator's session values (math §3.2; R40; R88), only where an estimator's levelReads reads them (user 2026-11-28
+ * Q3): the training sessions' from their rounds; the held sessions' (and their copies as of a window start, D6) from
+ * the observations of their rounds' sessions, training or held, that started before them, and their own (CHECKLEVEL,
+ * CLOSURELEVEL, CHECKEARLY): no fit reads a held session's value. `push` (race mode first): only the push sessions',
+ * from push-session observations; `all`: every session's from every observation. A `roundPush` estimator's reads
+ * (`pushRead`) also get each session's round level given its round's push sessions, in the first pass that forms them.
+ */
+function formSessionValues(run: Run, e: Estimator<unknown>, stage: Stage, mode: 'push' | 'all'): void {
+  if (!run.levelRead.has(e.id)) return;
+  const roots = e.entries.map((k) => declOf(run, k)).filter((d): d is EntryDeclaration => d !== undefined);
+  const read = levelRead(run, e, stage, stageRead(run, stage));
+  const withPush = run.pushRead.has(e.id) && (mode === 'push' || !run.roundPush[stage].has(e.id));
+  const only = mode === 'push' ? isPush : () => true;
+  // the push pass keeps no race's own value (formed once race mode has run); its round push level every target's
+  const kept = (values: Map<string, ProfileValues>, targets: readonly ChainSession[]): Map<string, ProfileValues> => {
+    if (mode === 'all') return values;
+    const races = new Set(targets.filter((s) => s.slice.kind === 'race').map((s) => sessionName(s.ref)));
+    return new Map([...values].filter(([name]) => !races.has(name)));
+  };
+  const train = sessionValues(run, e, stage, roots, read, run.learnable.filter(only), run.learnable, wholeRound, withPush);
+  run.bySession[stage].set(e.id, kept(train.values, run.learnable));
+  const push = new Map(train.push);
+  if (run.held.length > 0) {
+    const observed = [...run.learnable, ...run.held].filter(only);
+    const held = sessionValues(run, e, stage, roots, read, observed, run.held, earlierAndOwn(run), withPush);
+    run.heldBySession[stage].set(e.id, kept(held.values, run.held));
+    for (const [name, v] of held.push) push.set(name, v);
+  }
+  if (withPush) run.roundPush[stage].set(e.id, push);
+}
+
+/**
+ * Every profile of an entry's type in the store gets a value (R85; C62a "one run fits every profile"; C86): one this
+ * stage holds no value of, its parent ± spread (`parentPrior`, the parents read as this run learned them, a population
+ * first), flagged noData; a per-setting entry's settings with it, each ± the learned race-length spread (R63, R76).
+ * Deferred entries (R57) none; a root without data none (its declared default stands, C86); only the profiles
+ * `ChainInput.profiles` names.
+ */
+function fillNoData(run: Run, e: Estimator<unknown>, stage: Stage, roots: readonly EntryDeclaration[]): void {
+  const store = run.i.profiles;
+  if (store === undefined) return;
+  const read = stageRead(run, stage);
+  const learned = run.learned[stage];
+  const isLearned = (ref: ValueRef): boolean => {
+    const [p, k] = splitRef(ref);
+    return get(learned, p, k) !== undefined || (stage === 'human' && get(run.learned.ai, p, k) !== undefined);
+  };
+  const ordered = [...store].sort((a, b) => Number(isPopulation(b)) - Number(isPopulation(a)));
+  for (const d of roots) {
+    if (rootOf(d.key) !== d.key || d.kind === 'deferred') continue;
+    for (const profile of ordered) {
+      if ((stage === 'human') !== isHumanProfile(profile) || !holds(d, profile) || isDeferred(d, profile, d.key) || get(learned, profile, d.key) !== undefined) continue;
+      // a driver entry of one role's frames only: no value for a driver of the other role
+      if (d.type === 'driver' && d.frames !== undefined && d.frames !== 'both' && (d.frames === 'human') !== isHumanProfile(profile)) continue;
+      // a root (no parent declared for its kind) without data is its declared default as it stands (C86): nothing to save
+      if (isRootOf(e, d.key, profile)) continue;
+      const parent = parentPrior(e, d, profile, d.key, populationOf(d, stage), read, run.i.declared, (k) => declOf(run, k));
+      if (typeof parent === 'string') throw new Error(`chain: ${refOf(profile, d.key)} ${parent}`);
+      // a parent whose spread rests on values this run learned moves with them (math §8.1); else its spread is its own
+      const linked = Object.keys(parent.sensitivities).every((r) => isLearned(r as ValueRef));
+      const v: ProfileValue = {
+        ...plain(parent.mean, parent.sd),
+        own: linked ? parent.own : parent.sd,
+        sensitivities: linked ? parent.sensitivities : {},
+        source: { ...learnedSource(), noData: true },
+      };
+      put(learned, profile, d.key, v);
+      const used = new Set(Object.keys(parent.sensitivities) as ValueRef[]);
+      if (restsOnFile(e, d.key, profile, d.key, run.i.declared)) {
+        run.fileUsed.add(refOf(profile, d.key));
+        used.add(refOf(profile, d.key));
+      }
+      run.provenance.set(refOf(profile, d.key), { sessions: [], used, estimator: e, stage });
+      if (!isPerRaceLength(d)) continue;
+      const b = numOf(read(populationOf(d, stage), `${d.key}.raceLengthBetween`));
+      for (const rl of RACE_LENGTHS) {
+        const key = `${d.key}#${rl}`;
+        put(learned, profile, key, { ...plain(parent.mean, b ?? 0), sensitivities: { [refOf(profile, d.key)]: 1 }, source: { ...learnedSource(), noData: true } });
+        run.provenance.set(refOf(profile, key), { sessions: [], used: new Set([refOf(profile, d.key)]), estimator: e, stage });
+      }
+    }
+  }
 }
 
 /** A group's combines (C31: `combine` reads no value, so one combine per list serves every fit and secant of the group). */
@@ -554,11 +816,13 @@ function withExclusions(run: Run, weighted: readonly Weighted[], fit: (list: rea
   if (patterns.size === 0) return full;
   const replaced = new Map<ProfileId, ProfileValues[string] | undefined>();
   const used = new Set(full.used);
+  const moved = new Set(full.moved);
   const own = new Map<ProfileId, readonly ChainSession[]>();
   for (const { drop, profiles } of patterns.values()) {
     const rest = weighted.filter((w) => !drop.has(w.name));
-    const sub = rest.length === 0 ? { values: {} as ProfileValues, used: new Set<ValueRef>(), sessionsOf: () => [] } : fit(rest, read);
+    const sub: Fit = rest.length === 0 ? { values: {}, used: new Set(), moved: new Set(), sessionsOf: () => [] } : fit(rest, read);
     for (const ref of sub.used) used.add(ref);
+    for (const ref of sub.moved) moved.add(ref);
     for (const p of profiles) {
       own.set(p, rest.map((w) => w.s));
       replaced.set(p, sub.values[p]);
@@ -570,22 +834,26 @@ function withExclusions(run: Run, weighted: readonly Weighted[], fit: (list: rea
     const r = replaced.has(p) ? replaced.get(p) : v;
     if (r !== undefined) values[p] = r;
   }
-  return { values, used, sessionsOf: (p) => own.get(p) ?? full.sessionsOf(p) };
+  return { values, used, moved, sessionsOf: (p) => own.get(p) ?? full.sessionsOf(p) };
 }
 
 /** The estimate path (C86): `combine` of the weighted statistics, `estimate` with the declared parents as prior and this run's values as reads. */
 function estimateFit(run: Run, e: Estimator<unknown>, list: readonly Weighted[], read: ReadValue, totals: GroupTotals): Fit {
   const used = new Set<ValueRef>();
+  const moved = new Set<ValueRef>();
   const logged =
-    (r: ReadValue): ReadValue =>
+    (r: ReadValue, also?: Set<ValueRef>): ReadValue =>
     (profile, key, session) => {
       const v = r(profile, key, session);
-      if (v !== undefined) used.add(refOf(profile, key));
+      if (v !== undefined) {
+        used.add(refOf(profile, key));
+        also?.add(refOf(profile, key));
+      }
       return v;
     };
-  const values = e.estimate(totals.total(list), logged(run.i.declared), logged(read), run.i.ctx);
+  const values = e.estimate(totals.total(list), logged(run.i.declared), logged(read, moved), run.i.ctx);
   const sessions = list.map((w) => w.s);
-  return { values, used, sessionsOf: () => sessions };
+  return { values, used, moved, sessionsOf: () => sessions };
 }
 
 /**
@@ -701,6 +969,8 @@ function perSettingFitter(
   }
 
   const owned = new Set(roots.map((d) => d.key));
+  // D5's population τ_bs, by session list and key: learned by a list's first fit (the base read's), held in its secants
+  const populationTaus = new Map<string, { value: number; sd: number }>();
   // the cut (R44; plan M7a step 3): a stage learns its own profiles only, of every kind (population profiles and driver
   // defaults included); the human stage's `estimateGroup` names the AI drivers too (their frames its reference context)
   const mineOf = (ref: ValueRef): boolean => {
@@ -709,9 +979,13 @@ function perSettingFitter(
   };
   return (r, list) => {
     const used = new Set<ValueRef>();
+    const moved = new Set<ValueRef>();
     const logged: ReadValue = (profile, key, session) => {
       const v = r(profile, key, session);
-      if (v !== undefined) used.add(refOf(profile, key));
+      if (v !== undefined) {
+        used.add(refOf(profile, key));
+        moved.add(refOf(profile, key));
+      }
       return v;
     };
     // 2. each setting group's data-only estimate
@@ -784,14 +1058,22 @@ function perSettingFitter(
       between.set(key, n.value);
       (values[holder] ??= {})[bKey] = plain(n.value, n.sd);
     }
+    const listName = list.map((w) => w.name).join(',');
+    learnPopulations(run, e, stage, scalar, blocks, between, values, used, (key, learn) => {
+      const at = `${listName}|${key}`;
+      const held = populationTaus.get(at) ?? learn();
+      populationTaus.set(at, held);
+      return held;
+    });
     const priorOf = (profile: ProfileId, key: EntryKey): { mean: number; sd: number } => {
       const d = run.byKey.get(key) as EntryDeclaration;
+      // the parent as this fit learned it (D5: the population and its between spread), else its declared default
       const read: ReadValue = (p, k) => {
-        const v = run.i.declared(p, k);
+        const v = values[p]?.[k] ?? run.i.declared(p, k);
         if (v !== undefined) used.add(refOf(p, k));
         return v;
       };
-      const prior = parentPrior(e, d, profile, key, populationOf(d, stage), read);
+      const prior = parentPrior(e, d, profile, key, populationOf(d, stage), read, run.i.declared, (k) => declOf(run, k));
       if (typeof prior === 'string') throw new Error(`settingPool: ${refOf(profile, key)} ${prior}`);
       return prior;
     };
@@ -863,8 +1145,86 @@ function perSettingFitter(
     }
     for (const [profile, byKey] of Object.entries(tauValues)) values[profile] = { ...byKey, ...values[profile] };
     const sessions = list.map((w) => w.s);
-    return { values, used, sessionsOf: () => sessions };
+    return { values, used, moved, sessionsOf: () => sessions };
   };
+}
+
+/**
+ * D5 (run5 revision D5; C62a "a population profile learns from the sessions of the profiles below it"): in the
+ * per-setting path, for an entry with a between spread whose profiles' declared parent is their population's same key
+ * (the population itself no value of this fit's), the population's between spread `<key>.tauBetween` (its grid
+ * posterior over the profiles' data-only pooled values, μ integrated out, its prior the declared one; math §4.3) and its
+ * value (those values weighted by 1 / (se² + τ_b²), shrunk toward its own parent, its declared default, the root), into
+ * `values`; each profile below then pools toward them (`priorOf`). A block's elements by their marginals. `tauOf` gives
+ * τ_b: learned once per fit, held in its secants (math §8.1 at fixed τs, as step 1's τs and the estimators' secants).
+ */
+function learnPopulations(
+  run: Run,
+  e: Estimator<unknown>,
+  stage: Stage,
+  scalar: ReadonlyMap<ValueRef, readonly { rl: RaceLength; value: number; se: number }[]>,
+  blocks: ReadonlyMap<string, { refs: ValueRef[]; bySetting: { rl: RaceLength; value: number[]; cov: number[][] }[] }>,
+  between: ReadonlyMap<EntryKey, number>,
+  values: ProfileValues,
+  used: Set<ValueRef>,
+  tauOf: (key: EntryKey, learn: () => { value: number; sd: number }) => { value: number; sd: number },
+): void {
+  const byKey = new Map<EntryKey, { profile: ProfileId; gs: readonly { rl: RaceLength; value: number; se: number }[] }[]>();
+  const add = (ref: ValueRef, gs: readonly { rl: RaceLength; value: number; se: number }[]): void => {
+    const [profile, key] = splitRef(ref);
+    byKey.set(key, [...(byKey.get(key) ?? []), { profile, gs }]);
+  };
+  for (const [ref, gs] of scalar) add(ref, gs);
+  for (const b of blocks.values()) b.refs.forEach((ref, k) => add(ref, b.bySetting.map((g) => ({ rl: g.rl, value: g.value[k] as number, se: Math.sqrt((g.cov[k] as number[])[k] as number) }))));
+  const nu = run.i.hyper.nu;
+  for (const [key, list] of byKey) {
+    const d = run.byKey.get(key);
+    const b = between.get(key);
+    if (d === undefined || !d.between || d.scope !== 'each' || b === undefined) continue;
+    const holder = populationOf(d, stage);
+    if (list.some((x) => x.profile === holder)) continue;
+    const below = list.filter(({ profile }) => {
+      let ref;
+      try {
+        ref = e.parents[key]?.[profileKindOf(profile)];
+      } catch {
+        return false;
+      }
+      return ref !== undefined && ref !== null && 'profile' in ref && ref.profile === holder && ref.key === key;
+    });
+    if (below.length === 0) continue;
+    // each profile's data-only pooled value: its settings weighted by 1 / (se² + raceLengthBetween²) (no parent)
+    const own = below
+      .map((x) => {
+        let sw = 0;
+        let swy = 0;
+        for (const g of x.gs) {
+          const w = 1 / (g.se * g.se + b * b);
+          sw += w;
+          swy += w * g.value;
+        }
+        return { value: swy / sw, sd: 1 / Math.sqrt(sw) };
+      })
+      .filter((x) => Number.isFinite(x.value) && x.sd > 0 && Number.isFinite(x.sd));
+    if (own.length === 0) continue;
+    const tbKey = `${key}.tauBetween`;
+    const root = run.i.declared(holder, key);
+    const r = numOf(root);
+    if (root === undefined || r === undefined) throw new Error(`chain: ${refOf(holder, key)} has no declared default`);
+    used.add(refOf(holder, tbKey));
+    used.add(refOf(holder, key));
+    const tb = tauOf(key, () => tauNumbers(tauPosterior(own.map((x) => ({ y: x.value, v: x.sd * x.sd })), logPrior(run.i.declared(holder, tbKey)), 401, nu)));
+    let sw = 0;
+    let swy = 0;
+    for (const x of own) {
+      const w = 1 / (x.sd * x.sd + tb.value * tb.value);
+      sw += w;
+      swy += w * x.value;
+    }
+    const pop = shrink(swy / sw, 1 / Math.sqrt(sw), r, root.total);    const into = (values[holder] ??= {});
+    into[key] = plain(pop.value, pop.spread);
+    into[tbKey] = plain(tb.value, tb.sd);
+  }
 }
 
 /** A block's or a value's normal observations by ref (a block's as its marginals, math §8.1). */
@@ -910,7 +1270,8 @@ const plain = (value: number, sd: number): ProfileValue => ({
  */
 function secants(run: Run, e: Estimator<unknown>, fit: Fit, refit: (read: ReadValue) => ProfileValues, read: ReadValue, stage: Stage): Map<ValueRef, Record<ValueRef, number>> {
   const out = new Map<ValueRef, Record<ValueRef, number>>();
-  for (const ref of [...fit.used].sort()) {
+  // only a value the fit read through its `read`: one a prior gave it never moves the fit, its secant 0
+  for (const ref of [...fit.moved].sort()) {
     const [profile, key] = splitRef(ref);
     const v = stage === 'human' ? (get(run.learned.human, profile, key) ?? get(run.learned.ai, profile, key)) : get(run.learned.ai, profile, key);
     if (v === undefined || !v.value.known || !(v.own > 0)) continue;
@@ -1024,9 +1385,16 @@ function keep(run: Run, e: Estimator<unknown>, stage: Stage, fit: Fit, sensitivi
           v = { ...v, value: parent.value, total: parent.total, own: parent.total, sensitivities: {} };
         }
       }
-      const sessions = noData ? [] : fit.sessionsOf(profile).filter((s) => holdsData(s, profile, stage));
+      // its sessions: those of the fit holding its data that its entry teaches (D4: a block's union, each value its own)
+      const rootDecl = declOf(run, root) ?? d;
+      const sessions = noData ? [] : fit.sessionsOf(profile).filter((s) => holdsData(s, profile, stage) && teaches(rootDecl, s));
       const used = ownUses(e, root, profile, key, fit.used, sessions);
       for (const r of Object.keys(before?.used ?? {}) as ValueRef[]) used.add(r);
+      // a value pulled toward its file value records that value's fingerprint (R85; C62a staleness)
+      if (key === root && restsOnFile(e, root, profile, key, run.i.declared)) {
+        run.fileUsed.add(refOf(profile, key));
+        used.add(refOf(profile, key));
+      }
       v = { ...v, source: { ...learnedSource(), ...(noData && { noData: true as const }) } };
       put(run.learned[stage], profile, key, v);
       run.provenance.set(refOf(profile, key), { sessions, used, estimator: e, stage });
@@ -1060,13 +1428,28 @@ const isPopulation = (profile: ProfileId): boolean => {
   }
 };
 
+/** Whether `e` declares no parent of `key` for `profile`'s kind (a root, C62a): its declared default stands without data. */
+const isRootOf = (e: Estimator<unknown>, key: EntryKey, profile: ProfileId): boolean => {
+  let kind;
+  try {
+    kind = profileKindOf(profile);
+  } catch {
+    return true;
+  }
+  const ref = e.parents[key]?.[kind];
+  return ref === undefined || ref === null;
+};
+
 /**
  * Each target session's own value of the estimator's kind-1 values (`sessionValue`, the same function as in a run; R35,
  * R40), starting from the profile's learned value, else, for a profile of the stage its round observes with nothing
- * learned, its resolved value (the declared default ± its spread; SESSIONVALUE): observations from `observed`, the sessions each entry learned from (and, for held sessions, the held ones:
- * `RunOptions.held`), each `observe` reading its `levelReads`' values of that session (race mode: the round level given
- * the round's push sessions, review I5) and every other read's learned value; each target's from its round's that
- * `reads` names for it (learning: the whole round; a held session: those before it and itself, CHECKEARLY).
+ * learned, its resolved value (the declared default ± its spread; SESSIONVALUE): observations from `observed`, every
+ * session given, whatever its entries teach (R88, run5 revision §1: every session observes the levels a term reads on
+ * its own laps; `teaches` gates only what moves a learned value), each `observe` reading its `levelReads`' values of
+ * that session (race mode, `levelsAt: 'roundPush'`: the round level given the round's push sessions, review I5, 3 N2) and
+ * every other read's learned value; each target's from its round's that `reads` names for it (learning: the whole
+ * round; a held session: those before it and itself, CHECKEARLY). With `withPush` also each target's round level given
+ * its round's push-session observations only (`roundLevelValue`, R88's `roundPush`), as a run's round calculator gives.
  */
 function sessionValues(
   run: Run,
@@ -1077,26 +1460,24 @@ function sessionValues(
   observed: readonly ChainSession[],
   targets: readonly ChainSession[],
   reads: RoundReads,
-): Map<string, ProfileValues> {
+  withPush: boolean,
+): { values: Map<string, ProfileValues>; push: Map<string, ProfileValues> } {
   const out = new Map<string, ProfileValues>();
+  const pushOut = new Map<string, ProfileValues>();
   const kind1 = roots.filter((d) => d.kind === 1);
-  if (kind1.length === 0) return out;
+  if (kind1.length === 0) return { values: out, push: pushOut };
   const levelReads = e.levelReads ?? [];
+  const valuesAt = valuesAtOf(run, e);
   const readIn = (name: string): ReadValue => (profile, key) => {
     for (const id of levelReads) {
-      const v = sessionValueOf((s, x, n) => runSessionValues(run, s, x, n), stage, id, name, profile, key);
+      const v = sessionValueOf(valuesAt, stage, id, name, profile, key);
       if (v !== undefined) return v;
     }
     return read(profile, key);
   };
-  // a held session observes itself as the session a live run runs (its round open or not, C62a "In a run"); every other
-  // session only where it teaches
-  const held = new Set(run.held);
-  const observes = (d: EntryDeclaration, s: ChainSession): boolean => (held.has(s) ? teaches(d, { ...s, open: false }) : teaches(d, s));
   // the observations, each mapped to the setting's key (R68), by ref
   const byRef = new Map<ValueRef, (RoundObservation & { from: ChainSession })[]>();
   for (const s of observed) {
-    if (!kind1.some((d) => observes(d, s))) continue;
     const raw = statOf(e, s, stage, run.i);
     if (raw === undefined) continue;
     const name = sessionName(s.ref);
@@ -1106,7 +1487,7 @@ function sessionValues(
     for (const [ref, obs] of all) {
       const [profile, key] = splitRef(ref);
       const d = kind1.find((x) => x.key === key);
-      if (d === undefined || !observes(d, s)) continue;
+      if (d === undefined) continue;
       const at = isPerRaceLength(d) && rl !== 'unknown' ? `${key}#${rl}` : key;
       const target = refOf(profile, at);
       byRef.set(target, [...(byRef.get(target) ?? []), { session: name, obs, from: s }]);
@@ -1123,6 +1504,7 @@ function sessionValues(
     observedProfiles.set(root, (observedProfiles.get(root) ?? new Set()).add(profile));
   }
   const terms = new Map<string, number>();
+  const pushValues: Record<string, ProfileValues> = {};
   for (const t of targets) {
     const name = sessionName(t.ref);
     const values: ProfileValues = {};
@@ -1167,15 +1549,23 @@ function sessionValues(
           terms.set(termKey, termVar);
         }
         const levels = { tauRound: taus.round, tauSession: taus.session, nu: run.i.hyper.nu, scale };
-        const round = (byRef.get(refOf(profile, key)) ?? []).filter((o) => o.from.round === t.round && reads(t, o.from)).map(({ session, obs }) => ({ session, obs }));
+        const mine = (byRef.get(refOf(profile, key)) ?? []).filter((o) => o.from.round === t.round && reads(t, o.from));
+        const round = mine.map(({ session, obs }) => ({ session, obs }));
+        const rate = d.unit === 'perLap';
+        if (withPush) {
+          const push = mine.filter((o) => isPush(o.from)).map(({ session, obs }) => ({ session, obs }));
+          // a round without a push session has no push reference (D3: race mode learns from no race of it)
+          if (push.length > 0) ((pushValues[name] ??= {})[profile] ??= {})[key] = roundLevelValue(v, termVar, levels, push, rate);
+        }
         if (!learnedAny && round.length === 0) continue;
-        const value = d.unit === 'perLap' || round.some((o) => o.obs.kind === 'counts') ? rateSessionValue(v, termVar, levels, round, name) : sessionValue(v, termVar, levels, round, name);
+        const value = rate || round.some((o) => o.obs.kind === 'counts') ? rateSessionValue(v, termVar, levels, round, name) : sessionValue(v, termVar, levels, round, name);
         (values[profile] ??= {})[key] = value;
       }
     }
     out.set(name, values);
+    if (withPush) pushOut.set(name, pushValues[name] ?? {});
   }
-  return out;
+  return { values: out, push: pushOut };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1208,7 +1598,11 @@ function finish(run: Run): ChainResult {
     const p = run.provenance.get(ref);
     const source = v.source.kind === 'learned' ? v.source : learnedSource();
     const used: Record<ValueRef, string> = {};
-    for (const r of [...(p?.used ?? []), ...(Object.keys(source.used) as ValueRef[])]) if (r !== ref) used[r] = valueFingerprint(finalOf(r));
+    for (const r of [...(p?.used ?? []), ...(Object.keys(source.used) as ValueRef[])]) {
+      if (r !== ref) used[r] = valueFingerprint(finalOf(r));
+      // its own ref: the file value it was pulled toward (R85), its declared default
+      else if (run.fileUsed.has(ref)) used[r] = valueFingerprint(run.i.declared(profile, key));
+    }
     const e = p?.estimator;
     const against = e === undefined
       ? ''

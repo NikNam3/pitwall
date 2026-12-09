@@ -8,7 +8,7 @@ import type { Neutral } from './neutral.ts';
 export { UNIT_ENTRIES } from './index.generated.ts';
 export type { Neutral, NeutralValues } from './neutral.ts';
 export { refinedSkeleton, type RefinedValues } from './refined.ts';
-export { generatedOf, isGeneratedSpread, neutralWithTau, RACE_LENGTH_BETWEEN, TAU_SUFFIXES, withTau } from './tau.ts';
+export { FILE_LAYER_SUFFIXES, generatedOf, isGeneratedSpread, isTrackFiled, neutralWithTau, RACE_LENGTH_BETWEEN, TAU_SUFFIXES, withTau } from './tau.ts';
 export { F1_25_TEAMS, ZERO_POINTS } from './zero-points.ts';
 
 /** Every entry of every owner unit, in unit order, each followed by its generated entries. */

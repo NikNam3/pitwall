@@ -115,11 +115,12 @@ const pushes = (seed: number, o: Partial<Parameters<typeof driverSession>[0]> = 
 // ---------------------------------------------------------------------------------------------------------------------
 
 describe('driver-pace estimator: the declaration (P0 catalogue; entry keys §1, §3; design §8)', () => {
-  it('holds driver-pace.offset: unit driver-pace, version 1, quick, isolatedBy stated, entries the catalogue’s', () => {
+  it('holds driver-pace.offset: unit driver-pace, version bumped (D16), quick, isolatedBy stated, entries the catalogue’s', () => {
     expect((DRIVER_PACE_ESTIMATORS as readonly AnyEstimator[]).map((e) => e.id)).toContain(ID);
     const e = E();
     expect(e.unit).toBe('driver-pace');
-    expect(e.version).toBe(1);
+    // ported (FIXRUN5 CHAIN): D16, the unit's statistics' input changed (D3, R88)
+    expect(e.version).toBeGreaterThan(1);
     expect(e.kind).toBe('quick');
     expect(e.isolatedBy.trim()).not.toBe('');
     const catalogue = ALL_ENTRIES.filter((d) => d.estimator === ID && !d.key.includes('#')).map((d) => d.key);

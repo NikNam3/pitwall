@@ -269,6 +269,10 @@ export type ToyOptions = {
   perSetting?: boolean;
   /** Also estimate `<key>.tauRound` and `<key>.tauSession` per profile, from the spread of its session means (τs learned inside `estimate`, R61). */
   ownTau?: boolean;
+  /** Where its `levelReads`' session values are read (R88; run5 revision §1): `'roundPush'`, race mode's, at its round's push sessions. */
+  levelsAt?: 'roundPush';
+  /** Its declared parents of `key` per kind of profile (default none declared: the toy's `parentOf` alone). */
+  parents?: Estimator<ToyStat>['parents'][EntryKey];
 };
 
 const PARENT_OF_KIND: Partial<Record<ProfileKind, ProfileId>> = { aiDriver: AI_POP, person: 'driver:defaults' };
@@ -363,9 +367,10 @@ export function toy(o: ToyOptions): Estimator<ToyStat> {
     reads: o.reads ?? [],
     ...(o.levelReads !== undefined && { levelReads: o.levelReads }),
     ...(o.subtracts !== undefined && { subtracts: o.subtracts }),
+    ...(o.levelsAt !== undefined && { levelsAt: o.levelsAt }),
     kind: 'quick',
     version: o.version ?? 1,
-    parents: { [o.key]: {} },
+    parents: { [o.key]: o.parents ?? {} },
     measure: (slice) => {
       const cells: Record<ProfileId, Cell> = {};
       for (const l of slice.projection.laps) {
@@ -580,10 +585,13 @@ export function chainInput(o: {
   hyper?: LearnHyper;
   excluded?: ChainInput['excluded'];
   rulesVersion?: string;
+  /** The profiles in the store when learning runs (R85): each gets a value of every entry of its type. */
+  profiles?: readonly ProfileId[];
 }): ChainInput {
   const entries = withGenerated(o.entries);
   const hyper = o.hyper ?? LEARN_HYPER_DEFAULTS;
   return {
+    ...(o.profiles !== undefined && { profiles: o.profiles }),
     estimators: o.estimators,
     sessions: o.sessions,
     hyper,
