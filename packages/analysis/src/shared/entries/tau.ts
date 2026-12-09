@@ -154,10 +154,64 @@ function perSetting(entry: EntryDeclaration, declared: ReadonlySet<EntryKey>): E
   return [...copies, spread];
 }
 
+/** The file layer's suffixes (R85): the learned correction of a committed file's statements and the filed tracks' spread. */
+export const FILE_LAYER_SUFFIXES = { correction: 'fileCorrection', between: 'fileTauBetween' } as const;
+
+/** A file layer's key. */
+const FILE_LAYER = /\.(fileCorrection|fileTauBetween)$/;
+
+/** Whether `entry`'s declared default comes per track from the track file (R85's file layer). */
+export const isTrackFiled = (entry: Pick<EntryDeclaration, 'type' | 'declared'>): boolean =>
+  entry.type === 'track' && 'file' in entry.declared && entry.declared.file === 'track';
+
+/**
+ * R85's file layer of a track-file-defaulted entry (run5 revision §3; glossary "parent"; C62b), on `track:population`:
+ * `<key>.fileCorrection` (kind 3, a learned correction of the file's statements: a factor, 1 ± 0.3 in [0.5, 2]; a
+ * share's an added log-odds, 0 ± 1 in [−3, 3]; neutral) and `<key>.fileTauBetween` (the filed tracks' spread around
+ * their corrected file value, declared and ranged as the entry's `tauBetween`).
+ */
+function fileLayer(entry: EntryDeclaration): EntryDeclaration[] {
+  if (!isTrackFiled(entry)) return [];
+  const share = entry.unit === 'share';
+  const correction: EntryDeclaration = {
+    key: `${entry.key}.${FILE_LAYER_SUFFIXES.correction}`,
+    type: entry.type,
+    owner: entry.owner,
+    estimator: entry.estimator,
+    unit: share ? 'logOdds' : 'factor',
+    range: share ? [-3, 3] : [0.5, 2],
+    scope: 'population',
+    ...holding(entry),
+    declared: {
+      value: known(share ? 0 : 1, 0),
+      spread: share ? 1 : 0.3,
+      from: {
+        kind: 'neutral',
+        note: `a learned correction of the track files' ${entry.key} (R85): ${share ? 'an added log-odds, 0' : 'a factor, 1×'} (neutral); learned by ${entry.estimator}`,
+      },
+    },
+    kind: entry.kind === 'deferred' ? 'deferred' : 3,
+    between: false,
+    teaches: entry.teaches,
+    conditions: [],
+  };
+  const between = tauBetweenOf(entry, false);
+  const fileBetween: EntryDeclaration = {
+    ...between,
+    key: `${entry.key}.${FILE_LAYER_SUFFIXES.between}`,
+    declared: widened(
+      between.declared,
+      between.declared.spread,
+      `a wide prior of its own (math §4.3): the spread of filed tracks around their corrected file value of ${entry.key} (R85); learned by ${entry.estimator}`,
+    ),
+  };
+  return [correction, fileBetween];
+}
+
 /** The entries generated from `entry`; `declared`: the keys its unit declares by name, never generated. */
 export function generatedOf(entry: EntryDeclaration, declared: ReadonlySet<EntryKey> = new Set()): EntryDeclaration[] {
   const between = entry.between && !declared.has(`${entry.key}.${TAU_SUFFIXES.between}`) ? [tauBetweenOf(entry, false)] : [];
-  return [...levelTaus(entry, declared), ...between, ...perSetting(entry, declared)];
+  return [...levelTaus(entry, declared), ...between, ...fileLayer(entry), ...perSetting(entry, declared)];
 }
 
 /** `entries` each followed by its generated entries: what a unit declares (C62a). */
@@ -179,7 +233,7 @@ export function neutralWithTau(entries: readonly EntryDeclaration[], own: Neutra
   const byKey = new Map(entries.map((e) => [e.key, e]));
   for (const e of entries) {
     if (Object.hasOwn(own, e.key)) continue;
-    if (isGeneratedSpread(e.key)) {
+    if (isGeneratedSpread(e.key) || FILE_LAYER.test(e.key)) {
       if ('value' in e.declared && e.declared.value.known) out[e.key] = { value: e.declared.value.value, spread: e.declared.spread, note: 'its declared prior (neutral)' };
       continue;
     }
@@ -190,7 +244,7 @@ export function neutralWithTau(entries: readonly EntryDeclaration[], own: Neutra
     if (pooled === undefined) continue;
     const between = byKey.get(`${key}.${RACE_LENGTH_BETWEEN}`)?.declared.spread;
     const rate = isRateEntry(byKey.get(key) ?? e);
-    out[e.key] = 'gameStated' in pooled || between === undefined
+    out[e.key] = !('value' in pooled) || between === undefined
       ? pooled
       : {
           value: pooled.value,
