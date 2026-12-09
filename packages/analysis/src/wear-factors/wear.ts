@@ -29,7 +29,9 @@ import { GAME_USABLE_LIFE_WEAR_PCT } from '../shared/tyre-prior.ts';
 export const TYRE_KEY = 'wear-factors.tyre';
 export const OVERALL_KEY = 'wear-factors.trackCorrection';
 export const DRIVER_KEY = 'wear-factors.driver';
-export const NOISE_KEY = 'wear-factors.lapNoise';
+/** R84: the field's wear lap noise (track each, a log scatter) and a driver role's factor against it (driver each). */
+export const FIELD_NOISE_KEY = 'wear-factors.fieldLapNoise';
+export const DRIVER_NOISE_KEY = 'wear-factors.driverLapNoiseFactor';
 /** The track's correction of compound `code` (the field's wear level, kind 1). */
 export const compoundKey = (code: number): EntryKey => `${OVERALL_KEY}.${code}`;
 

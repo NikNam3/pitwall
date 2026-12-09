@@ -1,18 +1,32 @@
 // R84 (run5 revision §2.3): a driver role's lap noise = the track's `tyre-pace.fieldLapNoiseMs` × the role's
 // `tyre-pace.driverLapNoiseFactor`, with its sensitivities to both; every reader of a driver's lap noise reads it here.
-import type { ProfileId, SessionRef, ValueRef } from '@pitwall/domain';
+// `fieldTimesFactor` is the one rule of the three noise families (tyre-pace, wear-factors, fuel): each family's function
+// is it over its own two keys.
+import type { EntryKey, ProfileId, SessionRef, ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, ReadValue } from '@pitwall/engine/readers';
 import { DRIVER_LAP_NOISE, FIELD_LAP_NOISE } from './common.ts';
 
 /** A driver role's noise and its sensitivities to the two values read (field, factor). */
 export type DriverNoise = { value: number; sensitivities: Record<ValueRef, number> };
 
+/** A noise family's function: a driver role's noise on `track` = the field's × the role's factor. */
+export type NoiseOf = (read: ReadValue, track: ProfileId, driver: ProfileId, session?: DeepReadonly<SessionRef>) => DriverNoise | undefined;
+
+/**
+ * The noise of the family whose field entry is `fieldKey` (track each) and whose driver entry is `factorKey`: field ×
+ * factor, ∂ / ∂ field = the factor, ∂ / ∂ factor = the field; `session` reads the field's session value (R88);
+ * undefined when either value is missing (C3: never a stand-in).
+ */
+export const fieldTimesFactor =
+  (fieldKey: EntryKey, factorKey: EntryKey): NoiseOf =>
+  (read, track, driver, session) => {
+    const field = read(track, fieldKey, session);
+    const factor = read(driver, factorKey);
+    if (field === undefined || factor === undefined || !field.value.known || !factor.value.known) return undefined;
+    const f = field.value.value;
+    const d = factor.value.value;
+    return { value: f * d, sensitivities: { [`${track}|${fieldKey}`]: d, [`${driver}|${factorKey}`]: f } };
+  };
+
 /** A driver role's lap noise (ms) on `track`: field × factor; `session` reads the field's session value (R88); undefined when either value is missing (C3). */
-export const driverLapNoiseMs = (read: ReadValue, track: ProfileId, driver: ProfileId, session?: DeepReadonly<SessionRef>): DriverNoise | undefined => {
-  const field = read(track, FIELD_LAP_NOISE, session);
-  const factor = read(driver, DRIVER_LAP_NOISE);
-  if (field === undefined || factor === undefined || !field.value.known || !factor.value.known) return undefined;
-  const f = field.value.value;
-  const d = factor.value.value;
-  return { value: f * d, sensitivities: { [`${track}|${FIELD_LAP_NOISE}`]: d, [`${driver}|${DRIVER_LAP_NOISE}`]: f } };
-};
+export const driverLapNoiseMs: NoiseOf = fieldTimesFactor(FIELD_LAP_NOISE, DRIVER_LAP_NOISE);

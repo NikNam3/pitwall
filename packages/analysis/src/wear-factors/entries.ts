@@ -34,6 +34,22 @@ const correction = (compound: number | null): EntryDeclaration => ({
   conditions: ['raceLength'],
 });
 
+/** The slick compounds whose correction's level τs `field-swing` learns (D8; the inter and the wet are deferred, R31). */
+const SWING_COMPOUNDS: readonly number[] = [16, 17, 18, 19, 20, 21, 22];
+/** A slick correction's pooled round or session τ, or its between spread (not a per-setting copy's). */
+const SWING_KEY = new RegExp(`^wear-factors\\.trackCorrection\\.(${SWING_COMPOUNDS.join('|')})\\.(tauRound|tauSession)(\\.tauBetween)?$`);
+
+/**
+ * D8 (run5 revision §6): `wear-factors.field-swing` owns each slick correction's round and session τ (and their between
+ * spreads), learned from the race-to-race scatter of the field's wear, as `session-levels.tau-session` owns
+ * `session-levels.base.tauSession`.
+ */
+function swingOwned(e: EntryDeclaration): EntryDeclaration {
+  if (!SWING_KEY.test(e.key) || !('value' in e.declared)) return e;
+  const note = e.declared.from.note.replace(/learned by wear-factors\.track-correction-\d+$/, 'learned by wear-factors.field-swing (D8)');
+  return { ...e, estimator: 'wear-factors.field-swing', declared: { ...e.declared, from: { ...e.declared.from, note } } };
+}
+
 export const WEAR_FACTORS_ENTRIES: readonly EntryDeclaration[] = withTau([
   {
     key: 'wear-factors.tyre',
@@ -78,19 +94,22 @@ export const WEAR_FACTORS_ENTRIES: readonly EntryDeclaration[] = withTau([
     teaches: ['practice', 'race'],
     conditions: ['raceLength'],
   },
+  // R84 (run5 revision §2.3): the retired `wear-factors.lapNoise` as a field entry and a driver entry against it
   {
-    key: 'wear-factors.lapNoise',
-    type: 'driver',
+    key: 'wear-factors.fieldLapNoise',
+    type: 'track',
     owner: 'wear-factors',
-    estimator: 'wear-factors.lap-noise',
+    estimator: 'wear-factors.field-lap-noise',
     unit: 'dimensionless',
     range: [0, 0.5],
     scope: 'each',
-    frames: 'both',
     declared: {
       value: known(0.25, 0),
       spread: 0.125,
-      from: { kind: 'neutral', note: "E12 Q1 (a) (supervisor, by the user's Q4 A precedent, 2026-11-24): one lap's log scatter of a driver's wear (mean of four corners) around its prediction, like σ_stop (math §8.3, R62); the middle of the range" },
+      from: {
+        kind: 'neutral',
+        note: "R84: the field's log scatter of one lap's wear (mean of four corners) around its driver's and compound's session centre, the AI roles' log scatters pooled by lap count (declared as the retired wear-factors.lapNoise, E12 Q1 (a)); the middle of the range",
+      },
     },
     kind: 1,
     levelUnit: 'dimensionless',
@@ -98,12 +117,29 @@ export const WEAR_FACTORS_ENTRIES: readonly EntryDeclaration[] = withTau([
     teaches: ['practice', 'race'],
     conditions: [],
   },
-]);
+  {
+    key: 'wear-factors.driverLapNoiseFactor',
+    type: 'driver',
+    owner: 'wear-factors',
+    estimator: 'wear-factors.driver-lap-noise',
+    unit: 'factor',
+    range: [0.2, 5],
+    scope: 'each',
+    frames: 'both',
+    declared: { value: known(1, 0), spread: 0.5, from: { kind: 'neutral', note: "R84: a driver role's wear scatter against the field's (fitted in logs; the AI field's factor is 1, zero point ai-wear-noise-1)" } },
+    kind: 1,
+    levelUnit: 'dimensionless',
+    between: true,
+    teaches: ['practice', 'race'],
+    conditions: [],
+  },
+]).map(swingOwned);
 
 export const WEAR_FACTORS_NEUTRAL: NeutralValues = neutralWithTau(WEAR_FACTORS_ENTRIES, {
   'wear-factors.tyre': FACTOR_NEUTRAL,
   'wear-factors.trackCorrection': FACTOR_NEUTRAL,
   ...Object.fromEntries(ACTUAL_COMPOUND_IDS.map((c) => [`wear-factors.trackCorrection.${c}`, FACTOR_NEUTRAL])),
   'wear-factors.driver': FACTOR_NEUTRAL,
-  'wear-factors.lapNoise': { value: 0.25, spread: 0.125, note: 'the middle of the range' },
+  'wear-factors.fieldLapNoise': { value: 0.25, spread: 0.125, note: 'the middle of the range' },
+  'wear-factors.driverLapNoiseFactor': { value: 1, spread: 0.5, note: 'a factor: 1' },
 });
