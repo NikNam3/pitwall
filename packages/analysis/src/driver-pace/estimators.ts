@@ -1223,33 +1223,48 @@ const prepareRace = (s: ModeSession, read: ReadValue): Prepared | null => (s.lap
 type ModeGroup = { y: number; v: number; a: number; dy: Readonly<Record<ValueRef, number>>; totals: Readonly<Record<ValueRef, number>>; local: ReadonlySet<ValueRef>; ref: SessionRef };
 
 /**
- * Per driver role of `role`, its races that teach (their round has a push session; weight > 0). Each race's variance
- * holds the role's race-session level besides its lap noise (E9 round 2 Q2 b; R55: each race independent, so the spread
- * counts races, not laps): the offset's τ_d,S of the role (its own where learned, else its population's, R61), a
- * Student-t level entering the normal approximation as ν / (ν − 2) · τ² (the chain's one rule).
+ * Per stage (driver role and its population), per driver role, its races that teach (their round has a push session;
+ * weight > 0); each race prepared once for both roles. Each race's variance holds the role's race-session level besides
+ * its lap noise (E9 round 2 Q2 b; R55: each race independent, so the spread counts races, not laps): the offset's τ_d,S
+ * of the role (its own where learned, else its population's, R61), a Student-t level entering the normal approximation
+ * as ν / (ν − 2) · τ² (the chain's one rule).
  */
-function modeData(s: ModeStat, role: Role, population: ProfileId, read: ReadValue, nu: number): Map<ProfileId, ModeGroup[]> {
+function modeData(s: ModeStat, read: ReadValue, nu: number): Map<Role, Map<ProfileId, ModeGroup[]>> {
   const levelFactor = predictiveFactor(nu);
   const pushRounds = new Set(s.filter((x) => x.weight > 0 && PUSH_KINDS.includes(x.kind)).map((x) => x.round));
-  const data = new Map<ProfileId, ModeGroup[]>();
+  const out = new Map<Role, Map<ProfileId, ModeGroup[]>>(STAGES.map(({ role }) => [role, new Map()]));
   for (const session of s) {
-    if (!(session.weight > 0) || session.kind !== 'race' || !pushRounds.has(session.round)) continue;
-    for (const [d, o] of raceDrivers(prepareRace(session, read), role)) {
-      if (!(o.v > 0) || !Number.isFinite(o.v)) continue;
-      const tauS = offsetTau(read, d, population, TAU_SESSION);
-      const v = o.v + levelFactor * tauS * tauS;
-      // the reads that are this race's own (a session value of a levelReads entry), not the learned value every race shares
-      const local = new Set<ValueRef>();
-      for (const r of Object.keys(o.dy) as ValueRef[]) {
+    if (!(session.weight > 0) || session.kind !== 'race') continue;
+    const prep = prepareRace(session, read);
+    // the reads that are this race's own (a session value of a levelReads entry), not the learned value every race shares
+    const isLocal = new Map<ValueRef, boolean>();
+    const localOf = (r: ValueRef): boolean => {
+      let x = isLocal.get(r);
+      if (x === undefined) {
         const [p, k] = splitRef(r);
         const here = read(p, k, session.ref);
         const learned = read(p, k);
-        if (here !== learned && (numberOf(here) !== numberOf(learned) || here?.total !== learned?.total)) local.add(r);
+        x = here !== learned && (numberOf(here) !== numberOf(learned) || here?.total !== learned?.total);
+        isLocal.set(r, x);
       }
-      data.set(d, [...(data.get(d) ?? []), { y: o.y, v, a: session.weight, dy: o.dy, totals: o.totals, local, ref: session.ref }]);
+      return x;
+    };
+    for (const { role, population } of STAGES) {
+      const data = out.get(role) as Map<ProfileId, ModeGroup[]>;
+      for (const [d, o] of raceDrivers(prep, role)) {
+        if (!(o.v > 0) || !Number.isFinite(o.v)) continue;
+        const tauS = offsetTau(read, d, population, TAU_SESSION);
+        const v = o.v + levelFactor * tauS * tauS;
+        const local = new Set((Object.keys(o.dy) as ValueRef[]).filter(localOf));
+        // D3 (run5 revision D3): a race teaches when its round has a push session, decided apart from what the chain
+        // combines: a push session of its round in the statistic, or its own push reference in the read (R88's
+        // `roundPush` session values, which a round without a push session has none of)
+        if (!pushRounds.has(session.round) && local.size === 0) continue;
+        data.set(d, [...(data.get(d) ?? []), { y: o.y, v, a: session.weight, dy: o.dy, totals: o.totals, local, ref: session.ref }]);
+      }
     }
   }
-  return data;
+  return out;
 }
 
 /** One profile's data-only race mode (flat prior): the precision-weighted mean of its races, each read value's derivative, the races' coefficients. */
@@ -1289,10 +1304,11 @@ const modeReadVariance = (groups: readonly ModeGroup[], c: readonly number[], k:
 
 function estimateModes(s: ModeStat, prior: ReadValue, read: ReadValue, ctx: EstimatorCtx): ProfileValues {
   const out: ProfileValues = {};
+  const byRole = modeData(s, read, ctx.hyper.nu);
   for (const { role, population } of STAGES) {
     const named = new Set<ProfileId>();
     for (const session of s) for (const p of session.named[role]) named.add(p);
-    const data = modeData(s, role, population, read, ctx.hyper.nu);
+    const data = byRole.get(role) as Map<ProfileId, ModeGroup[]>;
     for (const d of data.keys()) named.add(d);
     named.delete(AI_POPULATION);
     named.delete(DRIVER_DEFAULTS);
@@ -1368,8 +1384,8 @@ function modeEstimator(): Estimator<ModeStat> {
     // R68: one setting group's data-only race mode per driver role (flat prior, no parent, no pull; kind 2: no τs)
     estimateGroup: (s, read, _taus, ctx) => {
       const values: Record<ValueRef, { value: number; se: number }> = {};
-      for (const { role, population } of STAGES) {
-        for (const [d, gs] of modeData(s, role, population, read, ctx.hyper.nu)) {
+      for (const data of modeData(s, read, ctx.hyper.nu).values()) {
+        for (const [d, gs] of data) {
           const o = modeOwn(gs);
           values[refOf(d, RACE_MODE)] = { value: o.value, se: o.se };
         }

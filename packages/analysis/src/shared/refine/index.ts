@@ -278,6 +278,26 @@ export function rateSessionValue(
   return withValue(learned, value, t.logSd * value);
 }
 
+/**
+ * The round level's own value given `round`'s observations (no session widening, no target of its own; R88's
+ * `roundPush` reference when `round` holds the round's push sessions only, review 3 N2), in the entry's unit; a count
+ * entry's on the log-rate (R43).
+ */
+export function roundLevelValue(learned: ProfileValue, termVar: number, levels: Levels, round: readonly RoundObservation[], rate: boolean): ProfileValue {
+  if (!learned.value.known) return learned;
+  const x = learned.value.value;
+  if (rate || round.some((o) => o.obs.kind === 'counts')) {
+    if (!(x > 0)) return learned;
+    const r = rateRound(x, termVar, levels, round, 'new');
+    const value = Math.exp(r.logMean);
+    return withValue(learned, value, r.logSd * value);
+  }
+  const r = roundOnScale(x, termVar, levels, round, 'new');
+  if (r === null) return learned;
+  const back = offScale(levels.scale, r.mean, r.sd);
+  return withValue(learned, back.value, back.sd);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The term's start spread (R45)
 
@@ -873,17 +893,7 @@ const valueIn = (m: Moving, termVar: number, round: readonly RoundObservation[],
 const roundValue = (m: Moving, termVar: number, round: readonly RoundObservation[], joint?: JointCtx): ProfileValue => {
   const categorical = joint === undefined ? null : jointValue(m, round, 'new', joint, 'round');
   if (categorical !== null) return categorical;
-  const x = learnedNumber(m);
-  if (m.rate || round.some((o) => o.obs.kind === 'counts')) {
-    if (!(x > 0)) return m.learned;
-    const r = rateRound(x, termVar, m.levels, round, 'new');
-    const value = Math.exp(r.logMean);
-    return withValue(m.learned, value, r.logSd * value);
-  }
-  const r = roundOnScale(x, termVar, m.levels, round, 'new');
-  if (r === null) return m.learned;
-  const back = offScale(m.levels.scale, r.mean, r.sd);
-  return withValue(m.learned, back.value, back.sd);
+  return roundLevelValue({ ...m.learned, value: known(learnedNumber(m), 0) }, termVar, m.levels, round, m.rate);
 };
 
 /**
