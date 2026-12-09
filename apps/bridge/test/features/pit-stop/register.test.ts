@@ -8,7 +8,7 @@ const ids = PIT_STOP_ESTIMATORS.map((e) => e.id);
 
 describe('pit-stop feature (E1)', () => {
   it('declares its four estimators and its entries, and binds no topic (C42)', () => {
-    expect([...(pitStop.estimators ?? [])].map((e) => e.id).sort()).toEqual(['pit-stop.release-gap', 'pit-stop.repair', 'pit-stop.stop-noise', 'pit-stop.stop-time']);
+    expect([...(pitStop.estimators ?? [])].map((e) => e.id).sort()).toEqual(['pit-stop.driver-stop-odds', 'pit-stop.release-gap', 'pit-stop.repair', 'pit-stop.stop-levels', 'pit-stop.stop-odds']);
     expect(pitStop.entries).toBe(PIT_STOP_ENTRIES);
     expect(pitStop.topics).toEqual([]);
   });

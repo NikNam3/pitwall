@@ -255,7 +255,7 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     // the rows math §4.2 and the plan name
     expect(parentsOf('driver-pace.offset')?.get('aiDriver')).toEqual({ rating: true });
     expect(parentsOf('driver-pace.offset')?.get('person')).toEqual({ profile: 'driver:defaults', key: 'driver-pace.offset' });
-    expect(parentsOf('pit-stop.stopMs')?.get('aiDriver')).toEqual({ profile: 'driver:ai-population', key: 'pit-stop.stopMs' });
+    expect(parentsOf('pit-stop.driverLevelOdds.1')?.get('aiDriver')).toEqual({ zeroPoint: 'ai-stop-odds-1-0' });
     expect(parentsOf('driver-pace.difficultySlope')?.get('aiDriver')).toEqual({ profile: 'driver:ai-population', key: 'session-levels.difficultySlope' });
     expect(parentsOf('wear-factors.trackCorrection.18')?.get('track')).toEqual({ profile: 'self', key: 'wear-factors.trackCorrection' });
     expect(parentsOf('driver-pace.ratingGuess')?.get('aiPopulation')).toBeNull();
@@ -339,8 +339,6 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
       }
       if (e.type === 'driver' && e.frames === 'both') expect(gap, `${e.key}: an AI–human gap cell`).toBeDefined();
     }
-    expect(entryOf('pit-stop.stopMs')?.declared.spread).toBeGreaterThanOrEqual(800);
-    expect(leadingNumber(RESEARCH_ROWS.get('pit-stop.stopMs')?.[4] ?? '')).toBeGreaterThanOrEqual(800);
   });
 
   it('every entry has a neutral value for the from-neutral check', () => {

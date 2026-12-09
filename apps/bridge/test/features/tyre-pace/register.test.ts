@@ -8,7 +8,7 @@ const ids = (): string[] => (TYRE_PACE_ESTIMATORS ?? []).map((e) => e.id);
 
 describe('tyre-pace feature (E3)', () => {
   it('declares its four estimators and its entries, and binds no topic (C42)', () => {
-    expect([...(tyrePace.estimators ?? [])].map((e) => e.id).sort()).toEqual(['tyre-pace.fresh-offset', 'tyre-pace.lap-noise', 'tyre-pace.loss-curve', 'tyre-pace.loss-scale']);
+    expect([...(tyrePace.estimators ?? [])].map((e) => e.id).sort()).toEqual(['tyre-pace.driver-lap-noise', 'tyre-pace.field-lap-noise', 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.loss-scale']);
     expect(tyrePace.entries).toBe(TYRE_PACE_ENTRIES);
     expect(tyrePace.topics).toEqual([]);
   });
