@@ -12,7 +12,8 @@
 // holds (gap at most `scQueueMaxGapMs` at both ends, changed by at most `scQueueMaxGapChangeMs`; the measuring knobs of
 // `race-hazard/config.ts`, C47) and the car ahead's same lap is a queue lap too; the queue's leader's laps (no car ahead)
 // are (queue laps chain from the leader). Queue-lap status is about positions on track, whoever drives (a human car
-// ahead is a link); only teaching follows the AI frames.
+// ahead is a link); only teaching follows the AI frames. The gaps and the queue status are `shared/neutralised-lap`'s
+// `queueStates` (the one rule the closure reads too; C43, C45).
 //  - `sc-pace`: the queue moves as one (each queued car's lap is the car ahead's plus the change of its gap), so its laps
 //    of one lap number are one draw of the queue's pace: their mean over `T_s` per lap number; the race's value their
 //    mean, its variance their scatter over their count;
@@ -33,7 +34,8 @@ import { dropTail } from '../shared/estimation/matrix.ts';
 import { neutralisedMsByKind } from '../lap-classes/index.ts';
 import { keysOf } from '../race-interaction/pooling.ts';
 import { entriesOf, kind1Stage, refOf, refOfSlice, roleAt, type Group } from '../tyre-pace/common.ts';
-import { RACE_HAZARD_CONFIG } from './config.ts';
+import { queueStates } from '../shared/neutralised-lap/index.ts';
+import { queueKnobsOf } from './config.ts';
 
 const UNIT = 'race-hazard';
 const VERSION = 1;
@@ -62,12 +64,6 @@ export type PaceStat = readonly PaceSession[];
 /** The entries' teaching kinds (races; every entry alike). */
 const TEACHES: readonly string[] = entryOf(KEYS.scPace)?.teaches ?? [];
 
-/** The queue-lap knobs (C47): the run's configuration, else the declared defaults. */
-const knobsOf = (ctx: EstimatorCtx): { maxGap: number; maxChange: number } => {
-  const c = { ...RACE_HAZARD_CONFIG.defaults, ...ctx.config[RACE_HAZARD_CONFIG.key] };
-  return { maxGap: c.scQueueMaxGapMs, maxChange: c.scQueueMaxGapChangeMs };
-};
-
 /** Whether the whole lap ran under `kind`: its time under it (`lap-classes`' `neutralisedMsByKind`, C43) is its lap time. */
 const fully = (l: DeepReadonly<LapRecord>, kind: 'sc' | 'vsc'): boolean => l.lapTimeMs > 0 && neutralisedMsByKind(l)[kind] >= l.lapTimeMs;
 
@@ -76,41 +72,15 @@ function measurePace(slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx): Pace
   const session: Omit<PaceSession, 'sc' | 'vsc'> = { ref: refOfSlice(slice), round: slice.round, track: slice.association.track ?? null, raceLength: slice.settings.raceLength };
   if (slice.kind === 'none' || !TEACHES.includes(slice.kind) || session.track === null) return [{ ...session, sc: [], vsc: [] }];
   const laps = currentLaps(slice.projection.laps as readonly LapRecord[]);
-  const crossed = new Map<string, number>(laps.map((l) => [`${l.positionAtEnd}|${l.lapNumber}`, l.completedAt]));
-  const at = (position: number, lap: number): number | undefined => crossed.get(`${position}|${lap}`);
-  const { maxGap, maxChange } = knobsOf(ctx);
-  const fullSc = laps.filter((l) => fully(l, 'sc'));
-  // the gap rule per position and lap; then the chain from the leader, position by position
-  const rule = new Map<string, boolean>();
-  const gapEnd = new Map<string, number | null>();
-  for (const l of fullSc) {
-    const key = `${l.positionAtEnd}|${l.lapNumber}`;
-    if (l.positionAtEnd <= 1) {
-      rule.set(key, true);
-      gapEnd.set(key, null);
-      continue;
-    }
-    const aheadEnd = at(l.positionAtEnd - 1, l.lapNumber);
-    const gap1 = aheadEnd === undefined ? null : l.completedAt - aheadEnd;
-    const startOwn = at(l.positionAtEnd, l.lapNumber - 1);
-    const startAhead = at(l.positionAtEnd - 1, l.lapNumber - 1);
-    const gap0 = startOwn === undefined || startAhead === undefined ? null : startOwn - startAhead;
-    gapEnd.set(key, gap1);
-    rule.set(key, gap0 !== null && gap1 !== null && gap0 <= maxGap && gap1 <= maxGap && Math.abs(gap1 - gap0) <= maxChange);
-  }
-  const chained = new Map<string, boolean>();
-  const queueLap = (position: number, lap: number): boolean => {
-    const key = `${position}|${lap}`;
-    const hit = chained.get(key);
-    if (hit !== undefined) return hit;
-    const q = rule.get(key) === true && (position <= 1 || queueLap(position - 1, lap));
-    chained.set(key, q);
-    return q;
-  };
+  // each lap's queue state, the one rule (`queueStates`, C43, C45)
+  const queues = queueStates(laps, queueKnobsOf(ctx.config));
   const teaching = (l: DeepReadonly<LapRecord>): boolean => !l.inLap && !l.outLap && l.lapTimeMs > 0 && roleAt(slice, l.carId, l.frame)?.role === 'ai';
-  const sc: ScLap[] = fullSc
-    .filter(teaching)
-    .map((l) => ({ lap: l.lapNumber, ms: l.lapTimeMs, queue: queueLap(l.positionAtEnd, l.lapNumber), ahead: l.positionAtEnd > 1, gapEndMs: gapEnd.get(`${l.positionAtEnd}|${l.lapNumber}`) ?? null }));
+  const sc: ScLap[] = laps
+    .filter((l) => fully(l, 'sc') && teaching(l))
+    .map((l) => {
+      const q = queues.get(l.carId)?.get(l.lapNumber);
+      return { lap: l.lapNumber, ms: l.lapTimeMs, queue: q?.inQueue ?? false, ahead: l.positionAtEnd > 1, gapEndMs: q?.gapEndMs ?? null };
+    });
   const vsc = laps.filter((l) => fully(l, 'vsc') && teaching(l)).map((l) => l.lapTimeMs);
   return [{ ...session, sc, vsc }];
 }
@@ -192,7 +162,7 @@ const scDeltaOf = (s: PaceSession, read: ReadValue, ctx: EstimatorCtx): RaceValu
   if (s.track === null) return null;
   const slot = numberOf(read(s.track, KEYS.scQueue));
   if (slot === undefined) return null;
-  const { maxChange } = knobsOf(ctx);
+  const maxChange = queueKnobsOf(ctx.config).maxGapChangeMs;
   const closing = s.sc.filter((l) => !l.queue && l.ahead && l.gapEndMs !== null && l.gapEndMs > slot + maxChange);
   return factorOf(
     s,

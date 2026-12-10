@@ -1,5 +1,6 @@
 // Defaults of `race-hazard` (SP4.3b spec §5.2, §11.1).
-import { defineConfig } from '@pitwall/engine/readers';
+import { defineConfig, type EstimatorCtx } from '@pitwall/engine/readers';
+import type { QueueKnobs } from '../shared/neutralised-lap/index.ts';
 
 export const RACE_HAZARD_CONFIG = defineConfig('race-hazard', {
   /** The lobby's "Reduced" SC setting multiplies every start chance by this. Source: pitwall estimate (spec §5.2). */
@@ -21,3 +22,12 @@ export const RACE_HAZARD_CONFIG = defineConfig('race-hazard', {
    */
   scQueueMaxGapChangeMs: 500,
 });
+
+/**
+ * R83's queue knobs as `queueStates` takes them (C47): a run's configuration (`config`, the `race-hazard` part of
+ * `config.json` over the declared defaults; `{}`: the defaults). Race-hazard's measure and the closure read them here.
+ */
+export function queueKnobsOf(config: EstimatorCtx['config']): QueueKnobs {
+  const c = { ...RACE_HAZARD_CONFIG.defaults, ...config[RACE_HAZARD_CONFIG.key] };
+  return { maxGapMs: c.scQueueMaxGapMs, maxGapChangeMs: c.scQueueMaxGapChangeMs };
+}

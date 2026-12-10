@@ -17,8 +17,9 @@
 // C39) and compound as of its window's start (`asOf`, D6: the session's last checkpoint at or before the window's first
 // frame, `checkpointsOf`); on a race's laps 1–2 with the
 // standing start's term at the car's grid slot (R82; a pit-lane starter's slot `null`), on a neutralised lap R83's
-// neutralised lap mixed with the green formula by the lap's SC and VSC shares (`mixedLapMs`; the car's gap to the car
-// ahead at the lap's start from the two cars' line crossings), each where the values hold the term (FIXRUN5 D14). Every
+// neutralised lap mixed with the green formula by the lap's SC and VSC shares (`mixedLapMs`; the lap's queue state, its
+// gap to the car one position ahead at its start and whether it is in the queue, `queueStates`, the one rule race-hazard
+// reads too, C43), each where the values hold the term (FIXRUN5 D14). Every
 // window's laps less C2's stop cost over each routine stop's in- and out-lap it holds, at the stop's own condition, so a
 // stop under SC or VSC inside its neutralised window too (D7; `stopCostOverLaps`, ruling Q4 a; C43: the out-lap's
 // warm-up and its fresh offset outside the stretch are C2's, so the out-lap's lap formula holds neither, and on a
@@ -55,7 +56,8 @@ import { doubleStackWaitMs, stopCostOverLaps } from '../../stop-cost/index.ts';
 import { FIELD_WINDOW_DEFAULT_MS, fieldReferences, type LapResidual } from '../field-reference/index.ts';
 import { fullResidualMs, lapFormulaMs, progressLapsIndexOfCurrent, warmupWindow, type LapState, type LapValues, type RaceStartValues } from '../lap-formula/index.ts';
 import { neutralisationsOverlapping, startedFromPitLane } from '../neutralised.ts';
-import { mixedLapMs, type NeutralisedValues, type QueueState } from '../neutralised-lap/index.ts';
+import { mixedLapMs, queueStates, type NeutralisedValues, type QueueKnobs } from '../neutralised-lap/index.ts';
+import { queueKnobsOf } from '../../race-hazard/config.ts';
 import { cleanLap, stopCondition, type StopCondition } from '../slices/conditions.ts';
 import type { DriverRole } from '../slices/driven.ts';
 import { dryLaps } from '../slices/dry.ts';
@@ -227,25 +229,6 @@ function gridSlotsOf(projection: DeepReadonly<Projection>): Map<number, number |
 }
 
 /**
- * Each current lap's queue state at its start (R83): its gap to the car that crossed the line on the same lap number
- * last before it (the car one position ahead; `null`: none, the leader, and on lap 1, which starts at no crossing).
- */
-function queueStates(current: readonly DeepReadonly<LapRecord>[]): Map<string, QueueState> {
-  const byLap = new Map<number, DeepReadonly<LapRecord>[]>();
-  for (const l of current) byLap.set(l.lapNumber, [...(byLap.get(l.lapNumber) ?? []), l]);
-  const out = new Map<string, QueueState>();
-  for (const laps of byLap.values()) {
-    const sorted = [...laps].sort((a, b) => a.completedAt - b.completedAt || a.frame - b.frame);
-    sorted.forEach((l, i) => {
-      // lap n's start is the car's crossing that completed lap n − 1
-      const ahead = i === 0 ? null : (sorted[i - 1] as DeepReadonly<LapRecord>);
-      out.set(lapKey(l.carId, l.lapNumber + 1), { gapAheadMs: ahead === null ? null : l.completedAt - ahead.completedAt, inQueue: false });
-    });
-  }
-  return out;
-}
-
-/**
  * The frames a session's values are read as of (D6): frame 0 and, per lap number, the frame after the first car (the
  * leader) completed it, ascending. A window reads its values as of the last one at or before its start: only laps
  * before the window (out of sample), at most the laps the cars ahead completed since the leader's crossing fewer than a
@@ -276,13 +259,15 @@ type Predicted = { lap: DeepReadonly<LapRecord>; role: DriverRole; v: ClosureLap
  * Per window the closure row: what happened minus the model's terms. `values` gives a car's learned lap values for a
  * driver role on a compound as of a frame (ruling Q3 a; D6: its window's start, `undefined` for a lap in no window),
  * `stop` a car's stop cost in a condition for the stopping driver's role as of its window's start; an unknown one
- * leaves the window out (C3).
+ * leaves the window out (C3). `knobs` the queue rule's measuring knobs (`queueStates`; C47: the run's race-hazard
+ * configuration, the knobs race-hazard's measure reads; default its declared defaults).
  */
 export function closure(
   slice: DeepReadonly<SessionSlice>,
   values: (car: CarId, role: DriverRole, compound: ActualCompound, asOf: number | undefined) => Known<ClosureLapValues>,
   stop: (car: CarId, condition: StopCondition, role: DriverRole, asOf: number | undefined) => Known<StopCost>,
   windows: readonly Window[],
+  knobs: QueueKnobs = queueKnobsOf({}),
 ): ClosureRow[] {
   const projection = slice.projection;
   const current = currentLaps(projection.laps as readonly LapRecord[]);
@@ -293,7 +278,7 @@ export function closure(
   const difficulty = slice.settings.aiDifficulty;
   const crossings = new Map<string, number>(current.map((l) => [lapKey(l.carId, l.lapNumber), l.completedAt]));
   const slots = race ? gridSlotsOf(projection) : new Map<number, number | null>();
-  const queues = queueStates(current);
+  const queues = queueStates(current, knobs);
 
   // each lap's as-of frame (D6): the session's last checkpoint at or before its window's start (its window's first lap's
   // first frame: after the frame its car's previous current lap described; a car's first lap from frame 0)
@@ -432,7 +417,7 @@ export function closure(
       }
       greenShare.push(1 - shares.sc - shares.vsc);
       const nv = (p.v.neutralised as { known: true; value: Omit<NeutralisedValues, 'baseMs'> }).value;
-      const queue = queues.get(lapKey(w.car, p.lap.lapNumber)) ?? { gapAheadMs: null, inQueue: false };
+      const queue = queues.get(w.car)?.get(p.lap.lapNumber) ?? { gapAheadMs: null, inQueue: false };
       return mixedLapMs(green, shares, { ...nv, baseMs: p.v.baseMs * (1 + p.v.fieldLevel) }, queue);
     });
     // C2's cost of each stop, at the stop's own condition (D7), over its laps the window holds

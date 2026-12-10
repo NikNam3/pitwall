@@ -1,6 +1,6 @@
 // The closure check's folds (race model Plan 2 Task X1; task CLOSURELEVEL; C62a "In a run"; FIXRUN5 D6): `profiles
 // closure`'s work over the sessions it read, leave-round-out.
-import { closure, learnedModel, windowsOf, type ClosureRow } from '@pitwall/analysis';
+import { closure, learnedModel, queueKnobsOf, windowsOf, type ClosureRow } from '@pitwall/analysis';
 import { unknown, type EntryKey, type ProfileId } from '@pitwall/domain';
 import { chainOrder, type DeepReadonly, type ProfileValues, type SessionSlice } from '@pitwall/engine/readers';
 import { heldAsOf, heldAsOfName, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainSession, type StatsCache } from '../learn/chain.ts';
@@ -117,7 +117,8 @@ function closureRows(chain: Omit<ChainInput, 'sessions' | 'stats'>, once: readon
       }
       const asOf = (frame: number | undefined) => readOn(reads?.held[frame === undefined ? name : heldAsOfName(name, frame)]);
       const model = learnedModel(m.slice, readOn(reads?.held[name]), keys, { refs: [...refs.values()], read: asOf });
-      return { slice: m.slice, rows: closure(m.slice, model.values, model.stop, windowsOf(m.slice.projection)) };
+      // the queue rule's knobs: the run's race-hazard configuration (C47), as race-hazard's measure reads them
+      return { slice: m.slice, rows: closure(m.slice, model.values, model.stop, windowsOf(m.slice.projection), queueKnobsOf(chain.ctx.config)) };
     });
 }
 
