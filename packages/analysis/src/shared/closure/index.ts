@@ -33,7 +33,6 @@
 // not know, a race's lap 1 or 2 of a car without a grid fact), or a stop that is not routine (a penalty, a repair, an
 // unclassified one: C2 holds none of them, R41, R52), has no row.
 import {
-  carLocationSpans,
   currentLaps,
   known,
   unknown,
@@ -50,13 +49,13 @@ import {
   type StopCost,
   type StopTimeMixture,
 } from '@pitwall/domain';
-import { driverRoleAt, situationAt, type DeepReadonly, type Projection, type SessionSlice } from '@pitwall/engine/readers';
+import { driverRoleAt, type DeepReadonly, type Projection, type SessionSlice } from '@pitwall/engine/readers';
 import { neutralisedMsByKind, touchesNeutralisation } from '../../lap-classes/index.ts';
 import { DRIVER_LEVEL_ODDS, LEVEL_JITTER_MS, LEVEL_MS, LEVEL_ODDS } from '../../pit-stop/entries.ts';
 import { doubleStackWaitMs, stopCostOverLaps } from '../../stop-cost/index.ts';
 import { FIELD_WINDOW_DEFAULT_MS, fieldReferences, type LapResidual } from '../field-reference/index.ts';
 import { fullResidualMs, lapFormulaMs, progressLapsIndexOfCurrent, warmupWindow, type LapState, type LapValues, type RaceStartValues } from '../lap-formula/index.ts';
-import { neutralisationsOverlapping } from '../neutralised.ts';
+import { neutralisationsOverlapping, startedFromPitLane } from '../neutralised.ts';
 import { mixedLapMs, type NeutralisedValues, type QueueState } from '../neutralised-lap/index.ts';
 import { cleanLap, stopCondition, type StopCondition } from '../slices/conditions.ts';
 import type { DriverRole } from '../slices/driven.ts';
@@ -220,14 +219,11 @@ const meanCorner = (c: DeepReadonly<LapRecord>['wearAtStartPct']): number | null
 
 /**
  * Each grid-slot starter's slot (R82, C26): the race's `grid` facts, a car in the pit lane at the frame its fact
- * describes (a `pitLane` car-location span there) a pit-lane starter (`null`).
+ * describes (`startedFromPitLane`, the one owner, C43) a pit-lane starter (`null`).
  */
 function gridSlotsOf(projection: DeepReadonly<Projection>): Map<number, number | null> {
   const out = new Map<number, number | null>();
-  for (const g of projection.grid) {
-    const location = situationAt({ history: projection } as never, g.frame)[carLocationSpans.machine] ?? [];
-    out.set(g.carId, location.some((s) => s.carId === g.carId && s.kind === 'pitLane') ? null : g.slot);
-  }
+  for (const g of projection.grid) out.set(g.carId, startedFromPitLane({ history: projection }, g.carId, g.frame) ? null : g.slot);
   return out;
 }
 
