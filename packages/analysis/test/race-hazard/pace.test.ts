@@ -491,6 +491,14 @@ describe('R83 estimators: queue laps chain from the leader (run5 revision §2.2;
     expect(Math.abs(delta.value - SLOW_CLOSE.scDelta), `scDelta ${delta.value} ± ${delta.sd}`).toBeLessThanOrEqual(3 * delta.sd + 0.002);
   });
 
+  it('a human car ahead is a link (supervisor ruling 2026-12-09): with position 2 driven by a person, the AI cars behind it still queue and teach scQueueGapMs', () => {
+    const slice = paceRace({ ref: `queue-${QUEUE_SEED}`, rng: createRng(QUEUE_SEED), cars: N_CARS, noiseMs: 40, gapMs: () => PLANTED.scQueue, human: [2] }).slice;
+    const gap = obsOf('scQueue', slice);
+    expect(gap).toBeDefined();
+    expect(Math.abs(gap!.value - PLANTED.scQueue), `scQueue ${gap!.value} ± ${gap!.sd}`).toBeLessThanOrEqual(3 * gap!.sd + 30);
+    expect(obsOf('scDelta', slice)).toBeUndefined();
+  });
+
   it('a queue of n cars behind the leader: every lap is a queue lap; scDeltaFactor goes unobserved, scQueueGapMs and scPaceFactor come back, the gap the narrower the more cars queue', () => {
     const six = queueRace(QUEUE_SEED, N_CARS).slice;
     expect(obsOf('scDelta', six)).toBeUndefined();

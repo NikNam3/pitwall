@@ -27,7 +27,8 @@
 //   warm-up (`lapFormulaMs` with warm-up 0 on those laps, plus `startMs(n, slot)`), each car's grid slot a `grid` fact
 //   (`grid`, default slot + 1) at lights out (`LIGHTS_OUT`); `startAge` the set age at race lap 1 (default 3);
 // - a neutralised lap replacing the lap formula (`neutralisedMs`, R83: what the lap took, the formula and the SC or VSC
-//   extra unused); every car's lap n completes 10 ms behind the car ahead (slot order), so every car runs in the queue;
+//   extra unused); every car's lap n completes 10 ms behind the car ahead (slot order, its `positionAtEnd` slot + 1),
+//   so every car runs in the queue;
 // - a stop on any lap (`stopLap`, default `inLapOf`) and a stop cost per condition (`stopOf`, default `TRUE_STOP`): a
 //   stop whose in-lap is an SC lap is an SC stop (its record's flag `sc`), as `stopCondition` reads it (D7);
 // - a level of each lap the model does not know (`lapShift`, a fraction of T; D6: a race whose level changes within it).
@@ -220,7 +221,8 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
       const lapMs = formulaMs + (shift + (o.lapShift?.(n) ?? 0)) * T_MS + stopMs + neutralMs + noise * gauss(rng.next);
       const fuel = fuelOf(n);
       laps.push({
-        ...lap({ carId: carId(slot), lapNumber: n, lapTimeMs: lapMs, completedAt: at, frame: at as LapRecord['frame'] }),
+        // slot order at every line (lap n of slot c completes 10 c ms after slot 0's): position slot + 1
+        ...lap({ carId: carId(slot), lapNumber: n, lapTimeMs: lapMs, completedAt: at, frame: at as LapRecord['frame'], positionAtEnd: slot + 1 }),
         actualCompound: 'C3',
         visualCompound: 'medium',
         tyreAgeAtStart: setAgeOf(n, slot, s, startAge),

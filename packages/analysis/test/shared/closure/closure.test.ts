@@ -2,11 +2,13 @@
 // C3, C25, C26): per window, what happened minus the model's terms (C1's lap formula, C2's stop cost), also against the
 // field's same laps. Every test plants values in a simulated race (`support.ts`) and runs the closure with the planted
 // values (a perfect model) or with one term wrong; a wrong term shows in the window kinds it acts on and in no other.
-import { carId, known, MINI_SECTORS, unknown, type CarId, type EntryKey, type Known, type LapRecord, type StopCost } from '@pitwall/domain';
+import { carId, currentLaps, known, MINI_SECTORS, unknown, type CarId, type EntryKey, type Known, type LapRecord, type StopCost } from '@pitwall/domain';
 import type { DeepReadonly, SessionSlice } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
+import { RACE_HAZARD_CONFIG } from '../../../src/race-hazard/config.ts';
 import { ALL_ENTRIES } from '../../../src/shared/entries/index.ts';
-import { closure, closureSummary, windowsOf, type ClosureRow, type Window, type WindowKind } from '../../../src/shared/closure/index.ts';
+import { closure, closureSummary, windowsOf, type ClosureLapValues, type ClosureRow, type Window, type WindowKind } from '../../../src/shared/closure/index.ts';
+import { queueStates } from '../../../src/shared/neutralised-lap/index.ts';
 import type { LapValues } from '../../../src/shared/lap-formula/index.ts';
 import type { DriverRole } from '../../../src/shared/slices/driven.ts';
 import {
@@ -409,6 +411,40 @@ describe('closure', () => {
         expect(diff, `neutralised car ${row.car} laps ${row.window.laps.join(',')}`).toBeCloseTo(holds ? -scLane : 0, 6);
       }
       for (const kind of ['stop', 'stintStart', 'stint', 'start'] as const) for (const { diff } of d.get(kind) ?? []) expect(diff, kind).toBeCloseTo(0, 6);
+    });
+  });
+
+  // R83's queue state, one owner (run5 revision §2.2; C43; FIXRUN5 review finding 2): the closure prices a neutralised
+  // lap with `queueStates`' state, so a lap behind a queued car is in the queue (at the queue's pace), never closing.
+  describe('a neutralised lap behind a queued car is priced in the queue (R83; C43)', () => {
+    // the planted neutralised pace (this test's own): every car's SC lap T · SC_PACE, its VSC lap T · VSC_PACE (the
+    // queue moves as one); the queue gap 0, so a car priced as closing would gain its whole gap (10 ms) on the lap
+    const NV = { scPaceFactor: 1.31, scDeltaFactor: 1.12, scQueueGapMs: 0, vscPaceFactor: 1.23 } as const;
+    const slice = raceSlice({
+      noiseMs: 0,
+      neutralisedMs: (_n, _slot, kind, v) => v.baseMs * (kind === 'SC' ? NV.scPaceFactor : NV.vscPaceFactor),
+    });
+    const values = (car: CarId): Known<ClosureLapValues> => known({ ...trueValues(car as number), neutralised: known({ ...NV }, 0) }, 0);
+    const rows = closure(slice, values, trueStop, windowsOf(slice.projection));
+
+    it('the premise: the world’s SC laps are in the queue by the one rule, every car behind the leader 10 ms behind the car ahead', () => {
+      const states = queueStates(currentLaps(slice.projection.laps as readonly LapRecord[]), {
+        maxGapMs: RACE_HAZARD_CONFIG.defaults.scQueueMaxGapMs,
+        maxGapChangeMs: RACE_HAZARD_CONFIG.defaults.scQueueMaxGapChangeMs,
+      });
+      for (let slot = 0; slot < CARS; slot++) {
+        for (const n of SC_LAPS) {
+          const s = states.get(carId(slot))?.get(n);
+          expect(s?.inQueue, `slot ${slot} lap ${n}`).toBe(true);
+          expect(s?.gapAheadMs ?? null, `slot ${slot} lap ${n}`).toBe(slot === 0 ? null : 10);
+        }
+      }
+    });
+
+    it('every car’s SC window closes: each of its laps priced at T · scPaceFactor, none closing up', () => {
+      const sc = ofKind(rows, 'neutralised').filter((r) => r.window.laps.some((n) => (SC_LAPS as readonly number[]).includes(n)));
+      expect(sc).toHaveLength(CARS);
+      for (const r of sc) expect(r.residualMs, `car ${r.car}`).toBeCloseTo(0, 6);
     });
   });
 });

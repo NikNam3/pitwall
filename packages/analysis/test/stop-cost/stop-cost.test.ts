@@ -454,3 +454,49 @@ describe('stopCostOverLaps: the stop over its in-lap and out-lap (math §2.4)', 
     }
   });
 });
+
+// The stop's parts, one owner (R87; C43; FIXRUN5 review finding 1): `stopCostOverLaps` returns the parts it sums, so no
+// reader recomputes the mixture's mean or derives the remainder by subtraction: the in-lap's lane part, the out-lap's
+// lane part, the stationary part (the mixture's mean Σ p_i · level_i plus the wait) and the out-lap's remainder (the new
+// set's tyre part outside the pit-exit stretch).
+type Parts = OverLaps & { inLapLaneMs: number; outLapLaneMs: number; stationaryMs: number; remainderMs: number };
+const partsOf = (c: StopCost, newSet: SetValues, wait: number, f: number): Parts => known$<Parts>(stopCostOverLaps(c, LAP, PLAIN, newSet, wait, known(f, 0)));
+
+describe('stopCostOverLaps: the stop’s parts (R87; C43)', () => {
+  const MIXTURE: Known<StopTimeMixture> = known({ levelMs: [2400, 2950, 3410], probabilities: [0.15, 0.25, 0.6], jitterMs: 30 }, 0);
+  const MIXED: StopCost = { ...COST, stationary: MIXTURE };
+  const FRESH: SetValues = { freshOffset: -0.004, warmupMs: [700, 250] };
+  const CASES = [
+    { c: COST, newSet: PLAIN, wait: 0, f: 1 },
+    { c: MIXED, newSet: PLAIN, wait: 1300, f: 1 },
+    { c: MIXED, newSet: FRESH, wait: 0, f: 0.35 },
+    { c: { ...MIXED, laneMs: known(19_200, 0), inLapShare: known(0.27, 0) }, newSet: FRESH, wait: 800, f: 0.8 },
+  ] as const;
+
+  it('the parts add up: the in-lap is its lane part; the out-lap its lane part + the stationary part + the remainder', () => {
+    for (const { c, newSet, wait, f } of CASES) {
+      const r = partsOf(c, newSet, wait, f);
+      expect(r.inLapLaneMs).toBeCloseTo(r.inLapMs, 6);
+      expect(r.outLapLaneMs + r.stationaryMs + r.remainderMs).toBeCloseTo(r.outLapMs, 6);
+      expect(r.inLapLaneMs + r.outLapLaneMs + r.stationaryMs + r.remainderMs).toBeCloseTo(r.totalMs, 6);
+    }
+  });
+
+  it('the lane parts split the lane loss by the in-lap share', () => {
+    const r = partsOf({ ...MIXED, laneMs: known(19_200, 0), inLapShare: known(0.27, 0) }, PLAIN, 0, 1);
+    expect(r.inLapLaneMs).toBeCloseTo(0.27 * 19_200, 6);
+    expect(r.outLapLaneMs).toBeCloseTo(0.73 * 19_200, 6);
+  });
+
+  it('the stationary part is the mixture’s mean Σ p_i · level_i plus the wait', () => {
+    const mean = 0.15 * 2400 + 0.25 * 2950 + 0.6 * 3410;
+    for (const wait of [0, 1300]) expect(partsOf(MIXED, PLAIN, wait, 1).stationaryMs, `wait ${wait}`).toBeCloseTo(mean + wait, 6);
+    // one level: its level
+    expect(partsOf(COST, PLAIN, 0, 1).stationaryMs).toBeCloseTo(3320, 6);
+  });
+
+  it('the remainder is the new set’s tyre part outside the stretch: its lap-1 warm-up whole + (1 − f) · T · freshOffset; none without tyre terms', () => {
+    expect(partsOf(MIXED, PLAIN, 900, 1).remainderMs).toBeCloseTo(0, 6);
+    for (const f of [0, 0.35, 1]) expect(partsOf(MIXED, FRESH, 0, f).remainderMs, `f ${f}`).toBeCloseTo(700 + (1 - f) * LAP.baseMs * FRESH.freshOffset, 6);
+  });
+});

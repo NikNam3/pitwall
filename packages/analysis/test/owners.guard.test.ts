@@ -184,6 +184,21 @@ const CROSSING_LAP_SHARE = /\)\s*\/\s*\(\s*[\w.]+\.completedAt\s*-/;
  */
 const PIT_EXIT_SEARCH = ['pitAwayCoverage'];
 
+/**
+ * R83's queue rule (FIXRUN5 review finding 2): the car ahead taken as the car one position ahead (`positionAtEnd - 1`),
+ * or a gap to the car ahead taken from line crossings (`<lap>.completedAt - ahead…`).
+ */
+const QUEUE_RULE = /\bpositionAtEnd\s*-\s*1\b|\bcompletedAt\s*-\s*\w*[Aa]head\w*\b/;
+
+/** A unit's own queue-state function (`function queueStates`, `const queueStates =`). */
+const OWN_QUEUE_STATES = /\bfunction\s+queueStates\b|\b(?:const|let)\s+queueStates\s*=/;
+
+/**
+ * The stop mixture's mean (R87; FIXRUN5 review finding 1): a `StopTimeMixture`'s levels summed (`levelMs.reduce(`) or
+ * its probabilities read by index (`probabilities[i]`).
+ */
+const MIXTURE_MEAN = /\blevelMs\s*\.\s*reduce\s*\(|\bprobabilities\s*\[\s*[A-Za-z_]\w*\s*\]/;
+
 /** `code` without its string and template literals (a note that quotes "70" is no literal of the limit). */
 const withoutStrings = (code: string): string => code.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''");
 
@@ -331,6 +346,14 @@ const OWNERS: OwnerRow[] = [
     source: (u) => codeNames(u, PIT_EXIT_SEARCH) || codeMatches(u, CROSSING_LAP_SHARE),
     allowed: ['shared/neutralised.ts'],
   },
+  // FIXRUN5 review finding 2 (R83, run5 revision §2.2; C43, C45): a lap's queue state (its gaps to the car one position
+  // ahead, whether it is in the queue, chained from the leader) is `shared/neutralised-lap`'s `queueStates`; race-hazard's
+  // measure and the closure call it, neither takes the car ahead or a gap to it itself.
+  { judgement: "a lap's queue state", owner: 'shared/neutralised-lap', source: (u) => codeMatches(u, QUEUE_RULE) || codeMatches(u, OWN_QUEUE_STATES), allowed: [] },
+  // FIXRUN5 review finding 1 (R87; C43): a stop's parts (its lane parts, the stationary part: the mixture's mean plus
+  // the wait, the out-lap's remainder) are `stop-cost`'s (`stopCostOverLaps`); no reader takes the mixture's mean itself.
+  // `pit-stop` owns the mixture (`probabilities`, `routineReference` on the learning side).
+  { judgement: "the stop mixture's mean", owner: 'stop-cost', source: (u) => codeMatches(u, MIXTURE_MEAN), allowed: ['pit-stop'] },
   // Out of this guard's scope (it sees the analysis units only): O1a, the lap record's tyre fields, is the engine
   // recorder's (`engine/src/recorders`, step 3, its own tests); O17's bridge side (the bridge's `humanLapCount` deleted,
   // the bridge shows `driver-noise`'s `samples`) is `apps/bridge`'s (`bridge/test/drivers`).
@@ -603,6 +626,32 @@ describe('owners guard (spec §5.8)', () => {
       const warmup = unit('tyre-warmup');
       for (const name of ['pitExitSegmentOf', 'lapSharesBefore']) expect(warmup !== undefined && codeNames(warmup, [name]), `tyre-warmup calls ${name}`).toBe(true);
       expect(warmup !== undefined && codeNames(warmup, ['exitBoundaries', 'sharesOf']), 'tyre-warmup keeps no copy').toBe(false);
+    });
+
+    it('FIXRUN5 review patterns: the queue rule and the mixture mean, in code only; the owners hold them, the readers call them', () => {
+      expect(QUEUE_RULE.test(codeOf('const aheadEnd = at(l.positionAtEnd - 1, l.lapNumber);'))).toBe(true);
+      expect(QUEUE_RULE.test(codeOf('const gap = l.completedAt - ahead.completedAt;'))).toBe(true);
+      expect(QUEUE_RULE.test(codeOf('const gap1 = l.completedAt - aheadEnd;'))).toBe(true);
+      expect(QUEUE_RULE.test(codeOf('// the car at positionAtEnd - 1\nconst ms = l.completedAt - start;'))).toBe(false);
+      expect(OWN_QUEUE_STATES.test(codeOf('function queueStates(current: readonly L[]): Map<string, Q> {'))).toBe(true);
+      expect(OWN_QUEUE_STATES.test(codeOf('const queues = queueStates(current, knobs);'))).toBe(false);
+      expect(MIXTURE_MEAN.test(codeOf('m.levelMs.reduce((sum, level, i) => sum + (m.probabilities[i] ?? 0) * level, 0)'))).toBe(true);
+      expect(MIXTURE_MEAN.test(codeOf('const p = probabilities(trackOdds.map((t, j) => t + roleOdds[j]));'))).toBe(false);
+      expect(MIXTURE_MEAN.test(codeOf('const stationaryMs = over.value.stationaryMs; // Σ m.probabilities[i] · m.levelMs[i]'))).toBe(false);
+      // the owners hold the rules
+      const neutralisedLap = unit('shared/neutralised-lap');
+      expect(neutralisedLap !== undefined && codeMatches(neutralisedLap, QUEUE_RULE), 'shared/neutralised-lap holds the queue rule').toBe(true);
+      const stopCost = unit('stop-cost');
+      expect(stopCost !== undefined && codeMatches(stopCost, MIXTURE_MEAN), 'stop-cost holds the mixture mean').toBe(true);
+      // the readers call queueStates and keep no copy
+      for (const name of ['race-hazard', 'shared/closure']) {
+        const u = unit(name);
+        expect(u !== undefined && codeNames(u, ['queueStates']), `${name} calls queueStates`).toBe(true);
+        expect(u?.imports, name).toContain('packages/analysis/src/shared/neutralised-lap/index.ts');
+        expect(u !== undefined && codeMatches(u, OWN_QUEUE_STATES), `${name} keeps no queueStates of its own`).toBe(false);
+      }
+      const closureUnit = unit('shared/closure');
+      expect(closureUnit !== undefined && codeNames(closureUnit, ['meanLevelMs']), 'shared/closure keeps no mixture mean').toBe(false);
     });
 
     it("no file of the analysis package (sources and tests) imports gaps' leaderLapAt from shared/neutralised.ts", () => {
