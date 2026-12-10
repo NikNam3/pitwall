@@ -41,19 +41,19 @@ describe('the file layer: generated population entries of every file-defaulted t
     }
   });
 
-  it.each(['pit-loss.laneMs.green', 'pit-loss.laneMs.vsc', 'pit-loss.laneMs.sc'])('%s.fileCorrection: a factor in [0.5, 2], declared 1 ± 0.3, neutral', (key) => {
+  it.each(['pit-loss.laneMs.green', 'pit-loss.laneMs.vsc', 'pit-loss.laneMs.sc'])('%s.fileCorrection: a factor in [0.5, 2], declared 1 ± 0.375 (range / 4), neutral', (key) => {
     const d = correctionOf(key);
     expect(d?.unit).toBe('factor');
     expect(d?.range).toEqual([0.5, 2]);
-    expect(declaredNumber(d)).toEqual({ value: 1, spread: 0.3 });
+    expect(declaredNumber(d)).toEqual({ value: 1, spread: 0.375 });
     expect(d && 'value' in d.declared ? d.declared.from.kind : undefined).toBe('neutral');
   });
 
-  it("pit-loss.inLapShare.fileCorrection: log-odds in [−3, 3], declared 0 ± 1, neutral (a share's correction is an added log-odds)", () => {
+  it("pit-loss.inLapShare.fileCorrection: log-odds in [−3, 3], declared 0 ± 1.5 (range / 4), neutral (a share's correction is an added log-odds)", () => {
     const d = correctionOf('pit-loss.inLapShare');
     expect(d?.unit).toBe('logOdds');
     expect(d?.range).toEqual([-3, 3]);
-    expect(declaredNumber(d)).toEqual({ value: 0, spread: 1 });
+    expect(declaredNumber(d)).toEqual({ value: 0, spread: 1.5 });
     expect(d && 'value' in d.declared ? d.declared.from.kind : undefined).toBe('neutral');
   });
 
@@ -89,14 +89,14 @@ describe('the file layer: generated population entries of every file-defaulted t
 });
 
 describe("the from-neutral check starts the file layer neutral, the file values kept (R85: a file value is an input like a rating)", () => {
-  it.each(['pit-loss.laneMs.green', 'pit-loss.laneMs.vsc', 'pit-loss.laneMs.sc'])('%s.fileCorrection starts at 1 ± 0.3', (key) => {
+  it.each(['pit-loss.laneMs.green', 'pit-loss.laneMs.vsc', 'pit-loss.laneMs.sc'])('%s.fileCorrection starts at 1 ± 0.375', (key) => {
     const n = neutralOf(`${key}.fileCorrection`);
-    expect(n !== undefined && 'value' in n ? { value: n.value, spread: n.spread } : n).toEqual({ value: 1, spread: 0.3 });
+    expect(n !== undefined && 'value' in n ? { value: n.value, spread: n.spread } : n).toEqual({ value: 1, spread: 0.375 });
   });
 
-  it('pit-loss.inLapShare.fileCorrection starts at 0 ± 1', () => {
+  it('pit-loss.inLapShare.fileCorrection starts at 0 ± 1.5', () => {
     const n = neutralOf('pit-loss.inLapShare.fileCorrection');
-    expect(n !== undefined && 'value' in n ? { value: n.value, spread: n.spread } : n).toEqual({ value: 0, spread: 1 });
+    expect(n !== undefined && 'value' in n ? { value: n.value, spread: n.spread } : n).toEqual({ value: 0, spread: 1.5 });
   });
 
   it.each(FILED)('%s.fileTauBetween starts at its declared prior', (key) => {

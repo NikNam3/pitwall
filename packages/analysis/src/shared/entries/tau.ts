@@ -166,25 +166,27 @@ export const isTrackFiled = (entry: Pick<EntryDeclaration, 'type' | 'declared'>)
 
 /**
  * R85's file layer of a track-file-defaulted entry (run5 revision §3; glossary "parent"; C62b), on `track:population`:
- * `<key>.fileCorrection` (kind 3, a learned correction of the file's statements: a factor, 1 ± 0.3 in [0.5, 2]; a
- * share's an added log-odds, 0 ± 1 in [−3, 3]; neutral) and `<key>.fileTauBetween` (the filed tracks' spread around
+ * `<key>.fileCorrection` (kind 3, a learned correction of the file's statements: a factor, 1 ± 0.375 in [0.5, 2]; a
+ * share's an added log-odds, 0 ± 1.5 in [−3, 3]; neutral, its spread the range / 4) and `<key>.fileTauBetween` (the filed tracks' spread around
  * their corrected file value, declared and ranged as the entry's `tauBetween`).
  */
 function fileLayer(entry: EntryDeclaration): EntryDeclaration[] {
   if (!isTrackFiled(entry)) return [];
   const share = entry.unit === 'share';
+  const range: readonly [number, number] = share ? [-3, 3] : [0.5, 2];
   const correction: EntryDeclaration = {
     key: `${entry.key}.${FILE_LAYER_SUFFIXES.correction}`,
     type: entry.type,
     owner: entry.owner,
     estimator: entry.estimator,
     unit: share ? 'logOdds' : 'factor',
-    range: share ? [-3, 3] : [0.5, 2],
+    range,
     scope: 'population',
     ...holding(entry),
     declared: {
       value: known(share ? 0 : 1, 0),
-      spread: share ? 1 : 0.3,
+      // the catalogue's minimum neutral spread: the range / 4 (supervisor ruling 2026-12-10)
+      spread: (range[1] - range[0]) / 4,
       from: {
         kind: 'neutral',
         note: `a learned correction of the track files' ${entry.key} (R85): ${share ? 'an added log-odds, 0' : 'a factor, 1×'} (neutral); learned by ${entry.estimator}`,

@@ -53,8 +53,8 @@ describe('startValues --from-neutral keeps a file-stated value of a filed track 
   const NEUTRAL: Record<EntryKey, Neutral> = {
     [LANE]: { fileStated: true, note: 'the track file states it' },
     [SHARE]: { fileStated: true, note: 'the track file states it' },
-    [LANE_CORRECTION]: { value: 1, spread: 0.3, note: 'factor 1×' },
-    [SHARE_CORRECTION]: { value: 0, spread: 1, note: 'log-odds 0' },
+    [LANE_CORRECTION]: { value: 1, spread: 0.375, note: 'factor 1×' },
+    [SHARE_CORRECTION]: { value: 0, spread: 1.5, note: 'log-odds 0' },
     [RATING]: { gameStated: true, note: 'the game states it' },
   };
   /** The committed file's statements: the filed track's only. */

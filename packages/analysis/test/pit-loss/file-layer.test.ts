@@ -101,8 +101,8 @@ describe('the file layer in pit-loss.lane-loss-green (R85)', () => {
     expect(v?.total).toBeCloseTo(Math.hypot(tb, pop.total), 3);
   });
 
-  it("from neutral: the file values kept, the correction started at 1 ± 0.3, the planted 1.2× is still found", () => {
-    const neutral = merged(READ, { [POP]: { [CORRECTION]: pv(1, 0.3) } });
+  it("from neutral: the file values kept, the correction started at 1 ± 0.375, the planted 1.2× is still found", () => {
+    const neutral = merged(READ, { [POP]: { [CORRECTION]: pv(1, 0.375) } });
     const e = estimatorOf(LANE_LOSS('green'));
     const stat = planted.reduce((acc, s) => e.combine(acc, e.measure(s, CTX)), e.empty);
     const files = merged(neutral, Object.fromEntries(FILED.map((t) => [t.track, { [KEY]: pv(t.file, 1000) }])));

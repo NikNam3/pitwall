@@ -120,7 +120,7 @@ Pace's pattern (`T` with the field's levels + `p_d` against the field with the d
         ↓
   a filed track's own value: its races, pulled toward  file value × fileCorrection ± fileTauBetween
   ```
-  Declared: `fileCorrection` 1 ± 0.3 (`factor`; `inLapShare`: 0 ± 1 `logOdds`), neutral; `fileTauBetween` as the entry's `tauBetween` default. A file value is an input like a rating: the from-neutral check keeps it and starts `fileCorrection` at its neutral 1× (0).
+  Declared: `fileCorrection` 1 ± 0.375 (`factor`; `inLapShare`: 0 ± 1.5 `logOdds`), neutral (supervisor ruling 2026-12-10: catalogue minimum range / 4); `fileTauBetween` as the entry's `tauBetween` default. A file value is an input like a rating: the from-neutral check keeps it and starts `fileCorrection` at its neutral 1× (0).
   `<key>.tauBetween` keeps its meaning: the spread of tracks without a file value around the population's value, their parent. The population's value learns from every track's races (filed ones included, as today); with every committed track file holding pit defaults it serves a track id without a valid file (`view.track` `notApplicable`, C62b). A value pulled toward a file value records that file value's fingerprint in its provenance (C62a), so regenerated track files (§4) mark it stale.
 - **Open, for the simulator-switch session:** the same layer for AI pace, a learned `β` correcting the rating guess instead of the declared `β_guess` (R60); the user decides there.
 
