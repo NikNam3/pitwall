@@ -4,11 +4,11 @@
 // `sessionValue` of a session's own track level, starting from the profile's resolved value (the fold's learned value,
 // else the declared default ± its spread) and updated by the observations of the given sessions of its round.
 // Synthetic sessions only (C84).
-import { tausAt, type EntryKey, type ProfileId, type ProfileValue } from '@pitwall/domain';
+import { known, tausAt, type EntryKey, type ProfileId, type ProfileValue, type ValueRef } from '@pitwall/domain';
 import { levelScale, sessionValue, termMembers, termVariance, type LapState } from '@pitwall/analysis';
 import type { Estimator, ReadValue } from '@pitwall/engine/readers';
 import { sessionName, statOf, type ChainInput, type ChainResult, type ChainSession } from '../../../src/profiles/learn/chain.ts';
-import { chainInput, entry, field, ref, toy, toySession, TRACK, type SessionReadValue, type ToyLog } from '../learn/support.ts';
+import { chainInput, declaredOf, entry, field, ref, toy, toySession, TRACK, withGenerated, type SessionReadValue, type ToyLog } from '../learn/support.ts';
 import { PLANTED } from './fold-world.ts';
 
 /** The level toy's entry (the track's lap level, kind 1) and the downstream toy's (each driver's lap less it). */
@@ -74,9 +74,32 @@ export function unlearnedWorld(): ChainSession[] {
   return out;
 }
 
-/** The world's chain input (`excluded`: learning's per-profile exclusions). */
-export const unlearnedInput = (o: { excluded?: ChainInput['excluded'] } = {}): ChainInput =>
-  chainInput({ ...unlearnedToys(), sessions: unlearnedWorld(), ...(o.excluded !== undefined && { excluded: o.excluded }) });
+/** Narrow planted τs of the solo track's level (a test's planted values, R35): a narrow round and session level. */
+export const SOLO_NARROW_TAU = { tauRound: 5, tauSession: 5 } as const;
+
+/**
+ * The world's chain input (`excluded`: learning's per-profile exclusions; `soloTaus`: the solo track's level τs declared
+ * at these values instead of the generated defaults).
+ */
+export const unlearnedInput = (o: { excluded?: ChainInput['excluded']; soloTaus?: { tauRound: number; tauSession: number } } = {}): ChainInput => {
+  const toys = unlearnedToys();
+  const entries = withGenerated(toys.entries);
+  const override: Record<ValueRef, ProfileValue> = {};
+  if (o.soloTaus !== undefined) {
+    const plain = declaredOf(entries);
+    for (const [suffix, v] of Object.entries(o.soloTaus)) {
+      const d = plain(SOLO_TRACK, `${BASE_KEY}.${suffix}`);
+      if (d === undefined) throw new Error(`no declared ${BASE_KEY}.${suffix} of ${SOLO_TRACK}`);
+      override[ref(SOLO_TRACK, `${BASE_KEY}.${suffix}`)] = { ...d, value: known(v, 0) };
+    }
+  }
+  return chainInput({
+    ...toys,
+    sessions: unlearnedWorld(),
+    ...(o.soloTaus !== undefined && { declared: declaredOf(entries, override) }),
+    ...(o.excluded !== undefined && { excluded: o.excluded }),
+  });
+};
 
 /** A run's read: its learned value, else the declared default (the resolved value with nothing overridden). */
 export const resolvedRead = (input: ChainInput, run: ChainResult | undefined): ReadValue => (p, k) => run?.values[p]?.[k] ?? input.declared(p, k);

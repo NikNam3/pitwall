@@ -17,7 +17,7 @@ import { runChain, type ChainResult, type ChainSession } from '../../../src/prof
 import { AI, PERSON, sessionRef } from '../learn/support.ts';
 import { PLANTED } from './fold-world.ts';
 import { earlierOf, unitsOf } from './held-oracle.ts';
-import { BASE_KEY, DECLARED, LEARNED_TRACK, oracleAt, SOLO_LEVEL, SOLO_ROUND, SOLO_TRACK, SOLO_UIDS, unlearnedInput, WARM_KEY } from './unlearned-world.ts';
+import { BASE_KEY, DECLARED, LEARNED_TRACK, oracleAt, SOLO_LEVEL, SOLO_NARROW_TAU, SOLO_ROUND, SOLO_TRACK, SOLO_UIDS, unlearnedInput, WARM_KEY } from './unlearned-world.ts';
 
 const SOLO = [heldName(sessionRef(SOLO_UIDS.practice)), heldName(sessionRef(SOLO_UIDS.race))];
 
@@ -88,10 +88,12 @@ describe('runChain with held sessions: a profile with nothing learned starts fro
 // ---------------------------------------------------------------------------------------------------------------------
 // 1b. R85 (FIXRUN5 lane CHECK; run5 revision §3, §5; C86): a profile without data outside the held-out unit has a value
 // all the same (its parent ± its spread; for the root toy its declared default), so it gets rows, scored like any
-// other (plan-2 ruling Q3 a, "no row, counted in skipped", void)
+// other (plan-2 ruling Q3 a, "no row, counted in skipped", void). The solo track's level τs planted narrow
+// (`SOLO_NARROW_TAU`), so its D1 predictive is narrow and the unlearned track shows as an outlier (supervisor ruling,
+// FIXRUN5 fix round 3: with the declared τs the predictive is wide, its PIT not low).
 
 describe('heldOutChain (leave round): the solo track, with no data outside its round, gets rows from its parent ± its spread (R85)', () => {
-  const result = heldOutChain(unlearnedInput(), 'round');
+  const result = heldOutChain(unlearnedInput({ soloTaus: SOLO_NARROW_TAU }), 'round');
   const base = result.byEstimator['toy-base'];
   const solo = (base?.perHeldOut ?? []).filter((r) => r.held === SOLO_ROUND && r.profile === SOLO_TRACK && r.key === BASE_KEY);
 
