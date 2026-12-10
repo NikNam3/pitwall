@@ -15,7 +15,7 @@ export {
 export { linearTau, type LinearTauEstimate } from './linear-tau.ts';
 export { pooled, type PooledEstimate, type PooledFamily, type PooledGroup, type PooledStat } from './pooled.ts';
 export { perSessionPooled } from './per-session.ts';
-export { erf, HUBER_PROPOSAL_2, huberSpread } from './huber-scale.ts';
+export { erf, HUBER_PROPOSAL_2, huberSpread, pooledHuberSpread } from './huber-scale.ts';
 export { robust, type RobustEstimate, type RobustFamily, type RobustStat, type RobustValue } from './robust.ts';
 export { logistic, type LogisticFamily, type LogisticLevel, type LogisticRow, type LogisticStat } from './logistic.ts';
 export { rateLevel } from './rate-level.ts';

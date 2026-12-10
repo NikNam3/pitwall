@@ -45,35 +45,53 @@ const median = (xs: readonly number[]): number => {
 };
 
 /**
- * The spread of `xs` around their own robust centre: Huber's proposal 2, started from the median and the MAD; 0 when they
- * show no spread (fewer than two, or all equal).
+ * Huber's proposal 2 over groups each around its own centre, the scale pooled (user, 2026-12-08): from each group's
+ * median and the pooled MAD, the centres and the one scale solved together, the scale's divisor (n − k) · β with one
+ * degree of freedom per centre (supervisor ruling, CHAIN round 2 Q1 a). One group is `huberSpread`. 0 when the groups
+ * show no spread or leave no degree of freedom.
  */
-export function huberSpread(xs: readonly number[]): number {
-  const n = xs.length;
-  if (n < 2) return 0;
+export function pooledHuberSpread(groups: readonly (readonly number[])[]): number {
+  const n = groups.reduce((sum, g) => sum + g.length, 0);
+  const dof = n - groups.length;
+  if (dof < 1) return 0;
   const { k, beta } = HUBER_PROPOSAL_2;
-  let centre = median(xs);
-  let scale = MAD_SD * median(xs.map((x) => Math.abs(x - centre)));
+  const centres = groups.map((g) => median(g));
+  let scale = MAD_SD * median(groups.flatMap((g, j) => g.map((x) => Math.abs(x - (centres[j] as number)))));
   if (!(scale > 0)) return 0;
   for (let it = 0; it < MAX_ITERATIONS; it++) {
     const c = k * scale;
-    let sw = 0;
-    let swx = 0;
     let ss = 0;
-    for (const x of xs) {
-      const r = x - centre;
-      const a = Math.abs(r);
-      const w = a <= c ? 1 : c / a;
-      sw += w;
-      swx += w * x;
-      ss += Math.min(r * r, c * c);
-    }
-    const nextCentre = swx / sw;
-    const nextScale = Math.sqrt(ss / ((n - 1) * beta));
-    const moved = Math.abs(nextCentre - centre) + Math.abs(nextScale - scale);
-    centre = nextCentre;
+    let moved = 0;
+    let size = 0;
+    groups.forEach((g, j) => {
+      const centre = centres[j] as number;
+      let sw = 0;
+      let swx = 0;
+      for (const x of g) {
+        const r = x - centre;
+        const a = Math.abs(r);
+        const w = a <= c ? 1 : c / a;
+        sw += w;
+        swx += w * x;
+        ss += Math.min(r * r, c * c);
+      }
+      const next = swx / sw;
+      moved += Math.abs(next - centre);
+      size = Math.max(size, Math.abs(next));
+      centres[j] = next;
+    });
+    const nextScale = Math.sqrt(ss / (dof * beta));
+    moved += Math.abs(nextScale - scale);
     scale = nextScale;
-    if (moved <= 1e-12 * (1 + Math.abs(centre))) break;
+    if (moved <= 1e-12 * (1 + size)) break;
   }
   return scale;
+}
+
+/**
+ * The spread of `xs` around their own robust centre: Huber's proposal 2, started from the median and the MAD; 0 when they
+ * show no spread (fewer than two, or all equal). The one-group `pooledHuberSpread`.
+ */
+export function huberSpread(xs: readonly number[]): number {
+  return pooledHuberSpread([xs]);
 }
