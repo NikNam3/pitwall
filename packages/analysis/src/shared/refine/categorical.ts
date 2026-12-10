@@ -259,3 +259,56 @@ export const shiftedBy = (obs: CategoricalObservation, ref: string, by: number):
   if (d === undefined) return obs;
   return { ...obs, posteriors: obs.posteriors.map((row, e) => row.map((w, i) => Math.max(0, w + by * (((d[e] as number[] | undefined)?.[i] as number | undefined) ?? 0)))) };
 };
+
+/**
+ * One pass's memo of `jointOdds` and `shiftedBy` (pure caching: the two odds of a pair, and their secants, ask the same
+ * question). Created per pass and dropped with it; nothing in it outlives the pass (C31, C32).
+ */
+export type JointCache = {
+  /** Each observation's id within the pass (a shifted one gets its own). */
+  readonly ids: Map<CategoricalObservation, number>;
+  /** The shifted observation of (observation id, ref, shift). */
+  readonly shifted: Map<string, CategoricalObservation>;
+  /** `jointOdds`' answer by its inputs. */
+  readonly odds: Map<string, { round: Joint2; session: Joint2 }>;
+};
+
+export const jointCache = (): JointCache => ({ ids: new Map(), shifted: new Map(), odds: new Map() });
+
+const idIn = (cache: JointCache, obs: CategoricalObservation): number => {
+  let id = cache.ids.get(obs);
+  if (id === undefined) {
+    id = cache.ids.size;
+    cache.ids.set(obs, id);
+  }
+  return id;
+};
+
+/** A number's exact key (String keeps every double; −0 apart from 0). */
+const numKey = (x: number): string => (Object.is(x, -0) ? '-0' : String(x));
+
+/** `shiftedBy`, the same object for the same (observation, ref, shift) within the pass. */
+export const shiftedIn = (cache: JointCache, obs: CategoricalObservation, ref: string, by: number): CategoricalObservation => {
+  const key = JSON.stringify([idIn(cache, obs), ref, numKey(by)]);
+  let s = cache.shifted.get(key);
+  if (s === undefined) {
+    s = shiftedBy(obs, ref, by);
+    cache.shifted.set(key, s);
+  }
+  return s;
+};
+
+/** `jointOdds`, once per distinct input within the pass (its levels' numbers, the sessions in order by name and observation, the target). */
+export const jointOddsIn = (cache: JointCache, levels: readonly JointLevel[], sessions: readonly CategoricalSession[], target: string | 'new'): { round: Joint2; session: Joint2 } => {
+  const key = JSON.stringify([
+    target,
+    levels.map((l) => [l.value, l.termVar, l.tauRound, l.tauSession, l.nu].map(numKey)),
+    sessions.map((s) => [s.session, idIn(cache, s.obs)]),
+  ]);
+  let r = cache.odds.get(key);
+  if (r === undefined) {
+    r = jointOdds(levels, sessions, target);
+    cache.odds.set(key, r);
+  }
+  return r;
+};
