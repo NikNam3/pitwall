@@ -10,12 +10,13 @@
 //   today's rows within noise.
 // Synthetic sessions only (C84).
 import { describe, expect, it } from 'vitest';
-import { closure, learnedModel, windowsOf, type ClosureRow, type WindowKind } from '@pitwall/analysis';
-import type { EntryKey, ProfileId } from '@pitwall/domain';
-import { closureFolds, type ClosureSession } from '../../../src/profiles/check/closure.ts';
-import { memoryStatsCache, runChain, sessionName, type ChainInput, type ChainSession } from '../../../src/profiles/learn/chain.ts';
+import { closure, learnedModel, windowsOf, type ClosureRow, type Window, type WindowKind } from '@pitwall/analysis';
+import { unknown, type EntryKey, type ProfileId } from '@pitwall/domain';
+import { asOfFramesOf, closureFoldReads, closureFolds, type ClosureSession } from '../../../src/profiles/check/closure.ts';
+import { foldPlan } from '../../../src/profiles/check/held-out.ts';
+import { heldAsOfName, memoryStatsCache, runChain, sessionName, type ChainInput, type ChainSession } from '../../../src/profiles/learn/chain.ts';
 import { T_MS } from '../../../../../packages/analysis/test/shared/closure/support.ts';
-import { BASE_ID, closureWorld, NOISE_MS, type WorldRound } from './closure-world.ts';
+import { BASE_ID, BASE_KEY, closureWorld, LEVEL_TRACK, type WorldRound } from './closure-world.ts';
 
 /** The window kinds whose terms the world's model holds exactly (a stop's cost is the declared one, not the simulated one). */
 const EXACT_KINDS: readonly WindowKind[] = ['stint', 'stintStart', 'start'];
@@ -47,6 +48,41 @@ function todayFolds(sessions: readonly ChainSession[], chain: Omit<ChainInput, '
     }
   }
   return out;
+}
+
+/**
+ * Every held session's as-of levels' reported spreads (D6), by `heldAsOfName`: per round the fold's reads
+ * (`closureFoldReads`, as `closureFolds` runs them), the track's T as of each of its sessions' as-of frames.
+ */
+function asOfSpreads(sessions: readonly ChainSession[], chain: Omit<ChainInput, 'sessions' | 'stats'>): Map<string, number> {
+  const plan = foldPlan(sessions, 'round');
+  const input: ChainInput = { ...chain, sessions: plan.once, stats: memoryStatsCache() };
+  const asOf = Object.fromEntries(plan.once.map((s) => [sessionName(s.ref), asOfFramesOf(s.slice)]));
+  const out = new Map<string, number>();
+  for (const unit of plan.units) {
+    const reads = closureFoldReads(input, plan.once, unit, [BASE_ID], asOf);
+    for (const [at, own] of Object.entries(reads?.held ?? {})) {
+      const v = own[LEVEL_TRACK]?.[BASE_KEY];
+      if (v !== undefined) out.set(at, v.total);
+    }
+  }
+  return out;
+}
+
+/** The frame a window reads its values as of (D6), as `closure` asks it: `closure` over that window alone. */
+function windowAsOf(slice: ClosureSession['slice'], window: Window): number {
+  const frames = new Set<number>();
+  closure(
+    slice,
+    (_car, _role, _compound, at) => {
+      if (at !== undefined) frames.add(at);
+      return unknown('notApplicable');
+    },
+    () => unknown('notApplicable'),
+    [window],
+  );
+  expect(frames.size, 'a window reads its values as of one frame').toBe(1);
+  return [...frames][0] as number;
 }
 
 const mean = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -114,19 +150,24 @@ describe('closureFolds without level differences: today\'s rows (CLOSURELEVEL)',
     expect(closureFolds(world.sessions, world.chain, memoryStatsCache(), [BASE_ID])).toEqual(todayFolds(world.sessions, world.chain));
   });
 
-  it("a world whose rounds all run at one level gives today's rows within noise, window by window", () => {
+  // ported (FIXRUN5 D6, supervisor ruling fix round 3): each window reads its level as of its start, from as few as one
+  // own lap, so each window is bounded by the noise of the level it read (its reported spread), not a fixed bound
+  it("a world whose rounds all run at one level gives today's rows within the noise of each window's as-of level, window by window", () => {
     const world = closureWorld(FLAT);
     const today = todayFolds(world.sessions, world.chain);
     const folds = closureFolds(world.sessions, world.chain, memoryStatsCache(), [BASE_ID]);
     expect(folds.map(nameOf)).toEqual(today.map(nameOf));
+    const spreads = asOfSpreads(world.sessions, world.chain);
     folds.forEach((f, i) => {
       const t = today[i] as ClosureSession;
       expect(f.rows.map((r) => r.window)).toEqual(t.rows.map((r) => r.window));
+      const name = nameOf(f);
       f.rows.forEach((r, j) => {
         const was = t.rows[j] as ClosureRow;
-        // a session value moves off the learned value only by its round's sessions' mean noise (σ / √laps, a few ms)
-        expect(Math.abs(r.residualMs - was.residualMs) / r.window.laps.length, `${nameOf(f)} ${r.window.kind} car ${r.car}`).toBeLessThan(NOISE_MS / 2);
+        const at = heldAsOfName(name, windowAsOf(f.slice, r.window));
+        const spread = spreads.get(at);
+        expect(spread, `${at}: the as-of level's reported spread`).toBeDefined();        // a session value moves off the learned value only by the noise of what it observed: within 4 of its reported spreads
+        expect(Math.abs(r.residualMs - was.residualMs) / r.window.laps.length, `${name} ${r.window.kind} car ${r.car} (as of ${at}, ± ${spread})`).toBeLessThan(4 * (spread as number));
       });
-    });
-  });
+    });  });
 });

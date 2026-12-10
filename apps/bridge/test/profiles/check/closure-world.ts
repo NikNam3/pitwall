@@ -50,7 +50,10 @@ export const STOP = { green: 20_000, vsc: 15_000, sc: 12_000, inLapShare: 0.3, s
 /** The slot that stops under the SC (in-lap 20, out-lap 21). */
 export const SC_STOPPER = 1;
 
-/** The planted values the declared defaults leave as they are: the track's τs and its evolution 0 (every setting); with `terms` the run5 terms. */
+/**
+ * The planted values the declared defaults leave as they are: the track's τs and its evolution 0 (every setting); with
+ * `terms` the run5 terms, without them the standing start 0 (`race-start.*`; every driver's own term is declared 0).
+ */
 function overrides(o: ClosureWorldArgs = {}): Record<ValueRef, ProfileValue> {
   const out: Record<ValueRef, ProfileValue> = {
     [ref(LEVEL_TRACK, `${BASE_KEY}.tauRound`)]: pv(o.tau?.round ?? TAU_ROUND, 1e-6),
@@ -60,6 +63,13 @@ function overrides(o: ClosureWorldArgs = {}): Record<ValueRef, ProfileValue> {
     for (const k of [key, ...RACE_LENGTHS.map((rl) => `${key}#${rl}`)]) out[ref(profile, k)] = pv(value, 1e-9);
   };
   plant(LEVEL_TRACK, 'track-evolution.evolution', 0);
+  if (o.terms !== true) {
+    // no standing start in the races (`raceSlice` simulates none without `terms`): the model's start terms planted at 0,
+    // so the start windows' terms stay exact (supervisor ruling, FIXRUN5 fix round 3)
+    plant(LEVEL_TRACK, 'race-start.lap1Ms', 0);
+    plant(LEVEL_TRACK, 'race-start.lap2Ms', 0);
+    plant('track:population', 'race-start.gridSlopeMs', 0);
+  }
   if (o.terms === true) {
     plant(LEVEL_TRACK, 'race-start.lap1Ms', START.lap1Ms);
     plant(LEVEL_TRACK, 'race-start.lap2Ms', START.lap2Ms);
