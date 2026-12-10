@@ -1,9 +1,9 @@
 // The closure check's folds (race model Plan 2 Task X1; task CLOSURELEVEL; C62a "In a run"; FIXRUN5 D6): `profiles
 // closure`'s work over the sessions it read, leave-round-out.
 import { closure, learnedModel, windowsOf, type ClosureRow } from '@pitwall/analysis';
-import { unknown, type EntryKey, type ProfileId, type SessionRef } from '@pitwall/domain';
+import { unknown, type EntryKey, type ProfileId } from '@pitwall/domain';
 import { chainOrder, type DeepReadonly, type ProfileValues, type SessionSlice } from '@pitwall/engine/readers';
-import { heldAsOfName, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainSession, type StatsCache } from '../learn/chain.ts';
+import { heldAsOf, heldAsOfName, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainSession, type StatsCache } from '../learn/chain.ts';
 import { foldPlan, rssMb, startFoldThreads, type FoldDone, type FoldUnit, type FoldWork } from './held-out.ts';
 
 /** One held session's closure: its slice and its rows. */
@@ -121,24 +121,6 @@ function closureRows(chain: Omit<ChainInput, 'sessions' | 'stats'>, once: readon
     });
 }
 
-/**
- * A held session as of a window start (D6), as `runChain` cuts it (`chain.ts`'s `heldAsOf`, which a fold thread runs on
- * an empty projection): the facts describing frames before `frame`, the spans opened before it, under the ref whose
- * `sessionName` is `heldAsOfName`. Its statistics are measured here and handed to the fold threads.
- */
-function asOfCopy(s: ChainSession, frame: number): ChainSession {
-  const ref: SessionRef = { sessionUid: s.ref.sessionUid, weekendId: `${s.ref.weekendId}@${frame}` };
-  const cut: Record<string, unknown> = {};
-  for (const [list, entries] of Object.entries(s.slice.projection)) {
-    if (list === 'appendedAt') cut[list] = {};
-    else if (list === 'spans')
-      cut[list] = Object.fromEntries(Object.entries(entries as Record<string, readonly { startFrame: number }[]>).map(([m, spans]) => [m, spans.filter((x) => x.startFrame < frame)]));
-    else if (Array.isArray(entries)) cut[list] = (entries as readonly { frame?: unknown }[]).filter((x) => typeof x.frame !== 'number' || x.frame < frame);
-    else cut[list] = entries;
-  }
-  return { ...s, ref, slice: { ...s.slice, ref, projection: cut } as unknown as DeepReadonly<SessionSlice> };
-}
-
 /** `closureFoldsOnThreads`' input (CLOSURETHREADS): the chain, what each fold thread builds it from, the sessions, the level estimators, the thread count (≥ 1), the first `maxFolds` rounds only, each finished fold. */
 export type ClosureThreadsOptions = {
   chain: Omit<ChainInput, 'sessions' | 'stats'>;
@@ -189,7 +171,8 @@ export async function closureFoldsOnThreads(o: ClosureThreadsOptions): Promise<C
       const observers = order.filter((e) => levelRead.has(e.id));
       for (const s of plan.once)
         for (const frame of asOf[sessionName(s.ref)] ?? []) {
-          const copy = asOfCopy(s, frame);
+          // the cut `runChain` makes (a fold thread runs it on an empty projection), so the statistics match
+          const copy = heldAsOf(s, frame);
           for (const e of observers) for (const stage of STAGES) statOf(e, copy, stage, input);
         }
       const onFold = o.onFold;

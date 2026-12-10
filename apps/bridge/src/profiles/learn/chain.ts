@@ -133,9 +133,10 @@ export const heldAsOfName = (name: string, frame: number): string => `${name}@${
 /**
  * A held session as of a window start (D6; run5 revision §1): its slice with only the facts describing frames before
  * `frame` and the spans opened before it, under the ref whose `sessionName` is `heldAsOfName` (so its statistic is
- * cached apart and its reads name it), as a run at that moment sees it.
+ * cached apart and its reads name it), as a run at that moment sees it. The one cut: the closure check measures the
+ * copies' statistics for its fold threads with it.
  */
-function heldAsOf(s: ChainSession, frame: number): ChainSession {
+export function heldAsOf(s: ChainSession, frame: number): ChainSession {
   const ref: SessionRef = { sessionUid: s.ref.sessionUid, weekendId: `${s.ref.weekendId}@${frame}` };
   const cut: Record<string, unknown> = {};
   for (const [list, entries] of Object.entries(s.slice.projection)) {
@@ -145,8 +146,7 @@ function heldAsOf(s: ChainSession, frame: number): ChainSession {
     else if (Array.isArray(entries)) cut[list] = (entries as readonly { frame?: unknown }[]).filter((x) => typeof x.frame !== 'number' || x.frame < frame);
     else cut[list] = entries;
   }
-  const slice = { ...s.slice, ref, projection: cut } as unknown as DeepReadonly<SessionSlice>;
-  return { ...s, ref, slice };
+  return { ...s, ref, slice: { ...s.slice, ref, projection: cut } as unknown as DeepReadonly<SessionSlice> };
 }
 
 /** The two stages (math §9.4, R44): AI-driven frames first, then human-driven ones with every AI-stage value fixed. */
