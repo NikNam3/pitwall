@@ -140,7 +140,10 @@ export function doubleStackWaitMs(c: DeepReadonly<StopCost>, arrivalMs: Ms, othe
  * new set's tyre part outside the pit-exit stretch from C1's lap path only (`outLapRemainderMs`: its lap-1 warm-up whole
  * + `(1 − f) · T · freshOffset`). The old set adds nothing over the stretch (ruling Q3). `stretchEndFraction` is the
  * stretch's end as a fraction of the lap from the timing line, the caller's (ruling Q2); unknown → the out-lap and
- * the total unknown (C3).
+ * the total unknown (C3). Beside the totals it returns the parts it sums (R87; C43: no reader recomputes them): the
+ * in-lap's lane part (`inLapLaneMs`, the whole in-lap), the out-lap's lane part (`outLapLaneMs`), the stationary part
+ * (`stationaryMs`: the mixture's mean plus the wait) and the out-lap's remainder (`remainderMs`); the out-lap is
+ * `outLapLaneMs + stationaryMs + remainderMs`.
  */
 export function stopCostOverLaps(
   c: DeepReadonly<StopCost>,
@@ -149,15 +152,30 @@ export function stopCostOverLaps(
   newSet: SetValues,
   wait: Ms,
   stretchEndFraction: Known<number>,
-): Known<{ inLapMs: Ms; outLapMs: Ms; totalMs: Ms }> {
+): Known<StopCostOverLaps> {
   if (!c.laneMs.known) return c.laneMs;
   if (!c.stationary.known) return c.stationary;
   if (!c.inLapShare.known) return c.inLapShare;
   if (!stretchEndFraction.known) return stretchEndFraction;
   const lane = c.laneMs.value;
   const share = c.inLapShare.value;
-  const inLapMs = share * lane;
-  const outLapMs = (1 - share) * lane + meanStationaryMs(c.stationary.value) + wait + outLapRemainderMs(lap, newSet, stretchEndFraction.value);
+  const inLapLaneMs = share * lane;
+  const outLapLaneMs = (1 - share) * lane;
+  const stationaryMs = meanStationaryMs(c.stationary.value) + wait;
+  const remainderMs = outLapRemainderMs(lap, newSet, stretchEndFraction.value);
+  const inLapMs = inLapLaneMs;
+  const outLapMs = outLapLaneMs + stationaryMs + remainderMs;
   const at = Math.max(c.laneMs.at, c.stationary.at, c.inLapShare.at, stretchEndFraction.at);
-  return known({ inLapMs, outLapMs, totalMs: inLapMs + outLapMs }, at);
+  return known({ inLapMs, outLapMs, totalMs: inLapMs + outLapMs, inLapLaneMs, outLapLaneMs, stationaryMs, remainderMs }, at);
 }
+
+/** A stop's cost over its in-lap and out-lap (`stopCostOverLaps`): the totals and the parts they sum. */
+export type StopCostOverLaps = {
+  inLapMs: Ms;
+  outLapMs: Ms;
+  totalMs: Ms;
+  inLapLaneMs: Ms;
+  outLapLaneMs: Ms;
+  stationaryMs: Ms;
+  remainderMs: Ms;
+};

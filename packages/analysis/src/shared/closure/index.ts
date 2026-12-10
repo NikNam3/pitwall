@@ -47,7 +47,6 @@ import {
   type ProfileId,
   type RaceLength,
   type StopCost,
-  type StopTimeMixture,
 } from '@pitwall/domain';
 import { driverRoleAt, type DeepReadonly, type Projection, type SessionSlice } from '@pitwall/engine/readers';
 import { neutralisedMsByKind, touchesNeutralisation } from '../../lap-classes/index.ts';
@@ -270,9 +269,6 @@ function lastAtOrBefore(xs: readonly number[], x: number): number {
   return xs[lo] as number;
 }
 
-/** A mixture's mean stationary time Σ p_i · level_i (R87; `stopCostOverLaps`' stationary part). */
-const meanLevelMs = (m: DeepReadonly<StopTimeMixture>): number => m.levelMs.reduce((sum, level, i) => sum + (m.probabilities[i] ?? 0) * level, 0);
-
 /** A lap the model predicts: its record, values, state, start on the race clock, the start term's values on a start lap. */
 type Predicted = { lap: DeepReadonly<LapRecord>; role: DriverRole; v: ClosureLapValues; s: LapState; startAt: Ms; start?: RaceStartValues };
 
@@ -455,17 +451,15 @@ export function closure(
       const lapV = (outLap ?? inLap ?? first).v;
       // the stretch ends at the out-lap's first mini-sector boundary after pit exit (round 2 ruling Q1 b; design §8)
       const over = stopCostOverLaps(cost.value, lapV, inLap?.v ?? lapV, outLap?.v ?? lapV, wait.value, pitExitBoundaryOf(source, s.stop));
-      if (!over.known || !cost.value.laneMs.known || !cost.value.stationary.known || !cost.value.inLapShare.known) continue windows;
-      const laneMs = cost.value.laneMs.value;
-      const share = cost.value.inLapShare.value;
-      const stationaryMs = meanLevelMs(cost.value.stationary.value) + wait.value;
-      // the out-lap's tyre part outside the stretch: only on its green share (no tyre term acts on a neutralised lap, R83)
-      const remainderMs = over.value.outLapMs - (1 - share) * laneMs - stationaryMs;
+      if (!over.known) continue windows;
+      // the stop's parts, stop-cost's (C43); the out-lap's tyre part outside the stretch (its remainder) only on its
+      // green share (no tyre term acts on a neutralised lap, R83)
+      const { inLapLaneMs, outLapLaneMs, stationaryMs, remainderMs } = over.value;
       const outShare = outAt < 0 ? 1 : (greenShare[outAt] as number);
       if (inAt >= 0) modelledMs[inAt] = (modelledMs[inAt] as number) + over.value.inLapMs;
       if (outAt >= 0) modelledMs[outAt] = (modelledMs[outAt] as number) + over.value.outLapMs - (1 - outShare) * remainderMs;
       // the detail as the row subtracted it: the lane loss and stationary time over the laps it holds, the remainder
-      const lane = (inAt >= 0 ? share * laneMs : 0) + (outAt >= 0 ? (1 - share) * laneMs : 0);
+      const lane = (inAt >= 0 ? inLapLaneMs : 0) + (outAt >= 0 ? outLapLaneMs : 0);
       const d = { laneMs: lane, stationaryMs: outAt >= 0 ? stationaryMs : 0, remainderMs: outAt >= 0 ? outShare * remainderMs : 0 };
       detail = detail === undefined ? d : { laneMs: detail.laneMs + d.laneMs, stationaryMs: detail.stationaryMs + d.stationaryMs, remainderMs: detail.remainderMs + d.remainderMs };
     }
