@@ -21,6 +21,20 @@ export type LapValues = {
   fuelEffectMsPerKg: number;
 };
 
+/**
+ * The standing start's values (R82, math §2.1): race lap 1's extra time at grid slot 1 (`race-start.lap1Ms`), lap 1's
+ * extra time per slot behind slot 1 (`race-start.gridSlopeMs`), race lap 2's (`race-start.lap2Ms`) and the driver
+ * role's own start against the field's lap 1 at its slot (`race-start.driverMs`, lap 1 only). `lapFormulaMs` and
+ * `fullResidualMs` take them as their third argument on a race-start lap; absent: every start value 0.
+ */
+export type RaceStartValues = { lap1Ms: number; gridSlopeMs: number; lap2Ms: number; driverMs: number };
+
+/**
+ * A lap's race-start state (R82): lap 1 or 2 of a standing start, and the car's grid slot (from 1, pole 1; the `grid`
+ * fact), or `null` for a pit-lane starter (no slope, no `driverMs`).
+ */
+export type RaceStartState = { lap: 1 | 2; slot: number | null };
+
 /** The game's stated loss at the knots 3, 6, 9, 12, 15, 20, 30 % wear (ms; R80); the curve is 0 at 0 %. */
 export type LossCurveMs = readonly [number, number, number, number, number, number, number];
 
@@ -45,15 +59,39 @@ export function lossCurveAtMs(curve: LossCurveMs, wearPct: number): number {
 }
 
 /** A lap's state. `difficulty`: the lobby's AI difficulty D on AI frames only, else null. */
-export type LapState = { progressLaps: number; fuelKg: number; setAgeLaps: number; wearPct: number; difficulty: number | null; race: boolean };
+export type LapState = {
+  progressLaps: number;
+  fuelKg: number;
+  setAgeLaps: number;
+  wearPct: number;
+  difficulty: number | null;
+  race: boolean;
+  /** Race lap 1 or 2 of a standing start (R82): the start term replaces warm-up on it; absent on every other lap. */
+  raceStart?: RaceStartState;
+};
 
 /** The difficulty the difficulty term is centred on: `difficulty · (D − 90)` (math §2.1 stored form). */
 const DIFFICULTY_CENTRE = 90;
 
 type StateValues = Pick<LapValues, 'baseMs' | 'evolution' | 'freshOffset' | 'lossCurveMs' | 'lossScale' | 'warmupMs' | 'fuelEffectMsPerKg'>;
 
-/** The warm-up term by set age: age 0 (the set's first lap) → `warmupMs[0]`, age 1 → `warmupMs[1]`, later none. */
-const warmupMsAt = (v: StateValues, setAgeLaps: number): number => (setAgeLaps === 0 ? v.warmupMs[0] : setAgeLaps === 1 ? v.warmupMs[1] : 0);
+/**
+ * The warm-up term by set age: age 0 (the set's first lap) → `warmupMs[0]`, age 1 → `warmupMs[1]`, later none; never on
+ * race lap 1 or 2 of a standing start, where the start term replaces it (R82).
+ */
+const warmupMsAt = (v: StateValues, s: LapState): number =>
+  s.raceStart !== undefined ? 0 : s.setAgeLaps === 0 ? v.warmupMs[0] : s.setAgeLaps === 1 ? v.warmupMs[1] : 0;
+
+/**
+ * The standing start's term (R82, math §2.1): lap 1 `lap1Ms + gridSlopeMs · (slot − 1) + driverMs` (a pit-lane starter:
+ * `lap1Ms` only), lap 2 `lap2Ms`; 0 on every other lap or without start values.
+ */
+export function raceStartTermMs(s: LapState, start: RaceStartValues | undefined): number {
+  if (s.raceStart === undefined || start === undefined) return 0;
+  if (s.raceStart.lap === 2) return start.lap2Ms;
+  const slot = s.raceStart.slot;
+  return slot === null ? start.lap1Ms : start.lap1Ms + start.gridSlopeMs * (slot - 1) + start.driverMs;
+}
 
 /** The car's own %-terms: car, driver, difficulty on AI frames, race mode in a race; no level. */
 const ownFraction = (v: LapValues, s: LapState): number =>
@@ -61,20 +99,24 @@ const ownFraction = (v: LapValues, s: LapState): number =>
 
 /**
  * T · (1 + fieldLevel + evolution · progressLaps + car + driver + difficulty · (D − 90)[AI] + raceMode[race] + freshOffset)
- * + lossScale · lossCurve(wear%) + warmup(setAge) + γ · fuel.
+ * + lossScale · lossCurve(wear%) + warmup(setAge) + γ · fuel; on race lap 1 or 2 of a standing start the start term
+ * (`raceStartTermMs`) instead of warm-up (R82).
  */
-export function lapFormulaMs(v: LapValues, s: LapState): number {
-  return statePartMs(v, s) + v.baseMs * (v.fieldLevel + ownFraction(v, s));
+export function lapFormulaMs(v: LapValues, s: LapState, start?: RaceStartValues): number {
+  return statePartMs(v, s) + v.baseMs * (v.fieldLevel + ownFraction(v, s)) + raceStartTermMs(s, start);
 }
 
 /** The state part R42's residual subtracts: fuel, compound, set age and wear, evolution by session progress (no car, driver or level terms). */
 export function statePartMs(v: StateValues, s: LapState): number {
-  return v.baseMs * (1 + v.evolution * s.progressLaps + v.freshOffset) + v.lossScale * lossCurveAtMs(v.lossCurveMs, s.wearPct) + warmupMsAt(v, s.setAgeLaps) + v.fuelEffectMsPerKg * s.fuelKg;
+  return v.baseMs * (1 + v.evolution * s.progressLaps + v.freshOffset) + v.lossScale * lossCurveAtMs(v.lossCurveMs, s.wearPct) + warmupMsAt(v, s) + v.fuelEffectMsPerKg * s.fuelKg;
 }
 
-/** R46: a lap's residual against its car's full learned prediction (state part, car, driver, difficulty, race mode), levels at 0. */
-export function fullResidualMs(lapMs: number, v: LapValues, s: LapState): number {
-  return lapMs - (statePartMs(v, s) + v.baseMs * ownFraction(v, s));
+/**
+ * R46: a lap's residual against its car's full learned prediction (state part, car, driver, difficulty, race mode, the
+ * start term on a start lap), levels at 0.
+ */
+export function fullResidualMs(lapMs: number, v: LapValues, s: LapState, start?: RaceStartValues): number {
+  return lapMs - (statePartMs(v, s) + v.baseMs * ownFraction(v, s) + raceStartTermMs(s, start));
 }
 
 /**

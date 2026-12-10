@@ -16,7 +16,7 @@ const sessionWith = (settings: TrackSession['settings']): TrackSession => {
   const projection: ProjectionState = {
     laps: [1, 2, 3, 4, 5].map((n) => lap(0, n)),
     stints: [stint(0, 1, { lastLap: 5 })],
-    pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], spans: {}, appendedAt: {},
+    pitStops: [], crossings: [], events: [], penalties: [], decisions: [], clock: [], weather: [], grid: [], spans: {}, appendedAt: {},
   };
   return {
     sessionUid: '7' as SessionUid, weekendId: 'W1', seasonId: 'S1', playerCar: car(0), teammateCar: car(1), trackId: 10,

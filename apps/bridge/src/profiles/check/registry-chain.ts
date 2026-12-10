@@ -4,13 +4,14 @@
 // neutral start, a game-stated one kept), its config and exclusions the data dir's (its `config.json`, its profile
 // files' excluded sessions).
 import { ALL_ENTRIES, entryOf, neutralOf } from '@pitwall/analysis';
-import { known, LEARN_HYPER_DEFAULTS, type EntryKey, type ProfileId, type SessionRef } from '@pitwall/domain';
+import { LEARN_HYPER_DEFAULTS, type EntryKey, type ProfileId, type ProfileValue, type SessionRef } from '@pitwall/domain';
 import { loadFeatureConfig, type FeatureConfig } from '../../feature-config.ts';
 import { FEATURES } from '../../features/index.generated.ts';
 import { ratingsFor } from '../../ratings-files/load.ts';
 import { loadTrackFile, TRACKS_DIR } from '../../track-files/load.ts';
 import { committedTrackFiles, declaredValue, holds } from '../defaults.ts';
 import type { ChainInput } from '../learn/chain.ts';
+import { fileStatedStart, neutralValue } from './held-out.ts';
 import type { Expected } from './report.ts';
 import { readProfiles } from './resolved.ts';
 
@@ -26,14 +27,16 @@ export function registryChain(o: RegistryChainArgs & { warn: (text: string) => v
   const config = loadFeatureConfig(o.dataDir, FEATURES);
   const sources = { tracks: committedTrackFiles(TRACKS_DIR, (trackId, dir) => loadTrackFile(trackId, dir)), ratings: ratingsFor(null).file };
   const byKey = new Map(ALL_ENTRIES.map((e) => [e.key, e]));
-  // every value's declared default; with fromNeutral its neutral start (a game-stated one kept)
+  // every value's declared default; with fromNeutral its neutral start (a game-stated one kept; a file-stated one kept
+  // where a committed file states it for the profile, R85)
   const declared = (profile: ProfileId, key: EntryKey) => {
     const e = byKey.get(key);
     if (e === undefined || !holds(e, profile)) return undefined;
     const value = declaredValue(e, profile, sources);
     const neutral = o.fromNeutral ? neutralOf(key) : undefined;
     if (neutral === undefined || 'gameStated' in neutral) return value;
-    return { ...value, value: known(neutral.value, 0), total: neutral.spread, own: neutral.spread, source: { kind: 'declared' as const, from: `neutral: ${neutral.note}` } };
+    if ('fileStated' in neutral) return fileStatedOf(profile, value) ?? fileStatedStart(e.range, neutral.note);
+    return neutralValue(neutral.value, neutral.spread, neutral.note);
   };
   // each profile's excluded sessions, as its profile file lists them (C62a)
   const profiles = readProfiles(o.dataDir, ALL_ENTRIES, o.warn);
@@ -48,11 +51,20 @@ export function registryChain(o: RegistryChainArgs & { warn: (text: string) => v
       ctx: { config, hyper: LEARN_HYPER_DEFAULTS },
       entries: ALL_ENTRIES,
       rulesVersion: o.rulesVersion,
+      // the store's profiles, as learning hands them to the chain: each gets a value, one without data its parent ± spread (R85)
+      profiles: [...profiles.keys()],
     },
     config,
     expectedOf: (key) => entryOf(key)?.expected,
   };
 }
+
+/**
+ * The value a committed file states for `profile` (R85): a track's own declared default where its track file holds one;
+ * never the population's (the mean over the files is no file's statement) nor a track without a file value.
+ */
+export const fileStatedOf = (profile: ProfileId, declared: ProfileValue): ProfileValue | undefined =>
+  profile.startsWith('track:') && profile !== 'track:population' && declared.value.known ? declared : undefined;
 
 /** A fold thread's chain (`FoldWork.moduleHref`'s export): the same input, its warnings already given by the main thread. */
 export function chainWork(args: RegistryChainArgs): Omit<ChainInput, 'sessions' | 'stats'> {

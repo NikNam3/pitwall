@@ -17,7 +17,7 @@ import { runChain, type ChainResult, type ChainSession } from '../../../src/prof
 import { AI, PERSON, sessionRef } from '../learn/support.ts';
 import { PLANTED } from './fold-world.ts';
 import { earlierOf, unitsOf } from './held-oracle.ts';
-import { BASE_KEY, DECLARED, LEARNED_TRACK, oracleAt, SOLO_LEVEL, SOLO_ROUND, SOLO_TRACK, SOLO_UIDS, unlearnedInput, WARM_KEY } from './unlearned-world.ts';
+import { BASE_KEY, DECLARED, LEARNED_TRACK, oracleAt, SOLO_LEVEL, SOLO_NARROW_TAU, SOLO_ROUND, SOLO_TRACK, SOLO_UIDS, unlearnedInput, WARM_KEY } from './unlearned-world.ts';
 
 const SOLO = [heldName(sessionRef(SOLO_UIDS.practice)), heldName(sessionRef(SOLO_UIDS.race))];
 
@@ -82,6 +82,40 @@ describe('runChain with held sessions: a profile with nothing learned starts fro
       // the laps' wobble is ± 2: the measured offset sits within a few ms of the planted one
       expect(Math.abs(value(r.measured) - want), `${r.profile}: measured ${value(r.measured)} vs planted ${want}`).toBeLessThan(5);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 1b. R85 (FIXRUN5 lane CHECK; run5 revision §3, §5; C86): a profile without data outside the held-out unit has a value
+// all the same (its parent ± its spread; for the root toy its declared default), so it gets rows, scored like any
+// other (plan-2 ruling Q3 a, "no row, counted in skipped", void). The solo track's level τs planted narrow
+// (`SOLO_NARROW_TAU`), so its D1 predictive is narrow and the unlearned track shows as an outlier (supervisor ruling,
+// FIXRUN5 fix round 3: with the declared τs the predictive is wide, its PIT not low).
+
+describe('heldOutChain (leave round): the solo track, with no data outside its round, gets rows from its parent ± its spread (R85)', () => {
+  const result = heldOutChain(unlearnedInput({ soloTaus: SOLO_NARROW_TAU }), 'round');
+  const base = result.byEstimator['toy-base'];
+  const solo = (base?.perHeldOut ?? []).filter((r) => r.held === SOLO_ROUND && r.profile === SOLO_TRACK && r.key === BASE_KEY);
+
+  it('a row per session of round solo (its practice and its race), none skipped', () => {
+    expect(solo).toHaveLength(2);
+    expect(base?.skipped).toBe(0);
+  });
+
+  it("each row's prediction: the new session's start from the declared default (the root's parent), its spread at least the default's", () => {
+    expect(solo.length).toBeGreaterThan(0);
+    for (const r of solo) {
+      expect(value(r.predicted.value), r.held).toBeCloseTo(DECLARED.value, 6);
+      expect(r.predicted.total).toBeGreaterThanOrEqual(DECLARED.spread);
+      expect(r.pit?.known, 'pit known').toBe(true);
+      // the planted level lies far below the declared default: low in its predictive
+      expect(value(r.pit as { known: boolean; value?: number })).toBeLessThan(0.1);
+    }
+  });
+
+  it("the round's rows are scored like any other: counted in n", () => {
+    expect(base?.n).toBe((base?.perHeldOut ?? []).filter((r) => r.z.known).length);
+    expect(base?.n).toBeGreaterThanOrEqual(solo.length);
   });
 });
 

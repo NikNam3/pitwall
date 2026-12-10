@@ -46,7 +46,14 @@ export type TrackData = {
   /** In lap order, by lap fraction (as braking zones); a zone may wrap past the line (start > end). `detection`: where the gap to the car ahead is measured. */
   drsZones: Known<{ detection: LapFraction; start: LapFraction; end: LapFraction }[]>;
   defaults: {
+    /** A whole stop's real loss per condition (lane and stationary time together). */
     pitLossMs: { green: Known<TrackDefault<Ms>>; vsc: Known<TrackDefault<Ms>>; sc: Known<TrackDefault<Ms>> };
+    /**
+     * The pit lane's loss per condition without the stop's stationary time (R86): the real total less the real
+     * stationary median of the same stops; for VSC and SC the lane loss against a neutralised field. A file without it
+     * reads as `unknown('notReceived')` for each condition.
+     */
+    pitLaneLossMs: { green: Known<TrackDefault<Ms>>; vsc: Known<TrackDefault<Ms>>; sc: Known<TrackDefault<Ms>> };
     /** The in-lap's share of a green stop's loss, in [0, 1] (the rest on the out-lap; SP4.3b Q5 A). A file without it reads as `unknown('notReceived')`. */
     pitLossInLapShare: Known<TrackDefault<number>>;
     /** Relative to medium = 0. */
@@ -222,6 +229,15 @@ export function validateTrackFile(json: unknown): { ok: true; file: TrackFile } 
         checkKnown(loss[k], `defaults.pitLossMs.${k}`, errors, (v, p) => checkDefault(v, p, errors, checkMs(errors)));
       }
     }
+    if (defaults.pitLaneLossMs !== undefined) {
+      const lane = defaults.pitLaneLossMs;
+      if (!isRec(lane)) errors.push('defaults.pitLaneLossMs: not an object');
+      else {
+        for (const k of ['green', 'vsc', 'sc']) {
+          checkKnown(lane[k], `defaults.pitLaneLossMs.${k}`, errors, (v, p) => checkDefault(v, p, errors, checkMs(errors)));
+        }
+      }
+    }
     if (defaults.pitLossInLapShare !== undefined) {
       checkKnown(defaults.pitLossInLapShare, 'defaults.pitLossInLapShare', errors, (v, p) =>
         checkDefault(v, p, errors, (share, sp) => {
@@ -251,11 +267,16 @@ export function validateTrackFile(json: unknown): { ok: true; file: TrackFile } 
 
   if (errors.length > 0) return { ok: false, errors };
   const file = json as TrackFile;
-  // a file made before the in-lap share (SP4.3b Q5 A): the share is not received
-  if ((file.defaults as Partial<TrackFile['defaults']>).pitLossInLapShare === undefined) {
-    return { ok: true, file: { ...file, defaults: { ...file.defaults, pitLossInLapShare: { known: false, reason: 'notReceived' } } } };
-  }
-  return { ok: true, file };
+  const given = file.defaults as Partial<TrackFile['defaults']>;
+  // a file made before the in-lap share (SP4.3b Q5 A) or the lane loss (R86): each is not received
+  if (given.pitLossInLapShare !== undefined && given.pitLaneLossMs !== undefined) return { ok: true, file };
+  const notReceived = { known: false, reason: 'notReceived' } as const;
+  const filled: TrackFile['defaults'] = {
+    ...file.defaults,
+    pitLossInLapShare: given.pitLossInLapShare ?? notReceived,
+    pitLaneLossMs: given.pitLaneLossMs ?? { green: notReceived, vsc: notReceived, sc: notReceived },
+  };
+  return { ok: true, file: { ...file, defaults: filled } };
 }
 
 /** The file's data without its provenance (`source`), as `view.track` holds it (C35). */

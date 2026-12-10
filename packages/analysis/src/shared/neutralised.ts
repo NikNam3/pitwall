@@ -2,7 +2,8 @@
 // read, so they agree on what was neutralised. A neutralisation is a span of a session-phase sub-machine: the race's
 // `neutralised` (SC, VSC) and `suspended` (red flag) spans, and the `suspended` spans of qualifying and practice. The
 // owner of the neutralisation kind (SP4.3c O6): the open one, the last one (confirmed only), whether it is ending, and
-// the time-loss exclusion every caller of `timeLossEvents` passes; no unit matches these span kinds itself.
+// the time-loss exclusion every caller of `timeLossEvents` passes, and whether a car is in the pit lane at a frame (a
+// pit-lane starter, R82); no unit matches these span kinds or the car-location kinds itself.
 import type { CarId, MachineId, NeutralisedDetail, OpenSpan, Span } from '@pitwall/domain';
 import { coverageOf, spansOverlapping, type Coverage, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
 import type { TimeLossExcluded } from './time-loss/index.ts';
@@ -126,6 +127,18 @@ const NO_TIME_LOSS_LOCATIONS: readonly string[] = ['pitLane', 'garage'];
 /** A car's pit visits and garage spells as a coverage of its frames (closed and open car-location spans; C26): the one rule. */
 export function pitAwayCoverage(view: ExclusionSource, carId: CarId): Coverage {
   return coverageOf(view, CAR_LOCATION, { carId, keep: (s) => NO_TIME_LOSS_LOCATIONS.includes(s.kind) });
+}
+
+/** The car-location kind of a car in the pit lane. */
+const PIT_LANE = 'pitLane';
+
+/**
+ * Whether car `carId` is in the pit lane at frame `frame` (R82: a pit-lane starter, read at the frame its grid fact
+ * describes): a `pitLane` car-location span of the car, closed or open, covers the frame, by the projection module's
+ * span-range query (C26). The one owner (C43): no unit matches the car-location kind itself.
+ */
+export function startedFromPitLane(source: ExclusionSource, carId: CarId, frame: number): boolean {
+  return spansOverlapping(source, frame, frame + 1, CAR_LOCATION, carId).some((s) => s.kind === PIT_LANE);
 }
 
 /**

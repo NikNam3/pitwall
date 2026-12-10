@@ -1,14 +1,17 @@
 // `fuel`'s estimators (race model Plan 2 E14; math §2.3, §3.2, §4.3, §8.1; design §8; entry keys §2, §3; R31, R44,
 // R46, R49, R60–R65, R68; C8, C29, C31, C43, C62a): a track's base burn per green lap (`fuel.base`), its burn factors
 // under the SC and the VSC (`fuel.sc-burn`, `fuel.vsc-burn`, R62), a driver's burn factor against the leave-one-out
-// field (`fuel.burn-factor`), and the four scatters they read (E14 Q1 A, the pattern of σ_stop): each lap's log burn
-// around its session's centre for that estimator's laps (`fuel.base-noise`, `fuel.sc-noise`, `fuel.vsc-noise`,
-// `fuel.burn-factor-noise`). Every entry is kind 1, its level on the log scale (levelUnit dimensionless).
+// field (`fuel.burn-factor`), and the scatters they read (E14 Q1 A, the pattern of σ_stop): each lap's log burn
+// around its session's centre for that estimator's laps (`fuel.base-noise`, `fuel.sc-noise`, `fuel.vsc-noise`), and
+// the burn factor's as a field entry and a driver factor against it (R84: `fuel.field-burn-noise`, the AI roles' log
+// scatters pooled by lap count; `fuel.driver-burn-noise`, a role's ÷ the field's session value; a role's burn noise =
+// field × factor, `burn-noise.ts`). Every entry is kind 1, its level on the log scale (levelUnit dimensionless).
 //
-// The chain: the four scatters first, each reading nothing (every lap net of its driver's learned burn factor and, for
-// the SC and VSC scatters, of the learned base burn and the other neutralisation's factor: `subtracts`, R44); a session
-// with one such lap gives no observation of one. Then `fuel.base`, reading its scatter, and `fuel.sc-burn`,
-// `fuel.vsc-burn`, `fuel.burn-factor`, reading the base and their own scatter. A session's observation of a burn has
+// The chain: the four track scatters first, each reading nothing (every lap net of its driver's learned burn factor
+// and, for the SC and VSC scatters, of the learned base burn and the other neutralisation's factor: `subtracts`, R44);
+// a session with one such lap gives no observation of one; the driver burn-noise factor reads the field's. Then
+// `fuel.base`, reading its scatter, and `fuel.sc-burn`, `fuel.vsc-burn`, reading the base and their own scatter, and
+// `fuel.burn-factor`, reading the base and the burn-noise pair. A value's df: its distinct sessions less one (D9). A session's observation of a burn has
 // variance σ² / n on the log scale (σ its learned scatter, n its laps); an SC or VSC factor's σ² / Σ J_i² through the
 // mixture's derivative (`mixBurnOwn`); the burn factor's adds the field reference's own (`fieldReference`'s SE).
 //
@@ -52,6 +55,7 @@ import { fieldReferences, type LapResidual } from '../shared/field-reference/ind
 // the batch form (one pass per session); `dryLap` is one lap of it
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
+import { DRIVER_BURN_NOISE, driverBurnNoise, FIELD_BURN_NOISE } from './burn-noise.ts';
 import { FUEL_CONFIG } from './config.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -64,7 +68,6 @@ const BURN_FACTOR = 'fuel.burnFactor';
 const BASE_NOISE = 'fuel.base.noise';
 const SC_NOISE = 'fuel.sc.noise';
 const VSC_NOISE = 'fuel.vsc.noise';
-const BURN_FACTOR_NOISE = 'fuel.burnFactor.noise';
 
 const ID = {
   base: 'fuel.base',
@@ -74,8 +77,15 @@ const ID = {
   baseNoise: 'fuel.base-noise',
   scNoise: 'fuel.sc-noise',
   vscNoise: 'fuel.vsc-noise',
-  burnFactorNoise: 'fuel.burn-factor-noise',
+  fieldBurnNoise: 'fuel.field-burn-noise',
+  driverBurnNoise: 'fuel.driver-burn-noise',
 } as const;
+
+/** D16: every estimator's version (R84 changed the burn factor's input; D9 every value's df). */
+const VERSION = 2;
+
+/** R84: an AI driver's burn-noise factor shrinks toward the zero point `ai-burn-noise-1` (the AI field's factor is 1). */
+const AI_BURN_NOISE_ZERO = { id: 'ai-burn-noise-1', value: 1 } as const;
 
 const TRACK_POPULATION = 'track:population';
 const AI_POPULATION = 'driver:ai-population';
@@ -495,13 +505,69 @@ const forMix = (cls: 'sc' | 'vsc', own: (d: MixData, read: ReadValue) => Own | n
 
 const noiseOf = (read: ReadValue, track: ProfileId, key: EntryKey) => readNumber(read, track, key);
 
-/** `fuel.burn-factor-noise`: each driver role's green laps around its own session centre (its base burn and factor constant within the session). */
-const driverScatter: OwnOf = (s, mode) => {
+/** ψ, the digamma function (recurrence to x ≥ 6, then its asymptotic series). */
+const digamma = (x: number): number => {
+  let r = 0;
+  let z = x;
+  for (; z < 6; z += 1) r -= 1 / z;
+  const f = 1 / (z * z);
+  return r + Math.log(z) - 0.5 / z - f * (1 / 12 - f * (1 / 120 - f * (1 / 252 - f * (1 / 240 - f / 132))));
+};
+
+/**
+ * One driver role's log scatter in a session (R84): its green laps' log burns around their own mean (its base burn and
+ * factor constant within the session), `y` = log sd unbiased on the log scale (s² ~ σ² χ²_df / df: E log s = log σ +
+ * (ψ(df/2) − log(df/2)) / 2), `v` ≈ 1 / (2 df), `n` its laps; none with fewer than two laps or no spread.
+ */
+const roleLogScatter = (sums: DriverSums): { y: number; v: number; df: number; n: number } | null => {
+  const o = scatterOwn([{ sums, g: 0, dg: {} }]);
+  if (o === null) return null;
+  const half = o.df / 2;
+  return { y: Math.log(o.value) + 0.5 * (Math.log(half) - digamma(half)), v: 1 / (2 * o.df), df: o.df, n: sums.n };
+};
+
+/**
+ * `fuel.field-burn-noise` (R84): the session's AI roles' log scatters pooled as their lap-count-weighted mean (a
+ * person's laps never enter, in learning and in a run); its variance Σ n_r² v_r / N² on the log scale.
+ */
+const fieldScatter: OwnOf = (s) => {
   const out = new Map<ProfileId, Own>();
+  if (s.track === null) return out;
+  let n = 0;
+  let sy = 0;
+  let sv = 0;
+  let df = 0;
+  for (const sums of s.sums) {
+    if (sums.role !== 'ai') continue;
+    const r = roleLogScatter(sums);
+    if (r === null) continue;
+    n += r.n;
+    sy += r.n * r.y;
+    sv += r.n * r.n * r.v;
+    df += r.df;
+  }
+  if (n === 0) return out;
+  const value = Math.exp(sy / n);
+  out.set(s.track, { value, variance: (value * value * sv) / (n * n), df, sensitivities: {}, reads: [] });
+  return out;
+};
+
+/**
+ * `fuel.driver-burn-noise` (R84): each driver role's log scatter ÷ the field's burn noise at the session's value (its
+ * track's `fuel.fieldBurnNoise` read at the session, `levelReads`, R88); none without a positive field value.
+ */
+const driverNoiseOwn: OwnOf = (s, mode, read) => {
+  const out = new Map<ProfileId, Own>();
+  if (s.track === null) return out;
+  const field = numberOf(read(s.track, FIELD_BURN_NOISE, s.ref));
+  if (field === undefined || !(field > 0)) return out;
+  const fieldRef = refOf(s.track, FIELD_BURN_NOISE);
   for (const sums of s.sums) {
     if (!inStage(sums.role, mode)) continue;
-    const o = scatterOwn([{ sums, g: 0, dg: {} }]);
-    if (o !== null) out.set(sums.driver, o);
+    const r = roleLogScatter(sums);
+    if (r === null) continue;
+    const value = Math.exp(r.y) / field;
+    out.set(sums.driver, { value, variance: value * value * r.v, df: r.df, sensitivities: { [fieldRef]: -value / field }, reads: [fieldRef] });
   }
   return out;
 };
@@ -561,10 +627,13 @@ const burnFactorOwn: OwnOf = (s, mode, read, field, ctx) => {
     a.n += 1;
   });
   for (const [driver, { sum, fieldVar, n }] of acc) {
-    const noise = readNumber(read, driver, BURN_FACTOR_NOISE);
+    // R84: the driver role's burn noise = the track's field noise × its factor (`driverBurnNoise`)
+    const noise = driverBurnNoise(read, s.track, driver);
+    if (noise === undefined) throw new Error(`fuel: no learned burn noise for ${driver} on ${s.track}`);
+    const dfs = [read(s.track, FIELD_BURN_NOISE)?.df ?? 0, read(driver, DRIVER_BURN_NOISE)?.df ?? 0];
     const value = Math.exp(sum / n);
-    const logVar = (noise.x * noise.x) / n + fieldVar / n;
-    out.set(driver, { value, variance: value * value * logVar, df: noise.df, sensitivities: {}, reads: [refOf(driver, BURN_FACTOR_NOISE)] });
+    const logVar = (noise.value * noise.value) / n + fieldVar / n;
+    out.set(driver, { value, variance: value * value * logVar, df: Math.min(...dfs), sensitivities: {}, reads: Object.keys(noise.sensitivities) as ValueRef[] });
   }
   return out;
 };
@@ -579,8 +648,12 @@ type Spec = {
   cls: LapClassKind;
   isolatedBy: string;
   reads: readonly string[];
+  /** The reads whose session value an observation reads (R88). */
+  levelReads?: readonly string[];
   subtracts?: readonly EntryKey[];
   own: OwnOf;
+  /** A zero point the AI stage's profiles shrink toward instead of their population's value (R84). */
+  zero?: { id: string; value: number };
   /** Its statistic keeps each lap (the field reference's race-clock window), not only each driver role's sums. */
   perLap?: true;
 };
@@ -619,13 +692,25 @@ const SPECS: readonly Spec[] = [
     own: forMix('vsc', (d) => mixScatterOwn(d)),
   },
   {
-    id: ID.burnFactorNoise,
-    key: BURN_FACTOR_NOISE,
+    id: ID.fieldBurnNoise,
+    key: FIELD_BURN_NOISE,
+    type: 'track',
+    cls: 'green',
+    isolatedBy:
+      "the field's burn scatter (R84): each AI role's green dry laps' log burns in a session around their own mean (its log scatter, unbiased on the log scale), pooled over the session's AI roles as the lap-count-weighted mean; a person's laps never enter; a role with one such lap gives none",
+    reads: [],
+    own: fieldScatter,
+  },
+  {
+    id: ID.driverBurnNoise,
+    key: DRIVER_BURN_NOISE,
     type: 'driver',
     cls: 'green',
-    isolatedBy: "the scatter of a driver role's green dry laps' log burns in a session around their own mean; a session with one such lap gives none",
-    reads: [],
-    own: driverScatter,
+    isolatedBy: "a driver role's log scatter of its green dry laps' burns in a session around their own mean ÷ the field's burn noise at the session's value (R84, R88); a session with one such lap gives none",
+    reads: [ID.fieldBurnNoise],
+    levelReads: [ID.fieldBurnNoise],
+    own: driverNoiseOwn,
+    zero: AI_BURN_NOISE_ZERO,
   },
   {
     id: ID.base,
@@ -665,7 +750,7 @@ const SPECS: readonly Spec[] = [
     type: 'driver',
     cls: 'green',
     isolatedBy: "a driver role's green dry laps' log burns against the leave-one-out field (fieldReference: the other cars' laps in a race-clock window, each against its full learned prediction, R42, R46, R49), in logs",
-    reads: [ID.base, ID.burnFactorNoise],
+    reads: [ID.base, ID.driverBurnNoise, ID.fieldBurnNoise],
     own: burnFactorOwn,
     perLap: true,
   },
@@ -750,11 +835,14 @@ const nestedLogLik = (groups: readonly Group[]): ((lr: number, ls: number) => nu
   };
 };
 
-const value = (x: number, total: number, own: number, o: { df?: number; sensitivities?: Record<ValueRef, number>; sessions?: readonly SessionRef[]; noData?: boolean; ctx: EstimatorCtx }): ProfileValue => ({
+/** D9: the degrees of freedom of a value resting on `sessions` (distinct sessions less one, at least one). */
+const dfOf = (sessions: readonly SessionRef[]): number => Math.max(1, new Set(sessions.map((r) => `${r.sessionUid}|${r.weekendId}`)).size - 1);
+
+const value = (x: number, total: number, own: number, o: { sensitivities?: Record<ValueRef, number>; sessions?: readonly SessionRef[]; noData?: boolean; ctx: EstimatorCtx }): ProfileValue => ({
   value: known(x, 0),
   total,
   own,
-  df: o.df ?? 0,
+  df: o.sessions === undefined || o.sessions.length === 0 ? 0 : dfOf(o.sessions),
   spreadKind: 'parameter',
   sensitivities: o.sensitivities ?? {},
   source: {
@@ -764,7 +852,7 @@ const value = (x: number, total: number, own: number, o: { df?: number; sensitiv
     hyper: o.ctx.hyper,
     against: '',
     gameVersion: null,
-    estimatorVersion: 1,
+    estimatorVersion: VERSION,
     learnedAt: '',
     ...(o.noData === true && { noData: true as const }),
   },
@@ -890,8 +978,10 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
     [`${key}.tauSession.tauBetween`]: tauValue(taus.spread, ctx),
   };
 
-  // 3. each profile pulled toward the population (R65); without data exactly its parent ± its between spread (C86)
-  const pulled = (o: { value: number; se: number }, mean: number) => tShrink(o, { mean, tauBetween: tb }, nu);
+  // 3. each profile pulled toward its parent, the population or a zero point (R65, R84); without data exactly its parent
+  // ± its between spread (C86)
+  const zero = stage === 'ai' ? spec.zero : undefined;
+  const pulled = (o: { value: number; se: number }, mean: number) => tShrink(o, { mean: zero?.value ?? mean, tauBetween: tb }, nu);
   for (const id of named) {
     const t = taus.byProfile[id];
     // a profile without data: its population's τs widened by the spread of log τ between profiles (R61, C86)
@@ -904,15 +994,21 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
         : { [`${key}.tauRound`]: tauValue(t.round, ctx), [`${key}.tauSession`]: tauValue(t.session, ctx) };
     const o = own.get(id);
     if (o === undefined) {
-      out[id] = { ...out[id], [key]: value(population.value, Math.hypot(tb, population.sd), tb, { ctx, sensitivities: { [popRef]: 1 }, noData: true }), ...levelTaus };
+      const none =
+        zero === undefined
+          ? value(population.value, Math.hypot(tb, population.sd), tb, { ctx, sensitivities: { [popRef]: 1 }, noData: true })
+          : value(zero.value, tb, tb, { ctx, noData: true });
+      out[id] = { ...out[id], [key]: none, ...levelTaus };
       continue;
     }
     const d = data.get(id) as ProfileData;
     const p = pulled(o, population.value);
-    // the sensitivities (math §8.1): central secants, step the read's own spread
+    // the sensitivities (math §8.1): central secants, step the read's own spread; a zero point (exact) has none
     const sensitivities: Record<ValueRef, number> = {};
-    const h = population.sd > 0 ? population.sd : 1e-6 * Math.max(1, Math.abs(population.value));
-    sensitivities[popRef] = (pulled(o, population.value + h).value - pulled(o, population.value - h).value) / (2 * h);
+    if (zero === undefined) {
+      const h = population.sd > 0 ? population.sd : 1e-6 * Math.max(1, Math.abs(population.value));
+      sensitivities[popRef] = (pulled(o, population.value + h).value - pulled(o, population.value - h).value) / (2 * h);
+    }
     let readVar = 0;
     for (const ref of [...d.reads].sort()) {
       const [profile, rk] = [ref.slice(0, ref.indexOf('|')), ref.slice(ref.indexOf('|') + 1)];
@@ -921,7 +1017,7 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
       if (rv === undefined || x === undefined) continue;
       const step = rv.own > 0 ? Math.min(rv.own, 0.5 * Math.abs(x) || rv.own) : 1e-6 * Math.max(1, Math.abs(x));
       const at = (by: number): number => {
-        const moved: ReadValue = (pp, kk) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : read(pp, kk));
+        const moved: ReadValue = (pp, kk, at) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : read(pp, kk, at));
         const again = stageData(spec, s, stage, moved, field, ctx, id).get(id);
         if (again === undefined) return p.value;
         return pulled(ownValue(again.groups, tauPriors(tausOf(id)), nu), population.value).value;
@@ -931,8 +1027,8 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
       sensitivities[ref] = sens;
       readVar += (sens * rv.total) ** 2;
     }
-    const total = Math.sqrt(p.sd * p.sd + (sensitivities[popRef] * population.sd) ** 2 + readVar);
-    out[id] = { ...out[id], [key]: value(p.value, total, p.sd, { ctx, sensitivities, sessions: d.sessions, df: Math.max(0, d.groups.length - 1) }), ...levelTaus };
+    const total = Math.sqrt(p.sd * p.sd + ((sensitivities[popRef] ?? 0) * population.sd) ** 2 + readVar);
+    out[id] = { ...out[id], [key]: value(p.value, total, p.sd, { ctx, sensitivities, sessions: d.sessions }), ...levelTaus };
   }
 }
 
@@ -949,7 +1045,14 @@ function fuelEstimator(spec: Spec): Estimator<FuelStat> {
   const parents =
     spec.type === 'track'
       ? { [key]: { track: { profile: TRACK_POPULATION, key }, trackPopulation: null } }
-      : { [key]: { aiDriver: { profile: AI_POPULATION, key }, person: { profile: DRIVER_DEFAULTS, key }, aiPopulation: null, driverDefaults: null } };
+      : {
+          [key]: {
+            aiDriver: spec.zero === undefined ? { profile: AI_POPULATION, key } : { zeroPoint: spec.zero.id },
+            person: { profile: DRIVER_DEFAULTS, key },
+            aiPopulation: null,
+            driverDefaults: null,
+          },
+        };
   const perSetting = (entryOf(key)?.conditions ?? []).includes('raceLength');
   return {
     id: spec.id,
@@ -957,9 +1060,10 @@ function fuelEstimator(spec: Spec): Estimator<FuelStat> {
     entries: [key],
     isolatedBy: spec.isolatedBy,
     reads: spec.reads,
+    ...(spec.levelReads !== undefined && { levelReads: spec.levelReads }),
     ...(spec.subtracts !== undefined && { subtracts: spec.subtracts }),
     kind: 'quick',
-    version: 1,
+    version: VERSION,
     parents,
     measure: (slice, ctx) => measureFuel(slice, ctx, spec.cls, teaches, spec.perLap === true),
     empty: [],

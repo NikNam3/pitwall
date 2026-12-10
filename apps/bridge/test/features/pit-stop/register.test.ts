@@ -7,15 +7,15 @@ import pitStop from '../../../src/features/pit-stop/register.ts';
 const ids = PIT_STOP_ESTIMATORS.map((e) => e.id);
 
 describe('pit-stop feature (E1)', () => {
-  it('declares its four estimators and its entries, and binds no topic (C42)', () => {
-    expect([...(pitStop.estimators ?? [])].map((e) => e.id).sort()).toEqual(['pit-stop.release-gap', 'pit-stop.repair', 'pit-stop.stop-noise', 'pit-stop.stop-time']);
+  it('declares PIT_STOP_ESTIMATORS and its entries, and binds no topic (C42)', () => {
+    expect(pitStop.estimators).toBe(PIT_STOP_ESTIMATORS);
+    expect(ids.length).toBeGreaterThan(0);
     expect(pitStop.entries).toBe(PIT_STOP_ENTRIES);
     expect(pitStop.topics).toEqual([]);
   });
 
   it("registers each estimator's round and refined calculator and the unit's pit-stop-refined", () => {
     const registered = pitStop.calculators.map((c) => c.id);
-    expect(ids.length).toBe(4);
     for (const id of ids) {
       expect(registered).toContain(roundId(id));
       expect(registered).toContain(refinedId(id));

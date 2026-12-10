@@ -487,7 +487,8 @@ export const LEVELS_READS: readonly string[] = [
   'driver-pace.offset',
   'tyre-pace.fresh-offset',
   'tyre-pace.loss-curve',
-  'tyre-pace.lap-noise',
+  'tyre-pace.field-lap-noise',
+  'tyre-pace.driver-lap-noise',
   'tyre-pace.loss-scale',
   FUEL_EVOLUTION_ID,
 ];

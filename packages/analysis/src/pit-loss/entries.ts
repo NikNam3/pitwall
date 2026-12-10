@@ -7,19 +7,24 @@ import type { NeutralValues } from '../shared/entries/neutral.ts';
 
 const CONDITIONS = ['green', 'vsc', 'sc'] as const;
 
-/** What each condition's file default holds against the stretch measure, and so its spread. */
+/**
+ * What each condition's file default holds against the stretch measure, and so its spread (R86, run5 revision §4): the
+ * track file's lane loss `defaults.pitLaneLossMs.*`, the real total less the real stationary median of the same OpenF1
+ * stops; for VSC and SC the green lane loss (user, 2026-12-08: against a neutralised field the game's lane loss reads
+ * about as green, research 26 §7b.6). The real-F1 0.55 × / 0.45 × ratio stays in `pitLossMs` only.
+ */
 const FILE_NOTE: Readonly<Record<(typeof CONDITIONS)[number], { spread: number; note: string }>> = {
   green: {
-    spread: 4000,
-    note: 'track file `defaults.pitLossMs.green`: real-F1 total stop loss (OpenF1), which holds the real stationary time; against the stretch lane loss about 2.4–3.8 s high (research 26 §7b: Austin 20.2 s against 16.4–16.5 s, Singapore 22.0 against 19.6 s), so the spread covers that and ± 1 s',
+    spread: 1000,
+    note: 'track file `defaults.pitLaneLossMs.green`: the real-F1 lane loss (OpenF1: the total stop loss less the stationary median of the same stops), what the stretch measures; ± 1 s (R86)',
   },
   vsc: {
-    spread: 9000,
-    note: 'track file `defaults.pitLossMs.vsc`: real-F1 VSC loss (0.55 × green, a pitwall estimate); against the neutralised field the stretch reads about as green (research 26 §7b.6: Singapore VSC 19.1 s against the file 12.1 s), so the spread is wide',
+    spread: 2000,
+    note: 'track file `defaults.pitLaneLossMs.vsc`: the green lane loss (user, 2026-12-08): against the neutralised field the stretch reads about as green (research 26 §7b.6: Singapore VSC 19.1 s; one track backs it), so ± 2 s (R86)',
   },
   sc: {
-    spread: 9000,
-    note: 'track file `defaults.pitLossMs.sc`: real-F1 SC loss (0.45 × green, a pitwall estimate); against the neutralised field the stretch reads about as green (research 26 §7b.6: Austin SC 16.0–16.5 s against the file 9.1 s), so the spread is wide',
+    spread: 2000,
+    note: 'track file `defaults.pitLaneLossMs.sc`: the green lane loss (user, 2026-12-08): against the neutralised field the stretch reads about as green (research 26 §7b.6: Austin SC 16.0–16.5 s; one track backs it), so ± 2 s (R86)',
   },
 };
 
@@ -30,6 +35,28 @@ const EXPECTED = {
 } as const;
 
 export const PIT_LOSS_ENTRIES: readonly EntryDeclaration[] = withTau([
+  {
+    key: 'pit-loss.laneMs.noise',
+    type: 'track',
+    owner: 'pit-loss',
+    estimator: 'pit-loss.lane-noise',
+    unit: 'ms',
+    range: [0, 3000],
+    scope: 'each',
+    declared: {
+      value: known(500, 0),
+      spread: 750,
+      from: {
+        kind: 'neutral',
+        note: "run5 revision §2.4 (review 3 N3): one routine stop's scatter of its lane loss around its condition's centre in its session (each condition centred on its own, the scatter pooled; user, 2026-12-08), the lane loss's own scatter in place of σ_stop (R71's cutoff superseded); neutral, ± the range / 4",
+      },
+    },
+    kind: 1,
+    levelUnit: 'dimensionless',
+    between: true,
+    teaches: ['race'],
+    conditions: [],
+  },
   ...CONDITIONS.map(
     (condition): EntryDeclaration => ({
       key: `pit-loss.laneMs.${condition}`,
@@ -39,7 +66,7 @@ export const PIT_LOSS_ENTRIES: readonly EntryDeclaration[] = withTau([
       unit: 'ms',
       range: [5000, 45000],
       scope: 'each',
-      declared: { file: 'track', field: `defaults.pitLossMs.${condition}`, spread: FILE_NOTE[condition].spread, from: { kind: 'file', note: FILE_NOTE[condition].note } },
+      declared: { file: 'track', field: `defaults.pitLaneLossMs.${condition}`, spread: FILE_NOTE[condition].spread, from: { kind: 'file', note: FILE_NOTE[condition].note } },
       expected: EXPECTED[condition],
       kind: 1,
       between: true,
@@ -88,10 +115,14 @@ export const PIT_LOSS_ENTRIES: readonly EntryDeclaration[] = withTau([
   },
 ]);
 
+/** R85 (run5 revision §3): a file value is an input like a rating, kept as filed; its `fileCorrection` starts neutral. */
+const FILE_STATED = { fileStated: true, note: "a track file's per-track statement (R85): kept as filed; its fileCorrection starts at its neutral" } as const;
+
 export const PIT_LOSS_NEUTRAL: NeutralValues = neutralWithTau(PIT_LOSS_ENTRIES, {
-  'pit-loss.laneMs.green': { value: 25000, spread: 10000, note: 'the middle of the range' },
-  'pit-loss.laneMs.vsc': { value: 25000, spread: 10000, note: 'the middle of the range' },
-  'pit-loss.laneMs.sc': { value: 25000, spread: 10000, note: 'the middle of the range' },
-  'pit-loss.inLapShare': { value: 0.5, spread: 0.25, note: 'the middle of the range' },
+  'pit-loss.laneMs.noise': { value: 500, spread: 750, note: 'neutral (its declared default)' },
+  'pit-loss.laneMs.green': FILE_STATED,
+  'pit-loss.laneMs.vsc': FILE_STATED,
+  'pit-loss.laneMs.sc': FILE_STATED,
+  'pit-loss.inLapShare': FILE_STATED,
   'pit-loss.inLapShare.noise': { value: 0.25, spread: 0.25, note: 'the middle of the range' },
 });

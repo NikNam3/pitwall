@@ -32,4 +32,48 @@ export const ZERO_POINTS: readonly ZeroPoint[] = [
   },
   { id: 'ai-racecraft-0', key: 'race-interaction.racecraft', value: 0, on: { asParentOf: 'aiDriver' }, note: "an AI driver's racecraft shrinks toward 0 (the AI field, math §6.1)" },
   { id: 'track-wear-1', key: 'wear-factors.trackCorrection', value: 1, on: { asParentOf: 'track' }, note: "a track's overall wear correction shrinks toward 1 (math §4.2, §6.1)" },
+  // run5 revision (R82, R84, R87; math §6.1's six new zero points (the stop odds one per key)): each a driver entry relative to the field, so the AI
+  // field sits at the zero point and an AI driver's value shrinks toward it
+  {
+    id: 'ai-start-0',
+    key: 'race-start.driverMs',
+    value: 0,
+    on: { asParentOf: 'aiDriver' },
+    note: "an AI driver's own start shrinks toward 0 (R82): the AI field's start is the track's lap-1 term at its slot (`driverMs` acts on lap 1 only)",
+  },
+  {
+    id: 'ai-lap-noise-1',
+    key: 'tyre-pace.driverLapNoiseFactor',
+    value: 1,
+    on: { asParentOf: 'aiDriver' },
+    note: "an AI driver's lap-noise factor against the field shrinks toward 1 (R84): the field entry tyre-pace.fieldLapNoiseMs is the AI field's",
+  },
+  {
+    id: 'ai-wear-noise-1',
+    key: 'wear-factors.driverLapNoiseFactor',
+    value: 1,
+    on: { asParentOf: 'aiDriver' },
+    note: "an AI driver's wear-noise factor against the field shrinks toward 1 (R84): the field entry wear-factors.fieldLapNoise is the AI field's",
+  },
+  {
+    id: 'ai-burn-noise-1',
+    key: 'fuel.driverBurnNoiseFactor',
+    value: 1,
+    on: { asParentOf: 'aiDriver' },
+    note: "an AI driver's burn-noise factor against the field shrinks toward 1 (R84): the field entry fuel.fieldBurnNoise is the AI field's",
+  },
+  {
+    id: 'ai-stop-odds-1-0',
+    key: 'pit-stop.driverLevelOdds.1',
+    value: 0,
+    on: { asParentOf: 'aiDriver' },
+    note: "an AI driver's log-odds of stop level 1 against level 3, relative to the track's, shrink toward 0 (R87): the AI field's odds are the track's",
+  },
+  {
+    id: 'ai-stop-odds-2-0',
+    key: 'pit-stop.driverLevelOdds.2',
+    value: 0,
+    on: { asParentOf: 'aiDriver' },
+    note: "an AI driver's log-odds of stop level 2 against level 3, relative to the track's, shrink toward 0 (R87): the AI field's odds are the track's",
+  },
 ];

@@ -115,12 +115,12 @@ const sessions = (seed: number, o: Partial<SessionOptions> = {}): DeepReadonly<S
 // ---------------------------------------------------------------------------------------------------------------------
 
 describe('tyre-warmup estimators: the declaration (P0 catalogue; entry keys §1, §3; design §8)', () => {
-  it('holds exactly tyre-warmup.lap-1 and tyre-warmup.lap-2: unit tyre-warmup, version 1, isolatedBy stated, entries the catalogue’s', () => {
+  it('holds exactly tyre-warmup.lap-1 and tyre-warmup.lap-2: unit tyre-warmup, version bumped past 1 (run5 D16: race lap 2 no longer teaches), isolatedBy stated, entries the catalogue’s', () => {
     expect(ESTIMATORS().map((e) => e.id).sort()).toEqual([IDS.lap1, IDS.lap2].sort());
     for (const lap of LAPS) {
       const e = E(lap);
       expect(e.unit).toBe('tyre-warmup');
-      expect(e.version).toBe(1);
+      expect(e.version).toBeGreaterThan(1);
       expect(e.isolatedBy.trim()).not.toBe('');
       expect(e.entries).toContain(KEYS[lap]);
       const catalogue = ALL_ENTRIES.filter((d) => d.estimator === IDS[lap] && !d.key.includes('#')).map((d) => d.key);
@@ -319,6 +319,52 @@ describe('tyre-warmup estimators: the race start and the garage (rulings Q3 b, Q
         expect(Math.abs(o.value - p.value), `${lap} ${r}`).toBeLessThanOrEqual(1);
       }
     }
+  });
+
+  // run5 revision §2.1 (R82): race laps 1 and 2 carry the standing start's term, never warm-up; lap 2 is dropped as lap 1
+  it('a race’s lap 2 teaches nothing either (the standing start’s lap 2, R82): a start loss of 1–3.7 s on every car’s lap 2 moves no value and no observation', () => {
+    const start = withRace(52, (car, l) => (l === 2 ? 1_000 + 300 * car : 0));
+    const usual = withRace(52);
+    for (const lap of LAPS) {
+      sameValues(estimateOf(lap, start), estimateOf(lap, usual), 1, 1e-3);
+      const a = observeOf(lap, start[2]!);
+      const b = observeOf(lap, usual[2]!);
+      expect(Object.keys(a).sort(), lap).toEqual(Object.keys(b).sort());
+      for (const [r, o] of Object.entries(a)) {
+        const p = b[r as keyof typeof b];
+        if (o.kind !== 'normal' || p?.kind !== 'normal') throw new Error(`${lap} ${r}: no normal observation`);
+        expect(Math.abs(o.value - p.value), `${lap} ${r}`).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it('a race still teaches lap 2 from its later sets: 1 s more on the second lap after every stop raises each slick’s lap 2 in the race’s observation', () => {
+    const after = withRace(53, (car, l) => (l === pitLapOf(car) + 2 ? 1_000 : 0));
+    const usual = withRace(53);
+    const a = observeOf('lap2', after[2]!);
+    const b = observeOf('lap2', usual[2]!);
+    for (const code of SLICKS) {
+      const r = ref(tyreOf(code), KEYS.lap2);
+      const x = a[r];
+      const y = b[r];
+      if (x?.kind !== 'normal' || y?.kind !== 'normal') throw new Error(`${code}: no normal observation of lap 2 in the race`);
+      expect(x.value - y.value, `${code}`).toBeGreaterThan(700);
+    }
+  });
+
+  it('a practice’s lap 2 still teaches (only a race’s standing start drops it): 1 s more on lap 2 of every car raises lap 2 in the practice’s observation', () => {
+    const rng = createRng(54);
+    const more = warmSession({ ref: 'p-more', kind: 'practice', rng, extraMs: (_car, l) => (l === 2 ? 1_000 : 0) });
+    const usual = warmSession({ ref: 'p-usual', kind: 'practice', rng: createRng(54) });
+    const a = observeOf('lap2', more);
+    const b = observeOf('lap2', usual);
+    let moved = 0;
+    for (const code of SLICKS) {
+      const x = a[ref(tyreOf(code), KEYS.lap2)];
+      const y = b[ref(tyreOf(code), KEYS.lap2)];
+      if (x?.kind === 'normal' && y?.kind === 'normal' && x.value - y.value > 300) moved++;
+    }
+    expect(moved).toBeGreaterThan(0);
   });
 
   /** On a garage out-lap (lap 1 of a practice) the first boundary after pit exit differs by car: segment 2 to 5. */

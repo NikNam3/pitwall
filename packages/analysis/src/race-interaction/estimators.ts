@@ -70,9 +70,9 @@ const racecraftParents = (): Record<EntryKey, Partial<Record<ProfileKind, Parent
   };
 };
 
-/** A read value's number; a missing one is a bug (C3): the run snapshot, or the stage before, holds every value an observation subtracts. */
-const numberOf = (read: ReadValue, profile: ProfileId, key: EntryKey): number => {
-  const v = read(profile, key);
+/** A read value's number (at `session` where given, R40); a missing one is a bug (C3): the run snapshot, or the stage before, holds every value an observation subtracts. */
+const numberOf = (read: ReadValue, profile: ProfileId, key: EntryKey, session?: SessionZones['ref']): number => {
+  const v = read(profile, key, session);
   if (v === undefined || !v.value.known) throw new Error(`race-interaction: no ${key} for ${profile}`);
   return v.value.value;
 };
@@ -148,12 +148,12 @@ const passDifficulty: Estimator<ZoneStat> = {
 // ---------------------------------------------------------------------------------------------------------------------
 // Racecraft
 
-/** A session's racecraft of `profile` from its own zones, at its track's pass difficulty (read), or undefined where it gives none. */
+/** A session's racecraft of `profile` from its own zones, at that session's own pass difficulty (read at the session, D11), or undefined where it gives none. */
 const sessionRacecraft = (e: SessionZones, profile: ProfileId, read: ReadValue, ctx: EstimatorCtx) => {
   if (e.track === null) return undefined;
   const rows = e.rows.filter((r) => r.profile === profile);
   if (rows.length === 0) return undefined;
-  return racecraftFit(rows, fixedCurveOf(ctx.config), numberOf(read, e.track, DIFFICULTY_KEY));
+  return racecraftFit(rows, fixedCurveOf(ctx.config), numberOf(read, e.track, DIFFICULTY_KEY, e.ref));
 };
 
 /** Every driver profile the statistic names: its roles' and every profile a zone belongs to (an unassigned human role: driver defaults). */
@@ -169,6 +169,7 @@ const namedDrivers = (s: ZoneStat): ProfileId[] => {
 const racecraft: Estimator<ZoneStat> = {
   ...algebra,
   id: RACECRAFT,
+  version: 2,
   unit: 'race-interaction',
   entries: entriesOf(RACECRAFT_KEY),
   isolatedBy:
@@ -198,22 +199,29 @@ const racecraft: Estimator<ZoneStat> = {
     return out;
   },
   observe: (s, read, ctx) => {
-    const values: Record<ValueRef, Observation> = {};
-    const curve = fixedCurveOf(ctx.config);
-    const byTrackProfile = new Map<string, { track: ProfileId; profile: ProfileId; rows: SessionZones['rows'][number][] }>();
+    // each session on its own, at its own pass difficulty (D11); a profile in several sessions: their fits by precision
+    type Fit = { value: number; variance: number; df: number; ref: ValueRef };
+    const fits = new Map<ProfileId, Fit[]>();
     for (const e of s) {
       if (e.track === null) continue;
-      for (const r of e.rows) {
-        const id = `${e.track}\u0000${r.profile}`;
-        const entry = byTrackProfile.get(id) ?? { track: e.track, profile: r.profile, rows: [] };
-        entry.rows.push(r);
-        byTrackProfile.set(id, entry);
+      for (const profile of new Set(e.rows.map((r) => r.profile))) {
+        const fit = sessionRacecraft(e, profile, read, ctx);
+        if (fit === undefined) continue;
+        fits.set(profile, [...(fits.get(profile) ?? []), { value: fit.value, variance: fit.variance, df: Math.max(0, fit.zones - 1), ref: refOf(e.track, DIFFICULTY_KEY) }]);
       }
     }
-    for (const { track, profile, rows } of byTrackProfile.values()) {
-      const fit = racecraftFit(rows, curve, numberOf(read, track, DIFFICULTY_KEY));
-      if (fit === undefined) continue;
-      values[refOf(profile, RACECRAFT_KEY)] = { kind: 'normal', value: fit.value, variance: fit.variance, df: Math.max(0, fit.zones - 1), sensitivities: { [refOf(track, DIFFICULTY_KEY)]: 1 } };
+    const values: Record<ValueRef, Observation> = {};
+    for (const [profile, xs] of fits) {
+      const precision = xs.reduce((a, x) => a + 1 / x.variance, 0);
+      const sensitivities: Record<ValueRef, number> = {};
+      for (const x of xs) sensitivities[x.ref] = (sensitivities[x.ref] ?? 0) + 1 / x.variance / precision;
+      values[refOf(profile, RACECRAFT_KEY)] = {
+        kind: 'normal',
+        value: xs.reduce((a, x) => a + x.value / x.variance, 0) / precision,
+        variance: 1 / precision,
+        df: xs.reduce((a, x) => a + x.df, 0),
+        sensitivities,
+      };
     }
     return { values, blocks: [] };
   },

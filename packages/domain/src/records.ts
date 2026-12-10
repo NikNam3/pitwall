@@ -116,6 +116,16 @@ export type PenaltyRecord = {
  */
 export type WeatherRecord = { frame: FrameNumber; at: Ms; weather: Known<Weather>; trackTempC: Known<number>; airTempC: Known<number> };
 
+/**
+ * A car's grid slot at a race's start (race model run5 revision §2.1, R82): one record per car of a race, appended by the
+ * grid recorder at lights out, the frame the race's `racing` span opens on from its start lights (not a red flag's
+ * standing restart), which it describes (C26); no stored fact held the slot (`gridPosition` is live state only, and
+ * formation's facts are hidden, C29). `slot` counts from 1 (pole is 1): the live state's `gridPosition` at that frame. A
+ * car that starts from the pit lane is recorded with the slot the game gives it; a reader tells it by its
+ * `car-location` span at that frame (R82).
+ */
+export type GridRecord = { carId: CarId; slot: number; at: SessionTime; frame: FrameNumber };
+
 export type RaceEventKind =
   | 'overtake'
   | 'collision'

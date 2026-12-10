@@ -52,15 +52,19 @@ export type Segment = {
   traffic: boolean;
   /** A collision or a damage jump of the car on one of its frames. */
   contact: boolean;
-  /** A closed span covering it says `neutralised` (a zone's yellow aside). */
+  /** A closed span covering its start frame says `neutralised` (a zone's yellow aside; D15). */
   neutralised: boolean;
+  /** A closed span opening inside it (covering a frame of it, not its start) says `neutralised` (a zone's yellow aside; D15). */
+  masked: boolean;
   /** A closed span covering it says `excluded`. */
   excluded: boolean;
   /**
-   * The zones (ascending) of the closed yellow spans covering its frames whose zone starts on the lap before its end: it
-   * lies in the zone if it also starts before the zone's end, which `output` knows once it has every zone's start.
+   * The zones (ascending) of the closed yellow spans covering its start frame whose zone starts on the lap before its
+   * end: it lies in the zone if it also starts before the zone's end, which `output` knows once it has every zone's start.
    */
   yellowZones: number[];
+  /** As `yellowZones`, of the closed yellow spans opening inside it (D15). */
+  maskedZones: number[];
 };
 
 /** A car's last crossing, from which its next mini-sector runs. */
@@ -133,6 +137,10 @@ export function covers(machine: MachineId, span: DeepReadonly<Span> | DeepReadon
       : { history: { spans: {} }, situation: { byMachine: { [machine]: [span] } } };
   return spansOverlapping(source, seg.startFrame, seg.endFrame, machine).length > 0;
 }
+
+/** Whether the span covers the mini-sector's start frame (D15), by the same query over that one frame (C26). */
+export const coversStart = (machine: MachineId, span: DeepReadonly<Span> | DeepReadonly<OpenSpan>, seg: Pick<Segment, 'startFrame'>): boolean =>
+  covers(machine, span, { startFrame: seg.startFrame, endFrame: (seg.startFrame + 1) as FrameNumber });
 
 /** Where a zone-flags span's marshal zone starts on the lap (`ZoneFlagDetail`); `undefined` without its detail. */
 export const zoneStartOf = (span: DeepReadonly<Span> | DeepReadonly<OpenSpan>): number | undefined =>
@@ -225,18 +233,31 @@ function insertSorted(list: number[], value: number): void {
 /** A mini-sector's yellow zones while it has none: one shared list, replaced by its own on its first zone (never written). */
 const NO_ZONES: number[] = [];
 
-/** What a span covering the mini-sector says about it: its row marks it; a yellow only in the zone it flags. */
-function applyEffect(machine: MachineId, span: DeepReadonly<OpenSpan>, seg: Segment): void {
+/** `zones` with `zone` added, ascending (the shared empty list replaced by its own on its first zone, never written). */
+function withZone(zones: number[], zone: number): number[] {
+  if (zones.includes(zone)) return zones;
+  const list = zones === NO_ZONES ? [] : zones;
+  insertSorted(list, zone);
+  return list;
+}
+
+/**
+ * What a span covering the mini-sector says about it: its row marks it; a yellow only in the zone it flags. A
+ * neutralising span covering its start neutralises it; one opening inside it masks it (D15: `output` decides by the loss).
+ */
+function applyEffect(machine: MachineId, span: DeepReadonly<OpenSpan>, seg: Segment, atStart: boolean): void {
   const effect = rowOf(machine, span.kind);
   if (effect === 'excluded') seg.excluded = true;
   else if (effect === 'neutralised') {
-    if (machine !== ZONE_FLAGS) seg.neutralised = true;
-    else {
+    if (machine !== ZONE_FLAGS) {
+      if (atStart) seg.neutralised = true;
+      else seg.masked = true;
+    } else {
       // a zone whose start is unknown places no yellow
       const start = zoneStartOf(span);
-      if (span.zone !== undefined && start !== undefined && segmentEnd(seg.segment) > start && !seg.yellowZones.includes(span.zone)) {
-        if (seg.yellowZones === NO_ZONES) seg.yellowZones = [];
-        insertSorted(seg.yellowZones, span.zone);
+      if (span.zone !== undefined && start !== undefined && segmentEnd(seg.segment) > start) {
+        if (atStart) seg.yellowZones = withZone(seg.yellowZones, span.zone);
+        else seg.maskedZones = withZone(seg.maskedZones, span.zone);
       }
     }
   }
@@ -245,7 +266,7 @@ function applyEffect(machine: MachineId, span: DeepReadonly<OpenSpan>, seg: Segm
 /** Applies the closed spans of `list` (one machine and owner) covering a frame of the mini-sector, by the projection module's span-range query (C26). */
 function applyClosed(machine: MachineId, list: readonly DeepReadonly<Span>[] = [], seg: Segment): void {
   if (list.length === 0) return;
-  for (const span of spansOverlapping({ history: { spans: { [machine]: list } } }, seg.startFrame, seg.endFrame, machine)) applyEffect(machine, span, seg);
+  for (const span of spansOverlapping({ history: { spans: { [machine]: list } } }, seg.startFrame, seg.endFrame, machine)) applyEffect(machine, span, seg, coversStart(machine, span, seg));
 }
 
 /** Whether the car was within `trafficGapMs` behind another car at its crossing of the boundary; notes its crossing. */
@@ -307,8 +328,10 @@ function foldCrossing(acc: MistakesAcc, c: DeepReadonly<MiniSectorCrossing>, con
     traffic: fromTraffic,
     contact: false,
     neutralised: false,
+    masked: false,
     excluded: false,
     yellowZones: NO_ZONES,
+    maskedZones: NO_ZONES,
   };
   seg.lossMs = lossOf(car, seg);
   for (let i = car.contacts.length - 1; i >= 0 && (car.contacts[i] as number) >= seg.startFrame; i--) {
@@ -356,7 +379,9 @@ function foldSpan(acc: MistakesAcc, machine: MachineId, span: DeepReadonly<Span>
   // the span's coverage, built once by the projection module's query (C26), asked per mini-sector around it
   const covered = coverageOf({ history: { spans: { [machine]: [span] } } }, machine);
   for (const car of cars) {
-    for (const [, seg] of segmentsAround(car.segments, span.startFrame, span.endFrame)) if (covered(seg.startFrame, seg.endFrame)) applyEffect(machine, span, seg);
+    for (const [, seg] of segmentsAround(car.segments, span.startFrame, span.endFrame)) {
+      if (covered(seg.startFrame, seg.endFrame)) applyEffect(machine, span, seg, covered(seg.startFrame, seg.startFrame + 1));
+    }
   }
 }
 

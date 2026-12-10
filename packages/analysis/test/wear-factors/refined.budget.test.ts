@@ -14,7 +14,7 @@ import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/re
 import { WEAR_FACTORS_ESTIMATORS, WEAR_FACTORS_REFINED_SPEC } from '../../src/wear-factors/index.ts';
 import { WEAR_FACTORS_LIVE_ID, wearFactorsLiveCalculator } from '../../src/wear-factors/live.ts';
 import { basisOf, driverSpan, learned, stored } from '../shared/refine/support.ts';
-import { DRIVER_TAU, FIELD_TAU, K, merged, NOISE_TAU, populationValues, SLICKS, tausOf, USABLE_LIFE, weatherOf } from './support.ts';
+import { DRIVER_TAU, FIELD_TAU, K, merged, NOISE, NOISE_TAU, populationValues, SLICKS, tausOf, USABLE_LIFE, weatherOf } from './support.ts';
 
 const PASSES = 5;
 /** At most 2 ms per pass of a refined calculator (Global constraints). */
@@ -67,10 +67,16 @@ const VALUES = merged(
       [K.overall]: learned(1, 0.03),
       ...Object.fromEntries(SLICKS.map((c) => [K.compound(c), learned(1, 0.04)])),
       ...SLICKS.reduce<Record<EntryKey, ProfileValue>>((acc, c) => ({ ...acc, ...tausOf(K.compound(c), FIELD_TAU.round, FIELD_TAU.session) }), {}),
+      // R84: the field's lap noise with its levels
+      [K.fieldLapNoise]: learned(NOISE.ai, 0.001),
+      ...tausOf(K.fieldLapNoise, NOISE_TAU.round, NOISE_TAU.session),
     },
   },
   Object.fromEntries(
-    assoc.aiDriver.map((d) => [d, { [K.driver]: learned(1, 0.02), ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session), [K.lapNoise]: learned(0.03, 0.001), ...tausOf(K.lapNoise, NOISE_TAU.round, NOISE_TAU.session) }]),
+    assoc.aiDriver.map((d) => [
+      d,
+      { [K.driver]: learned(1, 0.02), ...tausOf(K.driver, DRIVER_TAU.round, DRIVER_TAU.session), [K.driverLapNoise]: learned(1, 0.03), ...tausOf(K.driverLapNoise, NOISE_TAU.round / NOISE.ai, NOISE_TAU.session / NOISE.ai) },
+    ]),
   ),
 );
 
@@ -116,7 +122,7 @@ const best = (run: () => void): number => {
 
 describe('wear-factors refinement budgets', () => {
   it('the unit defines its estimators', () => {
-    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(11);
+    expect(WEAR_FACTORS_ESTIMATORS.length).toBe(13);
   });
 
   for (const e of WEAR_FACTORS_ESTIMATORS) {

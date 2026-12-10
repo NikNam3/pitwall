@@ -1,43 +1,69 @@
 // `wear-factors`' estimators (race model Plan 2 E12; math §2.2, §3.2, §4.2, §4.3, §8.1; design §8 "wear"; R31, R36,
-// R42, R44, R46, R49, R57, R60, R61, R63, R65, R68; E12 Q1 (a), Q2 (c); C31, C62a, C86). One statistic for all
-// (`measureWear`, quick: the raw wear laps per session, no read value, C31); the chain:
-// - `lap-noise` (`.lapNoise`, kind 1, driver role): one lap's log wear around its own session's centre for that driver
-//   and compound; reads nothing;
+// R42, R44, R46, R49, R57, R60, R61, R63, R65, R68, R84; E12 Q1 (a), Q2 (c); run5 D8, D9, D16; C31, C62a, C86). One
+// statistic for all (`measureWear`, quick: the raw wear laps per session, no read value, C31); the chain:
+// - `field-swing` (each slick correction's `.tauRound`, `.tauSession`, D8): the race-to-race scatter of the AI field's
+//   wear against the game's rate on one track and compound; reads nothing, first in the chain;
+// - `field-lap-noise` (`.fieldLapNoise`, kind 1, a track value, R84): the AI roles' log scatters of a lap's wear around
+//   their own session centre per driver and compound, pooled by lap count; reads nothing;
+// - `driver-lap-noise` (`.driverLapNoiseFactor`, kind 1, driver role, R84): each role's scatter against the field's
+//   session value (`levelReads`, R88); a role's wear lap noise = field × factor (`lap-noise.ts`);
 // - `tyre` (`.tyre`, kind 2): the AI field's wear against 70 / usableLife over every track, per compound;
 // - `track-correction` (`.trackCorrection`, kind 2): the AI field on one track against the tyre factor;
 // - `track-correction-<id>` (`.trackCorrection.<id>`, kind 1, the field's level; 7 and 8 deferred, R31): the AI field
-//   on one track and compound against the tyre factor;
+//   on one track and compound against the tyre factor, at the round and session τ `field-swing` learned (D8);
 // - `driver` (`.driver`, kind 1, driver role): the driver against the leave-one-out field of its session and compound.
 // Every observation subtracts the learned factors the wear formula holds for the lap (R44) and takes its variance from
-// the read lap noise (E12 Q1 (a)). Per stage (the field; AI drivers, then persons with those fixed: the cut, R60)
-// `estimate`:
+// the read lap noise (E12 Q1 (a)); the tyre factor and the overall correction weight each session by 1/(v + τ²), τ the
+// field's swing on its track and compound (D8). Per stage (the field; AI drivers, then persons with those fixed: the
+// cut, R60) `estimate`:
 // 1. per profile its sessions on the level's scale (logs); a kind-1 entry pooled through `perSessionPooled` with each
-//    profile's round and session τ from `profileTaus`, pulled toward its population's (R61); a kind-2 entry by its
-//    sessions' precisions (it learns no τ);
+//    profile's round and session τ from `profileTaus`, pulled toward its population's (R61), or at the τs it reads
+//    (`track-correction-<id>`, D8); a kind-2 entry by its sessions' precisions (it learns no τ);
 // 2. the between spread `<key>.tauBetween` of the profiles around their parents, and the population's value from its
 //    profiles' data-only values (a root: its current value, else its declared default);
 // 3. each profile pulled toward its parent through `tShrink` (Student-t, R65); a profile the session names without data
 //    of its own is exactly its parent ± its between spread (C86, R63); a deferred one keeps its declared default (R57).
+// Each learned value's `df` counts the sessions it rests on (D9).
 import { isDeferred, known, type EntryDeclaration, type EntryKey, type ParentRef, type ProfileId, type ProfileKind, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import { noDataTauValue, perSessionPooled, profileTaus, shrink, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
-import { compoundObs, driverObs, noiseObs, overallObs, refOf, tyreObs, type SessionObs, type Stage } from './observations.ts';
-import { combineWear, compoundKey, discountWear, DRIVER_KEY, measureWear, NOISE_KEY, OVERALL_KEY, SLICK_CODES, subtractWear, TYRE_KEY, type SessionWear, type WearStat } from './wear.ts';
+import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { compoundObs, driverNoiseObs, driverObs, fieldNoiseObs, overallObs, refOf, swingObs, tyreObs, type SessionObs, type Stage } from './observations.ts';
+import {
+  combineWear,
+  compoundKey,
+  discountWear,
+  DRIVER_KEY,
+  DRIVER_NOISE_KEY,
+  FIELD_NOISE_KEY,
+  measureWear,
+  OVERALL_KEY,
+  SLICK_CODES,
+  subtractWear,
+  TYRE_KEY,
+  type SessionWear,
+  type WearStat,
+} from './wear.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Ids and parents
 
 const UNIT = 'wear-factors';
-const VERSION = 1;
+/** D16: run5 changed every estimator's measure or input (R84's noise read, D8's race weighting, D9's df). */
+const VERSION = 2;
 
 const ID = {
-  lapNoise: 'wear-factors.lap-noise',
+  fieldSwing: 'wear-factors.field-swing',
+  fieldLapNoise: 'wear-factors.field-lap-noise',
+  driverLapNoise: 'wear-factors.driver-lap-noise',
   tyre: 'wear-factors.tyre',
   overall: 'wear-factors.track-correction',
   compound: (c: number): string => `wear-factors.track-correction-${c}`,
   driver: 'wear-factors.driver',
 } as const;
+
+/** The noise pair every wear observation's variance reads (R84). */
+const NOISE_READS = [ID.fieldLapNoise, ID.driverLapNoise] as const;
 
 const AI_POPULATION = 'driver:ai-population';
 const DRIVER_DEFAULTS = 'driver:defaults';
@@ -55,8 +81,14 @@ type Spec = {
   key: EntryKey;
   /** Kind 1: a term with its own level (each profile's τs); kind 2: a value inside one (no τ). */
   levelled: boolean;
+  /**
+   * Where a kind-1 entry's τs come from: fitted with it (`fit`, the default) or read, learned by `field-swing` (`read`,
+   * D8); a kind-2 entry's sessions weighted by 1/(v + τ²) with the field's swing read (`swing`, D8).
+   */
+  taus?: 'fit' | 'read' | 'swing';
   isolatedBy: string;
   reads: readonly string[];
+  levelReads?: readonly string[];
   subtracts: readonly EntryKey[];
   parents: Partial<Record<ProfileKind, ParentRef>>;
   stages: readonly StageSpec[];
@@ -66,6 +98,7 @@ type Spec = {
 };
 
 const driverNamed = (s: SessionWear, stage: Stage): ProfileId[] => s.drivers.filter((d) => d.role === stage).map((d) => d.profile);
+const trackNamed = (s: SessionWear): ProfileId[] => (s.track === null ? [] : [s.track]);
 
 const DRIVER_PARENTS = (key: EntryKey, ai: ParentRef): Partial<Record<ProfileKind, ParentRef>> => ({
   aiDriver: ai,
@@ -74,28 +107,45 @@ const DRIVER_PARENTS = (key: EntryKey, ai: ParentRef): Partial<Record<ProfileKin
   driverDefaults: null,
 });
 
+const SCATTER = "one lap's log wear (mean of four corners) around its own session's centre for that driver and compound, pooled over the compounds it ran; a session with one such lap gives none";
+
 const SPECS: readonly Spec[] = [
   {
-    id: ID.lapNoise,
-    key: NOISE_KEY,
+    id: ID.fieldLapNoise,
+    key: FIELD_NOISE_KEY,
     levelled: true,
-    isolatedBy: "one lap's log wear (mean of four corners) around its own session's centre for that driver and compound, pooled over the compounds it ran; a session with one such lap gives none",
+    isolatedBy: `${SCATTER}; the session's AI roles' log scatters pooled by their lap counts (R84)`,
     reads: [],
     subtracts: [],
-    parents: DRIVER_PARENTS(NOISE_KEY, { profile: AI_POPULATION, key: NOISE_KEY }),
+    parents: { track: { profile: TRACK_POPULATION, key: FIELD_NOISE_KEY }, trackPopulation: null },
+    stages: [{ stage: 'field', population: TRACK_POPULATION, parent: { kind: 'population' } }],
+    named: trackNamed,
+    observations: (s) => fieldNoiseObs(s),
+  },
+  {
+    id: ID.driverLapNoise,
+    key: DRIVER_NOISE_KEY,
+    levelled: true,
+    isolatedBy: `${SCATTER}; each role's scatter against the track's field lap noise at the session's value (R84, R88)`,
+    reads: [ID.fieldLapNoise],
+    levelReads: [ID.fieldLapNoise],
+    subtracts: [],
+    parents: DRIVER_PARENTS(DRIVER_NOISE_KEY, { zeroPoint: 'ai-wear-noise-1' }),
     stages: [
-      { stage: 'ai', population: AI_POPULATION, parent: { kind: 'population' } },
+      { stage: 'ai', population: AI_POPULATION, parent: { kind: 'zero', value: 1 } },
       { stage: 'human', population: DRIVER_DEFAULTS, parent: { kind: 'population' } },
     ],
     named: driverNamed,
-    observations: (s) => noiseObs(s),
+    observations: driverNoiseObs,
   },
   {
     id: ID.tyre,
     key: TYRE_KEY,
     levelled: false,
-    isolatedBy: "the AI field's wear (mean of four corners, telemetry) against the game's rate 70 / usableLife over every track, per actual compound, the drivers' learned factors subtracted",
-    reads: [ID.lapNoise],
+    taus: 'swing',
+    isolatedBy:
+      "the AI field's wear (mean of four corners, telemetry) against the game's rate 70 / usableLife over every track, per actual compound, the drivers' learned factors subtracted; each session weighted by 1/(v + τ²), τ the field's swing on its track (D8)",
+    reads: [...NOISE_READS, ID.fieldSwing],
     subtracts: [DRIVER_KEY],
     parents: { slick: { profile: TYRE_POPULATION, key: TYRE_KEY }, inter: null, wet: null, tyrePopulation: null },
     stages: [{ stage: 'field', population: TYRE_POPULATION, parent: { kind: 'population' } }],
@@ -106,12 +156,14 @@ const SPECS: readonly Spec[] = [
     id: ID.overall,
     key: OVERALL_KEY,
     levelled: false,
-    isolatedBy: "the AI field's wear on one track against the tyre factor of each lap's compound (and the game's rate), over every slick, the drivers' learned factors subtracted",
-    reads: [ID.tyre, ID.lapNoise],
+    taus: 'swing',
+    isolatedBy:
+      "the AI field's wear on one track against the tyre factor of each lap's compound (and the game's rate), over every slick, the drivers' learned factors subtracted; each session weighted by 1/(v + τ²), τ the field's swing on the track (D8)",
+    reads: [ID.tyre, ...NOISE_READS, ID.fieldSwing],
     subtracts: [DRIVER_KEY],
     parents: { track: { zeroPoint: 'track-wear-1' }, trackPopulation: null },
     stages: [{ stage: 'field', population: TRACK_POPULATION, parent: { kind: 'zero', value: 1 } }],
-    named: (s) => (s.track === null ? [] : [s.track]),
+    named: trackNamed,
     observations: overallObs,
   },
   ...SLICK_CODES.map(
@@ -119,12 +171,13 @@ const SPECS: readonly Spec[] = [
       id: ID.compound(c),
       key: compoundKey(c),
       levelled: true,
-      isolatedBy: `the AI field's wear on one track on compound ${c} against its tyre factor (and the game's rate), the drivers' learned factors subtracted: the field's wear level per compound`,
-      reads: [ID.overall, ID.lapNoise],
+      taus: 'read',
+      isolatedBy: `the AI field's wear on one track on compound ${c} against its tyre factor (and the game's rate), the drivers' learned factors subtracted: the field's wear level per compound, at the round and session τ field-swing learned (D8)`,
+      reads: [ID.overall, ...NOISE_READS, ID.fieldSwing],
       subtracts: [TYRE_KEY, DRIVER_KEY],
       parents: { track: { profile: 'self', key: OVERALL_KEY }, trackPopulation: null },
       stages: [{ stage: 'field', population: TRACK_POPULATION, parent: { kind: 'own', key: OVERALL_KEY } }],
-      named: (s) => (s.track === null ? [] : [s.track]),
+      named: trackNamed,
       observations: compoundObs(c),
     }),
   ),
@@ -134,7 +187,7 @@ const SPECS: readonly Spec[] = [
     levelled: true,
     isolatedBy:
       "the driver role's wear against the leave-one-out field of its session and compound (each other car's lap against its full learned prediction; AI-driven laps only for an AI driver, R46); R36: from wear data, never from the lap-time slope",
-    reads: [ID.tyre, ...SLICK_CODES.map(ID.compound), ID.lapNoise],
+    reads: [ID.tyre, ...SLICK_CODES.map(ID.compound), ...NOISE_READS],
     subtracts: [],
     parents: DRIVER_PARENTS(DRIVER_KEY, { zeroPoint: 'ai-wear-1' }),
     stages: [
@@ -175,11 +228,14 @@ const fromPosterior = (p: TauPosterior): TauPrior => ({ logMean: Math.log(p.medi
 /** A log-normal prior as a τ posterior (no data: the prior itself). */
 const asPosterior = (p: TauPrior): TauPosterior => ({ median: Math.exp(p.logMean), lo: Math.exp(p.logMean - Z95 * p.logSd), hi: Math.exp(p.logMean + Z95 * p.logSd) });
 
-const value = (x: number, total: number, own: number, o: { ctx: EstimatorCtx; df?: number; sensitivities?: Record<ValueRef, number>; sessions?: readonly SessionRef[]; noData?: boolean }): ProfileValue => ({
+/** D9: the degrees of freedom of a value resting on `sessions` (distinct sessions less one, at least one). */
+const dfOf = (sessions: readonly SessionRef[]): number => Math.max(1, new Set(sessions.map((r) => `${r.sessionUid}|${r.weekendId}`)).size - 1);
+
+const value = (x: number, total: number, own: number, o: { ctx: EstimatorCtx; sensitivities?: Record<ValueRef, number>; sessions?: readonly SessionRef[]; noData?: boolean }): ProfileValue => ({
   value: known(x, 0),
   total,
   own,
-  df: o.df ?? 0,
+  df: o.sessions === undefined || o.sessions.length === 0 ? 0 : dfOf(o.sessions),
   spreadKind: 'parameter',
   sensitivities: o.sensitivities ?? {},
   source: {
@@ -195,6 +251,39 @@ const value = (x: number, total: number, own: number, o: { ctx: EstimatorCtx; df
   },
   stale: false,
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The field's swing a value reads (D8)
+
+/** One τ of the field's swing on `track` and compound `code` (`suffix`), with the reference it was read from: the track's, else its population's, else the declared default. */
+function swingTau(read: ReadValue, track: ProfileId | null, code: number, suffix: 'tauRound' | 'tauSession'): { tau: number; ref: ValueRef | null } {
+  const key = `${compoundKey(code)}.${suffix}`;
+  for (const p of track === null ? [TRACK_POPULATION] : [track, TRACK_POPULATION]) {
+    const x = numberOf(read(p, key));
+    if (x !== undefined) return { tau: x, ref: refOf(p, key) };
+  }
+  return { tau: declaredOf(key).value, ref: null };
+}
+
+/**
+ * D8: the field's swing variance of a session's field observation on `track`: Σ_c w_c² (τ_round,c² + τ_session,c²) over
+ * the compounds its laps ran (w_c their share of its laps; the model's levels are each compound's own), with ∂ / ∂ each τ.
+ */
+function swingVariance(read: ReadValue, track: ProfileId | null, laps: Readonly<Record<number, number>>): { v: number; dv: Record<ValueRef, number> } {
+  const n = Object.values(laps).reduce((a, k) => a + k, 0);
+  let v = 0;
+  const dv: Record<ValueRef, number> = {};
+  if (!(n > 0)) return { v, dv };
+  for (const [c, k] of Object.entries(laps)) {
+    const w = k / n;
+    for (const suffix of ['tauRound', 'tauSession'] as const) {
+      const t = swingTau(read, track, Number(c), suffix);
+      v += w * w * t.tau * t.tau;
+      if (t.ref !== null) dv[t.ref] = (dv[t.ref] ?? 0) + 2 * w * w * t.tau;
+    }
+  }
+  return { v, dv };
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // One profile's sessions on the level's scale
@@ -249,15 +338,22 @@ const offScale = (m: number, sd: number): { value: number; se: number } => {
   return { value: x, se: x * sd };
 };
 
-/** The GLS mean of `groups` at fixed τs in the entry's unit: kind 2's own value (τs 0), and every secant's. */
+/** The GLS mean of `groups` at fixed τs in the entry's unit: kind 2's own value (τs 0), a read τ's, and every secant's. */
 const glsValue = (groups: readonly Group[], tau: { round: number; session: number }): { value: number; se: number } => {
   const r = nested(groups, tau.round, tau.session);
   return offScale(r.num / r.prec, 1 / Math.sqrt(r.prec));
 };
 
-/** One profile's data-only value in the entry's unit (flat prior): kind 1 pooled with its τs (`perSessionPooled`, design §6), kind 2 by precision. */
+/** The fixed τs a kind-1 value is pooled at: those it reads (D8), else none (kind 2). */
+const fixedTaus = (spec: Spec, taus: Taus | null): { round: number; session: number } =>
+  spec.levelled && taus !== null ? { round: taus.round.median, session: taus.session.median } : { round: 0, session: 0 };
+
+/**
+ * One profile's data-only value in the entry's unit (flat prior): kind 1 pooled with its fitted τs (`perSessionPooled`,
+ * design §6) or at the τs it reads (D8: each session weighted by 1/(v + τ²)), kind 2 by precision.
+ */
 const ownValue = (spec: Spec, groups: readonly Group[], taus: Taus | null, nu: number): { value: number; se: number } => {
-  if (!spec.levelled || taus === null) return glsValue(groups, { round: 0, session: 0 });
+  if (!spec.levelled || taus === null || spec.taus === 'read') return glsValue(groups, fixedTaus(spec, taus));
   const est = perSessionPooled(
     { estimate: (g: Group) => ({ value: g.y, se: Math.sqrt(g.v) }) },
     groups.map((g) => ({ s: g, weight: g.a, round: g.round })),
@@ -268,7 +364,7 @@ const ownValue = (spec: Spec, groups: readonly Group[], taus: Taus | null, nu: n
   return offScale(est.value, est.spread);
 };
 
-/** Every profile `stage` names in `s` and each one's sessions with data. */
+/** Every profile `stage` names in `s` and each one's sessions with data (D8: a kind-2 session's variance with the field's swing). */
 function stageData(spec: Spec, s: WearStat, stage: Stage, read: ReadValue): { named: ProfileId[]; data: Map<ProfileId, ProfileData> } {
   const named = new Set<ProfileId>();
   const data = new Map<ProfileId, ProfileData>();
@@ -283,7 +379,16 @@ function stageData(spec: Spec, s: WearStat, stage: Stage, read: ReadValue): { na
         d = { groups: [], sessions: [] };
         data.set(o.profile, d);
       }
-      d.groups.push({ y: o.y, v: o.v, a: session.weight, round: session.round, dy: o.dy, dv: o.dv });
+      let v = o.v;
+      let dv: Readonly<Record<ValueRef, number>> = o.dv;
+      if (spec.taus === 'swing' && o.laps !== undefined) {
+        const sw = swingVariance(read, session.track, o.laps);
+        v += sw.v;
+        const merged: Record<ValueRef, number> = { ...o.dv };
+        for (const [r, x] of Object.entries(sw.dv) as [ValueRef, number][]) merged[r] = (merged[r] ?? 0) + x;
+        dv = merged;
+      }
+      d.groups.push({ y: o.y, v, a: session.weight, round: session.round, dy: o.dy, dv });
       d.sessions.push(session.ref);
     }
   }
@@ -297,6 +402,12 @@ const splitRef = (ref: ValueRef): [ProfileId, EntryKey] => [ref.slice(0, ref.ind
 const shifted = (groups: readonly Group[], ref: ValueRef, by: number): Group[] =>
   groups.map((g) => ({ ...g, y: g.y + by * (g.dy[ref] ?? 0), v: Math.max(g.v + by * (g.dv[ref] ?? 0), Number.MIN_VALUE) }));
 
+/** A τ the profile reads (D8: field-swing's), as a posterior at its value: the profile's own, else its population's, else declared. */
+const readTau = (read: ReadValue, id: ProfileId, pop: ProfileId, key: EntryKey): TauPosterior => {
+  const x = numberOf(read(id, key)) ?? numberOf(read(pop, key)) ?? declaredOf(key).value;
+  return { median: x, lo: x, hi: x };
+};
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The estimate
 
@@ -309,9 +420,9 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
   const pop = st.population;
   const withData = [...data.keys()].sort();
 
-  // 1. each profile's round and session τ, pulled toward the population's (R61; kind 1 only)
+  // 1. each profile's round and session τ, pulled toward the population's (R61; kind 1 only), or read (D8)
   let taus: { population: Taus; spread: TauPosterior; byProfile: Record<ProfileId, Taus> } | null = null;
-  if (spec.levelled) {
+  if (spec.levelled && spec.taus !== 'read') {
     const tauR = logPrior(prior(pop, `${key}.tauRound`), declaredOf(`${key}.tauRound`));
     const tauS = logPrior(prior(pop, `${key}.tauSession`), declaredOf(`${key}.tauSession`));
     const spread = logPrior(prior(pop, `${key}.tauSession.tauBetween`), declaredOf(`${key}.tauSession.tauBetween`));
@@ -324,7 +435,10 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
             spread,
           );
   }
-  const tausOf = (id: ProfileId): Taus | null => (taus === null ? null : (taus.byProfile[id] ?? taus.population));
+  const tausOf = (id: ProfileId): Taus | null => {
+    if (spec.levelled && spec.taus === 'read') return { round: readTau(read, id, pop, `${key}.tauRound`), session: readTau(read, id, pop, `${key}.tauSession`) };
+    return taus === null ? null : (taus.byProfile[id] ?? taus.population);
+  };
 
   // the parent of a profile: its value and spread, and the reference a sensitivity names (none for a zero point)
   const parentOf = (id: ProfileId, population: { value: number; sd: number }): { value: number; total: number; own: number; ref: ValueRef | null } => {
@@ -395,7 +509,8 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
       continue;
     }
     const t = tausOf(id);
-    // a profile without data: its population's τs widened by the spread of log τ between profiles (R61, C86)
+    // a profile without data: its population's τs widened by the spread of log τ between profiles (R61, C86); read τs
+    // (D8) are field-swing's, never written here
     const levelTaus =
       taus === null || t === null
         ? {}
@@ -428,6 +543,8 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
     const at = t === null ? { round: 0, session: 0 } : { round: t.round.median, session: t.session.median };
     const refs = new Set<ValueRef>();
     for (const g of d.groups) for (const r of [...Object.keys(g.dy), ...Object.keys(g.dv)] as ValueRef[]) refs.add(r);
+    // D8: a read τ moves the pooled value too (each session's weight 1/(v + τ²))
+    const tauRefs: ValueRef[] = spec.levelled && spec.taus === 'read' ? [refOf(id, `${key}.tauRound`), refOf(id, `${key}.tauSession`)] : [];
     for (const r of [...refs].sort()) {
       const [rp, rk] = splitRef(r);
       const rv = read(rp, rk);
@@ -440,7 +557,20 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
       sensitivities[r] = sens;
       variance += (sens * rv.total) ** 2;
     }
-    out[id] = { ...out[id], [key]: value(p.value, Math.sqrt(variance), p.sd, { ctx, sensitivities, sessions: d.sessions, df: Math.max(0, d.groups.length - 1) }), ...levelTaus };
+    for (const r of tauRefs) {
+      const [rp, rk] = splitRef(r);
+      const rv = read(rp, rk);
+      const x = numberOf(rv);
+      if (rv === undefined || x === undefined) continue;
+      const h = rv.own > 0 ? rv.own : 1e-6 * Math.max(1, Math.abs(x));
+      const moved = (by: number) => (rk.endsWith('.tauRound') ? { ...at, round: Math.max(0, at.round + by) } : { ...at, session: Math.max(0, at.session + by) });
+      const f = (by: number): number => pulled(glsValue(d.groups, moved(by)), parent.value).value;
+      const sens = (f(h) - f(-h)) / (2 * h);
+      if (sens === 0) continue;
+      sensitivities[r] = sens;
+      variance += (sens * rv.total) ** 2;
+    }
+    out[id] = { ...out[id], [key]: value(p.value, Math.sqrt(variance), p.sd, { ctx, sensitivities, sessions: d.sessions }), ...levelTaus };
   }
 }
 
@@ -475,6 +605,7 @@ function wearEstimator(spec: Spec): Estimator<WearStat> {
     entries: [key],
     isolatedBy: spec.isolatedBy,
     reads: spec.reads,
+    ...(spec.levelReads !== undefined && { levelReads: spec.levelReads }),
     ...(spec.subtracts.length > 0 && { subtracts: spec.subtracts }),
     kind: 'quick',
     version: VERSION,
@@ -510,7 +641,92 @@ function wearEstimator(spec: Spec): Estimator<WearStat> {
   };
 }
 
-/** The unit's estimators, one per entry (C62a), in chain order: the lap noise first, the driver's factor last. */
-export const WEAR_FACTORS_ESTIMATORS: readonly Estimator<unknown>[] = SPECS.map((spec) => wearEstimator(spec) as Estimator<unknown>);
+// ---------------------------------------------------------------------------------------------------------------------
+// field-swing (D8)
+
+const swingKeys = (c: number): [EntryKey, EntryKey] => [`${compoundKey(c)}.tauRound`, `${compoundKey(c)}.tauSession`];
+
+/**
+ * D8: each track's round and session τ of the field's wear on each slick compound: per compound, every track's sessions
+ * (`swingObs`) in the nested model with its mean flat, the τs gridded per track and pulled toward the track population's
+ * (`profileTaus`, R61); a track without data its population's τs widened by their between spread (C86).
+ */
+function estimateSwing(s: WearStat, ctx: EstimatorCtx): ProfileValues {
+  const out: ProfileValues = {};
+  const pop = TRACK_POPULATION;
+  const named = [...new Set(s.flatMap((x) => (x.track === null ? [] : [x.track])))].filter((t) => t !== pop).sort();
+  for (const c of SLICK_CODES) {
+    const [kR, kS] = swingKeys(c);
+    const data = new Map<ProfileId, ProfileData>();
+    for (const session of s) {
+      if (!(session.weight > 0) || session.track === null) continue;
+      const o = swingObs(session).find((x) => x.compound === c);
+      if (o === undefined) continue;
+      const d = data.get(session.track) ?? { groups: [], sessions: [] };
+      d.groups.push({ y: o.y, v: o.v, a: session.weight, round: session.round, dy: {}, dv: {} });
+      d.sessions.push(session.ref);
+      data.set(session.track, d);
+    }
+    const withData = [...data.keys()].sort();
+    // the population is a root: its declared defaults are its priors, and its value without data (as session-levels' τ_S)
+    const stored = (key: EntryKey): TauPosterior => {
+      const d = declaredOf(key);
+      return storedTau({ value: d.value, total: d.spread });
+    };
+    const taus =
+      withData.length === 0
+        ? { population: { round: stored(kR), session: stored(kS) }, spread: stored(`${kS}.tauBetween`), byProfile: {} as Record<ProfileId, Taus> }
+        : profileTaus(
+            withData.map((id) => ({ id, logLik: nestedLogLik((data.get(id) as ProfileData).groups) })),
+            { round: logPrior(undefined, declaredOf(kR)), session: logPrior(undefined, declaredOf(kS)) },
+            logPrior(undefined, declaredOf(`${kS}.tauBetween`)),
+          );
+    const popSessions = withData.flatMap((id) => (data.get(id) as ProfileData).sessions);
+    out[pop] = {
+      ...out[pop],
+      [kR]: tauValue(taus.population.round, ctx, withData.length === 0 ? { noData: true } : { sessions: popSessions }),
+      [kS]: tauValue(taus.population.session, ctx, withData.length === 0 ? { noData: true } : { sessions: popSessions }),
+      [`${kR}.tauBetween`]: tauValue(taus.spread, ctx),
+      [`${kS}.tauBetween`]: tauValue(taus.spread, ctx),
+    };
+    for (const id of named) {
+      const t = taus.byProfile[id];
+      const sessions = data.get(id)?.sessions ?? [];
+      out[id] = {
+        ...out[id],
+        ...(t === undefined
+          ? { [kR]: noDataTauValue(taus.population.round, taus.spread, ctx, refOf(pop, kR)), [kS]: noDataTauValue(taus.population.session, taus.spread, ctx, refOf(pop, kS)) }
+          : { [kR]: tauValue(t.round, ctx, { sessions }), [kS]: tauValue(t.session, ctx, { sessions }) }),
+      };
+    }
+  }
+  return out;
+}
+
+const fieldSwingEstimator: Estimator<WearStat> = {
+  id: ID.fieldSwing,
+  unit: UNIT,
+  entries: SLICK_CODES.flatMap(swingKeys),
+  blockBecause:
+    "a track's round and session τ of one compound are the two levels of one nested model over the same sessions, fitted together; each compound's pair is its own model, kept in one estimator as session-levels.tau-session keeps τ_S",
+  isolatedBy:
+    "the AI field's mean log wear (mean of four corners) against the game's rate 70 / usableLife on one track and slick compound, per session (its laps' own scatter around each car's centre its variance): its race-to-race scatter in the nested model, the track's mean integrated out (D8)",
+  reads: [],
+  kind: 'quick',
+  version: VERSION,
+  parents: Object.fromEntries(SLICK_CODES.flatMap(swingKeys).map((k) => [k, { track: { profile: TRACK_POPULATION, key: k }, trackPopulation: null }])),
+  measure: (slice: DeepReadonly<SessionSlice>) => measureWear(slice),
+  empty: [],
+  combine: combineWear,
+  subtract: subtractWear,
+  discount: discountWear,
+  estimate: (s, _prior, _read, ctx) => estimateSwing(s, ctx),
+  fromValue: () => [],
+  // kind 3: no session level (R24a, R30)
+  observe: () => ({ values: {}, blocks: [] }),
+};
+
+/** The unit's estimators (C62a), in chain order: the field's swing and the noise pair first, the driver's factor last. */
+export const WEAR_FACTORS_ESTIMATORS: readonly Estimator<unknown>[] = [fieldSwingEstimator as Estimator<unknown>, ...SPECS.map((spec) => wearEstimator(spec) as Estimator<unknown>)];
 
 export { greenWearPct, type WearRoles } from './wear.ts';

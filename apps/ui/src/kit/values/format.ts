@@ -371,6 +371,7 @@ const ENTRY_UNITS = {
   laps: { scale: 1, mark: 'laps', signed: false },
   points: { scale: 1, mark: '', signed: false, whole: true },
   dimensionless: { scale: 1, mark: '', signed: false },
+  msPerSlot: { scale: 1, mark: 'ms/slot', signed: false },
 } as const satisfies Record<EntryUnit, EntryUnitShown>;
 
 const entryShownOf = (unit: EntryUnit | undefined): EntryUnitShown => (unit === undefined ? ENTRY_UNITS.dimensionless : ENTRY_UNITS[unit]);

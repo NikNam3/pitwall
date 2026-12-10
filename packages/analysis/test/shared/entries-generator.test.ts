@@ -244,7 +244,7 @@ describe('the catalogue as generated (R61, R68, R74; review K1, K9, N2, N3)', ()
   });
 
   it("the plan's gains and losses: these kind-1 entries have level τs, car-pace.offset, driver-pace.raceMode, wear-factors.tyre and tyre-pace.* none", () => {
-    for (const key of ['fuel.base', 'fuel.burnFactor', 'fuel.sc', 'imperfection.scale', 'imperfection.shape', 'pit-stop.stopMs', 'pit-stop.noiseMs', 'pit-stop.repairMs', 'pit-stop.releaseGapMs', 'pit-loss.inLapShare', 'race-interaction.racecraft', 'track-evolution.evolution', 'wear-factors.driver', 'wear-terms.neutralised.sc']) {
+    for (const key of ['fuel.base', 'fuel.burnFactor', 'fuel.sc', 'imperfection.scale', 'imperfection.shape', 'pit-stop.levelMs.1', 'pit-stop.driverLevelOdds.1', 'pit-stop.repairMs', 'pit-stop.releaseGapMs', 'pit-loss.inLapShare', 'race-interaction.racecraft', 'track-evolution.evolution', 'wear-factors.driver', 'wear-terms.neutralised.sc']) {
       expect(ALL.has(`${key}.tauRound`), key).toBe(true);
     }
     for (const key of ['car-pace.offset', 'driver-pace.raceMode', 'wear-factors.tyre', 'tyre-pace.freshOffset', 'tyre-pace.lossPerPct']) expect(ALL.has(`${key}.tauRound`), key).toBe(false);

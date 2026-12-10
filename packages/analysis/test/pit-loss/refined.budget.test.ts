@@ -7,10 +7,9 @@ import { known, type EntryKey, type ProfileId, type ProfileValue } from '@pitwal
 import type { EngineView, StoredSession } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
-import { pv } from '../../../engine/test/support/profile-values.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
 import { basisOf, learned, stored } from '../shared/refine/support.ts';
-import { CONDITIONS, estimatorOf, IN_LAP_SHARE, IN_LAP_SHARE_NOISE, LANE_LOSS, laneKey, populationValues, SHARE_KEY, SHARE_NOISE_KEY } from './support.ts';
+import { CONDITIONS, estimatorOf, IN_LAP_SHARE, IN_LAP_SHARE_NOISE, LANE_LOSS, LANE_NOISE, LANE_NOISE_KEY, laneKey, populationValues, SHARE_KEY, SHARE_NOISE_KEY } from './support.ts';
 
 const PASSES = 5;
 /** At most 2 ms per pass of a refined calculator (Global constraints). */
@@ -38,14 +37,16 @@ const VALUES: Record<ProfileId, Record<EntryKey, ProfileValue>> = {
     ...tau(SHARE_KEY, 0.03, 0.02),
     [SHARE_NOISE_KEY]: learned(0.03, 0.005),
     ...tau(SHARE_NOISE_KEY, 0.2, 0.1),
+    // the lane loss's cutoff and variance read the track's lane noise (run5 revision §2.4; ported from σ_stop, retired)
+    [LANE_NOISE_KEY]: learned(300, 60),
+    ...tau(LANE_NOISE_KEY, 0.2, 0.1),
   },
   'track:population': {
     ...Object.assign({}, ...CONDITIONS.map((c) => populationValues(LANE_LOSS(c), { value: 17_000, spread: 3000 }))),
     ...populationValues(IN_LAP_SHARE, { value: 0.4, spread: 0.2 }),
     ...populationValues(IN_LAP_SHARE_NOISE),
+    ...populationValues(LANE_NOISE),
   },
-  ...Object.fromEntries(assoc.aiDriver.map((d) => [d, { 'pit-stop.stopMs': pv(3320, 30), 'pit-stop.noiseMs': pv(300, 60) }])),
-  'driver:ai-population': { 'pit-stop.stopMs': pv(3320, 30), 'pit-stop.noiseMs': pv(300, 100) },
 };
 
 /** The long race's view at `frame` with the profiles and the three basis races. */

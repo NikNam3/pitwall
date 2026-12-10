@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId, TYRE_PACE_ESTIMATORS } from '../../src/index.ts';
 import { basisOf, learned, openDriverSpan, seatOf } from '../shared/refine/support.ts';
-import { CODE, CURVE_KEYS, curveOf, driverDeclared, FRESH_OFFSET, fuelValues, LAP_NOISE, LIVE, LOSS_SCALE, merged, OFFSET, RACE_LENGTHS, SCALE_TRACK, SLICKS, tyreOf, tyreValues } from './support.ts';
+import { CODE, CURVE_KEYS, curveOf, driverDeclared, FRESH_OFFSET, fuelValues, DRIVER_LAP_NOISE, FIELD_LAP_NOISE, LIVE, LOSS_SCALE, merged, OFFSET, RACE_LENGTHS, SCALE_TRACK, SLICKS, tyreOf, tyreValues } from './support.ts';
 
 const PASSES = 5;
 /** At most 2 ms per pass of a refined calculator (Global constraints). */
@@ -37,7 +37,9 @@ const VALUES = (() => {
     }
     own[tyreOf(code)] = byKey;
   }
-  for (const d of DRIVERS) own[d] = { [LAP_NOISE]: learned(120, 15), [`${LAP_NOISE}.tauRound`]: learned(0.1, 0), [`${LAP_NOISE}.tauSession`]: learned(0.2, 0) };
+  // R84: each driver's lap-noise factor against the field, and the track's field lap noise
+  for (const d of DRIVERS) own[d] = { [DRIVER_LAP_NOISE]: learned(1.2, 0.15), [`${DRIVER_LAP_NOISE}.tauRound`]: learned(0.1, 0), [`${DRIVER_LAP_NOISE}.tauSession`]: learned(0.2, 0) };
+  own[SCALE_TRACK] = { [FIELD_LAP_NOISE]: learned(100, 12), [`${FIELD_LAP_NOISE}.tauRound`]: learned(0.1, 0), [`${FIELD_LAP_NOISE}.tauSession`]: learned(0.2, 0) };
   return merged(tyreValues(), driverDeclared(DRIVERS), fuelValues(), own);
 })();
 

@@ -50,6 +50,7 @@ import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
 import { aiRatingDefault } from '../shared/rating-default.ts';
+import { driverLapNoiseMs } from '../tyre-pace/lap-noise.ts';
 import { CAR_PACE_CONFIG } from './config.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -71,7 +72,6 @@ const FUEL_EFFECT = 'track-evolution.fuelEffect';
 const FRESH_OFFSET = 'tyre-pace.freshOffset';
 const LOSS_SCALE = 'tyre-pace.lossScale';
 const CURVE_KEYS: readonly EntryKey[] = LOSS_CURVE_KNOTS_PCT.map((k) => `tyre-pace.lossCurve.${k}`);
-const LAP_NOISE = 'tyre-pace.lapNoiseMs';
 const DRIVER_PACE = 'driver-pace.offset';
 const RATING_GUESS = 'driver-pace.ratingGuess';
 const PACE_REF = 'ratings.paceRef';
@@ -327,12 +327,21 @@ function predictor(s: CarSession, read: ReadValue): ((l: CarLap) => Predicted | 
     }
     return defaults.get(driver) as number | null;
   };
+  // R84: a driver role's lap noise = the track's field noise × its factor (`driverLapNoiseMs`, the one reader)
+  const noises = new Map<ProfileId, { x: number } | null>();
+  const lapNoiseOf = (driver: ProfileId): { x: number } | null => {
+    if (!noises.has(driver)) {
+      const n = driverLapNoiseMs(read, track, driver);
+      noises.set(driver, n === undefined ? null : { x: n.value });
+    }
+    return noises.get(driver) as { x: number } | null;
+  };
   const unit = (m: number): LossCurveMs => LOSS_CURVE_KNOTS_PCT.map((_, i) => (i === m ? 1 : 0)) as unknown as LossCurveMs;
   return (l) => {
     const fresh = get(l.tyre, FRESH_OFFSET);
     const scale = get(l.tyre, LOSS_SCALE);
     const knots = CURVE_KEYS.map((k) => get(l.tyre, k));
-    const sigma = get(l.driver, LAP_NOISE);
+    const sigma = lapNoiseOf(l.driver);
     const dd = defaultOf(l.driver);
     const slope = off === 0 ? { x: 0, ref: null } : get(l.driver, DIFFICULTY_SLOPE);
     if (fresh === null || scale === null || sigma === null || dd === null || slope === null || knots.some((k) => k === null)) return null;
@@ -580,7 +589,7 @@ function carOffsetEstimator(): Estimator<CarStat> {
       'the cars: Σ C_c = 0 over the ten teams (car-sum-0) ties every car profile, so no car value exists without the others (design §8, math §6.2); the car population’s between spread is learned from the same cars’ values it pulls (Q3 a)',
     isolatedBy:
       "each team's dry clean AI-driven laps of push sessions (practice, qualifying; R58), outside warm-up windows, against the leave-one-out field (fieldReference: the other car slots' laps in a race-clock window, each against its full learned prediction, the other cars at their prior, R42, R46, R49), net of every learned value the lap formula holds (R44) and of each AI driver's declared default β_guess · (rating.pace − r_ref) as a fixed number (R60), ÷ T (the read session-levels.base of the session's track: the car term enters the formula as T · C_c)",
-    reads: ['tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'],
+    reads: ['tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.field-lap-noise', 'tyre-pace.driver-lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'],
     // the rating default's inputs are read as fixed numbers, sensitivities 0 (R60; C62a): subtracted, no ordering edge (R44)
     subtracts: [BASE, DIFFICULTY_SLOPE, RATING_GUESS, PACE_REF, PACE_RATING],
     kind: 'quick',

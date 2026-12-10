@@ -23,7 +23,8 @@ const ESTIMATOR_IDS = [
   "fuel.base-noise",
   "fuel.sc-noise",
   "fuel.vsc-noise",
-  "fuel.burn-factor-noise",
+  "fuel.driver-burn-noise",
+  "fuel.field-burn-noise",
 ];
 
 describe("fuel feature", () => {

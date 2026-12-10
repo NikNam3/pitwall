@@ -6,14 +6,17 @@
 // What each StopCost field reads (entry keys; math §2.4):
 // - laneMs        `pit-loss.laneMs.<condition>` of the track (green, vsc, sc);
 // - inLapShare    `pit-loss.inLapShare` of the track;
-// - stationaryMs  `pit-stop.stopMs` of the car's driver role's profile (an unassigned human: `driver:defaults`, C62c);
-// - releaseGapMs  `pit-stop.releaseGapMs` of that profile;
-// - spreadMs      `pit-stop.noiseMs` of that profile (σ_stop, R71; supervisor ruling Q4).
+// - stationary    the stop-level mixture (R87): the track's `pit-stop.levelMs.<i>` and `.levelJitterMs`, the level
+//                 probabilities the softmax of the track's `pit-stop.levelOdds.<i>` + the car's driver role's
+//                 `pit-stop.driverLevelOdds.<i>` against level 3 (an unassigned human: `driver:defaults`, C62c);
+// - releaseGapMs  `pit-stop.releaseGapMs` of that profile.
 // `pit-stop.repairMs` enters no stop: none's policy says repair in Plan 2 (R41b).
-import { known, unknown, valueAt, type CarId, type EntryKey, type Known, type Ms, type ProfileId, type ProfilesView, type ProfileValue, type StopCost, type StopCosts } from '@pitwall/domain';
+import { known, unknown, valueAt, type CarId, type EntryKey, type Known, type Ms, type PerStopLevel, type ProfileId, type ProfilesView, type ProfileValue, type StopCost, type StopCosts, type StopTimeMixture } from '@pitwall/domain';
 import { driverRoleNow, profileFor, type CalculatorId, type DeepReadonly, type EngineView, type QuickCalculator } from '@pitwall/engine/readers';
 import { outLapRemainderMs, type SetValues } from '../lap-model/from-profiles.ts';
 import { PIT_LOSS_REFINED } from '../pit-loss/refined.ts';
+import { DRIVER_LEVEL_ODDS, LEVEL_JITTER_MS, LEVEL_MS, LEVEL_ODDS } from '../pit-stop/entries.ts';
+import { probabilities } from '../pit-stop/mixture.ts';
 import { PIT_STOP_REFINED } from '../pit-stop/refined.ts';
 import type { RefinedValues } from '../shared/entries/refined.ts';
 import type { LapValues } from '../shared/lap-formula/index.ts';
@@ -67,6 +70,33 @@ function driverProfile(profiles: DeepReadonly<ProfilesView>, car: CarId, role: S
   return p ?? (role === 'humanDriver' ? DRIVER_DEFAULTS : null);
 }
 
+/**
+ * The stopping car's stop-level mixture (R87): the track's `pit-stop.levelMs.<i>` and `.levelJitterMs` (floored at 0),
+ * the level probabilities `probabilities` of the track's `pit-stop.levelOdds.<i>` + the driver role's
+ * `pit-stop.driverLevelOdds.<i>` (the track's refined odds hold the race's shift); unknown when any of them is (C3).
+ */
+function stationaryOf(stops: Refined, track: ProfileId | null, driver: ProfileId | null): Known<StopTimeMixture> {
+  const reads = [
+    ...LEVEL_MS.map((k) => valueOf(stops, track, k)),
+    valueOf(stops, track, LEVEL_JITTER_MS),
+    ...LEVEL_ODDS.map((k) => valueOf(stops, track, k)),
+    ...DRIVER_LEVEL_ODDS.map((k) => valueOf(stops, driver, k)),
+  ];
+  for (const r of reads) if (!r.known) return r;
+  const x = reads.map((r) => (r as { value: number }).value);
+  const n = LEVEL_MS.length;
+  const levelMs = x.slice(0, n) as Ms[];
+  const jitterMs = Math.max(0, x[n] as number) as Ms;
+  const trackOdds = x.slice(n + 1, n + 1 + LEVEL_ODDS.length);
+  const roleOdds = x.slice(n + 1 + LEVEL_ODDS.length);
+  const at = Math.max(...reads.map((r) => (r as { at: number }).at));
+  const p = probabilities(trackOdds.map((t, j) => t + (roleOdds[j] as number)));
+  return known({ levelMs: levelMs as unknown as PerStopLevel<Ms>, probabilities: p as unknown as PerStopLevel<number>, jitterMs }, at);
+}
+
+/** A mixture's mean stationary time: Σ p_i · level_i. */
+const meanStationaryMs = (m: DeepReadonly<StopTimeMixture>): Ms => m.levelMs.reduce((sum, level, i) => sum + (m.probabilities[i] ?? 0) * level, 0) as Ms;
+
 function compute(view: DeepReadonly<EngineView>): StopCostOutput {
   const profiles = view.profiles;
   if (!profiles.known) return profiles;
@@ -79,11 +109,9 @@ function compute(view: DeepReadonly<EngineView>): StopCostOutput {
   const out: StopCosts = {};
   for (const car of view.live.cars.map((c) => c.id)) {
     const driver = driverProfile(profiles.value, car, roleAt(view, car));
-    const stationaryMs = valueOf(stops, driver, 'pit-stop.stopMs');
+    const stationary = stationaryOf(stops, track, driver);
     const releaseGapMs = valueOf(stops, driver, 'pit-stop.releaseGapMs');
-    const noise = valueOf(stops, driver, 'pit-stop.noiseMs');
-    const spreadMs: Known<Ms> = noise.known ? known(Math.max(0, noise.value) as Ms, noise.at) : noise;
-    out[car] = Object.fromEntries(CONDITIONS.map((c) => [c, { laneMs: laneMs[c], stationaryMs, releaseGapMs, inLapShare, spreadMs }])) as StopCosts[CarId];
+    out[car] = Object.fromEntries(CONDITIONS.map((c) => [c, { laneMs: laneMs[c], stationary, releaseGapMs, inLapShare }])) as StopCosts[CarId];
   }
   return known(out, profiles.at);
 }
@@ -108,11 +136,14 @@ export function doubleStackWaitMs(c: DeepReadonly<StopCost>, arrivalMs: Ms, othe
 
 /**
  * A stop's cost over its in-lap and out-lap (math §2.4). The in-lap holds the lane loss's in-lap share; the out-lap the
- * rest of it, the stationary time and the wait (the timing line lies in the pit lane before the box; ruling Q1), and the
+ * rest of it, the stationary time (the mixture's mean Σ p_i · level_i, R87) and the wait (the timing line lies in the pit lane before the box; ruling Q1), and the
  * new set's tyre part outside the pit-exit stretch from C1's lap path only (`outLapRemainderMs`: its lap-1 warm-up whole
  * + `(1 − f) · T · freshOffset`). The old set adds nothing over the stretch (ruling Q3). `stretchEndFraction` is the
  * stretch's end as a fraction of the lap from the timing line, the caller's (ruling Q2); unknown → the out-lap and
- * the total unknown (C3).
+ * the total unknown (C3). Beside the totals it returns the parts it sums (R87; C43: no reader recomputes them): the
+ * in-lap's lane part (`inLapLaneMs`, the whole in-lap), the out-lap's lane part (`outLapLaneMs`), the stationary part
+ * (`stationaryMs`: the mixture's mean plus the wait) and the out-lap's remainder (`remainderMs`); the out-lap is
+ * `outLapLaneMs + stationaryMs + remainderMs`.
  */
 export function stopCostOverLaps(
   c: DeepReadonly<StopCost>,
@@ -121,15 +152,30 @@ export function stopCostOverLaps(
   newSet: SetValues,
   wait: Ms,
   stretchEndFraction: Known<number>,
-): Known<{ inLapMs: Ms; outLapMs: Ms; totalMs: Ms }> {
+): Known<StopCostOverLaps> {
   if (!c.laneMs.known) return c.laneMs;
-  if (!c.stationaryMs.known) return c.stationaryMs;
+  if (!c.stationary.known) return c.stationary;
   if (!c.inLapShare.known) return c.inLapShare;
   if (!stretchEndFraction.known) return stretchEndFraction;
   const lane = c.laneMs.value;
   const share = c.inLapShare.value;
-  const inLapMs = share * lane;
-  const outLapMs = (1 - share) * lane + c.stationaryMs.value + wait + outLapRemainderMs(lap, newSet, stretchEndFraction.value);
-  const at = Math.max(c.laneMs.at, c.stationaryMs.at, c.inLapShare.at, stretchEndFraction.at);
-  return known({ inLapMs, outLapMs, totalMs: inLapMs + outLapMs }, at);
+  const inLapLaneMs = share * lane;
+  const outLapLaneMs = (1 - share) * lane;
+  const stationaryMs = meanStationaryMs(c.stationary.value) + wait;
+  const remainderMs = outLapRemainderMs(lap, newSet, stretchEndFraction.value);
+  const inLapMs = inLapLaneMs;
+  const outLapMs = outLapLaneMs + stationaryMs + remainderMs;
+  const at = Math.max(c.laneMs.at, c.stationary.at, c.inLapShare.at, stretchEndFraction.at);
+  return known({ inLapMs, outLapMs, totalMs: inLapMs + outLapMs, inLapLaneMs, outLapLaneMs, stationaryMs, remainderMs }, at);
 }
+
+/** A stop's cost over its in-lap and out-lap (`stopCostOverLaps`): the totals and the parts they sum. */
+export type StopCostOverLaps = {
+  inLapMs: Ms;
+  outLapMs: Ms;
+  totalMs: Ms;
+  inLapLaneMs: Ms;
+  outLapLaneMs: Ms;
+  stationaryMs: Ms;
+  remainderMs: Ms;
+};

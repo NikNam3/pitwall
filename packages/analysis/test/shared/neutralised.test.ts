@@ -19,10 +19,12 @@ import {
   lastNeutralisation,
   neutralisedSpans,
   openNeutralisation as openNeutralisationOf,
+  startedFromPitLane,
   timeLossExcludedOf,
 } from '../../src/shared/neutralised.ts';
+import type { EngineView } from '@pitwall/engine/readers';
 import { gaps } from '../gaps/race.ts';
-import { incidents, LAPS, leaderLaps, location, race, viewOf } from '../incidents/race.ts';
+import { incidents, isClosedSpan, LAPS, leaderLaps, location, race, viewOf } from '../incidents/race.ts';
 import { HUMAN, SLOW_END, SLOW_START, timeLossCase } from './time-loss-cases.ts';
 
 /** A closed span of `session-phase-race` of another kind (`racing`, `grid`, ...), from `start` to `end`. */
@@ -288,6 +290,33 @@ describe('timeLossExcludedOf (Task 4, B6): membership from the projection module
     expect(slow(viewOf({ miniSectors: race(), phases: [before] }))).toBe(false);
     const after = neutralisation({ kind: 'SC', start: SLOW_END, end: SLOW_END + 30_000 });
     expect(slow(viewOf({ miniSectors: race(), phases: [after] }))).toBe(false);
+  });
+});
+
+describe('startedFromPitLane (R82): a car in the pit lane at a frame, membership from the projection module (C26)', () => {
+  /** Car 4's car-location spans: on track from frame 0, the pit lane from frame 100, then `after` from frame 300 (or the pit lane still open). */
+  const spansOf = (after?: 'track' | 'garage') => location(4, after === undefined ? [{ kind: 'pitLane', at: 100 }] : [{ kind: 'pitLane', at: 100 }, { kind: after, at: 300 }], after === undefined ? undefined : 400);
+  /** The spans split as a view holds them: the closed ones in the projection, the open one in the situation. */
+  const sourceOf = (spans: Array<Span | OpenSpan>) => ({
+    history: { spans: { 'car-location': spans.filter(isClosedSpan) } },
+    situation: { byMachine: { 'car-location': spans.filter((s) => !isClosedSpan(s)) } } as unknown as EngineView['situation'],
+  });
+
+  it('a closed pitLane span of the car covers its frames [startFrame, endFrame): the car is in the pit lane there, not before nor from its end', () => {
+    const source = sourceOf(spansOf('track'));
+    expect([99, 100, 299, 300].map((f) => startedFromPitLane(source, carId(4), f))).toEqual([false, true, true, false]);
+  });
+
+  it('another car, and a garage span, are no pit-lane start', () => {
+    expect(startedFromPitLane(sourceOf(spansOf('track')), carId(5), 150)).toBe(false);
+    expect(startedFromPitLane(sourceOf(spansOf('garage')), carId(4), 350)).toBe(false);
+  });
+
+  it('an open pitLane span (the situation) counts from its start frame; without a situation only the projection is read', () => {
+    const source = sourceOf(spansOf());
+    expect(startedFromPitLane(source, carId(4), 100)).toBe(true);
+    expect(startedFromPitLane(source, carId(4), 5_000)).toBe(true);
+    expect(startedFromPitLane({ history: source.history }, carId(4), 100)).toBe(false);
   });
 });
 

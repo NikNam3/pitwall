@@ -19,11 +19,12 @@ import { heldName, heldOutChain, heldOutChainOnThreads, type HeldOutChainResult 
 import { isHumanProfile, runChain, STAGES, statOf, type ChainInput, type ChainSession } from '../../../src/profiles/learn/chain.ts';
 import { chainInput } from '../learn/support.ts';
 import { toys, world } from './fold-world.ts';
+import { newSessionStart, PIT_TOL, roleOf, scoreOf } from './held-oracle.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The oracle: a from-scratch `runChain` per fold, the rows as `HeldOutRow` defines them
 
-type OracleRow = { held: string; profile: ProfileId; key: EntryKey; role: string; predicted: ProfileValue; measured: number; z: number | null; rl: RaceLength | 'unknown' };
+type OracleRow = { held: string; profile: ProfileId; key: EntryKey; role: string; predicted: ProfileValue; measured: number; z: number | null; pit: number | null; rl: RaceLength | 'unknown' };
 
 /** Every value an observation holds by profile and entry (a block's as its marginals). */
 function observed(o: ReturnType<Estimator<unknown>['observe']>): { profile: ProfileId; key: EntryKey; obs: Observation }[] {
@@ -38,12 +39,12 @@ function observed(o: ReturnType<Estimator<unknown>['observe']>): { profile: Prof
   return out;
 }
 
-const roleOf = (p: ProfileId): string => (p.startsWith('driver:ai:') ? 'ai' : p.startsWith('driver:person:') ? 'human' : 'none');
 
 /**
  * The definition the check must keep: per held-out unit, `runChain` over every other session (none with no closed
  * training session); each held-out session's own value `observe(stat, fold's reads)` per stage; a row where the fold
- * predicts the value (at the session's setting for a per-setting entry), z = (measured − predicted) / √(total² + variance).
+ * predicts the value (at the session's setting for a per-setting entry), predicted = its new session's start (D1,
+ * `newSessionStart`), z = (measured − predicted) / √(total² + variance), the PIT under that predictive (`scoreOf`).
  */
 function oracle(input: ChainInput, leave: 'session' | 'round'): { rows: Map<EstimatorId, OracleRow[]>; skipped: Map<EstimatorId, number>; folds: number; fitted: ProfileValues } {
   const seen = new Set<string>();
@@ -71,14 +72,17 @@ function oracle(input: ChainInput, leave: 'session' | 'round'): { rows: Map<Esti
             if (!e.entries.includes(key) || (stage === 'human') !== isHumanProfile(profile)) continue;
             const d = byKey.get(key);
             const at = d !== undefined && isPerRaceLength(d) && rl !== 'unknown' ? `${key}#${rl}` : key;
-            const predicted = fold?.values[profile]?.[at];
-            if (predicted === undefined || obs.kind !== 'normal') {
+            // predicted: the new session's start (D1, FIXRUN5; ported: it was the fold's learned value)
+            const start = newSessionStart(input, fold, profile, at, d);
+            if (start === undefined || obs.kind !== 'normal') {
               skipped.set(e.id, (skipped.get(e.id) ?? 0) + 1);
               continue;
             }
-            const spread = Math.sqrt(predicted.total ** 2 + obs.variance);
-            const z = predicted.value.known && spread > 0 ? (obs.value - predicted.value.value) / spread : null;
-            rows.get(e.id)?.push({ held, profile, key, role: roleOf(profile), predicted, measured: obs.value, z, rl });
+            const predicted = start.predicted;
+            const score = scoreOf(start, obs.value, obs.variance);
+            const z = score.z.known ? score.z.value : null;
+            const pit = score.pit.known ? score.pit.value : null;
+            rows.get(e.id)?.push({ held, profile, key, role: roleOf(profile, stage), predicted, measured: obs.value, z, pit, rl });
           }
         }
       }
@@ -167,6 +171,9 @@ describe('heldOutChain: the oracle (CHECKSPEED; plan 2 :558)', () => {
         close(got.predicted.total, exp.predicted.total, `${id} ${rowKey(exp)} total`);
         expect(got.z.known, `${id} ${rowKey(exp)} z known`).toBe(exp.z !== null);
         if (got.z.known && exp.z !== null) close(got.z.value, exp.z, `${id} ${rowKey(exp)} z`);
+        // the PIT under the new session's predictive (D1)
+        expect(got.pit?.known, `${id} ${rowKey(exp)} pit known`).toBe(exp.pit !== null);
+        if (got.pit?.known === true && exp.pit !== null) expect(Math.abs(got.pit.value - exp.pit), `${id} ${rowKey(exp)} pit`).toBeLessThanOrEqual(PIT_TOL);
       }
       for (const id of Object.keys(result.byEstimator)) {
         const mine = want.rows.get(id) ?? [];

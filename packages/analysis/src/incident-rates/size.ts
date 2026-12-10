@@ -134,8 +134,8 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
   };
 }
 
-/** What a size-family estimator needs beyond its family. */
-export type SizeSpec = { id: string; key: EntryKey; isolatedBy: string; parents: Record<EntryKey, Partial<Record<ProfileKind, ParentRef>>>; measure: (slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx) => SessionSizes };
+/** What a size-family estimator needs beyond its family; its version (default 1, D16). */
+export type SizeSpec = { id: string; key: EntryKey; isolatedBy: string; parents: Record<EntryKey, Partial<Record<ProfileKind, ParentRef>>>; measure: (slice: DeepReadonly<SessionSlice>, ctx: EstimatorCtx) => SessionSizes; version?: number };
 
 /** One session's own value of one profile, on the entry's level scale; undefined where the session tells nothing of it. */
 type SessionCentre = (xs: readonly number[], profile: ProfileId, read: ReadValue) => Centre | undefined;
@@ -150,7 +150,7 @@ function sizeFamily(spec: SizeSpec, reads: readonly EstimatorId[], scale: LevelS
     isolatedBy: spec.isolatedBy,
     reads,
     kind: 'quick',
-    version: 1,
+    version: spec.version ?? 1,
     parents: spec.parents,
     measure: (slice, ctx) => [spec.measure(slice, ctx)],
     empty: [],

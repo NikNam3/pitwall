@@ -251,6 +251,64 @@ describe('the track hazard', () => {
   });
 });
 
+// R86 (race model run5 revision §4): the lane loss per condition, optional when a file is parsed (as the in-lap share),
+// so an old recording's track sidecar still replays (C59, C62b).
+describe('the pit lane loss', () => {
+  const lane = (green: number, vsc: number, sc: number): Record<string, unknown> => ({
+    green: { known: true, value: { value: green, source: 'test' }, at: 0 },
+    vsc: { known: true, value: { value: vsc, source: 'test' }, at: 0 },
+    sc: { known: true, value: { value: sc, source: 'test' }, at: 0 },
+  });
+
+  it('a file with it keeps it as given', () => {
+    const json = zandvoort();
+    json.defaults.pitLaneLossMs = lane(14_600, 7_000, 5_300);
+    const r = validateTrackFile(json);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.file.defaults.pitLaneLossMs).toEqual(lane(14_600, 7_000, 5_300));
+  });
+
+  it("a file without it reads each condition as unknown('notReceived'), the rest unchanged", () => {
+    const json = zandvoort();
+    delete json.defaults.pitLaneLossMs;
+    const r = validateTrackFile(json);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    const notReceived = { known: false, reason: 'notReceived' };
+    expect(r.file.defaults.pitLaneLossMs).toEqual({ green: notReceived, vsc: notReceived, sc: notReceived });
+    expect(r.file.defaults.pitLossMs).toEqual(json.defaults.pitLossMs);
+  });
+
+  it('a file without it and without the in-lap share reads both as not received', () => {
+    const json = zandvoort();
+    delete json.defaults.pitLaneLossMs;
+    delete json.defaults.pitLossInLapShare;
+    const r = validateTrackFile(json);
+    if (!r.ok) throw new Error(r.errors.join('; '));
+    expect(r.file.defaults.pitLossInLapShare).toEqual({ known: false, reason: 'notReceived' });
+    expect(r.file.defaults.pitLaneLossMs.green).toEqual({ known: false, reason: 'notReceived' });
+  });
+
+  it('an unknown condition is accepted', () => {
+    const json = zandvoort();
+    json.defaults.pitLaneLossMs = { ...lane(14_600, 7_000, 5_300), sc: { known: false, reason: 'insufficientData' } };
+    expect(validateTrackFile(json)).toMatchObject({ ok: true });
+  });
+
+  it.each<[string, (l: Record<string, any>) => unknown]>([
+    ['not an object', () => 14_600],
+    ['a condition missing', (l) => ({ green: l.green, vsc: l.vsc })],
+    ['a non-integer Ms', (l) => ({ ...l, vsc: { known: true, value: { value: 7000.5, source: 'test' }, at: 0 } })],
+    ['a value without its source', (l) => ({ ...l, green: { known: true, value: { value: 14_600 }, at: 0 } })],
+    ['a Known without known', (l) => ({ ...l, sc: { value: { value: 5_300, source: 'test' }, at: 0 } })],
+  ])('rejects a malformed lane loss and names its path: %s', (_case, edit) => {
+    const json = zandvoort();
+    json.defaults.pitLaneLossMs = edit(lane(14_600, 7_000, 5_300));
+    const errors = errorsOf(json);
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.every((e) => e.startsWith('defaults.pitLaneLossMs')), errors.join('; ')).toBe(true);
+  });
+});
+
 describe('trackDataOf', () => {
   it('returns everything but source', () => {
     const file = zandvoort() as TrackFile;

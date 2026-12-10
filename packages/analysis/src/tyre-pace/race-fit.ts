@@ -15,7 +15,7 @@ import type { DeepReadonly, SessionSlice } from '@pitwall/engine/readers';
 import { erf } from '../shared/estimation/index.ts';
 import { lossCurveAtMs, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap, dryLap, membershipSourceOf } from '../shared/slices/index.ts';
-import { CURVE_KEYS, deferred, LAP_NOISE, namedDrivers, namedTyres, refOf, refOfSlice, roleAt, teaches, tyreProfileOf, type Role } from './common.ts';
+import { CURVE_KEYS, deferred, namedDrivers, namedTyres, refOf, refOfSlice, roleAt, teaches, tyreProfileOf, type Role } from './common.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The statistic (C31: raw laps, no read value)
@@ -291,8 +291,16 @@ function irls(d: Design): { beta: Float64Array; rest: number[] } {
 // ---------------------------------------------------------------------------------------------------------------------
 // loss-scale's fit: each compound's scale at the learned lap noise, with its sensitivities
 
-/** The reads of one race: each compound's learned curve, each driver's learned lap noise, the track's learned fuel effect. */
-export type ScaleReads = { curve: (tyre: ProfileId) => LossCurveMs | null; sigma: (driver: ProfileId) => number | null; gamma: number; gammaKey: EntryKey };
+/**
+ * The reads of one race: each compound's learned curve, each driver's learned lap noise (R84: field × factor, with its
+ * sensitivities to the values it reads), the track's learned fuel effect.
+ */
+export type ScaleReads = {
+  curve: (tyre: ProfileId) => LossCurveMs | null;
+  sigma: (driver: ProfileId) => { value: number; sensitivities: Record<ValueRef, number> } | null;
+  gamma: number;
+  gammaKey: EntryKey;
+};
 
 /** One compound's scale in one race: its value, variance, degrees of freedom and `∂s / ∂` each read value. */
 export type ScaleObs = { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> };
@@ -314,7 +322,7 @@ export function fitScales(race: RaceSession, reads: ScaleReads): Map<ProfileId, 
   const d = designOf(
     laps,
     (l) => lossCurveAtMs(reads.curve(l.tyre) as LossCurveMs, l.wearMid),
-    (l) => reads.sigma(l.driver) as number,
+    (l) => (reads.sigma(l.driver) as { value: number }).value,
     (l) => l.ms - reads.gamma * l.fuelKg,
   );
   const sol = irls(d);
@@ -341,13 +349,17 @@ export function fitScales(race: RaceSession, reads: ScaleReads): Map<ProfileId, 
     out.set(tyre, { value: s, variance: v, df: Math.max(1, p), sensitivities: {} });
   }
   if (out.size === 0) return out;
-  const addSens = (ref: ValueRef, gl: Float64Array, gr: number[]): void => {
+  // `by`: each read value `ref` the perturbed input moves with, and how much (a driver's σ = field × factor, R84); the
+  // sensitivities add up (the field is every driver's)
+  const addSens = (by: Readonly<Record<ValueRef, number>>, gl: Float64Array, gr: number[]): void => {
     const dt = dTheta(gl, gr);
     for (const [tyre, j] of d.scaleIndex) {
       const o = out.get(tyre);
       if (o === undefined) continue;
-      const x = dt[j] as number;
-      if (x !== 0 && Number.isFinite(x)) o.sensitivities[ref] = x;
+      for (const [ref, k] of Object.entries(by) as [ValueRef, number][]) {
+        const x = (dt[j] as number) * k;
+        if (x !== 0 && Number.isFinite(x)) o.sensitivities[ref] = (o.sensitivities[ref] ?? 0) + x;
+      }
     }
   };
   // ∂g/∂(knot j of compound k): −ψ′/σ² s_k B_j x_i + ψ(u_i)/σ_i B_j e_{s_k}, over compound k's laps
@@ -367,10 +379,10 @@ export function fitScales(race: RaceSession, reads: ScaleReads): Map<ProfileId, 
         for (const [jj, x] of r.z) gr[jj] = (gr[jj] as number) + a * x;
         gr[sj] = (gr[sj] as number) + psiOver(r) * bj;
       });
-      if (any) addSens(refOf(tyre, key), gl, gr);
+      if (any) addSens({ [refOf(tyre, key)]: 1 }, gl, gr);
     });
   }
-  // ∂g/∂σ_d: inside −2 r/σ³, outside −k sign(r)/σ², over driver d's laps
+  // ∂g/∂σ_d: inside −2 r/σ³, outside −k sign(r)/σ², over driver d's laps; σ_d's own reads by the chain rule
   for (const driver of sortedUnique(laps.map((l) => l.driver))) {
     const gl = new Float64Array(d.nLaps);
     const gr = new Array<number>(d.q).fill(0);
@@ -381,7 +393,7 @@ export function fitScales(race: RaceSession, reads: ScaleReads): Map<ProfileId, 
       gl[r.l] = (gl[r.l] as number) + a;
       for (const [jj, x] of r.z) gr[jj] = (gr[jj] as number) + a * x;
     });
-    addSens(refOf(driver, LAP_NOISE), gl, gr);
+    addSens((reads.sigma(driver) as { sensitivities: Record<ValueRef, number> }).sensitivities, gl, gr);
   }
   // ∂g/∂γ: −ψ′/σ² fuel_i x_i
   {
@@ -393,7 +405,7 @@ export function fitScales(race: RaceSession, reads: ScaleReads): Map<ProfileId, 
       gl[r.l] = (gl[r.l] as number) + a;
       for (const [jj, x] of r.z) gr[jj] = (gr[jj] as number) + a * x;
     });
-    addSens(refOf(race.track, reads.gammaKey), gl, gr);
+    addSens({ [refOf(race.track, reads.gammaKey)]: 1 }, gl, gr);
   }
   return out;
 }

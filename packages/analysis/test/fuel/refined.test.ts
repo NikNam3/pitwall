@@ -39,15 +39,16 @@ const FACTOR = (i: number) => 0.97 + 0.012 * i;
 
 /** A learned scatter (Q1 A) `σ ± σ / 4` with its τs. */
 const noise = (key: EntryKey, sigma: number): Record<EntryKey, ProfileValue> => ({ [key]: learned(sigma, sigma / 4), ...taus(key) });
-const trackNoise = (sigma: number) => ({ ...noise('fuel.base.noise', sigma), ...noise('fuel.sc.noise', sigma), ...noise('fuel.vsc.noise', sigma) });
+const trackNoise = (sigma: number) => ({ ...noise('fuel.base.noise', sigma), ...noise('fuel.sc.noise', sigma), ...noise('fuel.vsc.noise', sigma), ...noise('fuel.fieldBurnNoise', sigma) });
 
 /** The run snapshot's fuel values: track 3's base 1.8 ± 0.05 kg, SC 0.57 ± 0.05, VSC 0.62 ± 0.05, each AI driver's factor ± 0.02, every scatter 1 % (Q1 A), the populations. */
 const VALUES: ProfileValues = {
   'track:3': { 'fuel.base': learned(1.8, 0.05), ...taus('fuel.base'), 'fuel.sc': learned(0.57, 0.05), ...taus('fuel.sc'), 'fuel.vsc': learned(0.62, 0.05), ...taus('fuel.vsc'), ...trackNoise(0.01) },
   'track:population': { 'fuel.base': learned(1.8, 0.2), ...taus('fuel.base'), 'fuel.sc': learned(0.57, 0.1), ...taus('fuel.sc'), 'fuel.vsc': learned(0.62, 0.1), ...taus('fuel.vsc'), ...trackNoise(0.02) },
-  ...Object.fromEntries(DRIVERS.map((d, i) => [d, { 'fuel.burnFactor': learned(FACTOR(i), 0.02), ...taus('fuel.burnFactor'), ...noise('fuel.burnFactor.noise', 0.01) }])),
-  'driver:ai-population': { 'fuel.burnFactor': learned(1, 0.03), ...taus('fuel.burnFactor'), ...noise('fuel.burnFactor.noise', 0.02) },
-  'driver:defaults': { 'fuel.burnFactor': learned(1.04, 0.05), ...taus('fuel.burnFactor'), ...noise('fuel.burnFactor.noise', 0.03) },
+  // R84: the burn factor's scatter = the track's field burn noise (track:3 1 %, the population 2 %) × the driver's factor
+  ...Object.fromEntries(DRIVERS.map((d, i) => [d, { 'fuel.burnFactor': learned(FACTOR(i), 0.02), ...taus('fuel.burnFactor'), ...noise('fuel.driverBurnNoiseFactor', 1) }])),
+  'driver:ai-population': { 'fuel.burnFactor': learned(1, 0.03), ...taus('fuel.burnFactor'), ...noise('fuel.driverBurnNoiseFactor', 1) },
+  'driver:defaults': { 'fuel.burnFactor': learned(1.04, 0.05), ...taus('fuel.burnFactor'), ...noise('fuel.driverBurnNoiseFactor', 1.5) },
 };
 
 const cars = (factor: (i: number) => number = FACTOR): FuelCar[] => DRIVERS.map((d, i) => ({ driver: d, role: 'ai', factor: factor(i) }));
@@ -75,17 +76,24 @@ const runBoth = (e: Estimator<unknown>, view: EngineView) => {
   return { round: value<RoundOutput>(roundOut), live: value<LiveOutput>(liveOut), outputs: new Map([...withRound.outputs, [refinedId(e.id), liveOut]]) };
 };
 
+/**
+ * `view`'s outputs with what `id`'s refined calculator reads upstream run first, as the chain does: the driver's burn
+ * factor reads the field's round and refined values (R84, R88); every other estimator reads none.
+ */
+const upstreamOf = (id: string, view: EngineView): EngineView['outputs'] => (id === 'fuel.driver-burn-noise' ? runBoth(byId('fuel.field-burn-noise'), view).outputs : view.outputs);
+
 /** Each estimator's entry and the profile the tests read it in. */
 const CASES = [
   ['fuel.base', 'fuel.base', 'track:3'],
   ['fuel.sc-burn', 'fuel.sc', 'track:3'],
   ['fuel.vsc-burn', 'fuel.vsc', 'track:3'],
   ['fuel.burn-factor', 'fuel.burnFactor', 'driver:ai:2'],
-  // the four scatters (Q1 A): kind 1 too
+  // the scatters (Q1 A; R84: the burn factor's as the field's and the driver's factor against it): kind 1 too
   ['fuel.base-noise', 'fuel.base.noise', 'track:3'],
   ['fuel.sc-noise', 'fuel.sc.noise', 'track:3'],
   ['fuel.vsc-noise', 'fuel.vsc.noise', 'track:3'],
-  ['fuel.burn-factor-noise', 'fuel.burnFactor.noise', 'driver:ai:2'],
+  ['fuel.field-burn-noise', 'fuel.fieldBurnNoise', 'track:3'],
+  ['fuel.driver-burn-noise', 'fuel.driverBurnNoiseFactor', 'driver:ai:2'],
 ] as const;
 
 describe('fuel-refined (M8: the union of its estimators\' live values)', () => {
@@ -112,7 +120,9 @@ describe('fuel-refined (M8: the union of its estimators\' live values)', () => {
 describe('with no basis and no live data (R35; design §10)', () => {
   for (const [id, key, profile] of CASES) {
     it(`${key}: the learned value widened by its round and session τ (kind 1, log scale); its τs and the populations unchanged`, () => {
-      const { live } = runBoth(byId(id), fuelView(RACE, { laps: 0 }));
+      // the driver's burn factor reads the field's refined value (R84, R88): the field runs first, as the chain does
+      const view = fuelView(RACE, { laps: 0 });
+      const { live } = runBoth(byId(id), { ...view, outputs: upstreamOf(id, view) });
       const learnedValue = VALUES[profile]![key]!;
       const expected = sessionValue(learnedValue, learnedValue.total ** 2, { tauRound: TAU_ROUND, tauSession: TAU_SESSION, nu: 1000, scale: { unit: 'log' } }, [], 'new');
       const got = at(live.live, profile, key);
@@ -152,7 +162,8 @@ describe('declared reads (C41; batch-5 lesson 2: the guarded view run WITH profi
   for (const [id] of CASES) {
     it(`${id}: its refined calculator reads only what it declares (the guarded view does not throw)`, () => {
       const e = byId(id);
-      const view = fuelView({ ...RACE, sc: { laps: [3, 4], factor: 0.6 }, vsc: { laps: [6], factor: 0.65 } }, { basis: [basisOf({ ...RACE, uid: 'fp1', kind: 'practice' })] });
+      const plain = fuelView({ ...RACE, sc: { laps: [3, 4], factor: 0.6 }, vsc: { laps: [6], factor: 0.65 } }, { basis: [basisOf({ ...RACE, uid: 'fp1', kind: 'practice' })] });
+      const view = { ...plain, outputs: upstreamOf(id, plain) };
       const roundOut = roundCalculator(e).compute(view);
       const calc = refinedCalculator(e, { live: ['laps', 'weather'] });
       const guarded = guardedView({ ...view, outputs: new Map([...view.outputs, [roundId(id), roundOut]]) }, calc.reads, { unit: calc.id });
@@ -167,8 +178,10 @@ describe('rewinds (C30, C31, C33)', () => {
       const e = byId(id);
       const s = { ...RACE, sc: { laps: [2, 6], factor: 0.6 }, vsc: { laps: [3], factor: 0.65 } };
       const basis = [basisOf({ ...RACE, uid: 'fp1', kind: 'practice', base: 1.85 })];
-      const rewound = fuelView(s, { laps: 4, basis, delta: { before: { laps: 48 }, after: { laps: 24 }, rewound: { frameId: 450, at: 405_000 } } as unknown as EngineView['delta'] });
-      const fresh = fuelView(s, { laps: 4, basis });
+      const rewoundView = fuelView(s, { laps: 4, basis, delta: { before: { laps: 48 }, after: { laps: 24 }, rewound: { frameId: 450, at: 405_000 } } as unknown as EngineView['delta'] });
+      const freshView = fuelView(s, { laps: 4, basis });
+      const rewound = { ...rewoundView, outputs: upstreamOf(id, rewoundView) };
+      const fresh = { ...freshView, outputs: upstreamOf(id, freshView) };
       expect(runBoth(e, rewound).live).toEqual(runBoth(e, fresh).live);
     });
   }

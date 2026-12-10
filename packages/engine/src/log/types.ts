@@ -1,6 +1,6 @@
 // The log and the projection (contract C21-C30): one list per fact type and one span list per sub-machine.
 import type { ClockFact, FactList, FactRef, FrameNumber, MachineId, Span, VoidFact } from '@pitwall/domain/facts';
-import type { DecisionRecord, LapRecord, MiniSectorCrossing, PenaltyRecord, PitStopRecord, RaceEvent, StintRecord, WeatherRecord } from '@pitwall/domain/records';
+import type { DecisionRecord, GridRecord, LapRecord, MiniSectorCrossing, PenaltyRecord, PitStopRecord, RaceEvent, StintRecord, WeatherRecord } from '@pitwall/domain/records';
 import type { DeepReadonly } from '../util/deep-readonly.ts';
 
 /** The fact type of a list. */
@@ -22,9 +22,11 @@ export type FactOf<L extends FactList> = L extends 'laps'
                 ? ClockFact
                 : L extends 'weather'
                   ? WeatherRecord
-                  : L extends 'voids'
-                    ? LogVoidFact
-                    : Span;
+                  : L extends 'grid'
+                    ? GridRecord
+                    : L extends 'voids'
+                      ? LogVoidFact
+                      : Span;
 
 /** A void fact as the log stores it (C27). */
 export type LogVoidFact = VoidFact;
@@ -53,6 +55,8 @@ type Lists = {
   clock: ClockFact[];
   /** The track's weather at its first known frame and at every change (W1's recorder; race model Plan 2 P0). */
   weather: WeatherRecord[];
+  /** Each car's grid slot at a race's lights out (the grid recorder; run5 revision §2.1, R82). */
+  grid: GridRecord[];
   spans: Record<MachineId, Span[]>;
 };
 

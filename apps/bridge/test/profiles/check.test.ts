@@ -5,6 +5,12 @@
 // count once; the rows split by role (handoff §7a) and by race-length setting (R50, R56); `--from-neutral` starts every
 // declared value at its neutral start and the report sets each learned value beside its entry's expected value; a
 // session of an open round is never learned from but may be predicted.
+// D1 (FIXRUN5 lane CHECK; run5 revision §6 D1; R35): a row's predicted value is the new session's start (as
+// `check/held-oracle.ts` `newSessionStart`), its score the PIT of the measured value under that predictive convolved
+// with the observation's variance, and `coverage80` (as a whole, by role, by race-length setting) the share of rows
+// whose PIT lies in [0.1, 0.9]. The toy declares no entry and reads no round or session τ, so its new-session start is
+// the refit's value ± its total, scored as a normal (ν = ∞): the τ predictive itself is tested in
+// `check/held-out-predictive.test.ts`.
 import { carId, known, LEARN_HYPER_DEFAULTS, RACE_LENGTHS, unknown, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength, type SessionBasis, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { Neutral } from '@pitwall/analysis';
 import { createRng, type DeepReadonly, type Estimator, type EstimatorCtx, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
@@ -13,7 +19,9 @@ import { normal, toyDriver, toySlice, type NormalStat, type ToyCar } from '../..
 import { pv } from '../../../../packages/engine/test/support/profile-values.ts';
 import { dropTail } from '../../../../packages/analysis/src/shared/estimation/matrix.ts';
 import { findEstimator, parseCheckArgs } from '../../src/cli/commands/profiles.ts';
-import { heldName, heldOut, startValues, Z80, type HeldOutResult, type HeldOutRole, type HeldOutSession } from '../../src/profiles/check/held-out.ts';
+import { heldName, heldOut, startValues, type HeldOutResult, type HeldOutRole, type HeldOutRow, type HeldOutSession } from '../../src/profiles/check/held-out.ts';
+import type { ChainInput, ChainResult } from '../../src/profiles/learn/chain.ts';
+import { inside80, newSessionStart, PIT_TOL, scoreOf, type NewSessionStart } from './check/held-oracle.ts';
 import { checkReport, reportText } from '../../src/profiles/check/report.ts';
 import { checkSessions, type StoredCheckRow } from '../../src/profiles/check/stored-slices.ts';
 import { associationOf } from '../../src/profiles/slices.ts';
@@ -106,15 +114,39 @@ function observed(x: HeldOutSession, e: Estimator<NormalStat> = estimator(), rea
 
 const rowsOf = (result: HeldOutResult, held: string) => result.perHeldOut.filter((r) => r.held === held);
 
-/** The held-out numbers of `rows` as `heldOut` sums them up: n, mean |measured − predicted| and the share with |z| ≤ Z80; unknown with none. */
+/**
+ * D1's predicted value of `profile`'s toy pace from the values `values` a fold learned (`check/held-oracle.ts`
+ * `newSessionStart`): the toy declares no entry, so its start is the learned value ± its total, ν = ∞.
+ */
+function startOf(values: ProfileValues, profile: ProfileId): NewSessionStart {
+  const start = newSessionStart({} as ChainInput, { values } as unknown as ChainResult, profile, KEY, undefined);
+  if (start === undefined) throw new Error(`no learned value of ${profile}`);
+  return start;
+}
+
+/** A row's PIT (D1); NaN where the check gives none. */
+const pitOf = (r: HeldOutRow): number => (r.pit?.known === true ? r.pit.value : Number.NaN);
+
+/** The row's PIT equals the oracle's under `start` for the measured value and its variance, within `PIT_TOL` (D1). */
+function expectPit(row: HeldOutRow, start: NewSessionStart, measured: number, variance: number): void {
+  const want = scoreOf(start, measured, variance).pit;
+  expect(row.pit?.known, `${row.held} ${row.profile}: pit known (D1)`).toBe(true);
+  if (!want.known) throw new Error('the oracle gives no PIT');
+  expect(Math.abs(pitOf(row) - want.value), `${row.held} ${row.profile}: pit ${pitOf(row)} vs ${want.value}`).toBeLessThanOrEqual(PIT_TOL);
+}
+
+/**
+ * The held-out numbers of `rows` as `heldOut` sums them up (D1): n the rows with a known PIT, their mean |measured −
+ * predicted| and the share whose PIT lies in [0.1, 0.9]; unknown with none.
+ */
 function summary(rows: HeldOutResult['perHeldOut']): { n: number; meanAbs: Known<number>; coverage80: Known<number> } {
-  const scored = rows.filter((r) => r.z.known && r.measured.known && r.predicted.value.known);
+  const scored = rows.filter((r) => r.pit?.known === true && r.measured.known && r.predicted.value.known);
   if (scored.length === 0) return { n: 0, meanAbs: unknown('insufficientData'), coverage80: unknown('insufficientData') };
   const abs = scored.map((r) => Math.abs(num(r.measured) - num(r.predicted.value)));
   return {
     n: scored.length,
     meanAbs: known(abs.reduce((a, b) => a + b, 0) / scored.length, 0),
-    coverage80: known(scored.filter((r) => Math.abs(num(r.z)) <= Z80).length / scored.length, 0),
+    coverage80: known(scored.filter((r) => inside80(pitOf(r))).length / scored.length, 0),
   };
 }
 
@@ -133,26 +165,28 @@ function expectSummary(got: { n: number; meanAbs: Known<number>; coverage80: Kno
 describe('heldOut: leaving one out equals refitting without it', () => {
   const sessions = [0, 1, 2, 3].map((i) => session(i, fixedCars(i)));
 
-  it('leave-one-session-out equals refitting without that session', () => {
+  it('leave-one-session-out equals refitting without that session: predicted its new-session start, scored by PIT (D1)', () => {
     const result = heldOut(estimator(), sessions, 'session', READ, CTX);
     for (const h of sessions) {
       const rows = rowsOf(result, heldName(h.ref));
       expect(rows.map((r) => r.profile).sort()).toEqual([...AI].sort());
-      const predicted = refit(sessions.filter((x) => x !== h));
+      const refitted = refit(sessions.filter((x) => x !== h));
       const measured = observed(h);
       for (const row of rows) {
         expect(row.key).toBe(KEY);
-        const want = predicted[row.profile]![KEY]!;
+        const start = startOf(refitted, row.profile);
+        const want = start.predicted;
         expect(num(row.predicted.value)).toBeCloseTo(num(want.value), 9);
         expect(row.predicted.total).toBeCloseTo(want.total, 9);
         const m = measured[row.profile]!;
         expect(num(row.measured)).toBeCloseTo(m.value, 9);
         expect(num(row.z)).toBeCloseTo((m.value - num(want.value)) / Math.sqrt(want.total ** 2 + m.variance), 9);
+        expectPit(row, start, m.value, m.variance);
       }
     }
     expect(result.n).toBe(sessions.length * AI.length);
-    const z = result.perHeldOut.map((r) => num(r.z));
-    expect(num(result.coverage80)).toBeCloseTo(z.filter((x) => Math.abs(x) <= Z80).length / z.length, 12);
+    const pits = result.perHeldOut.map(pitOf);
+    expect(num(result.coverage80)).toBeCloseTo(pits.filter(inside80).length / pits.length, 12);
     const abs = result.perHeldOut.map((r) => Math.abs(num(r.measured) - num(r.predicted.value)));
     expect(num(result.meanAbs)).toBeCloseTo(abs.reduce((a, b) => a + b, 0) / abs.length, 12);
   });
@@ -170,8 +204,12 @@ describe('heldOut: leaving one out equals refitting without it', () => {
       const rows = rowsOf(result, round);
       const members = byRound.filter((x) => x.round === round);
       expect(rows).toHaveLength(members.length * AI.length);
-      const predicted = refit(byRound.filter((x) => x.round !== round));
-      for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(predicted[row.profile]![KEY]!.value), 9);
+      const refitted = refit(byRound.filter((x) => x.round !== round));
+      for (const row of rows) {
+        const start = startOf(refitted, row.profile);
+        expect(num(row.predicted.value)).toBeCloseTo(num(start.predicted.value), 9);
+        expect(row.predicted.total).toBeCloseTo(start.predicted.total, 9);
+      }
     }
   });
 });
@@ -204,32 +242,34 @@ describe('heldOut over a statistic whose subtract removes only its last entries 
       expect(r.predicted.total).toBeCloseTo(w.predicted.total, 9);
       expect(num(r.measured)).toBeCloseTo(num(w.measured), 9);
       expect(num(r.z)).toBeCloseTo(num(w.z), 9);
+      expect(r.pit?.known, `${r.held} ${r.profile}: pit known (D1)`).toBe(true);
+      expect(pitOf(r)).toBeCloseTo(pitOf(w), 9);
     });
     expect(a.n).toBe(b.n);
     expect(a.skipped).toBe(b.skipped);
     for (const p of AI) expect(num(a.fitted[p]![KEY]!.value)).toBeCloseTo(num(b.fitted[p]![KEY]!.value), 9);
   }
 
-  it('leave session, the held-out session in the middle: no throw; each prediction is the refit from scratch without it', () => {
+  it('leave session, the held-out session in the middle: no throw; each prediction is the new-session start of the refit from scratch without it (D1)', () => {
     const sessions = [0, 1, 2, 3].map((i) => session(i, fixedCars(i)));
     const result = heldOut(tailOnly() as Estimator<unknown>, sessions, 'session', READ, CTX);
     for (const h of sessions) {
-      const predicted = refit(sessions.filter((x) => x !== h));
+      const refitted = refit(sessions.filter((x) => x !== h));
       const rows = rowsOf(result, heldName(h.ref));
       expect(rows).toHaveLength(AI.length);
-      for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(predicted[row.profile]![KEY]!.value), 9);
+      for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(startOf(refitted, row.profile).predicted.value), 9);
     }
     expectSameRows(result, heldOut(estimator(), sessions, 'session', READ, CTX));
   });
 
-  it('leave round, the held-out round in the middle: no throw; each prediction is the refit from scratch without its sessions', () => {
+  it('leave round, the held-out round in the middle: no throw; each prediction is the new-session start of the refit from scratch without its sessions (D1)', () => {
     const byRound = [0, 1, 2, 3, 4, 5].map((i) => session(i, fixedCars(i), { round: `r${Math.floor(i / 2)}` }));
     const result = heldOut(tailOnly() as Estimator<unknown>, byRound, 'round', READ, CTX);
     for (const round of ['r0', 'r1', 'r2']) {
-      const predicted = refit(byRound.filter((x) => x.round !== round));
+      const refitted = refit(byRound.filter((x) => x.round !== round));
       const rows = rowsOf(result, round);
       expect(rows).toHaveLength(2 * AI.length);
-      for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(predicted[row.profile]![KEY]!.value), 9);
+      for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(startOf(refitted, row.profile).predicted.value), 9);
     }
     expectSameRows(result, heldOut(estimator(), byRound, 'round', READ, CTX));
   });
@@ -245,7 +285,7 @@ describe('heldOut over a statistic whose subtract removes only its last entries 
 });
 
 describe('heldOut: the measured value is the held-out session\'s observation (contract change 5)', () => {
-  it('measured is observe\'s value, and z sets it against the prediction over both spreads', () => {
+  it('measured is observe\'s value; z sets it against the prediction over both spreads, the PIT under the predictive convolved with its variance (D1)', () => {
     // the observation shifted far from the session's own estimate: measured can only be observe's value
     const shifted = estimator(0.3, 100);
     const sessions = [0, 1, 2].map((i) => session(i, fixedCars(i)));
@@ -259,6 +299,7 @@ describe('heldOut: the measured value is the held-out session\'s observation (co
         expect(num(row.measured)).toBeCloseTo(m.value, 9);
         expect(Math.abs(num(row.measured) - num(own[row.profile]![KEY]!.value))).toBeGreaterThan(50);
         expect(num(row.z)).toBeCloseTo((m.value - num(row.predicted.value)) / Math.sqrt(row.predicted.total ** 2 + m.variance), 9);
+        expectPit(row, { predicted: row.predicted, nu: Infinity }, m.value, m.variance);
       }
     }
   });
@@ -392,21 +433,25 @@ describe('heldOut: open rounds', () => {
     const fitted = refit(closed);
     for (const p of AI) expect(num(result.fitted[p]![KEY]!.value)).toBeCloseTo(num(fitted[p]![KEY]!.value), 9);
     for (const h of closed) {
-      const predicted = refit(closed.filter((x) => x !== h));
-      for (const row of rowsOf(result, heldName(h.ref))) expect(num(row.predicted.value)).toBeCloseTo(num(predicted[row.profile]![KEY]!.value), 9);
+      const refitted = refit(closed.filter((x) => x !== h));
+      for (const row of rowsOf(result, heldName(h.ref))) expect(num(row.predicted.value)).toBeCloseTo(num(startOf(refitted, row.profile).predicted.value), 9);
     }
-    // predicted: from every training session
+    // predicted: the new-session start from every training session (D1)
     const rows = rowsOf(result, heldName(open.ref));
     expect(rows.map((r) => r.profile).sort()).toEqual([...AI].sort());
-    for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(fitted[row.profile]![KEY]!.value), 9);
+    for (const row of rows) {
+      const start = startOf(fitted, row.profile);
+      expect(num(row.predicted.value)).toBeCloseTo(num(start.predicted.value), 9);
+      expectPit(row, start, num(row.measured), observed(open)[row.profile]!.variance);
+    }
   });
 
-  it('leaving its round out predicts it from every closed round', () => {
+  it('leaving its round out predicts it from every closed round (its new-session start, D1)', () => {
     const result = heldOut(estimator(), [...closed, open], 'round', READ, CTX);
     const fitted = refit(closed);
     const rows = rowsOf(result, 'r2');
     expect(rows).toHaveLength(AI.length);
-    for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(fitted[row.profile]![KEY]!.value), 9);
+    for (const row of rows) expect(num(row.predicted.value)).toBeCloseTo(num(startOf(fitted, row.profile).predicted.value), 9);
   });
 
   it('checkSessions: a round whose race is not stored complete is open; the incomplete race itself is not read', () => {

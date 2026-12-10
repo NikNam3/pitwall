@@ -1,6 +1,6 @@
 // `fuel`'s refinement (race model Plan 1 F8, Plan 2 E14 on M8; C43, C62a): per estimator M8's round calculator
 // (`round:<id>`, the basis) and refined calculator (`refined:<id>`, this session; live tags the estimator table's row),
-// and `fuel-refined`, the one owner of the unit's refined values: the union of the eight `refined:<id>` outputs (M8's
+// and `fuel-refined`, the one owner of the unit's refined values: the union of the nine `refined:<id>` outputs (M8's
 // `unitRefinedCalculator`); `unknown` without profiles (C3).
 import type { EntryKey, Known, ProfileId, ProfileValue } from '@pitwall/domain';
 import type { ChangeTrigger, DeepReadonly, Estimator, QuickCalculator } from '@pitwall/engine/readers';
@@ -35,8 +35,10 @@ export const fuelScNoiseRoundCalculator = round('fuel.sc-noise');
 export const fuelScNoiseRefinedCalculator = refined('fuel.sc-noise');
 export const fuelVscNoiseRoundCalculator = round('fuel.vsc-noise');
 export const fuelVscNoiseRefinedCalculator = refined('fuel.vsc-noise');
-export const fuelBurnFactorNoiseRoundCalculator = round('fuel.burn-factor-noise');
-export const fuelBurnFactorNoiseRefinedCalculator = refined('fuel.burn-factor-noise');
+export const fuelFieldBurnNoiseRoundCalculator = round('fuel.field-burn-noise');
+export const fuelFieldBurnNoiseRefinedCalculator = refined('fuel.field-burn-noise');
+export const fuelDriverBurnNoiseRoundCalculator = round('fuel.driver-burn-noise');
+export const fuelDriverBurnNoiseRefinedCalculator = refined('fuel.driver-burn-noise');
 export const fuelBaseRoundCalculator = round('fuel.base');
 export const fuelBaseRefinedCalculator = refined('fuel.base');
 export const fuelScBurnRoundCalculator = round('fuel.sc-burn');
@@ -54,8 +56,10 @@ export const FUEL_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [
   fuelScNoiseRefinedCalculator,
   fuelVscNoiseRoundCalculator,
   fuelVscNoiseRefinedCalculator,
-  fuelBurnFactorNoiseRoundCalculator,
-  fuelBurnFactorNoiseRefinedCalculator,
+  fuelFieldBurnNoiseRoundCalculator,
+  fuelFieldBurnNoiseRefinedCalculator,
+  fuelDriverBurnNoiseRoundCalculator,
+  fuelDriverBurnNoiseRefinedCalculator,
   fuelBaseRoundCalculator,
   fuelBaseRefinedCalculator,
   fuelScBurnRoundCalculator,

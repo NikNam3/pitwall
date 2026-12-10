@@ -21,17 +21,16 @@ import {
   CARS,
   CONDITIONS,
   damaged,
-  driverOf,
-  driverValues,
   estimatorOf,
   gauss,
   IN_LAP_SHARE,
   IN_LAP_SHARE_NOISE,
   keysOf,
   LANE_LOSS,
+  LANE_NOISE,
   laneKey,
+  laneNoiseValues,
   merged,
-  PERSON,
   populationValues,
   raceSlice,
   routineStops,
@@ -91,10 +90,18 @@ const noDataOf =
   (profile: ProfileId): unknown =>
     profile === 'track:population' ? e.empty : e.measure(raceSlice({ uid: `nodata-${profile}`, track: profile, stops: [{ car: 4, lap: 5, laneMs: 20_000, penaltyServed: true }] }), CTX);
 
-/** The parents entry-keys §3 lists for every key of E2's estimators: a track's the same key on the track population; the population's a root. */
+/**
+ * The parents entry-keys §3 lists for every key of E2's estimators: a track's the same key on the track population, a
+ * file-defaulted entry's its file value (R85, `{ file: true }`; ported, FIXRUN5 CHAIN); the population's a root.
+ */
 const expectedParents = (id: string): Record<EntryKey, Partial<Record<ProfileKind, ParentRef>>> =>
   Object.fromEntries(
-    keysOf(id).map((key) => [key, entryOf(key)?.scope === 'population' ? { trackPopulation: null } : { track: { profile: 'track:population', key }, trackPopulation: null }]),
+    keysOf(id).map((key) => {
+      const d = entryOf(key);
+      if (d?.scope === 'population') return [key, { trackPopulation: null }];
+      if (d !== undefined && 'file' in d.declared) return [key, { track: { file: true }, trackPopulation: null }];
+      return [key, { track: { profile: 'track:population', key }, trackPopulation: null }];
+    }),
   );
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -133,7 +140,10 @@ const laneCheck = (c: Condition): EstimatorCheck<unknown> => {
     gen: statsOf(e),
     simulate,
     noData: noDataOf(e),
-    values: merged({ 'track:population': populationValues(LANE_LOSS(c), { value: WORLD.lane, spread: 3000 }) }, driverValues()),
+    // ported (FIXRUN5 CHAIN): the cutoff reads each track's lane noise, no longer the stopping driver's σ_stop
+    values: merged({ 'track:population': populationValues(LANE_LOSS(c), { value: WORLD.lane, spread: 3000 }) }, laneNoiseValues(WORLD.noise)),
+    // R85 (delegated, FIXRUN5 CHAIN): every planted track and the no-data check's new track filed at the world's lane loss
+    fileValues: Object.fromEntries([...TRACKS, 'track:9999'].map((t) => [t, { [laneKey(c)]: WORLD.lane }])),
     entries: ALL_ENTRIES,
     zeroPoints: ZERO_POINTS,
     draws: 100,
@@ -142,17 +152,19 @@ const laneCheck = (c: Condition): EstimatorCheck<unknown> => {
 };
 
 describe.each(CONDITIONS)('pit-loss.lane-loss-%s (design §8, math §2.4)', (c) => {
-  it('declares its entries, measurement, reads and parents (P0 catalogue, entry-keys §3; R71)', () => {
+  it('declares its entries, measurement, reads and parents (P0 catalogue, entry-keys §3; run5 revision §2.4, R85)', () => {
     const e = estimatorOf(LANE_LOSS(c));
     expect(e.unit).toBe('pit-loss');
     expect([...e.entries].sort()).toEqual(keysOf(LANE_LOSS(c)).sort());
     expect(e.entries).toContain(laneKey(c));
     expect(e.isolatedBy.length).toBeGreaterThan(0);
-    // σ_stop (R71) only: the stop time is never read (round 2 ruling Q3 b); no level of another estimator (no levelReads)
-    expect([...e.reads]).toEqual(['pit-stop.stop-noise']);
+    // the track's lane noise only (run5 revision §2.4; ported from R71's σ_stop): the stop time is never read (round 2
+    // ruling Q3 b); no level of another estimator (no levelReads)
+    expect([...e.reads]).toEqual([LANE_NOISE]);
     expect(e.levelReads ?? []).toEqual([]);
     expect(e.kind).toBe('quick');
-    expect(e.version).toBe(1);
+    // D16: the observation's input changed
+    expect(e.version).toBeGreaterThan(1);
     expect(e.parents).toEqual(expectedParents(LANE_LOSS(c)));
   });
 
@@ -163,7 +175,7 @@ describe.each(CONDITIONS)('pit-loss.lane-loss-%s (design §8, math §2.4)', (c) 
 
 describe('the lane loss: which stops enter (R41, R41a, R52; M3 stopCondition; review I7)', () => {
   const green = () => estimatorOf(LANE_LOSS('green'));
-  const values = merged({ 'track:population': populationValues(LANE_LOSS('green'), { value: WORLD.lane, spread: 3000 }) }, driverValues());
+  const values = merged({ 'track:population': populationValues(LANE_LOSS('green'), { value: WORLD.lane, spread: 3000 }) }, laneNoiseValues());
   const observeOf = (e: Estimator<unknown>, stops: readonly PlantedStop[], extra: Partial<Parameters<typeof raceSlice>[0]> = {}) =>
     e.observe(e.measure(raceSlice({ uid: 's1', track: 'track:3', stops, ...extra }), CTX), lookup(values), CTX);
   const BASE = routineStops(17_000, { jitter: (i) => [0, 200, -200, 100, -100][i] ?? 0 });
@@ -225,31 +237,16 @@ describe('the lane loss: which stops enter (R41, R41a, R52; M3 stopCondition; re
     expect(withIt.value).toBeGreaterThan(without.value + 50);
   });
 
-  it("the stopping driver's σ_stop sets the cutoff (R71): a 4 s outlier counts fully under a wide σ_stop, little under a narrow one", () => {
-    const e = green();
-    const outlier: PlantedStop = { car: 10, lap: 8, laneMs: 21_000 };
-    const stat = e.measure(raceSlice({ uid: 's3', track: 'track:3', stops: [...routineStops(17_000), outlier] }), CTX);
-    const narrow = merged(values, { [PERSON]: { 'pit-stop.noiseMs': pv(300, 60) } });
-    const wide = merged(values, { [PERSON]: { 'pit-stop.noiseMs': pv(8000, 60) } });
-    const r = ref('track:3', laneKey('green'));
-    const atNarrow = normalObs(e.observe(stat, lookup(narrow), CTX), r);
-    const atWide = normalObs(e.observe(stat, lookup(wide), CTX), r);
-    // six stops: the plain mean is 17 667 ms
-    expect(atWide.value).toBeGreaterThan(17_500);
-    expect(atNarrow.value).toBeLessThan(17_400);
-    // the observation's sensitivity to the outlier's driver's σ_stop (a secant through the cutoff), none to a driver who did not stop
-    expect(atNarrow.sensitivities[ref(PERSON, 'pit-stop.noiseMs')] ?? 0).not.toBe(0);
-    expect(atNarrow.sensitivities[ref(driverOf(1), 'pit-stop.noiseMs')] ?? 0).toBe(0);
-  });
+  // R71's "the stopping driver's σ_stop sets the cutoff" is superseded by the track's lane noise (run5 revision §2.4):
+  // ported to `lane-noise.test.ts` ("a 4 s outlier counts fully under a wide lane noise, little under a narrow one")
 
-  it("a person's stop is measured as an AI driver's (R60): only whose σ_stop sets its cutoff differs", () => {
+  it("a person's stop is measured as an AI driver's (R60): the same observation (the cutoff is the track's, run5 revision §2.4)", () => {
     const e = green();
     const asPerson: PlantedStop = { car: 10, lap: 8, laneMs: 17_300 };
     const asAi: PlantedStop = { car: 2, lap: 8, laneMs: 17_300 };
-    const same = merged(values, { [PERSON]: { 'pit-stop.noiseMs': pv(300, 60) } });
     const r = ref('track:3', laneKey('green'));
-    const p = normalObs(e.observe(e.measure(raceSlice({ uid: 's4', track: 'track:3', stops: [...BASE, asPerson] }), CTX), lookup(same), CTX), r);
-    const a = normalObs(e.observe(e.measure(raceSlice({ uid: 's4', track: 'track:3', stops: [...BASE, asAi] }), CTX), lookup(same), CTX), r);
+    const p = normalObs(e.observe(e.measure(raceSlice({ uid: 's4', track: 'track:3', stops: [...BASE, asPerson] }), CTX), lookup(values), CTX), r);
+    const a = normalObs(e.observe(e.measure(raceSlice({ uid: 's4', track: 'track:3', stops: [...BASE, asAi] }), CTX), lookup(values), CTX), r);
     expect(p.value).toBeCloseTo(a.value, 3);
     expect(p.variance).toBeCloseTo(a.variance, 3);
   });
@@ -267,7 +264,7 @@ const SHARE_BASE: ProfileValues = merged(
       ...populationValues(LANE_LOSS('green'), { value: WORLD.lane, spread: 3000 }),
     },
   },
-  driverValues(),
+  laneNoiseValues(),
 );
 
 /** Track 3's learned green lane loss (17 s) and share noise `noise` on top of `SHARE_BASE`. */
@@ -313,7 +310,20 @@ const shareCheck = (): EstimatorCheck<unknown> => {
     const sessionTruth = w.sessions.map((s, i) => ({ [ref(s.association.track, SHARE_KEY)]: w.thetas[i] as number }));
     return { truth, sessions: w.sessions, sessionTruth, values: w.values };
   };
-  return { gen: statsOf(e), simulate, noData: noDataOf(e), values: shareValues(), entries: ALL_ENTRIES, zeroPoints: ZERO_POINTS, draws: 100, runs: 50 };
+  return {
+    gen: statsOf(e),
+    simulate,
+    noData: noDataOf(e),
+    values: shareValues(),
+    // R85 (FIXRUN5 CHAIN): tracks 3–5 filed at the world's share, the no-data check's new track 9999 at 0.35 (the log-odds
+    // file path, apart from the population's value); track 6 and the new track 9998 unfiled (the population path)
+    fileValues: { ...Object.fromEntries(['track:3', 'track:4', 'track:5'].map((t) => [t, { [SHARE_KEY]: WORLD.share }])), 'track:9999': { [SHARE_KEY]: 0.35 } },
+    newProfiles: { track: ['track:9999', 'track:9998'] },
+    entries: ALL_ENTRIES,
+    zeroPoints: ZERO_POINTS,
+    draws: 100,
+    runs: 50,
+  };
 };
 
 /**
@@ -413,10 +423,11 @@ describe('pit-loss.in-lap-share-noise (round 2 ruling Q1 A; R62)', () => {
     expect(e.parents).toEqual(expectedParents(IN_LAP_SHARE_NOISE));
   });
 
-  it('chain order: the lane losses, then the share noise, then the share', () => {
+  it('chain order: the lane noise, then the lane losses, then the share noise, then the share', () => {
     const own = new Set(PIT_LOSS_ESTIMATORS.map((x) => x.id));
     const order = chainOrder([...PIT_STOP_ESTIMATORS, ...PIT_LOSS_ESTIMATORS]).map((x) => x.id).filter((id) => own.has(id));
-    expect([...order].sort()).toEqual([...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE, IN_LAP_SHARE_NOISE].sort());
+    expect([...order].sort()).toEqual([LANE_NOISE, ...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE, IN_LAP_SHARE_NOISE].sort());
+    expect(order[0]).toBe(LANE_NOISE);
     for (const c of CONDITIONS) expect(order.indexOf(LANE_LOSS(c))).toBeLessThan(order.indexOf(IN_LAP_SHARE_NOISE));
     expect(order.indexOf(IN_LAP_SHARE_NOISE)).toBeLessThan(order.indexOf(IN_LAP_SHARE));
   });

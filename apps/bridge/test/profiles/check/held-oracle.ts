@@ -4,11 +4,12 @@
 // 2026-12-01): a held session's round observations are those of its round's sessions that started before it, plus its
 // own. "Before": an earlier `slice.startedAt`; at an equal `startedAt`, listed earlier in the check's input (the stored
 // order, as `readStoredSlices` lists the sessions). Synthetic sessions only (C84).
-import { isPerRaceLength, known, unknown, type EntryKey, type ProfileId, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
+import { isPerRaceLength, known, LEARN_HYPER_DEFAULTS, profileAbove, profileKindOf, unknown, type EntryDeclaration, type EntryKey, type ProfileId, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
 import { levelScale, sessionValue, termMembers, termVariance, type LapState } from '@pitwall/analysis';
 import { chainOrder, type DeepReadonly, type Estimator, type EstimatorId, type Observation, type ReadValue } from '@pitwall/engine/readers';
+import { expect } from 'vitest';
 import { heldName, type HeldOutRow } from '../../../src/profiles/check/held-out.ts';
-import { isHumanProfile, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainResult, type ChainSession } from '../../../src/profiles/learn/chain.ts';
+import { isHumanProfile, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainResult, type ChainSession, type Stage } from '../../../src/profiles/learn/chain.ts';
 import { chainInput, declaredOf, field, ref, toySession, TRACK, withGenerated } from '../learn/support.ts';
 import { LEVEL_KEY, levelToys, PLANTED } from './fold-world.ts';
 
@@ -49,7 +50,25 @@ function observed(o: ReturnType<Estimator<unknown>['observe']>): { profile: Prof
   return out;
 }
 
-const roleOf = (p: ProfileId): HeldOutRow['role'] => (p.startsWith('driver:ai:') ? 'ai' : p.startsWith('driver:person:') ? 'human' : 'none');
+const POPULATION_KINDS: readonly string[] = ['trackPopulation', 'carPopulation', 'tyrePopulation', 'aiPopulation', 'driverDefaults'];
+
+/**
+ * A row's driver role as D12 labels it: an AI driver's 'ai', a person's 'human'; the AI driver population's 'ai',
+ * driver defaults' 'human', every other population's the stage of the frames observed; else 'none'.
+ */
+export const roleOf = (p: ProfileId, stage: Stage): HeldOutRow['role'] => {
+  if (p.startsWith('driver:ai:')) return 'ai';
+  if (p.startsWith('driver:person:')) return 'human';
+  let kind: string | null;
+  try {
+    kind = profileKindOf(p);
+  } catch {
+    kind = null;
+  }
+  if (kind === 'aiPopulation') return 'ai';
+  if (kind === 'driverDefaults') return 'human';
+  return kind !== null && POPULATION_KINDS.includes(kind) ? stage : 'none';
+};
 
 /** A learned value without its learning date (the check's rows carry none). */
 const undated = (v: ProfileValue): ProfileValue => {
@@ -58,10 +77,127 @@ const undated = (v: ProfileValue): ProfileValue => {
   return { ...v, source: source as typeof v.source };
 };
 
+// ---------------------------------------------------------------------------------------------------------------------
+// D1 (FIXRUN5 lane CHECK; run5 revision §6 D1; math §3.1, §13; R35): a row's predicted value is the new session's
+// start, and its score the PIT of the observation under that predictive
+
+/** The standard normal CDF (Abramowitz–Stegun 7.1.26 for erf; error below 2·10⁻⁷). */
+export function normalCdf(x: number): number {
+  const z = Math.abs(x) / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * z);
+  const erf = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z);
+  return x >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
+}
+
+/**
+ * The predictive CDF at `y` (D1): the value θ a Student-t with ν degrees of freedom, centre `mean` and standard deviation
+ * `sd` (its scale sd·√((ν − 2)/ν); a normal for ν = ∞; scale `sd` for ν ≤ 2, as `sessionValue`'s widening takes no
+ * factor there), convolved with the observation's normal error of variance `variance`: P(θ + ε ≤ y). Numerically, by
+ * Simpson's rule over u = tan φ (the t's whole line), 4000 intervals.
+ */
+export function predictiveCdf(y: number, mean: number, sd: number, variance: number, nu: number): number {
+  const v = Math.max(variance, 0);
+  if (!Number.isFinite(nu)) return normalCdf((y - mean) / Math.sqrt(sd * sd + v || Number.MIN_VALUE));
+  const scale = nu > 2 ? sd * Math.sqrt((nu - 2) / nu) : sd;
+  const density = (u: number): number => (1 + (u * u) / nu) ** (-(nu + 1) / 2);
+  const inner = (u: number): number => {
+    const x = y - mean - scale * u;
+    if (v === 0) return x >= 0 ? 1 : 0;
+    return normalCdf(x / Math.sqrt(v));
+  };
+  const N = 4000;
+  const a = -Math.PI / 2 + 1e-9;
+  const b = Math.PI / 2 - 1e-9;
+  const h = (b - a) / N;
+  let mass = 0;
+  let cdf = 0;
+  for (let i = 0; i <= N; i++) {
+    const phi = a + i * h;
+    const u = Math.tan(phi);
+    const w = (i === 0 || i === N ? 1 : i % 2 === 1 ? 4 : 2) * density(u) / Math.cos(phi) ** 2;
+    mass += w;
+    cdf += w * inner(u);
+  }
+  return cdf / mass;
+}
+
+/** A value's new-session start (D1) and its ν: the predictive a row is scored against. */
+export type NewSessionStart = { predicted: ProfileValue; nu: number };
+
+/**
+ * D1's predicted value of `profile`'s held key `at` (its entry `d`): R35's new-session start, `sessionValue(learned,
+ * termVar, the fold's τs at the held setting, [], 'new')` on the level's scale, for a kind-1 value of a profile that is
+ * no population (each toy's term holds its one value, so termVar = the learned total²); its ν the τ_S value's recorded
+ * ν (`nuOf`: a learned τ's hyper, else the default). Every other value (no levels): the learned value, scored as a normal
+ * (ν = ∞). The τs: the profile's (`<at>.tauRound`, `.tauSession`), else its population's (`tausAt`), the fold's learned
+ * value, else declared.
+ */
+export function newSessionStart(input: ChainInput, fold: ChainResult | undefined, profile: ProfileId, at: EntryKey, d: EntryDeclaration | undefined): NewSessionStart | undefined {
+  const learned = fold?.values[profile]?.[at];
+  if (learned === undefined) return undefined;
+  const above = profileAbove(profile);
+  const isPopulation = above === null || ['trackPopulation', 'carPopulation', 'tyrePopulation', 'aiPopulation', 'driverDefaults'].includes(profileKindOf(profile));
+  if (d === undefined || d.kind !== 1 || isPopulation) return { predicted: undated(learned), nu: Infinity };
+  const read = foldRead(input, fold);
+  const tau = (suffix: 'tauRound' | 'tauSession'): ProfileValue | undefined => read(profile, `${at}.${suffix}`) ?? (above === null ? undefined : read(above, `${at}.${suffix}`));
+  const round = tau('tauRound');
+  const session = tau('tauSession');
+  if (round === undefined || session === undefined || !round.value.known || !session.value.known) return { predicted: undated(learned), nu: Infinity };
+  const nu = session.source.kind === 'learned' ? session.source.hyper.nu : LEARN_HYPER_DEFAULTS.nu;
+  const v = sessionValue(learned, learned.total ** 2, { tauRound: round.value.value, tauSession: session.value.value, nu, scale: levelScale(d, null) }, [], 'new');
+  return { predicted: undated(v), nu };
+}
+
+/**
+ * A row's numbers from its new-session start (D1): z = (measured − predicted) / √(predicted.total² + variance), and the
+ * PIT of the measured value under the predictive convolved with the observation's variance (`predictiveCdf`).
+ */
+export function scoreOf(start: NewSessionStart, measured: number, variance: number): { z: HeldOutRow['z']; pit: HeldOutRow['z'] } {
+  const p = start.predicted;
+  if (!p.value.known || !Number.isFinite(measured)) return { z: unknown('insufficientData'), pit: unknown('insufficientData') };
+  const spread = Math.sqrt(p.total ** 2 + variance);
+  if (!(spread > 0)) return { z: unknown('insufficientData'), pit: unknown('insufficientData') };
+  return { z: known((measured - p.value.value) / spread, 0), pit: known(predictiveCdf(measured, p.value.value, p.total, variance, start.nu), 0) };
+}
+
+/** Whether a row is inside its 80 % predictive interval (D1): its PIT in [0.1, 0.9]. */
+export const inside80 = (pit: number): boolean => pit >= 0.1 && pit <= 0.9;
+
+/** The PIT tolerance against the oracle's quadrature (the check may integrate another way). */
+export const PIT_TOL = 1e-4;
+
+/**
+ * The check's rows against the oracle's, row by row in order: unit, profile, key and role equal; measured, predicted
+ * (value and total) and z within float tolerance; the PIT within `PIT_TOL` (D1).
+ */
+export function expectRowsClose(got: readonly HeldOutRow[], want: readonly HeldOutRow[], label: string): void {
+  const close = (a: number, b: number, what: string): void => {
+    expect(Math.abs(a - b), `${label} ${what}: ${a} vs ${b}`).toBeLessThanOrEqual(1e-9 * Math.max(1, Math.abs(a), Math.abs(b)));
+  };
+  const num = (k: { known: boolean; value?: number }): number => (k.known ? (k.value as number) : Number.NaN);
+  expect(got.length, `${label}: rows`).toBe(want.length);
+  got.forEach((r, i) => {
+    const w = want[i] as HeldOutRow;
+    const at = `${w.held} ${w.profile} ${w.key}`;
+    expect([r.held, r.profile, r.key, r.role], `${label} row ${i}`).toEqual([w.held, w.profile, w.key, w.role]);
+    close(num(r.measured), num(w.measured), `${at} measured`);
+    expect(r.predicted.value.known, `${at} predicted known`).toBe(w.predicted.value.known);
+    if (r.predicted.value.known && w.predicted.value.known) close(r.predicted.value.value, w.predicted.value.value, `${at} predicted`);
+    close(r.predicted.total, w.predicted.total, `${at} predicted total (the new-session start's, D1)`);
+    expect(r.z.known, `${at} z known`).toBe(w.z.known);
+    if (r.z.known && w.z.known) close(r.z.value, w.z.value, `${at} z`);
+    expect(r.pit, `${at} pit (D1)`).toBeDefined();
+    const pit = r.pit as HeldOutRow['z'];
+    const wp = w.pit as HeldOutRow['z'];
+    expect(pit.known, `${at} pit known`).toBe(wp.known);
+    if (pit.known && wp.known) expect(Math.abs(pit.value - wp.value), `${at} pit ${pit.value} vs ${wp.value}`).toBeLessThanOrEqual(PIT_TOL);
+  });
+}
+
 /**
  * The rows `foldRows` gives for held-out sessions observed with `readOf(fold, unit members, session)`: per member, per
  * estimator in chain order, per stage, a row per value of its own entries the fold predicts (at the session's setting
- * for a per-setting entry, R68), z = (measured − predicted) / √(total² + variance).
+ * for a per-setting entry, R68), predicted = its new-session start (D1, `newSessionStart`), z and the PIT from it (`scoreOf`).
  */
 export function rowsWith(
   input: ChainInput,
@@ -84,12 +220,10 @@ export function rowsWith(
             if (!e.entries.includes(key) || (stage === 'human') !== isHumanProfile(profile)) continue;
             const d = input.entries.find((x) => x.key === key);
             const at = d !== undefined && isPerRaceLength(d) && rl !== 'unknown' ? `${key}#${rl}` : key;
-            const learned = fold?.values[profile]?.[at];
-            if (learned === undefined || obs.kind !== 'normal') continue;
-            const predicted = undated(learned);
-            const spread = Math.sqrt(predicted.total ** 2 + obs.variance);
-            const z = predicted.value.known && Number.isFinite(obs.value) && spread > 0 ? known((obs.value - predicted.value.value) / spread, 0) : unknown('insufficientData');
-            out.get(e.id)?.push({ held, profile, key, role: roleOf(profile), predicted, measured: known(obs.value, 0), z });
+            const start = newSessionStart(input, fold, profile, at, d);
+            if (start === undefined || obs.kind !== 'normal') continue;
+            const { z, pit } = scoreOf(start, obs.value, obs.variance);
+            out.get(e.id)?.push({ held, profile, key, role: roleOf(profile, stage), predicted: start.predicted, measured: known(obs.value, 0), z, pit });
           }
         }
       }

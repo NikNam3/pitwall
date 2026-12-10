@@ -74,6 +74,7 @@ const kindsHolding = (e: EntryDeclaration): readonly ProfileKind[] => (e.scope =
 function parseRef(text: string, key: EntryKey): ParentRef {
   if (text === 'null') return null;
   if (text === 'rating') return { rating: true };
+  if (text === 'file') return { file: true };
   const zero = /^zeroPoint (\S+)$/.exec(text);
   if (zero !== null) return { zeroPoint: zero[1] ?? '' };
   const ref = /^(\S+) · (\S+)$/.exec(text);
@@ -244,6 +245,10 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
           expect(zeroIds.has(ref.zeroPoint), `${e.key}: zero point ${ref.zeroPoint}`).toBe(true);
           continue;
         }
+        if ('file' in ref) {
+          expect('file' in e.declared, `${e.key}: a file parent only for a file-defaulted entry`).toBe(true);
+          continue;
+        }
         expect(entryOf(ref.key), `${e.key}: parent key ${ref.key}`).toBeDefined();
         expect(ref.profile === 'self' || POPULATIONS.includes(ref.profile), `${e.key}: parent profile ${ref.profile}`).toBe(true);
       }
@@ -251,7 +256,7 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     // the rows math §4.2 and the plan name
     expect(parentsOf('driver-pace.offset')?.get('aiDriver')).toEqual({ rating: true });
     expect(parentsOf('driver-pace.offset')?.get('person')).toEqual({ profile: 'driver:defaults', key: 'driver-pace.offset' });
-    expect(parentsOf('pit-stop.stopMs')?.get('aiDriver')).toEqual({ profile: 'driver:ai-population', key: 'pit-stop.stopMs' });
+    expect(parentsOf('pit-stop.driverLevelOdds.1')?.get('aiDriver')).toEqual({ zeroPoint: 'ai-stop-odds-1-0' });
     expect(parentsOf('driver-pace.difficultySlope')?.get('aiDriver')).toEqual({ profile: 'driver:ai-population', key: 'session-levels.difficultySlope' });
     expect(parentsOf('wear-factors.trackCorrection.18')?.get('track')).toEqual({ profile: 'self', key: 'wear-factors.trackCorrection' });
     expect(parentsOf('driver-pace.ratingGuess')?.get('aiPopulation')).toBeNull();
@@ -335,8 +340,6 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
       }
       if (e.type === 'driver' && e.frames === 'both') expect(gap, `${e.key}: an AI–human gap cell`).toBeDefined();
     }
-    expect(entryOf('pit-stop.stopMs')?.declared.spread).toBeGreaterThanOrEqual(800);
-    expect(leadingNumber(RESEARCH_ROWS.get('pit-stop.stopMs')?.[4] ?? '')).toBeGreaterThanOrEqual(800);
   });
 
   it('every entry has a neutral value for the from-neutral check', () => {
@@ -346,6 +349,10 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
       if (n === undefined) continue;
       if ('gameStated' in n) {
         expect(('file' in e.declared && e.declared.file === 'ratings') || 'ratingsMean' in e.declared || 'ratingsSd' in e.declared, `${e.key}: only the ratings stay game-stated`).toBe(true);
+        continue;
+      }
+      if ('fileStated' in n) {
+        expect('file' in e.declared && e.declared.file === 'track', `${e.key}: only a track-file default is file-stated`).toBe(true);
         continue;
       }
       const [lo, hi] = e.range;
@@ -379,7 +386,9 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
       if ('profile' in z.on) expect(() => profileKindOf('profile' in z.on ? z.on.profile : ''), z.id).not.toThrow();
       expect(z.note.length > 10, z.id).toBe(true);
     }
-    expect(ZERO_POINTS.map((z) => z.id).sort()).toEqual(['ai-racecraft-0', 'ai-wear-1', 'car-sum-0', 'slick-wet-1', 'track-wear-1', 'tyre-c3-0']);
+    expect(ZERO_POINTS.map((z) => z.id).sort()).toEqual([
+      'ai-burn-noise-1', 'ai-lap-noise-1', 'ai-racecraft-0', 'ai-start-0', 'ai-stop-odds-1-0', 'ai-stop-odds-2-0', 'ai-wear-1', 'ai-wear-noise-1', 'car-sum-0', 'slick-wet-1', 'track-wear-1', 'tyre-c3-0',
+    ]);
   });
 
   it('every mean-over zero point names an explicit reference set with a game version and only existing profile ids, and only the car offsets have one', () => {

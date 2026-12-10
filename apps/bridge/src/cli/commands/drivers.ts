@@ -175,8 +175,9 @@ function withStore(verb: string | undefined, args: string[], values: DriversValu
 
 /** The real store of the data dir: its database and the features' profile declarations, loaded only when the command opens it. */
 async function defaultDeps(io: CliIo): Promise<DriversDeps> {
-  const [{ ProfileStore }, { FEATURES }, { loadFeatureConfig }, { openDatabase }, { rulesVersion, SOURCE_ROOT }, { WeekendRepository }, tracks, { cliLogger }] = await Promise.all([
+  const [{ ProfileStore }, { migrateRetiredKeys }, { FEATURES }, { loadFeatureConfig }, { openDatabase }, { rulesVersion, SOURCE_ROOT }, { WeekendRepository }, tracks, { cliLogger }] = await Promise.all([
     import('../../drivers/store.ts'),
+    import('../../profiles/migrate/retired-keys.ts'),
     import('../../features/index.generated.ts'),
     import('../../feature-config.ts'),
     import('../../storage/db.ts'),
@@ -197,6 +198,8 @@ async function defaultDeps(io: CliIo): Promise<DriversDeps> {
           rulesVersion: version,
           track: (row) => (row.pwrecPath === null ? tracks.loadTrackFile(row.trackId, tracks.TRACKS_DIR) : tracks.recordingTrack(row.pwrecPath, row.trackId, tracks.TRACKS_DIR)),
         });
+        // the run5 retirement's one-time migration (run5 revision §2.5), before the store opens a profile file
+        migrateRetiredKeys(root, new Date().toISOString().slice(0, 10));
         const store = ProfileStore.open(root, {
           features: FEATURES,
           repo,

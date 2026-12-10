@@ -31,6 +31,7 @@ const REFINED_CALCULATORS = {
 };
 import { learned, merged, refineView } from '../shared/refine/support.ts';
 import { IDS, SC, SC_LAPS, SC_NOISE, VSC, VSC_LAPS, VSC_NOISE, declaredValues, framesOf, lapsWith, periodSpan } from './estimator-support.ts';
+import { levelsOutputs } from './pace-support.ts';
 
 const NU = 1000;
 const tFactor = NU / (NU - 2);
@@ -56,10 +57,13 @@ const VALUES: ProfileValues = merged(declaredValues(['track:3']), {
   ),
 });
 
-/** A live full-length race on track 3: the leader's `laps` laps and these session-phase spans (closed, in the projection). */
+/**
+ * A live full-length race on track 3: the leader's `laps` laps and these session-phase spans (closed, in the
+ * projection); the upstream `session-levels.levels` outputs R83's estimators read (T_s, R88; run5 revision §2.2) at 90 s.
+ */
 const raceView = (o: { laps: number; spans?: Span[]; delta?: EngineView['delta'] }): EngineView => {
   const spans = o.spans ?? [];
-  const view = refineView({ kind: 'race', raceLength: 'full', laps: lapsWith(o.laps, spans), values: VALUES, ...(o.delta !== undefined && { delta: o.delta }) });
+  const view = refineView({ kind: 'race', raceLength: 'full', laps: lapsWith(o.laps, spans), values: VALUES, outputs: levelsOutputs('track:3', 90_000), ...(o.delta !== undefined && { delta: o.delta }) });
   return { ...view, history: { ...view.history, spans: { ...view.history.spans, 'session-phase-race': spans } } };
 };
 

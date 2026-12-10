@@ -276,19 +276,37 @@ const lapNoise = (rng: Rng, sd: number = LAP_NOISE): ((n: number) => number) => 
   return (n) => draws[n % draws.length] as number;
 };
 
-/** The noise entries (E14 Q1 A): each lap's learned log scatter around its session's value; their estimators read nothing. */
-export const NOISE_KEY = { base: 'fuel.base.noise', sc: 'fuel.sc.noise', vsc: 'fuel.vsc.noise', burnFactor: 'fuel.burnFactor.noise' } as const;
+/**
+ * The noise entries (E14 Q1 A): each lap's learned log scatter around its session's value; the track scatters' and the
+ * field burn's estimators read nothing. R84: the burn factor's scatter is the track's field burn noise
+ * (`fuel.fieldBurnNoise`) × the driver's factor against it (`fuel.driverBurnNoiseFactor`).
+ */
+export const NOISE_KEY = { base: 'fuel.base.noise', sc: 'fuel.sc.noise', vsc: 'fuel.vsc.noise', fieldBurn: 'fuel.fieldBurnNoise', driverBurn: 'fuel.driverBurnNoiseFactor' } as const;
+
+/** The retired key (run5 revision §2.5) and its estimator. */
+export const RETIRED_BURN_NOISE = { key: 'fuel.burnFactor.noise', estimator: 'fuel.burn-factor-noise' } as const;
 
 /** Each track's learned scatters (`fuel.base.noise`, `.sc.noise`, `.vsc.noise`), as the run snapshot holds them (read by base, sc-burn, vsc-burn). */
 export const trackNoiseValues = (sigma: number = LAP_NOISE): ProfileValues =>
   Object.fromEntries(TRACKS.map((t) => [t, { [NOISE_KEY.base]: learnedPv(sigma, sigma / 10), [NOISE_KEY.sc]: learnedPv(sigma, sigma / 10), [NOISE_KEY.vsc]: learnedPv(sigma, sigma / 10) }]));
 
-/** Each of `drivers`' learned scatter `fuel.burnFactor.noise` (read by burn-factor). */
+/** Each track's learned field burn noise `sigma` (R84). */
+export const fieldBurnNoiseValues = (sigma: number = LAP_NOISE): ProfileValues => Object.fromEntries(TRACKS.map((t) => [t, { [NOISE_KEY.fieldBurn]: learnedPv(sigma, sigma / 10) }]));
+
+/**
+ * Each of `drivers`' learned burn scatter `sigma` (read by burn-factor), as R84 holds it: the field's LAP_NOISE on every
+ * track, the driver's factor `sigma / LAP_NOISE`.
+ */
 export const driverNoiseValues = (drivers: readonly ProfileId[], sigma: number | ((d: ProfileId) => number) = LAP_NOISE): ProfileValues =>
-  Object.fromEntries(drivers.map((d) => {
-    const s = typeof sigma === 'function' ? sigma(d) : sigma;
-    return [d, { [NOISE_KEY.burnFactor]: learnedPv(s, s / 10) }];
-  }));
+  mergeValues(
+    fieldBurnNoiseValues(LAP_NOISE),
+    Object.fromEntries(
+      drivers.map((d) => {
+        const s = typeof sigma === 'function' ? sigma(d) : sigma;
+        return [d, { [NOISE_KEY.driverBurn]: learnedPv(s / LAP_NOISE, s / 10 / LAP_NOISE) }];
+      }),
+    ),
+  );
 
 /** The AI cars of a base, SC or VSC draw: the six AI drivers at their learned factors, with lap noise. */
 const aiCars = (rng: Rng): FuelCar[] => AI_DRIVERS.map((d) => ({ driver: d, role: 'ai', factor: AI_FACTORS[d] as number, noise: lapNoise(rng) }));
@@ -488,38 +506,65 @@ export const simulateTrackNoise =
     return { truth, sessions, sessionTruth };
   };
 
-/** The values of the driver-noise draws: both driver populations' (declared), the tracks' base burns, every driver's learned factor (none read). */
-export const driverNoiseDrawValues = (): ProfileValues =>
+/** The values of the field-burn-noise draws: the track population's (declared), the tracks' base burns, every driver's learned factor 1 (none read: it reads nothing). */
+export const fieldBurnNoiseDrawValues = (): ProfileValues =>
   mergeValues(
-    populationValues(NOISE_KEY.burnFactor, ['driver:ai-population', 'driver:defaults']),
+    populationValues(NOISE_KEY.fieldBurn, ['track:population']),
     trackBaseValues(),
     Object.fromEntries([...FACTOR_AI, ...FACTOR_PERSONS].map((d) => [d, { 'fuel.burnFactor': learnedPv(1, 0.01) }])),
   );
 
+/** The values of the driver-burn-noise draws: both driver populations' (declared), the tracks' base burns, every driver's learned factor, each track's field `field` (read). */
+export const driverNoiseDrawValues = (field: Readonly<Record<ProfileId, number>> = Object.fromEntries(TRACKS.map((t) => [t, 0.02]))): ProfileValues =>
+  mergeValues(
+    populationValues(NOISE_KEY.driverBurn, ['driver:ai-population', 'driver:defaults']),
+    trackBaseValues(),
+    Object.fromEntries([...FACTOR_AI, ...FACTOR_PERSONS].map((d) => [d, { 'fuel.burnFactor': learnedPv(1, 0.01) }])),
+    Object.fromEntries(Object.entries(field).map(([t, s]) => [t, { [NOISE_KEY.fieldBurn]: learnedPv(s, s / 20) }])),
+  );
+
 /**
- * `fuel.burnFactor.noise`: each AI driver's scatter drawn around 2 %, each person's around 4 % (log sd 0.15), a round and
- * a session level per driver; a practice and a race per round on each track, ten laps each, every car at factor 1 and
- * the track's base burn, so a driver's laps scatter around its own session's centre with its planted θ_s.
+ * The burn noise as R84 holds it: each track's field scatter drawn around 2 % (log sd 0.15); each AI driver's factor
+ * against it with a mean log of 0 (the AI field is the reference), each person's around 2 (log sd 0.15); a round and a
+ * session level per driver; a practice and a race per round on each track, ten laps each, every car at factor 1 and the
+ * track's base burn, so a driver's laps scatter around its own session's centre with its planted θ_s = field × factor ×
+ * levels. The field's session value = the AI drivers' geometric mean θ_s (equal laps); a driver's = θ_s ÷ the track's
+ * field (the value its estimator reads).
  */
-export const simulateDriverNoise = (rng: Rng): Simulated => {
-  const truth: Record<ProfileId, Record<EntryKey, number>> = {};
-  for (const d of FACTOR_AI) truth[d] = { [NOISE_KEY.burnFactor]: 0.02 * Math.exp(gauss(rng, 0.15)) };
-  for (const d of FACTOR_PERSONS) truth[d] = { [NOISE_KEY.burnFactor]: 0.04 * Math.exp(gauss(rng, 0.15)) };
+const burnNoiseWorld = (rng: Rng) => {
+  const field: Record<ProfileId, number> = Object.fromEntries(TRACKS.map((t) => [t, 0.02 * Math.exp(gauss(rng, 0.15))]));
+  const logs = FACTOR_AI.map(() => gauss(rng, 0.15));
+  const mean = logs.reduce((a, x) => a + x, 0) / logs.length;
+  const factor: Record<ProfileId, number> = Object.fromEntries([...FACTOR_AI.map((d, i) => [d, Math.exp((logs[i] ?? 0) - mean)]), ...FACTOR_PERSONS.map((d) => [d, 2 * Math.exp(gauss(rng, 0.15))])]);
   const drivers = [...FACTOR_AI, ...FACTOR_PERSONS];
   const sessions: DeepReadonly<SessionSlice>[] = [];
-  const sessionTruth: Record<ValueRef, number>[] = [];
+  const fieldSessions: Record<ValueRef, number>[] = [];
+  const driverSessions: Record<ValueRef, number>[] = [];
   for (const track of TRACKS) {
     for (let r = 0; r < ROUNDS; r++) {
       const round = Object.fromEntries(drivers.map((d) => [d, Math.exp(gauss(rng, 0.05))]));
       for (const kind of ['practice', 'race'] as const) {
-        const theta = Object.fromEntries(drivers.map((d) => [d, (truth[d]?.[NOISE_KEY.burnFactor] as number) * (round[d] as number) * Math.exp(gauss(rng, 0.05))]));
+        const theta = Object.fromEntries(drivers.map((d) => [d, (field[track] as number) * (factor[d] as number) * (round[d] as number) * Math.exp(gauss(rng, 0.05))]));
         const cars: FuelCar[] = drivers.map((d) => ({ driver: d, role: FACTOR_PERSONS.includes(d) ? 'human' : 'ai', factor: 1, noise: lapNoise(rng, theta[d] as number) }));
         sessions.push(fuelSlice({ uid: `${track}-${r}-${kind}`, round: `${track}-${r}`, kind, track, cars, laps: 10, base: TRACK_BASE[track] as number }));
-        sessionTruth.push(Object.fromEntries(drivers.map((d) => [ref(d, NOISE_KEY.burnFactor), theta[d] as number])));
+        fieldSessions.push({ [ref(track, NOISE_KEY.fieldBurn)]: Math.exp(FACTOR_AI.reduce((a, d) => a + Math.log(theta[d] as number), 0) / FACTOR_AI.length) });
+        driverSessions.push(Object.fromEntries(drivers.map((d) => [ref(d, NOISE_KEY.driverBurn), (theta[d] as number) / (field[track] as number)])));
       }
     }
   }
-  return { truth, sessions, sessionTruth };
+  return { field, factor, sessions, fieldSessions, driverSessions };
+};
+
+/** `fuel.fieldBurnNoise`: each track's planted field scatter (AI laps only) and each session's θ_s. */
+export const simulateFieldBurnNoise = (rng: Rng): Simulated => {
+  const w = burnNoiseWorld(rng);
+  return { truth: Object.fromEntries(TRACKS.map((t) => [t, { [NOISE_KEY.fieldBurn]: w.field[t] as number }])), sessions: w.sessions, sessionTruth: w.fieldSessions, values: fieldBurnNoiseDrawValues() };
+};
+
+/** `fuel.driverBurnNoiseFactor`: every AI driver's and every person's planted factor and each session's θ_s, reading each track's field. */
+export const simulateDriverBurnNoise = (rng: Rng): Simulated => {
+  const w = burnNoiseWorld(rng);
+  return { truth: Object.fromEntries(Object.entries(w.factor).map(([d, f]) => [d, { [NOISE_KEY.driverBurn]: f }])), sessions: w.sessions, sessionTruth: w.driverSessions, values: driverNoiseDrawValues(w.field) };
 };
 
 // ---------------------------------------------------------------------------------------------------------------------

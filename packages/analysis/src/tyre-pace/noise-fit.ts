@@ -16,8 +16,11 @@ import { lossCurveAtMs, type LossCurveMs } from '../shared/lap-formula/index.ts'
 import { CURVE_KEYS, refOf } from './common.ts';
 import { curveBasis, designOf, sortedUnique, sweepInverse, type Design, type FitLap, type RaceSession } from './race-fit.ts';
 
-/** One driver role's scatter in one race: its value (ms), variance, residual degrees of freedom and `∂ value / ∂` each knot of the read curves. */
-export type NoiseObs = { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> };
+/**
+ * One driver role's scatter in one race: its value (ms), variance, residual degrees of freedom, `∂ value / ∂` each knot
+ * of the read curves, and the laps it rests on (R84: the field pools the AI roles' log scatters by them).
+ */
+export type NoiseObs = { value: number; variance: number; df: number; laps: number; sensitivities: Record<ValueRef, number> };
 
 /** A row's non-zero columns in the full parameter vector (indices, values). */
 type Cols = { readonly j: Int32Array; readonly x: Float64Array };
@@ -344,7 +347,7 @@ export function fitNoise(race: RaceSession, curve: (tyre: ProfileId) => LossCurv
     const value = Math.sqrt(v);
     // var(σ) = var(log v) · v / 4
     const variance = (((varLogV[a] as number[])[a] as number) * v) / 4;
-    if (value > 0 && variance > 0 && Number.isFinite(variance)) out.set(`ai|${dr}`, { value, variance, df: p.df[a] as number, sensitivities: sens[a] as Record<ValueRef, number> });
+    if (value > 0 && variance > 0 && Number.isFinite(variance)) out.set(`ai|${dr}`, { value, variance, df: p.df[a] as number, laps: f.n[a] as number, sensitivities: sens[a] as Record<ValueRef, number> });
   });
   for (const [k, o] of personsNoise(race, curve, f, p, thetaP)) out.set(k, o);
   return out;
@@ -382,7 +385,7 @@ function personsNoise(race: RaceSession, curve: (tyre: ProfileId) => LossCurveMs
       const ds = s / (m * value);
       if (ds !== 0 && Number.isFinite(ds)) sensitivities[ref] = ds;
     }
-    out.set(`human|${person}`, { value, variance: (value * value) / (2 * m), df: m, sensitivities });
+    out.set(`human|${person}`, { value, variance: (value * value) / (2 * m), df: m, laps: xs.length, sensitivities });
   }
   return out;
 }

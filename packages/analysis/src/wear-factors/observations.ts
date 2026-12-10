@@ -2,20 +2,32 @@
 // R44, R46, R49; E12 Q1 (a)), on the level's scale (logs, `levelUnit` dimensionless) with their derivatives in the values
 // they read. Every wear observation's variance is the read lap noise over its laps (σ² / n per driver, combined over
 // the field's drivers for a field-level value), never the session's own spread; the read values' own spreads go through
-// the sensitivities. A car without learned values leaves every field it would enter (R49).
+// the sensitivities. A car without learned values leaves every field it would enter (R49). A driver role's lap noise is
+// `driverWearNoise` (R84: the track's field × the role's factor).
 import type { EntryKey, ProfileId, ProfileValue, ValueRef } from '@pitwall/domain';
 import type { ReadValue } from '@pitwall/engine/readers';
 import { fieldReferences, type LapResidual } from '../shared/field-reference/index.ts';
-import { DRIVER_KEY, NOISE_KEY, TYRE_KEY, wearFactorsOf, type CarWear, type Role, type SessionWear } from './wear.ts';
+import { driverWearNoise } from './lap-noise.ts';
+import { DRIVER_KEY, FIELD_NOISE_KEY, TYRE_KEY, wearFactorsOf, type CarWear, type Role, type SessionWear } from './wear.ts';
 
 /** Who an observation is of: a driver role's profile (by its stage, the cut), or a tyre or track profile (the field). */
 export type Stage = Role | 'field';
 
 /**
  * One session's own value of one profile's entry on the level's scale: `y ± √v` (logs), its degrees of freedom, and
- * per value it read `∂y/∂x` (`dy`, in that value's unit) and `∂v/∂x` (`dv`).
+ * per value it read `∂y/∂x` (`dy`, in that value's unit) and `∂v/∂x` (`dv`); a field observation also its laps per
+ * compound (`laps`: which compounds' race-to-race swing it carries, D8).
  */
-export type SessionObs = { profile: ProfileId; stage: Stage; y: number; v: number; df: number; dy: Record<ValueRef, number>; dv: Record<ValueRef, number> };
+export type SessionObs = {
+  profile: ProfileId;
+  stage: Stage;
+  y: number;
+  v: number;
+  df: number;
+  dy: Record<ValueRef, number>;
+  dv: Record<ValueRef, number>;
+  laps?: Readonly<Record<number, number>>;
+};
 
 export const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key}`;
 
@@ -37,22 +49,30 @@ const tyreOf = (s: SessionWear, code: number): ProfileId | null => s.tyres.find(
 // ---------------------------------------------------------------------------------------------------------------------
 // The field: the AI field's laps against the factors the value does not hold
 
+/** A driver role's read wear lap noise on the session's track (R84), or none (R49: the car leaves the field). */
+const noiseOf = (s: SessionWear, read: ReadValue, driver: ProfileId): { sigma: number; sensitivities: Readonly<Record<ValueRef, number>> } | undefined => {
+  if (s.track === null) return undefined;
+  const n = driverWearNoise(read, s.track, driver);
+  return n === undefined || !(n.value > 0) ? undefined : { sigma: n.value, sensitivities: n.sensitivities };
+};
+
 /**
  * The AI field's mean log wear against the game's rate less the read factors `offsets` gives per car (each `log x`
  * subtracted, R44), over the cars `rows` names; its variance Σ n_d σ_d² / N² from each driver's read lap noise.
  */
-function fieldObs(rows: readonly CarWear[], read: ReadValue, offsets: (row: CarWear) => readonly { ref: ValueRef; x: number }[] | undefined): Omit<SessionObs, 'profile' | 'stage'> | undefined {
+function fieldObs(s: SessionWear, rows: readonly CarWear[], read: ReadValue, offsets: (row: CarWear) => readonly { ref: ValueRef; x: number }[] | undefined): Omit<SessionObs, 'profile' | 'stage'> | undefined {
   let n = 0;
   let sum = 0;
   let varSum = 0;
   const dy: Record<ValueRef, number> = {};
   const dv: Record<ValueRef, number> = {};
+  const laps: Record<number, number> = {};
   for (const row of rows) {
     if (row.role !== 'ai') continue;
     const d = positive(read, row.driver, DRIVER_KEY);
-    const sigma = positive(read, row.driver, NOISE_KEY);
+    const noise = noiseOf(s, read, row.driver);
     const more = offsets(row);
-    if (d === undefined || sigma === undefined || more === undefined) continue;
+    if (d === undefined || noise === undefined || more === undefined) continue;
     const parts = [{ ref: refOf(row.driver, DRIVER_KEY), x: d }, ...more];
     const k = row.x.length;
     let off = 0;
@@ -62,13 +82,15 @@ function fieldObs(rows: readonly CarWear[], read: ReadValue, offsets: (row: CarW
     }
     for (const x of row.x) sum += x - off;
     n += k;
-    varSum += k * sigma * sigma;
-    add(dv, refOf(row.driver, NOISE_KEY), 2 * k * sigma);
+    laps[row.compound] = (laps[row.compound] ?? 0) + k;
+    varSum += k * noise.sigma * noise.sigma;
+    // σ² = (field × factor)²: ∂σ²/∂x = 2σ ∂σ/∂x for each of the two values read
+    for (const [r, ds] of Object.entries(noise.sensitivities) as [ValueRef, number][]) add(dv, r, 2 * k * noise.sigma * ds);
   }
   if (n === 0) return undefined;
   for (const r of Object.keys(dy) as ValueRef[]) dy[r] = (dy[r] as number) / n;
   for (const r of Object.keys(dv) as ValueRef[]) dv[r] = (dv[r] as number) / (n * n);
-  return { y: sum / n, v: varSum / (n * n), df: n - 1, dy, dv };
+  return { y: sum / n, v: varSum / (n * n), df: n - 1, dy, dv, laps };
 }
 
 /** The tyre factor of each compound: the AI field on it against the game's rate, the drivers' factors subtracted. */
@@ -76,6 +98,7 @@ export function tyreObs(s: SessionWear, read: ReadValue): SessionObs[] {
   const out: SessionObs[] = [];
   for (const [code, profile] of s.tyres) {
     const o = fieldObs(
+      s,
       s.cars.filter((c) => c.compound === code),
       read,
       () => [],
@@ -95,7 +118,7 @@ const tyreOffset = (s: SessionWear, read: ReadValue, row: CarWear): { ref: Value
 /** The track's overall correction: the AI field on every slick against the tyre factor of its compound, the drivers' factors subtracted. */
 export function overallObs(s: SessionWear, read: ReadValue): SessionObs[] {
   if (s.track === null) return [];
-  const o = fieldObs(s.cars, read, (row) => {
+  const o = fieldObs(s, s.cars, read, (row) => {
     const f = tyreOffset(s, read, row);
     return f === undefined ? undefined : [f];
   });
@@ -108,6 +131,7 @@ export const compoundObs =
   (s: SessionWear, read: ReadValue): SessionObs[] => {
     if (s.track === null) return [];
     const o = fieldObs(
+      s,
       s.cars.filter((c) => c.compound === code),
       read,
       (row) => {
@@ -122,13 +146,18 @@ export const compoundObs =
 // The driver: its laps against the leave-one-out field of its session and compound (R36, R42, R46)
 
 /** A car's laps with its full learned prediction (`wearFactorsOf`: the one formula) and lap noise; none without them (R49). */
-type Full = { row: CarWear; logPred: number; driverValue: number; sigma: number; driverRef: ValueRef; noiseRef: ValueRef };
+type Full = { row: CarWear; logPred: number; driverValue: number; sigma: number; driverRef: ValueRef; noiseSens: Readonly<Record<ValueRef, number>> };
 
 const fullOf = (s: SessionWear, read: ReadValue, row: CarWear): Full | undefined => {
   const f = wearFactorsOf(row.compound, read, { track: s.track, tyre: tyreOf(s, row.compound), driver: row.driver });
-  const sigma = positive(read, row.driver, NOISE_KEY);
-  if (f === undefined || sigma === undefined || !(f.tyre > 0 && f.track > 0 && f.driver > 0)) return undefined;
-  return { row, logPred: Math.log(f.tyre) + Math.log(f.track) + Math.log(f.driver), driverValue: f.driver, sigma, driverRef: refOf(row.driver, DRIVER_KEY), noiseRef: refOf(row.driver, NOISE_KEY) };
+  const noise = noiseOf(s, read, row.driver);
+  if (f === undefined || noise === undefined || !(f.tyre > 0 && f.track > 0 && f.driver > 0)) return undefined;
+  return { row, logPred: Math.log(f.tyre) + Math.log(f.track) + Math.log(f.driver), driverValue: f.driver, sigma: noise.sigma, driverRef: refOf(row.driver, DRIVER_KEY), noiseSens: noise.sensitivities };
+};
+
+/** Adds `by` × ∂σ/∂x of each value `f`'s noise read into `dv` (σ = field × factor, R84). */
+const addNoise = (dv: Record<ValueRef, number>, f: Full, by: number): void => {
+  for (const [r, ds] of Object.entries(f.noiseSens) as [ValueRef, number][]) add(dv, r, by * ds);
 };
 
 /**
@@ -200,7 +229,7 @@ export function driverObs(s: SessionWear, read: ReadValue): SessionObs[] {
     const dy: Record<ValueRef, number> = {};
     const dv: Record<ValueRef, number> = {};
     let v = (first.sigma * first.sigma) / n;
-    add(dv, first.noiseRef, (2 * first.sigma) / n);
+    addNoise(dv, first, (2 * first.sigma) / n);
     for (const g of byCompound) {
       const share = g.n / n;
       for (const o of g.others) {
@@ -208,7 +237,7 @@ export function driverObs(s: SessionWear, read: ReadValue): SessionObs[] {
         // the reference's mean holds −log D_o for each of the other car's laps (R44: its full learned prediction)
         add(dy, o.driverRef, (share * k) / g.total / o.driverValue);
         v += (share * share * k * o.sigma * o.sigma) / (g.total * g.total);
-        add(dv, o.noiseRef, (share * share * 2 * k * o.sigma) / (g.total * g.total));
+        addNoise(dv, o, (share * share * 2 * k * o.sigma) / (g.total * g.total));
       }
     }
     out.push({ profile: first.row.driver, stage: role, y: Math.log(first.driverValue) + sum / n, v, df: n - 1, dy, dv });
@@ -246,23 +275,83 @@ const trigamma = (x: number): number => {
 /**
  * Each driver role's lap noise in the session: the pooled scatter of its laps' log wear around the centre of each
  * compound it ran (df = laps − compounds; one lap per compound gives none). On the log scale the sample variance's own
- * moments at the normal: log s + ½ (log(df / 2) − ψ(df / 2)) (unbiased for log σ), its variance ψ′(df / 2) / 4.
+ * moments at the normal: log s + ½ (log(df / 2) − ψ(df / 2)) (unbiased for log σ), its variance ψ′(df / 2) / 4. `n`:
+ * its laps (the field's weight).
  */
-export function noiseObs(s: SessionWear): SessionObs[] {
-  const by = new Map<string, { profile: ProfileId; role: Role; ss: number; df: number }>();
+function roleNoise(s: SessionWear): { profile: ProfileId; stage: Role; y: number; v: number; df: number; n: number }[] {
+  const by = new Map<string, { profile: ProfileId; role: Role; ss: number; df: number; n: number }>();
   for (const row of s.cars) {
     const k = `${row.role}|${row.driver}`;
-    const acc = by.get(k) ?? { profile: row.driver, role: row.role, ss: 0, df: 0 };
+    const acc = by.get(k) ?? { profile: row.driver, role: row.role, ss: 0, df: 0, n: 0 };
     const mean = row.x.reduce((a, x) => a + x, 0) / row.x.length;
     for (const x of row.x) acc.ss += (x - mean) ** 2;
     acc.df += row.x.length - 1;
+    acc.n += row.x.length;
     by.set(k, acc);
   }
-  const out: SessionObs[] = [];
+  const out: { profile: ProfileId; stage: Role; y: number; v: number; df: number; n: number }[] = [];
   for (const acc of by.values()) {
     if (acc.df <= 0 || !(acc.ss > 0)) continue;
     const half = acc.df / 2;
-    out.push({ profile: acc.profile, stage: acc.role, y: 0.5 * Math.log(acc.ss / acc.df) + 0.5 * (Math.log(half) - digamma(half)), v: trigamma(half) / 4, df: acc.df, dy: {}, dv: {} });
+    out.push({ profile: acc.profile, stage: acc.role, y: 0.5 * Math.log(acc.ss / acc.df) + 0.5 * (Math.log(half) - digamma(half)), v: trigamma(half) / 4, df: acc.df, n: acc.n });
   }
   return out;
+}
+
+/**
+ * D8: the field's wear against the game's rate on each slick compound in the session (the track's), reading nothing:
+ * the mean log wear of the AI laps on it, `y ± √v` with `v` the laps' own scatter around each car's centre over their
+ * count (pooled; a compound with no such scatter gives none). Its race-to-race scatter is what `field-swing` learns.
+ */
+export function swingObs(s: SessionWear): { compound: number; y: number; v: number }[] {
+  if (s.track === null) return [];
+  const by = new Map<number, { n: number; sum: number; ss: number; df: number }>();
+  for (const row of s.cars) {
+    if (row.role !== 'ai' || row.x.length === 0) continue;
+    const acc = by.get(row.compound) ?? { n: 0, sum: 0, ss: 0, df: 0 };
+    const mean = row.x.reduce((a, x) => a + x, 0) / row.x.length;
+    for (const x of row.x) acc.ss += (x - mean) ** 2;
+    acc.sum += mean * row.x.length;
+    acc.n += row.x.length;
+    acc.df += row.x.length - 1;
+    by.set(row.compound, acc);
+  }
+  const out: { compound: number; y: number; v: number }[] = [];
+  for (const [compound, acc] of [...by].sort((a, b) => a[0] - b[0])) {
+    if (acc.df <= 0 || !(acc.ss > 0)) continue;
+    out.push({ compound, y: acc.sum / acc.n, v: acc.ss / acc.df / acc.n });
+  }
+  return out;
+}
+
+/**
+ * R84: the field's lap noise in the session (the track's): the AI roles' log scatters (`roleNoise`) pooled as their
+ * lap-count-weighted mean, Σ n_r y_r / N ± √(Σ n_r² v_r) / N; a person's never enter. It reads nothing.
+ */
+export function fieldNoiseObs(s: SessionWear): SessionObs[] {
+  if (s.track === null) return [];
+  let n = 0;
+  let sum = 0;
+  let v = 0;
+  let df = 0;
+  for (const o of roleNoise(s)) {
+    if (o.stage !== 'ai') continue;
+    n += o.n;
+    sum += o.n * o.y;
+    v += o.n * o.n * o.v;
+    df += o.df;
+  }
+  return n === 0 ? [] : [{ profile: s.track, stage: 'field', y: sum / n, v: v / (n * n), df, dy: {}, dv: {} }];
+}
+
+/**
+ * R84: each driver role's lap-noise factor in the session: its log scatter (`roleNoise`) less the log of the track's
+ * field noise read at the session (its session value, R88), ∂y/∂F = −1/F.
+ */
+export function driverNoiseObs(s: SessionWear, read: ReadValue): SessionObs[] {
+  if (s.track === null) return [];
+  const field = numberOf(read(s.track, FIELD_NOISE_KEY, s.ref));
+  if (field === undefined || !(field > 0)) return [];
+  const ref = refOf(s.track, FIELD_NOISE_KEY);
+  return roleNoise(s).map((o) => ({ profile: o.profile, stage: o.stage, y: o.y - Math.log(field), v: o.v, df: o.df, dy: { [ref]: -1 / field }, dv: {} }));
 }

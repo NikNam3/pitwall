@@ -296,7 +296,7 @@ describe('race-hazard', () => {
   });
 
   it('Reduced ×0.5, Increased ×1.5, Off → every chance 0', () => {
-    expect(RACE_HAZARD_CONFIG.defaults).toEqual({ reducedFactor: 0.5, increasedFactor: 1.5 });
+    expect(RACE_HAZARD_CONFIG.defaults).toEqual({ reducedFactor: 0.5, increasedFactor: 1.5, scQueueMaxGapMs: 3000, scQueueMaxGapChangeMs: 500 });
     const reduced = hazardOf(view({ level: 'reduced' }));
     expect(valueOf(reduced).lobbyFactor).toBe(0.5);
     expectTable(reduced, 1, 44, 0.5, 'reduced');

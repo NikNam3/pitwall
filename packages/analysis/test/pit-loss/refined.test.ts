@@ -12,11 +12,13 @@ import { refinedCalculator, refinedId, roundCalculator, roundId, type LiveOutput
 import { learned, num } from '../shared/refine/support.ts';
 import {
   CONDITIONS,
-  driverValues,
+  laneNoiseValues,
   estimatorOf,
   IN_LAP_SHARE,
   IN_LAP_SHARE_NOISE,
   LANE_LOSS,
+  LANE_NOISE,
+  LANE_NOISE_KEY,
   laneKey,
   merged,
   populationValues,
@@ -29,7 +31,8 @@ import {
 
 /** E2's live tags (the estimator table): its statistics read the stops and the crossings. */
 const LIVE = ['pitStops', 'miniSectors'] as const;
-const IDS = [...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE_NOISE, IN_LAP_SHARE];
+// the lane noise first (run5 revision §2.4: the lane losses read it; ported, FIXRUN5 CHAIN)
+const IDS = [LANE_NOISE, ...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE_NOISE, IN_LAP_SHARE];
 
 const value = <T>(k: Known<DeepReadonly<T>>): DeepReadonly<T> => {
   if (!k.known) throw new Error(`unknown output: ${k.reason}`);
@@ -82,7 +85,7 @@ const population = (): Record<EntryKey, ProfileValue> => ({
   ...populationValues(IN_LAP_SHARE, { value: 0.4, spread: 0.2 }),
   ...populationValues(IN_LAP_SHARE_NOISE),
 });
-const VALUES: ProfileValues = merged({ 'track:3': trackValues(), 'track:population': population() }, driverValues());
+const VALUES: ProfileValues = merged({ 'track:3': trackValues(), 'track:population': population() }, laneNoiseValues());
 
 describe("the refined values with no basis and no live data (R24a, R30, R35; design §10)", () => {
   const view = raceView({ values: VALUES });
@@ -145,7 +148,7 @@ describe('this session (R35)', () => {
 });
 
 describe("the unit's refined output and rewinds (C31, C41, C43)", () => {
-  it("pit-loss-refined is the union of its five estimators' live values and reads each refined:<id>", () => {
+  it("pit-loss-refined is the union of its six estimators' live values and reads each refined:<id>", () => {
     expect(pitLossRefinedCalculator.id).toBe(PIT_LOSS_REFINED);
     expect(pitLossRefinedCalculator.reads).toEqual(expect.arrayContaining([...IDS.map((id) => ({ calculator: refinedId(id) })), 'decisions']));
     let view = raceView({ values: VALUES, stops: routineStops(17_800) });
@@ -159,6 +162,7 @@ describe("the unit's refined output and rewinds (C31, C41, C43)", () => {
       pitLossRefinedCalculator.compute(view) as Known<DeepReadonly<{ byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> }>>,
     );
     for (const c of CONDITIONS) expect(out.byProfile['track:3']?.[laneKey(c)]).toEqual(at(lives[LANE_LOSS(c)]!.live, 'track:3', laneKey(c)));
+    expect(out.byProfile['track:3']?.[LANE_NOISE_KEY]).toEqual(at(lives[LANE_NOISE]!.live, 'track:3', LANE_NOISE_KEY));
     expect(out.byProfile['track:3']?.[SHARE_KEY]).toEqual(at(lives[IN_LAP_SHARE]!.live, 'track:3', SHARE_KEY));
     expect(out.byProfile['track:3']?.[SHARE_NOISE_KEY]).toEqual(at(lives[IN_LAP_SHARE_NOISE]!.live, 'track:3', SHARE_NOISE_KEY));
   });

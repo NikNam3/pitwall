@@ -128,12 +128,12 @@ describe('the declarations (P0 catalogue; entry-keys §3; design §8)', () => {
     [PASS_DIFFICULTY, difficultyParents],
     [RACECRAFT, racecraftParents],
   ] as const) {
-    it(`${id}: its entries are the catalogue's, its parents entry-keys §3's, version 1, raw zone events (quick, C31.1)`, () => {
+    it(`${id}: its entries are the catalogue's, its parents entry-keys §3's, its version (racecraft's bumped by D11, D16), raw zone events (quick, C31.1)`, () => {
       const e = est(id);
       expect(e.unit).toBe('race-interaction');
       expect([...e.entries].sort()).toEqual(catalogueKeys(id).sort());
       expect(e.parents).toEqual(parents());
-      expect(e.version).toBe(1);
+      expect(e.version).toBeGreaterThanOrEqual(id === RACECRAFT ? 2 : 1);
       expect(e.kind).toBe('quick');
       expect(e.isolatedBy.trim().length).toBeGreaterThan(0);
       expect(e.blockBecause).toBeUndefined();

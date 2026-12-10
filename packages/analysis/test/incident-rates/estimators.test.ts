@@ -93,12 +93,12 @@ describe('the declarations (P0 catalogue; entry-keys §3; design §8)', () => {
   });
 
   for (const { id, key, rate } of ROWS) {
-    it(`${id}: its entries are the catalogue's, its parents entry-keys §3's, version 1`, () => {
+    it(`${id}: its entries are the catalogue's, its parents entry-keys §3's, its version (D16 bumps: masked.test.ts)`, () => {
       const e = est(id);
       expect(e.unit).toBe('incident-rates');
       expect([...e.entries].sort()).toEqual(catalogueKeys(id).sort());
       expect(e.parents).toEqual(parentsOf(key, rate));
-      expect(e.version).toBe(1);
+      expect(e.version).toBeGreaterThanOrEqual(1);
       expect(e.isolatedBy.trim().length).toBeGreaterThan(0);
       expect(e.blockBecause).toBeUndefined();
     });
