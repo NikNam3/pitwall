@@ -9,7 +9,7 @@ import { levelScale, sessionValue, termMembers, termVariance, type LapState } fr
 import { chainOrder, type DeepReadonly, type Estimator, type EstimatorId, type Observation, type ReadValue } from '@pitwall/engine/readers';
 import { expect } from 'vitest';
 import { heldName, type HeldOutRow } from '../../../src/profiles/check/held-out.ts';
-import { isHumanProfile, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainResult, type ChainSession } from '../../../src/profiles/learn/chain.ts';
+import { isHumanProfile, runChain, sessionName, STAGES, statOf, type ChainInput, type ChainResult, type ChainSession, type Stage } from '../../../src/profiles/learn/chain.ts';
 import { chainInput, declaredOf, field, ref, toySession, TRACK, withGenerated } from '../learn/support.ts';
 import { LEVEL_KEY, levelToys, PLANTED } from './fold-world.ts';
 
@@ -50,7 +50,25 @@ function observed(o: ReturnType<Estimator<unknown>['observe']>): { profile: Prof
   return out;
 }
 
-const roleOf = (p: ProfileId): HeldOutRow['role'] => (p.startsWith('driver:ai:') ? 'ai' : p.startsWith('driver:person:') ? 'human' : 'none');
+const POPULATION_KINDS: readonly string[] = ['trackPopulation', 'carPopulation', 'tyrePopulation', 'aiPopulation', 'driverDefaults'];
+
+/**
+ * A row's driver role as D12 labels it: an AI driver's 'ai', a person's 'human'; the AI driver population's 'ai',
+ * driver defaults' 'human', every other population's the stage of the frames observed; else 'none'.
+ */
+export const roleOf = (p: ProfileId, stage: Stage): HeldOutRow['role'] => {
+  if (p.startsWith('driver:ai:')) return 'ai';
+  if (p.startsWith('driver:person:')) return 'human';
+  let kind: string | null;
+  try {
+    kind = profileKindOf(p);
+  } catch {
+    kind = null;
+  }
+  if (kind === 'aiPopulation') return 'ai';
+  if (kind === 'driverDefaults') return 'human';
+  return kind !== null && POPULATION_KINDS.includes(kind) ? stage : 'none';
+};
 
 /** A learned value without its learning date (the check's rows carry none). */
 const undated = (v: ProfileValue): ProfileValue => {
@@ -205,7 +223,7 @@ export function rowsWith(
             const start = newSessionStart(input, fold, profile, at, d);
             if (start === undefined || obs.kind !== 'normal') continue;
             const { z, pit } = scoreOf(start, obs.value, obs.variance);
-            out.get(e.id)?.push({ held, profile, key, role: roleOf(profile), predicted: start.predicted, measured: known(obs.value, 0), z, pit });
+            out.get(e.id)?.push({ held, profile, key, role: roleOf(profile, stage), predicted: start.predicted, measured: known(obs.value, 0), z, pit });
           }
         }
       }

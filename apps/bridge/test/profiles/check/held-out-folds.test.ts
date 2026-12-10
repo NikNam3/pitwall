@@ -19,7 +19,7 @@ import { heldName, heldOutChain, heldOutChainOnThreads, type HeldOutChainResult 
 import { isHumanProfile, runChain, STAGES, statOf, type ChainInput, type ChainSession } from '../../../src/profiles/learn/chain.ts';
 import { chainInput } from '../learn/support.ts';
 import { toys, world } from './fold-world.ts';
-import { newSessionStart, PIT_TOL, scoreOf } from './held-oracle.ts';
+import { newSessionStart, PIT_TOL, roleOf, scoreOf } from './held-oracle.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The oracle: a from-scratch `runChain` per fold, the rows as `HeldOutRow` defines them
@@ -39,7 +39,6 @@ function observed(o: ReturnType<Estimator<unknown>['observe']>): { profile: Prof
   return out;
 }
 
-const roleOf = (p: ProfileId): string => (p.startsWith('driver:ai:') ? 'ai' : p.startsWith('driver:person:') ? 'human' : 'none');
 
 /**
  * The definition the check must keep: per held-out unit, `runChain` over every other session (none with no closed
@@ -83,7 +82,7 @@ function oracle(input: ChainInput, leave: 'session' | 'round'): { rows: Map<Esti
             const score = scoreOf(start, obs.value, obs.variance);
             const z = score.z.known ? score.z.value : null;
             const pit = score.pit.known ? score.pit.value : null;
-            rows.get(e.id)?.push({ held, profile, key, role: roleOf(profile), predicted, measured: obs.value, z, pit, rl });
+            rows.get(e.id)?.push({ held, profile, key, role: roleOf(profile, stage), predicted, measured: obs.value, z, pit, rl });
           }
         }
       }

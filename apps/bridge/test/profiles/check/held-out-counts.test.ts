@@ -8,7 +8,7 @@
 // log-rate varies by the model's own levels (a Student-t of scale τ_S, ν the hyper's; a small normal round level), its
 // events Poisson given its exposure. Synthetic sessions only (C84); every number planted.
 import { known, LEARN_HYPER_DEFAULTS, type EntryKey, type ProfileId, type ProfileValue, type ValueRef } from '@pitwall/domain';
-import { rateSessionValue } from '@pitwall/analysis';
+import { ageWeight, rateSessionValue } from '@pitwall/analysis';
 import type { Estimator } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { createRng } from '../../../../../packages/engine/src/util/rng.ts';
@@ -118,13 +118,16 @@ function countCdf(k: number, exposure: number, logMean: number, logSd: number, n
 
 const valueOf = (k: { known: boolean; value?: number }): number => (k.known ? (k.value as number) : Number.NaN);
 
+/** One (held session, driver)'s events and exposure, as the rate toy counts them, and the session's start time (ms). */
+type Cell = { n: number; e: number; at: number };
+
 /** Each (held session, driver)'s events and exposure, as the rate toy counts them. */
-function cellsOf(sessions: readonly ChainSession[]): Map<string, { n: number; e: number }> {
-  const out = new Map<string, { n: number; e: number }>();
+function cellsOf(sessions: readonly ChainSession[]): Map<string, Cell> {
+  const out = new Map<string, Cell>();
   for (const s of sessions)
     for (const l of s.slice.projection.laps) {
       const k = `${heldName(s.ref)} ${s.slice.association.aiDriver[l.carId as number] as string}`;
-      const c = out.get(k) ?? { n: 0, e: 0 };
+      const c = out.get(k) ?? { n: 0, e: 0, at: Date.parse(s.slice.startedAt) };
       c.e += 1;
       if ((l.lapTimeMs as number) === 1) c.n += 1;
       out.set(k, c);
@@ -132,14 +135,23 @@ function cellsOf(sessions: readonly ChainSession[]): Map<string, { n: number; e:
   return out;
 }
 
-/** The fold's rate of `driver` without `held` (the rate toy's estimate: (k + ½) / E, total rate / √(k + ½)). */
-function foldRate(cells: Map<string, { n: number; e: number }>, held: string, driver: ProfileId): ProfileValue {
+const DAY_MS = 86_400_000;
+
+/**
+ * The fold's rate of `driver` without `held` (the rate toy's estimate over its discounted statistic: (k + ½) / E, total
+ * rate / √(k + ½)), each training session's events and exposure weighted by the chain's age weight (R63; `ageWeight`,
+ * the days to the fold's newest training session, the AI half-life).
+ */
+function foldRate(cells: Map<string, Cell>, held: string, driver: ProfileId, halfLifeDays: number): ProfileValue {
+  const training = [...cells].filter(([name]) => !name.startsWith(`${held} `));
+  const newest = Math.max(...training.map(([, c]) => c.at));
   let k = 0;
   let e = 0;
-  for (const [name, c] of cells) {
-    if (!name.endsWith(` ${driver}`) || name.startsWith(`${held} `)) continue;
-    k += c.n;
-    e += c.e;
+  for (const [name, c] of training) {
+    if (!name.endsWith(` ${driver}`)) continue;
+    const w = ageWeight(Math.max(0, (newest - c.at) / DAY_MS), halfLifeDays);
+    k += w * c.n;
+    e += w * c.e;
   }
   const rate = (k + 0.5) / e;
   return pv(rate, rate / Math.sqrt(k + 0.5));
@@ -159,7 +171,7 @@ describe('heldOutChain: count entries get rows, scored by a randomised PIT (D2)'
       expect(c, `${row.held} ${row.profile}`).toBeDefined();
       expect(row.exposure, `${row.held} ${row.profile} exposure`).toBe(c?.e);
       expect(row.measured, `${row.held} ${row.profile} events`).toEqual(known(c?.n as number, 0));
-      const lambda = foldRate(cells, row.held, row.profile);
+      const lambda = foldRate(cells, row.held, row.profile, input.hyper.halfLifeAiDays);
       expect(valueOf(row.predicted.value), `${row.held} ${row.profile} E · λ̂`).toBeCloseTo((c?.e as number) * valueOf(lambda.value), 9);
     }
   });
@@ -167,7 +179,7 @@ describe('heldOutChain: count entries get rows, scored by a randomised PIT (D2)'
   it('the PIT lies between F(N − 1) and F(N) of the predictive (the fold\'s rate ± its total on the log scale, mixed over the round and session τ)', () => {
     for (const row of rows.slice(0, 60)) {
       const c = cells.get(`${row.held} ${row.profile}`) as { n: number; e: number };
-      const learned = foldRate(cells, row.held, row.profile);
+      const learned = foldRate(cells, row.held, row.profile, input.hyper.halfLifeAiDays);
       // the new session's start on the log-rate (R35; R43's rate level): the fold's λ̂, its total² the term variance
       const start = rateSessionValue(learned, learned.total ** 2, { tauRound: TAU.tauRound, tauSession: TAU.tauSession, nu: NU }, [], 'new');
       const logMean = Math.log(valueOf(start.value));
