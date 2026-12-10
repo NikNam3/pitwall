@@ -782,11 +782,12 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
     { WeekendRepository },
     tracks,
     { StaleSessions },
-    { committedTrackFiles, POPULATION_IDS },
+    { committedTrackFiles, declaredValue, holds, POPULATION_IDS },
     { ratingsFor },
     { heldOut, startValues },
     { checkReport, reportText },
     { readProfiles, resolvedOf },
+    { fileStatedOf },
   ] = await Promise.all([
     import('@pitwall/analysis'),
     import('../../features/index.generated.ts'),
@@ -801,6 +802,7 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
     import('../../profiles/check/held-out.ts'),
     import('../../profiles/check/report.ts'),
     import('../../profiles/check/resolved.ts'),
+    import('../../profiles/check/registry-chain.ts'),
   ]);
   const estimator = findEstimator(o.estimator, FEATURES.flatMap((f) => f.estimators ?? []));
   const root = dataRoot(io.env);
@@ -841,14 +843,24 @@ export async function run(positionals: string[], values: ProfilesValues, io: Cli
 
       // The values it reads and fixes, as resolved; with --from-neutral its own entries (its τ entries included) at their neutral start.
       const ids = new Set<ProfileId>([...POPULATION_IDS, ...sessions.flatMap((s) => profilesOf(s.slice.association as Association))]);
-      const resolved = resolvedOf(ids, readProfiles(root, ALL_ENTRIES, warn), {
+      const sources = {
         entries: ALL_ENTRIES,
         zeroPoints: ZERO_POINTS,
         tracks: committedTrackFiles(tracks.TRACKS_DIR, (trackId, dir) => tracks.loadTrackFile(trackId, dir)),
         ratings: ratingsFor(null).file,
-      });
+      };
+      const resolved = resolvedOf(ids, readProfiles(root, ALL_ENTRIES, warn), sources);
       const own = new Set([...estimator.entries, ...ALL_ENTRIES.filter((e) => e.estimator === estimator.id).map((e) => e.key)]);
-      const read = startValues(resolved, { fromNeutral: o.fromNeutral, neutralOf: (key) => (own.has(key) ? neutralOf(key) : undefined) });
+      const read = startValues(resolved, {
+        fromNeutral: o.fromNeutral,
+        neutralOf: (key) => (own.has(key) ? neutralOf(key) : undefined),
+        // a file-stated entry (R85): the value a committed track file states for the profile, the entry's range
+        fileValueOf: (profile, key) => {
+          const e = entryOf(key);
+          return e === undefined || !holds(e, profile) ? undefined : fileStatedOf(profile, declaredValue(e, profile, sources));
+        },
+        rangeOf: (key) => entryOf(key)?.range,
+      });
 
       const result = heldOut(estimator, sessions, o.leave, read, { config, hyper: LEARN_HYPER_DEFAULTS });
       const report = checkReport(result, {
