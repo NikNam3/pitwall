@@ -4,9 +4,10 @@
 // draws) and the unit's `<unit>-refined`, on toy estimators over real catalogue keys.
 import { describe, expect, it } from 'vitest';
 import { type ChainedValue, type Known, type LevelDraw, type ProfileValue, type ValueRef } from '@pitwall/domain';
-import { CalculatorRegistry, type CalculatorId, type DeepReadonly, type EngineView, type Estimator, type ProfileValues } from '@pitwall/engine/readers';
+import { asOfNow, CalculatorRegistry, type CalculatorId, type DeepReadonly, type EngineView, type Estimator, type ProfileValues } from '@pitwall/engine/readers';
 import { chainCovariance } from '../../../src/shared/estimation/index.ts';
 import {
+  asOfFormOf,
   rateSessionValue,
   refinedCalculator,
   refinedId,
@@ -240,6 +241,20 @@ describe('basis frames by seat and profile (R47; contract change 8)', () => {
     expect(at(round.round, 'driver:person:sam', 'driver-pace.offset').value).toEqual(D_VALUES['driver:person:sam']!['driver-pace.offset']!.value);
     // the seat that still matches (slot 0, {0, 10}) keeps its frames
     expect((round.observations[ref('driver:ai:5', 'driver-pace.offset')] ?? []).length).toBe(1);
+  });
+
+  it('a slot Participants never named reads the same seat live and as of: none, so it takes no basis frames (C62; one seat source, fixed.carKeys)', () => {
+    // slot 1's identity still matches DAY's seat {1, 11}, but no Participants packet named it
+    const view = refineView({ kind: 'qualifying', assoc: NOW, values: D_VALUES, basis: [DAY], unnamed: [1] });
+    const calc = roundCalculator(any(toyDriverPace()));
+    const form = asOfFormOf(calc);
+    if (form === undefined) throw new Error('the round calculator has no as-of form');
+    const live = value<RoundOutput>(calc.compute(view));
+    const asOf = value<RoundOutput>(form(asOfNow(view)) as Known<DeepReadonly<RoundOutput>>);
+    expect(live.observations).toEqual(asOf.observations);
+    expect(live.observations[ref('driver:person:sam', 'driver-pace.offset')] ?? []).toEqual([]);
+    // the named slot keeps its frames
+    expect((live.observations[ref('driver:ai:5', 'driver-pace.offset')] ?? []).length).toBe(1);
   });
 
   it("a basis session's car whose driver no role names leaves the reference (R49): its learned values are not in the view, never read around", () => {

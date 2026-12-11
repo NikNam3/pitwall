@@ -115,7 +115,7 @@ const noDataValue = (parent: ProfileValue, between: number, key: EntryKey, ctx: 
 };
 
 /** A track's value pulled toward the population's: `value`, `own` (the population fixed), the sensitivity to it, `total` by the chain. */
-const pulled = (pull: (parent: number) => { value: number; sd: number }, parent: ProfileValue, key: EntryKey, ctx: EstimatorCtx, sessions: readonly SessionRef[]): ProfileValue => {
+export const pulled = (pull: (parent: number) => { value: number; sd: number }, parent: ProfileValue, key: EntryKey, ctx: EstimatorCtx, sessions: readonly SessionRef[]): ProfileValue => {
   const p = numberOf(parent) as number;
   const at = pull(p);
   const h = 1e-4 * Math.max(Math.abs(p), parent.total, 1e-6);

@@ -404,7 +404,8 @@ export const association = (o: Partial<Association> = {}): Association => ({
  * open in the situation), its weekend phase (`kind`), the race-length setting of the live state, the profiles view
  * (`values` for every profile `assoc` names and the populations: C39), the basis and the upstream outputs. Each live
  * car slot's identity (team, race number) is `seats[slot]`, default `seatOf(slot)`: the seat the basis sessions give
- * that slot (C62: the same car across sessions by team and race number).
+ * that slot (C62: the same car across sessions by team and race number), named by Participants (`updatedAt.participants`,
+ * as a real view's) unless `unnamed` lists the slot: its identity stays, but no Participants packet named it.
  */
 export const refineView = (o: {
   laps?: LapRecord[];
@@ -419,6 +420,8 @@ export const refineView = (o: {
   delta?: EngineView['delta'];
   weekend?: number;
   seats?: readonly CarKey[];
+  /** Slots no Participants packet named (no `updatedAt.participants`): no seat (C62). */
+  unnamed?: readonly number[];
 }): EngineView => {
   const kind = o.kind ?? 'race';
   const view = engineView({
@@ -434,7 +437,9 @@ export const refineView = (o: {
   });
   const cars = view.live.cars.map((c, slot) => {
     const seat = o.seats?.[slot] ?? seatOf(slot);
-    return { ...c, identity: { ...c.identity, teamId: seat.teamId, raceNumber: seat.raceNumber } };
+    const named = !(o.unnamed ?? []).includes(slot);
+    const { participants: _none, ...rest } = c.updatedAt;
+    return { ...c, identity: { ...c.identity, teamId: seat.teamId, raceNumber: seat.raceNumber }, updatedAt: named ? { ...rest, participants: 0 } : rest };
   });
   return { ...view, live: { ...view.live, cars }, basis: o.basis === undefined ? undefined : basisOf(o.basis) };
 };

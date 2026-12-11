@@ -360,7 +360,7 @@ export const pulledValue = (own: Own, parent: ProfileValue, parentRef: ValueRef,
 };
 
 /** `own` pulled toward a zero point `zero` (exact: no spread, no sensitivity of its own), its read values' sensitivities through the pull's slope. */
-const pulledToZero = (own: Own, zero: number, tb: number, read: ReadValue, ctx: EstimatorCtx, df: number): ProfileValue => {
+export const pulledToZero = (own: Own, zero: number, tb: number, read: ReadValue, ctx: EstimatorCtx, df: number): ProfileValue => {
   const nu = ctx.hyper.nu;
   const at = (value: number) => tShrink({ value, se: own.se }, { mean: zero, tauBetween: tb }, nu);
   const p = at(own.value);
