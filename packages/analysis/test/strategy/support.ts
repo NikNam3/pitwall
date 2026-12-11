@@ -180,7 +180,8 @@ export function viewAtFrame(race: BuilderRace, frame: FrameNumber, spec: ViewSpe
   } as EngineView['situation'];
   const base: EngineView = {
     ...raw,
-    live: { ...raw.live, playerCar: player, ...(teammate === null ? { teammateCar: undefined } : { teammateCar: teammate }), cars } as EngineView['live'],
+    // the race runs on the committed track `TRACK` is (Zandvoort, 26): the run snapshot's track profile and its file defaults (Task D gap 1)
+    live: { ...raw.live, session: { ...raw.live.session, trackId: 26 }, playerCar: player, ...(teammate === null ? { teammateCar: undefined } : { teammateCar: teammate }), cars } as EngineView['live'],
     situation,
     history,
     track: spec.track ?? TRACK,
