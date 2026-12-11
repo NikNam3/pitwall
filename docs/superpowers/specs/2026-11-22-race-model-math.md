@@ -84,6 +84,8 @@ t = T_track + W_weekend + E_session + evo_track(session progress)      session e
 - **The standing start** (R82; run5 revision §2.1): on race laps 1 and 2 of a car that started from a grid slot (a `grid` fact, recorded at lights out, holds the slot), the start term replaces warm-up (`lapFormulaMs` adds it, so every consumer agrees, C43): lap 1 `race-start.lap1Ms + race-start.gridSlopeMs · (slot − 1)` plus the driver role's `race-start.driverMs` (its own start against the field's lap 1 at its slot); lap 2 `race-start.lap2Ms`. The game times lap 1 from lights out for every car, so lap 1 grows with grid slot. A pit-lane starter gets no slope and no `driverMs`. Learned against the full residual (no interaction term); at the simulator switch it replaces the interaction's hold on laps 1–2.
 - **A neutralised lap replaces the formula** (R83; run5 revision §2.2): under SC the queue's leader laps at `T_s · race-hazard.scPaceFactor`; a car behind laps at `T_s · race-hazard.scDeltaFactor` until it reaches its slot (`race-hazard.scQueueGapMs` behind the car ahead), then at the queue's pace; under VSC every car laps at `T_s · race-hazard.vscPaceFactor` (`T_s` = `T` at the race's session value, R88). No car, driver, tyre, fuel, evolution, wetness, difficulty, race-mode or damage term acts on a neutralised lap; wear and burn keep `wear-terms.neutralised.*`, `fuel.sc`, `.vsc`. A partly neutralised lap mixes the green formula and the neutralised lap by their time shares. One shared function `neutralisedLapMs` (`packages/analysis/src/shared/neutralised-lap/`) serves the closure, the refined calculators and, at the switch, the simulator (C43).
 - **The noise terms' field part** (R84; run5 revision §2.3): a lap's scatter around its prediction is a field entry with the field's levels times a driver entry relative to the field with the driver role's level (pace's pattern): `tyre-pace.fieldLapNoiseMs` × `tyre-pace.driverLapNoiseFactor`, `wear-factors.fieldLapNoise` × `wear-factors.driverLapNoiseFactor`, `fuel.fieldBurnNoise` × `fuel.driverBurnNoiseFactor`. The field entry's measure is the retired key's per-role statistic, pooled over the session's AI roles as the lap-count-weighted mean of the roles' log scatters; the driver factors are fitted in logs, so the AI field's mean log factor is 0 (1×). Racecraft has no field entry (its per-race shift is a dead `levelReads`, run5 revision §6 D11).
+- **The wet term until wet values are learned** (R92; simulator switch, A3 a): a slick lap adds `1 · w` (zero point `slick-wet-1`); an inter or wet lap is the **medium's** slick lap values plus `offset_type + slope_type · w`, the offsets (against medium) and the inter and wet slopes from config through one owner (`wetParamsOf`), until the wet estimators exist (E19, E20). `wet-pace.*` (κ_d included) is not read; the inter and wet profiles' other deferred values (wear factors, track corrections, warm-up) are read as points at their declared defaults, never drawn (§12).
+- **A simulated lap's scatter** (R91; simulator switch, Q7 a): a simulated green lap = the formula + (ε − E[ε]) (§2.7) + big events + retirement; no Gaussian σ, no lap-to-lap ρ. R84's lap noise stays a fitting and checking value, never drawn per lap.
 
 ### 2.2 Wear rate (in logs)
 
@@ -98,6 +100,7 @@ log wear = log(70/usableLife_k) + log factor_k + log track_k + log driver_d + dr
 - `factor_k` (tyre): the AI field's wear against the game's rate, in the model's one measure, the **mean of the four corners**: 0.56–0.69, median about 0.64 (research 26 §2; research 22's 0.86 is the worst corner, decision R3-Q4). `track_k`: the track's correction per compound, parent the track's overall correction, parent 1. `driver_d`: the driver's factor against the AI field (1×).
 - Inters also carry the heat term (`heatPerC` per °C of carcass above the reference; research 20).
 - The game's wear figure is the mean of the four corners; the model uses that one measure (research 23a, design §1). Between sessions the field factor moves about 6 % (τ 0.059 in logs against an SE of 0.013, research 26 §2): a session effect of wear, learned like `E`.
+- **Corner shares** (R90; simulator switch, Q6 a, A19 b): a corner's rate = the mean rate above × the corner's observed share of the set's wear (corner wear / mean wear; 1 before the set has worn). A future set inherits the car's observed shares on the same compound, else the fitted set's, else 1. The set's limit and the stint limit act on the worst corner: laps until max over corners of (mean × share) reaches the limit, one owner for the tyre-life bar, the simulator and the DP. Shares are observations, not entries.
 
 ### 2.3 Fuel
 
@@ -157,6 +160,7 @@ Wetting and drying rates are track entries (with weather inputs); the forecast e
 - **Big mistakes:** a classified event or a loss over 5 s (a measuring knob): a chance per lap (count over exposure) and a size distribution per driver; lasting damage continues as the damage term.
 - Mistakes stay out of the Gaussian noise that pace and wear are fitted under (research 24: asymmetric driver errors bias slopes).
 - Later: the awareness rating as the parent of an AI driver's incident rate (§5.5).
+- **Centred in the simulator** (R91): the lap terms predict the mean lap, so a simulated lap adds `ε − E[ε]`, `E[ε]` the family's mean at the driver role's scale and shape: the mean simulated green lap equals the formula, no lap is faster than the formula − `E[ε]`.
 
 ### 2.8 Interaction
 
@@ -367,12 +371,13 @@ AI driver:          p_d declared default = β_guess · (rating.pace_d − r_ref)
 person:             p_d declared default = the human default ± its spread (driver defaults)
 ```
 
-- **The rating is only a declared default** (R60; user, 2026-11-23): `β_guess` is a research figure (about 25 ms per rating point in push sessions, research 25 and 26) with an honest wide spread and its source; it is **not learned**. Learning moves each driver's `p_d` from its default with that driver's own push laps, and its race mode `m_d` (§5.3) holds the driver's own push-to-race translation, AI and persons alike. No rating term is in the lap formula.
+- **The rating is only a declared default** (R60; user, 2026-11-23): `β_guess` is a research figure (about 25 ms per rating point in push sessions, research 25 and 26) with an honest wide spread and its source; it is **not learned** (superseded by R89, below). Learning moves each driver's `p_d` from its default with that driver's own push laps, and its race mode `m_d` (§5.3) holds the driver's own push-to-race translation, AI and persons alike. No rating term is in the lap formula.
 - **What learning adds** to an AI driver's default: what the rating does not explain (for example Lawson faster than Hadjar against their ratings).
 - **C_c**: the team's AI laps minus their drivers' declared defaults (R60), compared across teams in the same session; `Σ_c C_c = 0` over all teams (§6.1). Because each AI driver is held near its rating, the car takes what both teammates share (the soft form of "δ sums to zero within a team").
 - **Humans:** `p_h` = the human's laps minus `S + C_c`. Cleanest with an AI teammate, whose laps carry the lobby's difficulty and the human's do not: `p_h = t_h − t_AI + p_AI + (δ_diff + δ_diff,AI) · (D − 90)` (outside review, 2026-11-22). A team change just works: `C_c` changes, `p_h` does not.
 - **Assumption that stays:** the rating effect is linear and the same in every car; if both of a team's AI drivers miss their ratings the same way, it is counted as car pace. Not separable without team changes; accepted.
 - `r_ref` (the reference rating): a builder's choice, for example the grid's mean pace rating; recorded with every value.
+- **β learned within teams** (R89; simulator switch, Q4 a; supersedes R60's "not learned"): `β` (`driver-pace.ratingGuess`) is a learned population value (`driver:ai-population`, kind 3, AI stage, estimator `driver-pace.rating-guess`), its parent the research `β_guess` ± its spread. Measured within teams, so car pace never enters it: per round and team, the AI teammates' push-pace difference against their rating difference. Chain order before `car-pace`: `C_c` (the team's AI laps minus its drivers' rating terms) and `p_d`'s AI parent `β · (rating.pace_d − r_ref)` read the same learned β; the ratings file is a parent layer as the track file's (R85). An AI driver first seen after the last learning run reads `β_guess` until the next learning run (B9 a).
 
 ### 5.3 Other driver entries
 
@@ -576,6 +581,7 @@ A joint fit over all stages, judged by held-out predictive score stage by stage 
 - **As fast as correct:** per mini-sector where the data allows.
 - Change within a session is modelled (evolution, wear with wetness); older laps weigh less only through the models' inputs.
 - Profiles never change during a session; an edit makes a new snapshot (below).
+- **As of a frame** (simulator switch, B1 a, plan Task Q): every refined and round calculator also has an as-of form over an `AsOfView` (the projection cut at the frame; the run snapshot, basis and association in force there; the session's fixed settings in place of live state), equal to the live output at that frame; pure, so a rewind needs nothing (C31, C33). The round outputs are frame-independent, computed once per input. The score job rebuilds each case's model through it; planning keeps R78's one scheduler pass.
 
 ## 11. Snapshots and replay
 
@@ -599,6 +605,12 @@ Integrated over layer 1, a term's session value has exactly R35's starting point
 - **Only `σ_own` enters layer 1:** the inherited part arrives through `s_ij · (draw_j − v̂_j)`. Adding it again through the total spread would count the earlier stage twice.
 - One seeded sub-stream per race index (C2). The strategy DP uses point values.
 - The forecasts are wide while values are amber or poorly learned, and narrow as learning and live data improve them; the whole-race spread is scored to check that width.
+- **Scales** (R93; A2 a, B5 a): a positive quantity whose range lies in [0, ∞) with learned value v̂ > 0 is drawn on the log scale, a `share` on the logit scale, the rest linear. A log-scale draw:
+  ```
+  draw = v̂ · exp(w − ½ σ_w²),   w = (σ_w / σ_lin) · (Σ_j s_ij · δ_j + σ_own · z),   σ_w² = log(1 + (σ_lin / v̂)²),   z normal
+  ```
+  `σ_lin` the value's linear total spread (the refined output's `total`): log-normal, moment-matched, mean v̂. A share by the same rule on the logit. `δ` handed on to later values and level members = draw − v̂, in the entry's unit. A log-scale value's round or session level combines as `v · exp(level / v̂)`, as count levels do, so no level takes it to 0 or below; a share's on the logit by the same rule. Additive values keep their Student-t.
+- **The drawn race model** (simulator switch): one drawn model per scenario, common to every candidate policy, built from the drawn values by the same builders as the point model (`raceModelOf`, C43). Deferred values (R31, R57) are never drawn: they enter as points at their declared defaults (R92).
 
 ## 13. Checking
 
