@@ -10,7 +10,7 @@ import { IN_SESSION_ROWS } from '../shared/car-status.ts';
 export type TyreModelEffect = {
   /** The car is in the session and has an entry; set by car-status, so a slot without its span has none (C17). */
   inSession?: boolean;
-  /** A human drives the car: its prior's k is the profile's or the human default, and the game simulates its temperatures (the heat term, research 20 §1). */
+  /** A human drives the car: what a fit was computed for (its driver role's values, read through `rolesOf`, C62c). */
   human?: boolean;
   /** The weekend phase is the race (no term differs by it: a rate has no lap-1 rule). */
   isRace?: boolean;
