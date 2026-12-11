@@ -110,6 +110,14 @@ Run5 revision §2–§3 (R82–R87). FIXRUN5 declared them in the catalogue; the
 | `<key>.fileCorrection`, for `<key>` = `pit-loss.laneMs.green`, `.vsc`, `.sc`, `pit-loss.inLapShare` | a learned correction of the committed file's statement (§3, R85; generated, the file layer rule above) | `pit-loss` | track | population | `track:population` | – | 3 | the entry's | factor (`inLapShare`: logOdds) | – | 1 ± 0.375 (neutral; `inLapShare`: 0 ± 1.5) (catalogue minimum range / 4: supervisor ruling 2026-12-10, confirmed by the user 2026-12-11, Q2 a) | 1× (`inLapShare`: 0) |
 | `<key>.fileTauBetween`, for the same `<key>` | the spread of filed tracks around their corrected file value (§3, R85; generated) | `pit-loss` | track | population | `track:population` | – | 3 | the entry's | as `<key>.tauBetween` | – | as `<key>.tauBetween`'s declared default | – |
 
+## Added by the simulator switch
+
+R94 (user, 2026-12-11). Declared in the catalogue by the simulator switch's Task J, with its generated τ keys by the rules above, and the file layer rule (a track-file default) where the track file holds the field.
+
+| Key | Meaning | Owner unit | Profile type | Scope | Holder | Frames | Kind | Estimator | Unit | Range | Declared default | Parents |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `pit-loss.stretchEnd` | where the pit-exit stretch ends, as the share of the out-lap's time before it: the new set's fresh offset counts only after it (math §2.4; R94) | `pit-loss` | track | each | – | – | 1 | `pit-loss.stretch-end` (one statistic per pit exit: `pitExitBoundaryOf` of any out-lap leaving the pit lane, race stops and garage out-laps alike) | share | [0, 1] | track file `defaults.pitStretchEndFraction` ± 0.03 where it holds one, else 0.10 ± 0.08 (research seed: the timing line lies in the pit lane, the exit shortly after it) | track = track:population · same; trackPopulation = null |
+
 ## 1. Keys
 
 | Key | Name in the design or math (section) | Owner unit | Profile type | Scope | Holder | Frames | Kind | Estimator |
