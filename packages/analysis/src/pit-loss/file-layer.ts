@@ -4,7 +4,8 @@
 // - a factor (the lane losses): the parent F · c, its slope in c F;
 // - an added log-odds (the share): the parent expit(logit F + c), its slope in c p(1 − p).
 // The file value reaches `estimate` as the track's declared default (its `prior`, as the snapshot resolved it from the
-// track file); a track whose file lacks it has none and takes the population's path.
+// track file, its source naming the file); a track whose file lacks it (its declared value then none, or an entry's
+// `otherwise`, which names no file: ruling Q4 a) takes the population's path.
 //
 // The fit (math §4.3): each filed track with data, its own data-only value o_t ± se_t, o_t = g(F_t, c) + u_t + e_t with
 // u_t ~ N(0, f_b²); c with its prior (the population's value of the correction as resolved, else its declared default)
@@ -20,6 +21,14 @@ import { gridPosterior } from '../shared/estimation/tau.ts';
 const TRACK_POPULATION: ProfileId = 'track:population';
 
 const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
+
+/**
+ * The number a committed file states in `v` (R85, ruling Q4 a): a declared value whose source names its file; `undefined`
+ * for any other value (an entry's `otherwise`, the track population's mean over the files, a learned or overridden one).
+ * Only such a value takes the file layer: here, learning's file parent and the rediscovery check's file-stated start.
+ */
+export const fileStatedNumber = (v: DeepReadonly<ProfileValue> | undefined): number | undefined =>
+  v !== undefined && v.source.kind === 'declared' && v.source.file !== undefined ? numberOf(v) : undefined;
 
 const logit = (p: number): number => Math.log(p / (1 - p));
 const expit = (x: number): number => 1 / (1 + Math.exp(-x));
@@ -117,8 +126,8 @@ function fitAt(rows: readonly Row[], fb: number, prior: Num, g: (f: Filed, c: nu
 }
 
 /**
- * The file layer of `key` (a file-defaulted track entry): the filed tracks (a known value of `key` in `prior` on the
- * track), the fit over those with data (`ownOf`: the data-only values in the entry's unit of the tracks named, their
+ * The file layer of `key` (a file-defaulted track entry): the filed tracks (a value of `key` in `prior` on the track
+ * that its file states, `fileStatedNumber`), the fit over those with data (`ownOf`: the data-only values in the entry's unit of the tracks named, their
  * level τs pooled over those tracks alone, so a track without a file value never moves the correction).
  */
 export function fileLayerOf(
@@ -140,7 +149,7 @@ export function fileLayerOf(
     : (f: Filed) => f.file;
   const filed = (id: ProfileId): Filed | undefined => {
     if (id === TRACK_POPULATION) return undefined;
-    const x = numberOf(prior(id, key));
+    const x = fileStatedNumber(prior(id, key));
     if (x === undefined) return undefined;
     // a share's file value outside (0, 1) has no log-odds: no file parent
     if (logOdds && !(x > 0 && x < 1)) return undefined;

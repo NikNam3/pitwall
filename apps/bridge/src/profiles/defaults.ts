@@ -230,8 +230,11 @@ export function declaredValue(entry: EntryDeclaration, id: ProfileId, sources: D
       : populationMean !== undefined && 'file' in declared
         ? `track files: mean of ${declared.field} over ${populationMean.n} files`
         : `${declared.from.kind}: ${declared.from.note}`;
+  // R85, ruling Q4 a: the source names the committed file only for a value that file states for this thing; never an
+  // `otherwise`, a rating default (a computation over the file) or the track population's mean (no one file states it)
+  const file = 'file' in declared && filed !== undefined && rating === undefined && populationMean === undefined ? declared.file : undefined;
   return {
     value, total: spread, own: spread, df: 0, spreadKind: 'parameter', sensitivities: {},
-    source: { kind: 'declared', from }, stale: false,
+    source: { kind: 'declared', from, ...(file !== undefined && { file }) }, stale: false,
   };
 }

@@ -19,3 +19,4 @@ export type PitLossOutput = PitLosses;
 export * from './entries.ts';
 export * from './estimators.ts';
 export * from './refined.ts';
+export { fileStatedNumber } from './file-layer.ts';
