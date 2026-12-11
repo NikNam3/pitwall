@@ -5,8 +5,8 @@
 import { known, unknown, type CarId, type CarKey, type ForecastSample, type FrameNumber, type GameSettings, type Known, type MachineId, type OpenSpan, type RaceLength, type SessionRef, type SessionTime, type Span } from '@pitwall/domain';
 import type { DeepReadonly } from '../util/deep-readonly.ts';
 import type { LiveState } from '../state/live-state.ts';
-import type { HistoryDelta, Projection } from '../log/types.ts';
-import { situationAt } from '../log/projection.ts';
+import type { HistoryDelta, LogLengths, Projection } from '../log/types.ts';
+import { projectionAsOf, projectionLengths, situationAt } from '../log/projection.ts';
 import type { Situation } from '../situations/situation.ts';
 import type { ProfileCtx, StoredDriverSession } from './profiles.ts';
 import type { CalculatorId, Dependency, EngineView } from './types.ts';
@@ -163,10 +163,41 @@ export function runAsOf(units: readonly AsOfUnit[], view: AsOfView): ReadonlyMap
  * `runAsOf` at each of `frames` (ascending), `view`'s projection and situation cut at each (`projectionAsOf`), with each
  * frame's `at` and run inputs: an incremental unit's accumulator is made by `init` at the first frame and then folds the
  * delta of the cut projection between consecutive frames (`update`), never made again; every other unit runs its form
- * at each frame. Equals `runAsOf` at every frame. Stub (simulator switch Task I, test phase).
+ * at each frame. A unit whose output `view.outputs` already holds is not run (as `runAsOf`). Equals `runAsOf` at every
+ * frame (C31.3: the fold equals `init` over the cut), as the cuts of one timeline only grow.
  */
-export function runAsOfSeries(_units: readonly AsOfUnit[], _view: AsOfView, _frames: readonly AsOfFrame[]): ReadonlyMap<CalculatorId, unknown>[] {
-  throw new Error('runAsOfSeries: not implemented yet (simulator switch Task I)');
+export function runAsOfSeries(units: readonly AsOfUnit[], view: AsOfView, frames: readonly AsOfFrame[]): ReadonlyMap<CalculatorId, unknown>[] {
+  const order = inReadsOrder(units);
+  const accs = new Map<CalculatorId, unknown>();
+  let before: LogLengths | undefined;
+  return frames.map((f) => {
+    const cut = projectionAsOf({ history: view.history, situation: view.situation }, f.frame);
+    const at: AsOfView = {
+      ...view,
+      history: cut.history,
+      situation: cut.situation,
+      frame: f.frame,
+      at: f.at,
+      ...(f.profiles !== undefined && { profiles: f.profiles }),
+      ...(f.basis !== undefined && { basis: f.basis }),
+    };
+    const after = projectionLengths(cut.history);
+    const delta: HistoryDelta = { before: before ?? after, after };
+    const outputs = new Map(view.outputs);
+    for (const unit of order) {
+      if (outputs.has(unit.id)) continue;
+      const v = { ...at, outputs };
+      if (unit.fold === undefined) {
+        outputs.set(unit.id, unit.asOf(v));
+        continue;
+      }
+      const acc = accs.has(unit.id) ? unit.fold.update(accs.get(unit.id), delta, v) : unit.fold.init(v);
+      accs.set(unit.id, acc);
+      outputs.set(unit.id, unit.fold.output(acc, v));
+    }
+    before = after;
+    return outputs;
+  });
 }
 
 /** When a stored session ended: the latest end of its spans (every span of a complete log is closed, C18), else 0. */
