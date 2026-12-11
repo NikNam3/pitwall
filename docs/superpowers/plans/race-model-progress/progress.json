@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-11T01:25+01:00",
+ "updated": "2026-12-11T11:53+01:00",
  "branch": "race-model/switch",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -442,49 +442,62 @@
     {
      "id": "SW-P0",
      "name": "Docs: R89–R93",
-     "state": "implement",
-     "updated": "2026-12-11T01:25+01:00"
+     "state": "merged",
+     "updated": "2026-12-11T02:04+01:00"
     },
     {
      "id": "SW-P1",
      "name": "Plain model types",
-     "state": "implement",
-     "updated": "2026-12-11T01:25+01:00"
+     "state": "merged",
+     "updated": "2026-12-11T02:04+01:00"
     },
     {
      "id": "SW-A",
      "name": "Wet term, ModelValues, grid slots",
-     "state": "todo"
+     "state": "merged",
+     "updated": "2026-12-11T04:03+01:00"
     },
     {
      "id": "SW-Q",
      "name": "Refined values as of a frame",
-     "state": "todo"
+     "state": "merged",
+     "updated": "2026-12-11T03:42+01:00"
     },
     {
      "id": "SW-R",
      "name": "ratingGuess learned",
-     "state": "todo"
+     "state": "merged",
+     "updated": "2026-12-11T04:15+01:00"
+    },
+    {
+     "id": "SW-K",
+     "name": "No throw on unknown reads (C3)",
+     "state": "merged",
+     "updated": "2026-12-11T04:21+01:00"
     },
     {
      "id": "SW-B",
      "name": "Builders, raceModelOf, stop laps",
-     "state": "todo"
+     "state": "done",
+     "updated": "2026-12-11T08:49+01:00"
     },
     {
      "id": "SW-C",
      "name": "Simulator on the model",
-     "state": "todo"
+     "state": "implement",
+     "updated": "2026-12-11T11:53+01:00"
     },
     {
      "id": "SW-D",
      "name": "Starting point, strategy input",
-     "state": "todo"
+     "state": "implement",
+     "updated": "2026-12-11T11:53+01:00"
     },
     {
      "id": "SW-T",
      "name": "Old recordings, bridge ports",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T05:18+01:00"
     },
     {
      "id": "SW-W",
@@ -499,27 +512,38 @@
     {
      "id": "SW-F",
      "name": "Stop-cost readers",
-     "state": "todo"
+     "state": "implement",
+     "updated": "2026-12-11T11:53+01:00"
     },
     {
      "id": "SW-G",
      "name": "tyre-model on profiles",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T07:53+01:00"
     },
     {
      "id": "SW-H",
      "name": "Interaction, noise, hazard",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T11:50+01:00"
     },
     {
      "id": "SW-U",
      "name": "Stop-cost displays",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T11:50+01:00"
+    },
+    {
+     "id": "SW-I",
+     "name": "Refined units incremental (user 11 Dec: replaces the per-trigger recompute)",
+     "state": "test",
+     "updated": "2026-12-11T11:53+01:00"
     },
     {
      "id": "SW-S1",
      "name": "Score: as-of rebuild",
-     "state": "todo"
+     "state": "review",
+     "updated": "2026-12-11T08:57+01:00"
     },
     {
      "id": "SW-S2",
@@ -563,5 +587,5 @@
    ]
   }
  ],
- "eta": "Simulator switch running overnight from 11 Dec (approved rev 4). Branch race-model/switch stays off main until the one Euler run confirms it. Now: P0 docs, P1 types; next wave A, Q, R."
+ "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Merged: P0, P1, A, Q, R, K, B. New task I (user 11 Dec): the refined units become incremental (replacing the per-trigger recompute), so the score job meets its budget. Now: I test, C/D/F implement. Usage limit 09:45-11:30 paused C and D."
 }
