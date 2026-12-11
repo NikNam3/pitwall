@@ -20,7 +20,7 @@ import {
 } from '../../src/index.ts';
 import { engineView } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
-import { learned } from '../shared/refine/support.ts';
+import { fromScratch, learned } from '../shared/refine/support.ts';
 import {
   AI_POPULATION,
   aiDriverOf,
@@ -94,7 +94,7 @@ const runUnit = (view: EngineView): DeepReadonly<DriverPaceRefined> => {
   const outputs = withLevels(view.outputs);
   for (const e of ESTIMATORS()) {
     outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
-    outputs.set(refinedId(e.id), refinedCalculator(e, { live: DRIVER_PACE_LIVE }).compute({ ...view, outputs }));
+    outputs.set(refinedId(e.id), fromScratch(refinedCalculator(e, { live: DRIVER_PACE_LIVE }), { ...view, outputs }));
   }
   const out = driverPaceRefinedCalculator.compute({ ...view, outputs });
   if (!out.known) throw new Error(`driver-pace-refined unknown: ${out.reason}`);
@@ -164,7 +164,7 @@ describe('driver-pace-refined (M8: unitRefinedCalculator over the unit’s estim
     expect(DRIVER_PACE_LEVEL_CALCULATORS.filter((c) => c.id.startsWith('refined:')).length).toBeGreaterThan(0);
     for (const calc of DRIVER_PACE_LEVEL_CALCULATORS) {
       const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
-      const out = calc.compute(guarded) as { known: boolean };
+      const out = fromScratch(calc, guarded) as { known: boolean };
       expect(out.known, calc.id).toBe(true);
       outputs = new Map([...outputs, [calc.id, out]]);
     }

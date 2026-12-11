@@ -4,25 +4,24 @@
 // the old sets (every race recording of `fixtures/index.json`; the seven determinism recordings).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import * as analysis from '@pitwall/analysis';
 import {
   CROSSOVER,
   CROSSOVER_CONFIG,
-  crossoverCalculator,
-  degradationCalculator,
   LAP_CLASSES_CONFIG,
   LAP_OVERVIEW,
-  lapOverviewCalculator,
   PIT_LOSS,
   pitLossCalculator,
-  trackWetnessCalculator,
   type CrossoverOutput,
   type LapOverviewOutput,
   type PitLossOutput,
 } from '@pitwall/analysis';
-import { currentLaps, unknown, type LapRecord, type PitStopRecord } from '@pitwall/domain';
-import { CalculatorRegistry, Scheduler, situationOf, type DeepReadonly, type EngineState, type StepResult } from '@pitwall/engine';
+import { currentLaps, known, trackDataOf, unknown, type Association, type LapRecord, type PitStopRecord, type RunSnapshot, type RunSnapshots } from '@pitwall/domain';
+import { CalculatorRegistry, Scheduler, situationOf, type Calculator, type DeepReadonly, type EngineState, type EngineView, type StepResult } from '@pitwall/engine';
 import { expect, it } from 'vitest';
-import { IDLE_FEED, NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../test-support/builders/index.ts';
+import { IDLE_FEED, NO_DRIVERS, NO_PRIORS } from '../../../../test-support/builders/index.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
+import { loadTrackFile, TRACKS_DIR } from '../../src/track-files/load.ts';
 import { describeWithFixture, FIXTURES, type FixtureName } from '../../../../test-support/fixtures.ts';
 import { topicStreamHash } from '../../src/pipeline/stream-hash.ts';
 import { replayScheduled } from '../fixtures/engine-replay.ts';
@@ -55,6 +54,23 @@ export const DETERMINISM_GROUPS = {
   others: ['raceSingapore', 'raceZandvoortOnline', 'practiceZandvoortUidReuse'],
 } as const satisfies Record<string, readonly FixtureName[]>;
 
+/** Every calculator and analysis `@pitwall/analysis` exports, by id: the scheduler runs only what the needed units read. */
+const EVERY_CALCULATOR: readonly Calculator[] = [
+  ...new Map(
+    (Object.values(analysis) as unknown[])
+      .filter((v): v is Calculator => typeof v === 'object' && v !== null && 'kind' in v && (v.kind === 'quick' || v.kind === 'incremental'))
+      .map((c) => [c.id, c]),
+  ).values(),
+];
+
+/** The empty run snapshot (`withDeclaredProfiles`) as the scheduler takes it: one snapshot, its start association the view's. */
+function declaredRunOf(parts: Pick<EngineView, 'live' | 'situation' | 'history'>): RunSnapshots | null {
+  const profiles = withDeclaredProfiles({ ...parts, profiles: unknown('notApplicable') } as Pick<EngineView, 'live' | 'situation' | 'history' | 'profiles'>).profiles;
+  if (!profiles.known) return null;
+  const { snapshot, association, values } = profiles.value;
+  return { start: snapshot, startAt: null, snapshots: { [snapshot]: { fingerprint: snapshot, values: values as RunSnapshot['values'], start: association as Association } } };
+}
+
 const { maxNeutralisedMs } = LAP_CLASSES_CONFIG.defaults;
 const { line110 } = CROSSOVER_CONFIG.defaults;
 
@@ -68,8 +84,10 @@ const { line110 } = CROSSOVER_CONFIG.defaults;
 // SP4.1b spec 3.2, 3.4, 6.1 (plan Task 13): the real-data check of `lap-overview` and `crossover` as properties over every
 // race recording at the session's end, since `crossover` spans several laps and fits no segment (C84; user ruling in the
 // plan review, 2026-11-06). Only properties, no fact of a recording (C84). After the replay's last frame a scheduler that
-// needs both units (and `pit-loss`, which `crossover` reads) runs them on the final view: a newly needed unit runs at once
-// against the current view (C49); all three are quick or equal from scratch (C31.3).
+// needs both units, with every calculator the package exports registered (so `stop-cost` and the refined calculators
+// `crossover` reads, simulator switch Task F), runs them on the final view with the empty run snapshot's declared defaults
+// (`withDeclaredProfiles`, a recording without a snapshot sidecar; C62a) and the session's committed track file (C62b): a
+// newly needed unit runs at once against the current view (C49); each is quick or equal from scratch (C31.3).
 //
 // One replay per race serves both: `pit-loss` scheduled on every frame, and the long-run units on its last step.
 /** The pit-loss and long-run checks over the races of one group, each race replayed once. */
@@ -130,10 +148,13 @@ export function racesAcceptance(group: readonly FixtureName[]): void {
         expect(last).toBeDefined();
         if (last === undefined) return;
         state = last.state;
-        const scheduler = new Scheduler(CalculatorRegistry.build([pitLossCalculator, lapOverviewCalculator, degradationCalculator, trackWetnessCalculator, crossoverCalculator]), { freezeOutputs: true });
+        const scheduler = new Scheduler(CalculatorRegistry.build(EVERY_CALCULATOR), { freezeOutputs: true });
         scheduler.setNeeded([LAP_OVERVIEW, CROSSOVER]);
         const { changed, delta } = last;
-        const scheduled = scheduler.run({ live: state, situation: situationOf(state), history: state.history, changed, delta, basis: state.basis, feed: IDLE_FEED, config: {}, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES, track: unknown('notApplicable') });
+        const situation = situationOf(state);
+        const trackFile = loadTrackFile(state.session.trackId, TRACKS_DIR);
+        const track = trackFile.known ? known(trackDataOf(trackFile.value), 0) : trackFile;
+        const scheduled = scheduler.run({ live: state, situation, history: state.history, changed, delta, basis: state.basis, feed: IDLE_FEED, config: {}, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: declaredRunOf({ live: state, situation, history: state.history }), track });
         expect(scheduled.errors).toEqual([]);
         expect(scheduled.ran).toEqual(expect.arrayContaining([LAP_OVERVIEW, CROSSOVER]));
         overview = scheduled.outputs.get(LAP_OVERVIEW) as LapOverviewOutput;

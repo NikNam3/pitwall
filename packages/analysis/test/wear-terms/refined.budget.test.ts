@@ -3,12 +3,13 @@
 // sessions loaded) and each round calculator ≤ 150 ms per run (three full basis sessions). Each figure is the best of
 // several warm passes, so machine load cannot flake it (docs/testing.md 6). The timer is in this test only.
 import { known, type LapRecord } from '@pitwall/domain';
-import type { EngineView } from '@pitwall/engine/readers';
+import type { Calculator, EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { WEAR_TERMS_ESTIMATORS } from '../../src/wear-terms/estimators.ts';
 import * as REFINED from '../../src/wear-terms/refined.ts';
 import { refinedId, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
 import { basisOf, learned, merged, stored } from '../shared/refine/support.ts';
 import { IDS, SC, VSC, declaredValues, pick } from './support.ts';
 
@@ -34,7 +35,7 @@ const viewAt = (frame: number, outputs?: ReadonlyMap<string, unknown>): EngineVi
 const refinedOf = (id: string) => {
   const c = (Object.values(REFINED) as unknown[]).find((x) => typeof x === 'object' && x !== null && (x as { id?: unknown }).id === refinedId(id));
   if (c === undefined) throw new Error(`wear-terms/refined.ts exports no refined calculator of ${id}`);
-  return c as { compute(view: EngineView): unknown };
+  return c as Calculator;
 };
 
 const best = (run: () => void): number => {
@@ -65,9 +66,7 @@ describe('wear-terms refinement budgets (E13)', () => {
       const views = frames.map((f) => viewAt(f, new Map([[roundId(e.id), roundOut]])));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedOf(id);
-      const ms = best(() => {
-        for (const v of views) calc.compute(v);
-      }) / views.length;
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, new Map([[roundId(e.id), roundOut]])), views, PASSES) / views.length;
       console.info(`[wear-terms budget] refined:${id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);

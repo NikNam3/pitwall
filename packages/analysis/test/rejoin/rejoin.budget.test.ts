@@ -1,7 +1,8 @@
 // `rejoin`'s per-frame budget (SP4.3d spec §6.5, §8; SP4.3d1 Task 7 row 6): `rejoin` runs on every frame, so on the
 // long race (`test-support/builders`, 70 laps, 20 cars) at lap 35 its `compute` takes at most TARGET_MS per frame,
-// averaged over the frames of the lap. `gaps` and `pit-loss` are its upstream outputs, computed once per frame outside
-// the timer (`gaps` from scratch, `pit-loss` the built races' losses). Without the read-counting proxy; each pass counts
+// averaged over the frames of the lap. `gaps`, `stop-cost` and the lane values' sources are its upstream outputs,
+// computed once per frame outside the timer (`gaps` from scratch, `stop-cost` the built races' stops, simulator switch
+// Task F). Without the read-counting proxy; each pass counts
 // its best of several warm passes, so machine load cannot flake it (docs/testing.md 6). The timer is in this test only.
 // The answers are the other rejoin tests'.
 import { carId } from '@pitwall/domain';
@@ -10,10 +11,9 @@ import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { gapsCalculator } from '../../src/gaps/calculator.ts';
 import { GAPS } from '../../src/gaps/index.ts';
-import { PIT_LOSS } from '../../src/pit-loss/index.ts';
 import { rejoinCalculator } from '../../src/rejoin/calculator.ts';
 import type { RejoinOutput } from '../../src/rejoin/index.ts';
-import { pitLosses } from './field.ts';
+import { rejoinUpstream } from './field.ts';
 
 const LAP = 35;
 const PASSES = 6;
@@ -26,13 +26,8 @@ describe('rejoin budget', () => {
     const views: EngineView[] = race.framesOfLap(LAP).map((frame) => {
       const view = race.viewAt(frame);
       const gaps = gapsCalculator.output(gapsCalculator.init(view), view);
-      return {
-        ...view,
-        outputs: new Map<string, unknown>([
-          [GAPS, gaps],
-          [PIT_LOSS, pitLosses()],
-        ]),
-      };
+      const stops = rejoinUpstream(view.live.cars.map((c) => c.id));
+      return { ...view, profiles: stops.profiles, outputs: new Map<string, unknown>([[GAPS, gaps], ...stops.outputs]) };
     });
     expect(views.length).toBeGreaterThan(0);
     expect(views[0]!.live.cars.filter((c) => c.timing.lap > 1).length).toBeGreaterThanOrEqual(20);

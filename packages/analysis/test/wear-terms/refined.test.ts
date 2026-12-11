@@ -11,7 +11,7 @@ import { WEAR_TERMS_ESTIMATORS } from '../../src/wear-terms/estimators.ts';
 import * as REFINED from '../../src/wear-terms/refined.ts';
 import { WEAR_TERMS_REFINED, wearTermsRefinedCalculator, type WearTermsRefined } from '../../src/wear-terms/refined.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
-import { driverSpan, learned, merged, refineView } from '../shared/refine/support.ts';
+import { driverSpan, fromScratch, learned, merged, refineView } from '../shared/refine/support.ts';
 import { DRYING, FIELD, FRAMES_PER_LAP, HEAT, IDS, SC, VSC, assocOf, carLaps, declaredValues, periodSpans, weatherOf, withFactors, type Period } from './support.ts';
 
 const NU = 1000;
@@ -62,7 +62,7 @@ const refined = (view: EngineView): DeepReadonly<WearTermsRefined> => {
   for (const e of WEAR_TERMS_ESTIMATORS) {
     const round = roundCalculator(e).compute({ ...view, outputs });
     outputs = new Map([...outputs, [roundId(e.id), round]]);
-    const live = refinedOf(e.id).compute({ ...view, outputs });
+    const live = fromScratch(refinedOf(e.id), { ...view, outputs });
     outputs = new Map([...outputs, [refinedId(e.id), live]]);
   }
   const out = wearTermsRefinedCalculator.compute({ ...view, outputs }) as Known<DeepReadonly<WearTermsRefined>>;
@@ -162,7 +162,7 @@ describe('wear-terms-refined (M8 unitRefinedCalculator over the SC and VSC estim
       const calc = refinedOf(id);
       const roundOut = roundCalculator(e).compute(view);
       const guarded = guardedView({ ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) }, calc.reads, { unit: calc.id });
-      expect((calc.compute(guarded) as Known<unknown>).known).toBe(true);
+      expect((fromScratch(calc, guarded) as Known<unknown>).known).toBe(true);
     });
   }
 

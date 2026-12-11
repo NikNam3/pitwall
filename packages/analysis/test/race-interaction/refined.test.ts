@@ -12,7 +12,7 @@ import { RACE_INTERACTION_ESTIMATORS, RACE_INTERACTION_LIVE } from '../../src/ra
 import { raceInteractionRefinedCalculator } from '../../src/race-interaction/refined.ts';
 import { RACE_INTERACTION_ZONES, raceInteractionZonesCalculator } from '../../src/race-interaction/zones-calculator.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId, sessionValue, type LiveOutput, type RoundOutput } from '../../src/shared/refine/index.ts';
-import { learned, NU_NORMAL, num } from '../shared/refine/support.ts';
+import { fromScratch, learned, NU_NORMAL, num } from '../shared/refine/support.ts';
 import { associationOf, DIFFICULTY_KEY, estimatorOf, everyNth, PASS_DIFFICULTY, PASS_TRACK, passProjection, RACECRAFT, RACECRAFT_KEY, type Pair } from './estimator-support.ts';
 
 /** In chain order: racecraft reads the pass difficulty's session value. */
@@ -85,7 +85,7 @@ const runAll = (view: EngineView, zonesView: EngineView = view) => {
     const e = est(id);
     const roundOut = roundCalculator(e).compute({ ...view, outputs });
     outputs = new Map([...outputs, [roundId(id), roundOut]]);
-    const liveOut = refinedCalculator(e, specOf(id)).compute({ ...view, outputs });
+    const liveOut = fromScratch(refinedCalculator(e, specOf(id)), { ...view, outputs });
     outputs = new Map([...outputs, [refinedId(id), liveOut]]);
     out[id] = { round: value<RoundOutput>(roundOut), live: value<LiveOutput>(liveOut) };
   }
@@ -146,7 +146,7 @@ describe('this session moves the levels (R35, R40)', () => {
       const calc = refinedCalculator(est(id), specOf(id));
       expect(calc.reads).toContainEqual({ calculator: RACE_INTERACTION_ZONES });
       const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
-      expect(calc.compute(guarded).known).toBe(true);
+      expect(fromScratch(calc, guarded).known).toBe(true);
     });
   }
 });

@@ -24,9 +24,11 @@ const F = feedId('live');
 const ZANDVOORT = 26;
 /** The record of the segment (1778 records) before which the test acts. */
 const EDIT_AT = 800;
+/** A key `degradation` registers through `definePriors` (range 0 to 1000 ms per lap); `pit-loss`'s went (Task F). */
+const KEY = 'degradation.nuMsPerLap.medium';
 const DRY: CalibrationSet = {
   id: 'dry', trackId: ZANDVOORT, name: 'Dry', createdAt: '2026-10-01T20:00:00.000Z', sources: [],
-  overrides: { 'pitLoss.ms.green': 21_500 }, lastUsedAt: '2026-10-02T20:00:00.000Z', preferred: false,
+  overrides: { [KEY]: 60 }, lastUsedAt: '2026-10-02T20:00:00.000Z', preferred: false,
 };
 const at = { trackId: ZANDVOORT, setId: 'dry' };
 
@@ -117,13 +119,13 @@ describe('serve: a calibration edit reaches the running session (C62a, C76)', { 
     expect(await live.send('create', { kind: 'calibration.set.create', trackId: ZANDVOORT, name: 'Wet' })).toMatchObject({ ok: true });
     expect(await live.send('copy', { kind: 'calibration.set.copy', ...at, name: 'Dry copy' })).toMatchObject({ ok: true });
     // a rejected edit changes nothing (C73)
-    expect(await live.send('bad', { kind: 'calibration.override.set', ...at, key: 'pitLoss.ms.green', value: 1 })).toMatchObject({ ok: false, reason: 'invalid' });
+    expect(await live.send('bad', { kind: 'calibration.override.set', ...at, key: KEY, value: 2_000 })).toMatchObject({ ok: false, reason: 'invalid' });
     live.push(EDIT_AT, EDIT_AT + 50);
     await live.activeMatches({ known: true, value: { setId: 'dry', snapshot: start, picked: false } });
     expect(live.active().every((value) => value.known && value.value.snapshot === start)).toBe(true);
 
     // an edit of the set in use: the run switches to the set's new snapshot, as a pick does
-    expect(await live.send('edit', { kind: 'calibration.override.set', ...at, key: 'pitLoss.ms.green', value: 24_000 })).toMatchObject({ ok: true });
+    expect(await live.send('edit', { kind: 'calibration.override.set', ...at, key: KEY, value: 80 })).toMatchObject({ ok: true });
     const edited = live.store.snapshotOf(ZANDVOORT, 'dry')?.fingerprint;
     expect(edited).toBeDefined();
     expect(edited).not.toBe(start);
@@ -171,7 +173,7 @@ describe('serve: a calibration edit reaches the running session (C62a, C76)', { 
     const start = live.store.snapshotOf(ZANDVOORT, 'dry')?.fingerprint;
     expect(start).toBeDefined();
     await live.activeMatches({ known: true, value: { setId: 'dry', snapshot: start, picked: false } });
-    expect(await live.send('edit', { kind: 'calibration.override.set', ...at, key: 'pitLoss.ms.green', value: 24_000 })).toMatchObject({ ok: true });
+    expect(await live.send('edit', { kind: 'calibration.override.set', ...at, key: KEY, value: 80 })).toMatchObject({ ok: true });
     const edited = live.store.snapshotOf(ZANDVOORT, 'dry')?.fingerprint;
     live.push(EDIT_AT, live.total);
     await live.activeMatches({ known: true, value: { setId: 'dry', snapshot: edited, picked: true } });

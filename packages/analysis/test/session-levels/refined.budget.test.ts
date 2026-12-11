@@ -11,6 +11,7 @@ import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
 import { SESSION_LEVELS_ESTIMATORS } from '../../src/session-levels/estimators.ts';
 import { SESSION_LEVELS_LIVE } from '../../src/session-levels/refined.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
 import { basisOf, openDriverSpan, seatOf } from '../shared/refine/support.ts';
 import {
   AI_POPULATION,
@@ -138,10 +139,7 @@ describe('session-levels refinement budgets', () => {
       const views = frames.map((f) => viewAt(f, outputs));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(e, { live: SESSION_LEVELS_LIVE });
-      const ms =
-        best(() => {
-          for (const v of views) calc.compute(v);
-        }) / views.length;
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, outputs), views, PASSES) / views.length;
       console.info(`[session-levels budget] refined:${e.id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);

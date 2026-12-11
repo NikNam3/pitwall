@@ -3,7 +3,7 @@
 // CHECKSPEED): every registered estimator, its priors every value's declared default (`fromNeutral`: each entry's
 // neutral start, a game-stated one kept), its config and exclusions the data dir's (its `config.json`, its profile
 // files' excluded sessions).
-import { ALL_ENTRIES, entryOf, neutralOf } from '@pitwall/analysis';
+import { ALL_ENTRIES, entryOf, fileStatedNumber, neutralOf } from '@pitwall/analysis';
 import { LEARN_HYPER_DEFAULTS, type EntryKey, type ProfileId, type ProfileValue, type SessionRef } from '@pitwall/domain';
 import { loadFeatureConfig, type FeatureConfig } from '../../feature-config.ts';
 import { FEATURES } from '../../features/index.generated.ts';
@@ -60,11 +60,12 @@ export function registryChain(o: RegistryChainArgs & { warn: (text: string) => v
 }
 
 /**
- * The value a committed file states for `profile` (R85): a track's own declared default where its track file holds one;
- * never the population's (the mean over the files is no file's statement) nor a track without a file value.
+ * The value a committed file states for `profile` (R85): a track's own declared default where its track file states one
+ * (its source names the file, ruling Q4 a); never the population's (the mean over the files is no file's statement), a
+ * track without a file value, nor one holding its entry's `otherwise` (R94).
  */
 export const fileStatedOf = (profile: ProfileId, declared: ProfileValue): ProfileValue | undefined =>
-  profile.startsWith('track:') && profile !== 'track:population' && declared.value.known ? declared : undefined;
+  profile.startsWith('track:') && profile !== 'track:population' && fileStatedNumber(declared) !== undefined ? declared : undefined;
 
 /** A fold thread's chain (`FoldWork.moduleHref`'s export): the same input, its warnings already given by the main thread. */
 export function chainWork(args: RegistryChainArgs): Omit<ChainInput, 'sessions' | 'stats'> {

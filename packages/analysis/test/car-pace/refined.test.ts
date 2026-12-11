@@ -8,7 +8,7 @@ import { createRng, type DeepReadonly, type EngineView, type Estimator, type Pro
 import { CAR_PACE_ESTIMATORS, CAR_PACE_LEVEL_CALCULATORS, CAR_PACE_LIVE, CAR_PACE_REFINED, carPaceRefinedCalculator, refinedCalculator, refinedId, roundCalculator, roundId, type CarPaceRefined } from '../../src/index.ts';
 import { engineView } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
-import { learned } from '../shared/refine/support.ts';
+import { fromScratch, learned } from '../shared/refine/support.ts';
 import { basisOf, CAR_POPULATION, carValues, KEY, LIVE, merged, MY_TEAM, pushSession, storedOf, TAU_BETWEEN, TEAMS } from './support.ts';
 
 type AnyEstimator = Estimator<unknown>;
@@ -49,7 +49,7 @@ const runUnit = (view: EngineView): DeepReadonly<CarPaceRefined> => {
   const outputs = new Map<string, unknown>(view.outputs);
   for (const e of ESTIMATORS()) {
     outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
-    outputs.set(refinedId(e.id), refinedCalculator(e, { live: CAR_PACE_LIVE }).compute({ ...view, outputs }));
+    outputs.set(refinedId(e.id), fromScratch(refinedCalculator(e, { live: CAR_PACE_LIVE }), { ...view, outputs }));
   }
   const out = carPaceRefinedCalculator.compute({ ...view, outputs });
   if (!out.known) throw new Error(`car-pace-refined unknown: ${out.reason}`);
@@ -115,7 +115,7 @@ describe('car-pace-refined (M8: unitRefinedCalculator over the car block)', () =
     expect(CAR_PACE_LEVEL_CALCULATORS.filter((c) => c.id.startsWith('refined:')).length).toBe(1);
     for (const calc of CAR_PACE_LEVEL_CALCULATORS) {
       const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
-      const out = calc.compute(guarded) as { known: boolean };
+      const out = fromScratch(calc, guarded) as { known: boolean };
       expect(out.known, calc.id).toBe(true);
       outputs = new Map([...outputs, [calc.id, out]]);
     }

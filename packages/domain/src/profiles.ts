@@ -82,12 +82,19 @@ export type EntryDeclaration = {
   /**
    * The entry's one declared default (C62a): its value and spread when nothing is learned or overridden, the same for
    * every profile of the type, except that a value a committed file holds per thing comes from that thing's file (C62b):
-   * a track's from its track file, an AI driver's from the ratings file; a thing whose file lacks it gets
-   * `unknown('notApplicable')`. Differences between kinds (AI against human) are learned, never declared.
+   * a track's from its track file, an AI driver's from the ratings file; a thing whose file lacks it gets the entry's
+   * `otherwise` where declared (R94), else `unknown('notApplicable')`. Differences between kinds (AI against human) are learned, never declared.
    */
   declared:
     | { value: Known<number>; spread: number; from: { kind: 'game' | 'literature' | 'research' | 'neutral'; note: string } }
-    | { file: 'track' | 'ratings'; field: string; spread: number; from: { kind: 'file'; note: string } }
+    | {
+        file: 'track' | 'ratings';
+        field: string;
+        spread: number;
+        from: { kind: 'file'; note: string };
+        /** The default of a thing whose file lacks the field (R94), with its own spread and source. */
+        otherwise?: { value: Known<number>; spread: number; from: { kind: 'research' | 'literature' | 'neutral' | 'game'; note: string } };
+      }
     /** The grid's mean of a ratings-file field (`ratings.paceRef`, r_ref: R70; review L9). */
     | { ratingsMean: 'pace'; spread: number; from: { kind: 'ratingsMean'; field: 'pace'; note: string } }
     /**
@@ -122,7 +129,8 @@ export type EntryDeclaration = {
   conditions: readonly (typeof CONDITIONS)[number][];
 };
 export type ValueSource =
-  | { kind: 'declared'; from: string }
+  /** `file`: the committed file the value comes from (C62b); absent for a declared value no file states (an entry's `otherwise` included, R94): only a file's value takes the file layer (R85). */
+  | { kind: 'declared'; from: string; file?: 'track' | 'ratings' }
   | {
       kind: 'learned';
       /** Each session it learned from with its statistic's fingerprint (math §9.2, §9.3). */

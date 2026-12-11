@@ -13,7 +13,8 @@ import { zandvoortTrack } from '../../../../test-support/track.ts';
 import { RACE_INTERACTION_ESTIMATORS, RACE_INTERACTION_LIVE } from '../../src/race-interaction/estimators.ts';
 import { RACE_INTERACTION_ZONES, raceInteractionZonesCalculator } from '../../src/race-interaction/zones-calculator.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
-import { learned } from '../shared/refine/support.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
+import { fromScratch, learned } from '../shared/refine/support.ts';
 import { DIFFICULTY_KEY, estimatorOf, PASS_DIFFICULTY, RACECRAFT, RACECRAFT_KEY } from './estimator-support.ts';
 
 const PASSES = 5;
@@ -117,7 +118,7 @@ const upstreamAt = (id: string, frame: number): Map<string, unknown> => {
   if (id !== RACECRAFT) return outputs;
   const up = estimatorOf(RACE_INTERACTION_ESTIMATORS, PASS_DIFFICULTY);
   outputs.set(roundId(PASS_DIFFICULTY), roundCalculator(up).compute(viewAt(frame, outputs)));
-  outputs.set(refinedId(PASS_DIFFICULTY), refinedCalculator(up, RACE_INTERACTION_LIVE[PASS_DIFFICULTY] as Parameters<typeof refinedCalculator>[1]).compute(viewAt(frame, outputs)));
+  outputs.set(refinedId(PASS_DIFFICULTY), fromScratch(refinedCalculator(up, RACE_INTERACTION_LIVE[PASS_DIFFICULTY] as Parameters<typeof refinedCalculator>[1]), viewAt(frame, outputs)));
   return outputs;
 };
 
@@ -141,10 +142,8 @@ describe('race-interaction budgets', () => {
       const views = frames.map((f) => viewAt(f, new Map<string, unknown>([...upstreamAt(id, f), [roundId(id), roundOut]])));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(e, spec);
-      const ms =
-        best(() => {
-          for (const v of views) calc.compute(v);
-        }) / views.length;
+      const before = viewAt((frames[0] as number) - 1, new Map<string, unknown>([...upstreamAt(id, frames[0] as number), [roundId(id), roundOut]]));
+      const ms = bestPasses(calc, before, views, PASSES) / views.length;
       console.info(`[race-interaction budget] refined:${id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 300_000);

@@ -2,7 +2,10 @@
 // R61–R65, R71; C31, C62a): `lane-loss-green|vsc|sc` (a track's lane loss per condition: F7's stretch against the field
 // over routine stops only, per M3's `stopCondition`), `in-lap-share-noise` (one stop's scatter of its in-lap share around
 // its session's share, round 2 ruling Q1 A) and `in-lap-share` (the stretch's part before the timing line over the lane
-// loss). Each a track's term with its own level (kind 1, the field's; R62 for the share and its noise).
+// loss). Each a track's term with its own level (kind 1, the field's; R62 for the share and its noise). And
+// `stretch-end` (R94): where the pit-exit stretch ends, the share of the out-lap before its first mini-sector boundary
+// after the car leaves the pit lane, from every pit exit a session of any kind shows (`shared/pit-stretch`); it reads
+// nothing, its own statistic (the sessions' exits), file-defaulted like the share.
 //
 // The chain: the lane noise (`lane-noise`, run5 revision §2.4: a race's lane losses, each condition around its own
 // centre, their robust spread pooled), the lane losses (reading the track's lane noise for the cutoff and the variance),
@@ -40,7 +43,7 @@ import {
   type SessionRef,
   type ValueRef,
 } from '@pitwall/domain';
-import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import type { DeepReadonly, Estimator, EstimatorCtx, MembershipSource, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf, FILE_LAYER_SUFFIXES, isTrackFiled } from '../shared/entries/index.ts';
 import {
   HUBER_PROPOSAL_2,
@@ -58,6 +61,7 @@ import {
   type TauPrior,
 } from '../shared/estimation/index.ts';
 import { stopStretches } from '../shared/pit-stretch/index.ts';
+import { exitBoundariesOf, pitExitsOf } from '../shared/pit-stretch/exit-boundary.ts';
 import { stopClasses, stopCondition, type StopCondition } from '../shared/slices/index.ts';
 import { PIT_LOSS_BEHAVIOUR } from './behaviour.ts';
 import { fileLayerOf } from './file-layer.ts';
@@ -72,6 +76,9 @@ const SHARE_KEY = 'pit-loss.inLapShare';
 const SHARE_ID = 'pit-loss.in-lap-share';
 const SHARE_NOISE_KEY = 'pit-loss.inLapShare.noise';
 const SHARE_NOISE_ID = 'pit-loss.in-lap-share-noise';
+
+const STRETCH_END_KEY = 'pit-loss.stretchEnd';
+const STRETCH_END_ID = 'pit-loss.stretch-end';
 
 const LANE_NOISE_KEY = 'pit-loss.laneMs.noise';
 const LANE_NOISE_ID = 'pit-loss.lane-noise';
@@ -90,8 +97,18 @@ const isBoxStop = (kind: string): boolean => PIT_LOSS_BEHAVIOUR[ACTIVITY]?.[kind
 /** One routine stop's raw stretch values: its condition, its lane loss, its part before the line (stationary time out), the driver whose σ_stop sets its cutoff. */
 type StopValues = { condition: StopCondition; laneMs: number; inLapMs: number | null; driver: ProfileId };
 
-/** One race: its ref, its round (`SessionSlice.round`, C62: never its weekend id), its age weight, its track and its routine stops. */
-type SessionStops = { ref: SessionRef; round: string; weight: number; track: ProfileId; stops: readonly StopValues[] };
+/**
+ * One pit exit's stretch end (R94): its boundary's share of the lap before it (`shared/pit-stretch`) and that share's
+ * sampling variance from the clean laps' ratios at the boundary, spread² / n with the spread Huber's proposal 2 (ruling
+ * B a), on n − 1 degrees of freedom.
+ */
+type ExitValues = { share: number; variance: number; df: number };
+
+/**
+ * One session: its ref, its round (`SessionSlice.round`, C62: never its weekend id), its age weight, its track, its
+ * routine stops (a race's, the lane losses' and the share's) and its pit exits (any session's, the stretch end's).
+ */
+type SessionStops = { ref: SessionRef; round: string; weight: number; track: ProfileId; stops: readonly StopValues[]; exits: readonly ExitValues[] };
 
 /** The statistic: the sessions in the order combined (raw values: mergeable where a median is not, math §8.2). */
 export type PitLossStat = readonly SessionStops[];
@@ -180,7 +197,31 @@ function measureStops(slice: DeepReadonly<SessionSlice>): PitLossStat {
     const own = (lapsOfCar.get(stop.carId) ?? []).filter((l) => l.lapNumber === stop.lap || l.lapNumber === stop.lap + 1);
     stops.push({ condition: stopCondition(stop, own), laneMs: s.laneMs, inLapMs, driver });
   }
-  return [{ ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.round, weight: 1, track: a.track, stops }];
+  return [{ ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.round, weight: 1, track: a.track, stops, exits: [] }];
+}
+
+/** The session kinds whose pit exits teach the stretch end (R94: a race's stops, practice's and qualifying's garage out-laps). */
+const EXIT_KINDS: readonly string[] = ['race', 'practice', 'qualifying'];
+
+/**
+ * One session's pit exits (R94): every out-lap that leaves the pit lane (`pitExitsOf`), each with its boundary's share
+ * and that share's sampling variance (`ExitValues`), from `shared/pit-stretch` (C43); an exit whose boundary no crossing
+ * locates, no clean lap measures or whose clean laps show no spread has none. A session of a kind that teaches it is
+ * named even without an exit.
+ */
+function measureExits(slice: DeepReadonly<SessionSlice>): PitLossStat {
+  if (!EXIT_KINDS.includes(slice.kind)) return [];
+  const source = { history: slice.projection } as unknown as MembershipSource;
+  const exits: ExitValues[] = [];
+  for (const b of exitBoundariesOf(source, pitExitsOf(source))) {
+    if (!b.known) continue;
+    const n = b.value.ratios.length;
+    const spread = huberSpread(b.value.ratios);
+    // a boundary whose clean laps show no spread (one lap, or all alike) has no sampling variance: no value (ruling B a)
+    if (!(spread > 0)) continue;
+    exits.push({ share: b.value.share, variance: (spread * spread) / n, df: n - 1 });
+  }
+  return [{ ref: { sessionUid: slice.ref.sessionUid, weekendId: slice.ref.weekendId }, round: slice.round, weight: 1, track: slice.association.track, stops: [], exits }];
 }
 
 /** The statistic's algebra (math §8.1): concatenation; `subtract` removes the last sessions; `discount` scales each session's age weight. */
@@ -310,6 +351,8 @@ type Spec = {
   reads: readonly string[];
   /** The estimator's version (D16: bumped whenever its `measure` or an input of its observation changes). */
   version: number;
+  /** The statistic of one session (`measureStops` unless given). */
+  measure?: (slice: DeepReadonly<SessionSlice>) => PitLossStat;
   /** The session's own observation for its track (`read`: the learned values it applies), or none (also when `read` gives none of a value it needs). */
   own(s: SessionStops, read: Reader): Own | null;
   /** Every learned value `own` reads for this session. */
@@ -419,6 +462,21 @@ const shareNoiseOwn = (s: SessionStops, read: Reader): Own | null => {
   return { value: spread, variance: (HUBER_PROPOSAL_2.variance * spread * spread) / (n - 1), df: n - 1, sensitivities };
 };
 
+/**
+ * The stretch end's session observation (R94): the median of the session's pit exits' boundary shares; its variance the
+ * mean of their sampling variances (exits at one boundary share one measurement, so they add no precision; ruling B a),
+ * its degrees of freedom the fewest of theirs. None without an exit. Reads nothing.
+ */
+const stretchEndOwn = (s: SessionStops): Own | null => {
+  if (s.exits.length === 0) return null;
+  return {
+    value: median(s.exits.map((x) => x.share)),
+    variance: s.exits.reduce((sum, x) => sum + x.variance, 0) / s.exits.length,
+    df: Math.min(...s.exits.map((x) => x.df)),
+    sensitivities: {},
+  };
+};
+
 const SPECS: readonly Spec[] = [
   {
     id: LANE_NOISE_ID,
@@ -459,6 +517,17 @@ const SPECS: readonly Spec[] = [
     version: 1,
     own: shareOwn,
     readRefs: (s) => [...new Set([...s.stops.filter((x) => x.inLapMs !== null).map((x) => refOf(s.track, laneKey(x.condition))), refOf(s.track, SHARE_NOISE_KEY)])],
+  },
+  {
+    id: STRETCH_END_ID,
+    key: STRETCH_END_KEY,
+    isolatedBy:
+      "one pit exit (any out-lap that leaves the pit lane: a race stop's, a practice or qualifying garage out-lap): the out-lap's first mini-sector boundary after the car leaves the pit lane, as the share of the lap's time before it over the session's clean laps (`shared/pit-stretch`); per session the median over its exits, its variance the clean laps' ratios' spread² / n (Huber's proposal 2)",
+    reads: [],
+    version: 1,
+    measure: measureExits,
+    own: stretchEndOwn,
+    readRefs: () => [],
   },
 ];
 
@@ -794,7 +863,7 @@ function pitLossEstimator(spec: Spec): Estimator<PitLossStat> {
       ...Object.fromEntries(each.map((k) => [k, { track: k === key && filed ? { file: true as const } : { profile: TRACK_POPULATION, key: k }, trackPopulation: null }])),
       ...Object.fromEntries(population.map((k) => [k, { trackPopulation: null }])),
     },
-    measure: (slice) => measureStops(slice),
+    measure: (slice) => (spec.measure ?? measureStops)(slice),
     empty: [],
     combine,
     subtract,

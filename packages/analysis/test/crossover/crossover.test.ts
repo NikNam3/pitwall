@@ -1,6 +1,9 @@
 // `crossover` (spec 3.4, B8, B9): the field's lap times per tyre type against our car's, the dry reference, the 110 %
 // line, our %, the first car on another type faster than us and the laps a switch takes to pay back. Builder data;
-// every case runs through the guarded view (C41); race only (C14), the weekend phase from its open span.
+// every case runs through the guarded view (C41); race only (C14), the weekend phase from its open span. The payback's
+// loss is our car's whole green stop (simulator switch Task F; C43: `stop-cost`'s values through `stopLapsMs` against
+// the green laps, never `pit-loss`'s blend), its source the green lane value's (review A15); the payback cases run on
+// the race model's values (`../rejoin/stop-model.ts`: the declared run snapshot with its refined outputs).
 import {
   carId,
   known,
@@ -9,12 +12,9 @@ import {
   type ActualCompound,
   type Crossover,
   type CrossoverLap,
-  type EstimateSource,
   type Known,
   type LapRecord,
   type Ms,
-  type PitLosses,
-  type PitLossEstimate,
   type Span,
   type TrackWetness,
   type WeekendPhase,
@@ -25,7 +25,9 @@ import { describe, expect, it } from 'vitest';
 import { crossoverCalculator } from '../../src/crossover/calculator.ts';
 import { CROSSOVER, CROSSOVER_CONFIG } from '../../src/crossover/index.ts';
 import { PIT_LOSS } from '../../src/pit-loss/index.ts';
+import { STOP_COST } from '../../src/stop-cost/index.ts';
 import { lap, neutralisation, RACE_PHASES } from '../../../../test-support/builders/index.ts';
+import { laneBy, laneSource, levelsBy, plants, warmupBy, withStopModel, type Plant } from '../rejoin/stop-model.ts';
 import { guardedQuick, PRACTICE, QUALIFYING, RACE, situatedView } from '../situated.ts';
 
 const calc = guardedQuick(crossoverCalculator);
@@ -68,18 +70,6 @@ const DRY_REF_LAPS = (): LapRecord[] => [
   L(3, 11, 92_500),
 ];
 
-/** The source of the green pit loss (`pit-loss`'s badge). */
-const LOSS_SOURCE: EstimateSource = { kind: 'session', sessionShare: 1, parts: '3 stops' };
-
-/** One condition's pit-loss estimate. */
-const estimate = (lossMs: Known<Ms>, source: EstimateSource = LOSS_SOURCE): PitLossEstimate => ({ lossMs, inLapShare: unknown('notReceived'), stationaryMedianMs: known(2_500, 0), sessionStops: 3, source });
-
-/** `pit-loss`'s output with this green loss (VSC and SC unknown). */
-const pitLosses = (green: Known<Ms> = known(21_000, 0)): PitLosses => ({
-  conditions: { green: estimate(green), vsc: estimate(unknown('insufficientData')), sc: estimate(unknown('insufficientData')) },
-  stops: [],
-});
-
 /**
  * `track-wetness`'s output with the dry reference `dryRefMs` (SP4.3c Task 14, O3: crossover reads its dry reference
  * from it); the rest is a dry track. Default: no dry reference yet.
@@ -93,24 +83,21 @@ const wetnessWith = (dryRefMs: Known<Ms> = unknown('insufficientData')): TrackWe
   slickScale: unknown('insufficientData'),
 });
 
-/** The view of a session holding `laps` (sorted by completion), closed session-phase spans, `pit-loss`'s and `track-wetness`'s outputs and a phase. */
-function view(
-  laps: LapRecord[],
-  o: { phase?: WeekendPhase; spans?: Span[]; loss?: PitLosses; wetness?: TrackWetness; teammate?: number; config?: EngineView['config'] } = {},
-): EngineView {
+/** The view of a session holding `laps` (sorted by completion), closed session-phase spans, `track-wetness`'s output and a phase. */
+function view(laps: LapRecord[], o: { phase?: WeekendPhase; spans?: Span[]; wetness?: TrackWetness; teammate?: number; config?: EngineView['config'] } = {}): EngineView {
   const spans: Record<string, Span[]> = {};
   for (const span of o.spans ?? []) (spans[span.machine] ??= []).push(span);
   const v = situatedView({
     phase: o.phase ?? RACE,
     history: { laps: [...laps].sort((a, b) => a.completedAt - b.completedAt), spans },
-    outputs: new Map<string, unknown>([
-      [PIT_LOSS, o.loss ?? pitLosses()],
-      [TRACK_WETNESS, o.wetness ?? wetnessWith()],
-    ]),
+    outputs: new Map<string, unknown>([[TRACK_WETNESS, o.wetness ?? wetnessWith()]]),
     config: o.config ?? {},
   });
   return o.teammate === undefined ? v : { ...v, live: { ...v.live, teammateCar: carId(o.teammate) } };
 }
+
+/** `view(laps)` with the race model's values (our car a person's, the rest AI) planted by `plant`, and `stop-cost`'s output on them. */
+const modelView = (laps: LapRecord[], plant?: Plant): EngineView => withStopModel(view(laps), { human: [US], ...(plant !== undefined && { plant }) });
 
 /** Our car's crossover in `v`. */
 const ours = (v: EngineView, car = US): Crossover => {
@@ -135,13 +122,15 @@ const INSUFFICIENT = unknown('insufficientData');
 const NOT_APPLICABLE = unknown('notApplicable');
 
 describe('crossover calculator', () => {
-  it('is the quick calculator `crossover` per frame over laps, identity, pit-loss, weekend-phase and session-phase-race', () => {
+  it('is the quick calculator `crossover` per frame over laps, identity, stop-cost, weekend-phase and session-phase-race', () => {
     expect(crossoverCalculator.id).toBe(CROSSOVER);
     expect(crossoverCalculator.kind).toBe('quick');
     expect(crossoverCalculator.cadence).toBe('frame');
     expect(crossoverCalculator.reads).toEqual(
-      expect.arrayContaining(['laps', 'identity', { calculator: PIT_LOSS }, 'spans:weekend-phase', 'spans:session-phase-race']),
+      expect.arrayContaining(['laps', 'identity', { calculator: STOP_COST }, 'spans:weekend-phase', 'spans:session-phase-race']),
     );
+    // the payback's loss is stop-cost's (C43, simulator switch Task F): pit-loss's blend is no longer read
+    expect(crossoverCalculator.reads).not.toContainEqual({ calculator: PIT_LOSS });
     // SP4.3c Task 14 (O3): the dry reference is track-wetness's
     expect(crossoverCalculator.reads).toEqual(expect.arrayContaining([{ calculator: TRACK_WETNESS }]));
   });
@@ -235,7 +224,7 @@ describe('crossover calculator', () => {
   });
 
   // 7
-  it('payback: the green pit loss over our latest green lap minus the fastest other type`s latest median', () => {
+  it('payback: our whole green stop over our latest green lap minus the fastest other type`s latest median', () => {
     // inters: lap 11 median 99 000 (older), lap 12 median 97 100 (latest); we are on slicks at 98 800 on lap 12
     const inters = (lap12: [number, number, number]) => [
       L(7, 11, 99_000, 'inter'),
@@ -244,15 +233,47 @@ describe('crossover calculator', () => {
       L(9, 12, lap12[2], 'inter'),
     ];
     const laps = [...DRY_REF_LAPS(), OUR_LAP_12(), ...inters([97_000, 97_100, 97_300])];
-    const c = ours(view(laps));
-    expect(lapOf(c, 12).inter).toMatchObject({ known: true, value: 97_100 });
+    const base = ours(modelView(laps));
+    expect(lapOf(base, 12).inter).toMatchObject({ known: true, value: 97_100 });
+    // the stop moves the payback one for one (below), so a lane loss planted 21 000 − the stop gives a 21 000 ms stop
+    const stopMs = valueOf(base.payback).laps * (98_800 - 97_100);
+    const c = ours(modelView(laps, laneBy('green', 21_000 - stopMs)));
     const payback = valueOf(c.payback);
     expect(payback.laps).toBeCloseTo(12.35, 2);
-    expect(payback.lossSource).toEqual(LOSS_SOURCE);
+    // the green lane value's source (review A15): the declared run snapshot's
+    expect(payback.lossSource).toMatchObject({ kind: 'profile', value: 'declared' });
     // inters slower than us: no other type is faster
-    expect(ours(view([...DRY_REF_LAPS(), OUR_LAP_12(), ...inters([99_000, 99_100, 99_300])])).payback).toEqual(NOT_APPLICABLE);
-    // the green pit loss unknown
-    expect(ours(view(laps, { loss: pitLosses(unknown('insufficientData')) })).payback).toEqual(INSUFFICIENT);
+    expect(ours(modelView([...DRY_REF_LAPS(), OUR_LAP_12(), ...inters([99_000, 99_100, 99_300])])).payback).toEqual(NOT_APPLICABLE);
+    // the green lane loss unknown: the payback carries the reason (C3)
+    const none: Plant = (_profile, key, v) => (key === 'pit-loss.laneMs.green' ? { ...v, value: unknown('notApplicable') } : v);
+    expect(ours(modelView(laps, none)).payback.known).toBe(false);
+  });
+
+  // Simulator switch Task F (reviews A1, A15; R87; C43): the payback's loss is our car's whole green stop, `stopLapsMs`
+  // over `stop-cost`'s values for its driver role against the green laps: the lane loss, the mixture's mean stationary
+  // time and the out-lap's remainder (the new set's lap-1 warm-up whole, review A1); each term planted where every
+  // reader reads it moves the stop one for one. Here we are on inters and the slicks are faster: the new set a slick.
+  describe('payback: the whole green stop (simulator switch Task F)', () => {
+    const OUR_INTER = L(US, 12, 99_800, 'inter');
+    /** Our lap 12 on inters 99 800, the slicks' lap 12 median 97 800: a 2 000 ms gain per lap. */
+    const LAPS = (): LapRecord[] => [...DRY_REF_LAPS(), OUR_INTER, L(1, 12, 97_700), L(2, 12, 97_800), L(3, 12, 97_900)];
+    const stopOf = (plant?: Plant): number => valueOf(ours(modelView(LAPS(), plant)).payback).laps * 2_000;
+
+    it('moves one for one with the green lane loss and with the mean stationary time; the VSC and SC lanes not', () => {
+      const base = stopOf();
+      expect(stopOf(laneBy('green', 1_000)) - base).toBeCloseTo(1_000, 6);
+      expect(stopOf(levelsBy(500)) - base).toBeCloseTo(500, 6);
+      expect(stopOf(plants(laneBy('vsc', 4_000), laneBy('sc', 4_000)))).toBeCloseTo(base, 6);
+    });
+
+    it("holds the out-lap's remainder: the new set's lap-1 warm-up counts whole (the loss to pit exit leaves it out)", () => {
+      expect(stopOf(warmupBy(700)) - stopOf()).toBeCloseTo(700, 6);
+    });
+
+    it("the source names the green lane value's resolution", () => {
+      const overridden = laneSource('green', { kind: 'override', note: 'test: set by hand' });
+      expect(valueOf(ours(modelView(LAPS(), overridden)).payback).lossSource).toMatchObject({ kind: 'profile', value: 'override' });
+    });
   });
 
   // 8
@@ -307,7 +328,7 @@ describe('crossover calculator', () => {
     expect(() => calc.compute(view([...DRY_REF_LAPS(), OUR_LAP_12(), L(7, 12, 97_000, 'inter')], { spans: [neutralisation()] }))).not.toThrow();
   });
 
-  it('holds its behaviour table (C44): session-phase-race suspended excluded, every other kind {}; weekend-phase race computed, the rest notApplicable', async () => {
+  it('holds its behaviour table (C44): session-phase-race suspended excluded, every other kind {}; weekend-phase race computed, the rest notApplicable; the whole stop by driver role and pit exit', async () => {
     // `pending` is no weekend-phase kind (no span yet, C14): it has no row and reads as the race (row 11)
     const index = (await import('../../src/crossover/index.ts')) as Record<string, unknown>;
     const kinds = SPAN_DECLARATIONS.find((d) => d.machine === 'session-phase-race')!.kinds;
@@ -320,6 +341,10 @@ describe('crossover calculator', () => {
         qualifying: { isRace: false, notApplicable: true },
         none: { isRace: false, notApplicable: true },
       },
+      // the payback's whole stop (simulator switch Task F): the stop of the car's driver role (C62c), and a crossing in
+      // the pit lane or the garage lies before pit exit
+      'car-driver': { ai: { stopRole: 'aiDriver' }, human: { stopRole: 'humanDriver' } },
+      'car-location': { track: {}, pitLane: { pitExit: true }, garage: { pitExit: true } },
     });
   });
 
