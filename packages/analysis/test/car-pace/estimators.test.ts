@@ -2,7 +2,7 @@
 // R42, R46, R49, R58, R60, R63; C62a, C86): `car-pace.offset`, kind 2, the car block over every car profile: each team's
 // AI laps in push sessions only (practice, qualifying; R58) against the field reference (the other cars' laps in a
 // race-clock window, each against its full learned prediction, the other teams' cars at their prior: R42, R46, R49),
-// minus each of its AI drivers' declared default `β_guess · (rating.pace − r_ref)` as a fixed number (R60); Σ C_c = 0
+// minus each of its AI drivers' rating term `β · (rating.pace − r_ref)` at the learned β it reads (R89); Σ C_c = 0
 // over the ten teams exactly (`car-sum-0`), My Team's car outside the set; each residual a fraction of the read T
 // (`session-levels.base`, ruling E11 Q2 b: TRULE), never of the session's median lap. Through `checkEstimator` (its
 // observe properties included), then the row's own tests.
@@ -100,8 +100,13 @@ const pushes = (seed: number, offsets: Readonly<Record<ProfileId, number>>, o: P
   ];
 };
 
-/** The entries the AI drivers' rating default rests on (R60, R70): β_guess, r_ref and the driver's pace rating. */
+/** The entries the AI drivers' rating term rests on (R70, R89): β, r_ref and the driver's pace rating. */
 const RATING_INPUTS = ['driver-pace.ratingGuess', 'ratings.paceRef', 'ratings.pace'] as const;
+/** The game-stated ones among them (spread 0): r_ref and the pace rating. */
+const GAME_STATED_INPUTS = ['ratings.paceRef', 'ratings.pace'] as const;
+/** β's estimator (R89) and β as a sensitivity names it. */
+const RATING_GUESS_ID = 'driver-pace.rating-guess';
+const BETA_REF = 'driver:ai-population|driver-pace.ratingGuess';
 
 /** A copy of the rating default's formula: something times a difference against a reference (`β * (r - rRef)`). */
 const RATING_FORMULA = /\*\s*\(\s*[\w.]+\s*-\s*[\w.]*[Rr]ef\b/;
@@ -141,9 +146,9 @@ describe('car-pace estimator: the declaration (P0 catalogue; entry keys §1, §3
     for (const k of e.entries) expect(e.parents[k], k).toEqual(doc[k]);
   });
 
-  it('reads tyre-pace.* and track-evolution.fuel-evolution (the row); no levelReads (kind 2: no level)', () => {
+  it('reads tyre-pace.*, track-evolution.fuel-evolution (the row) and the learned β, driver-pace.rating-guess (R89: chain order before car-pace); no levelReads (kind 2: no level)', () => {
     const e = E();
-    expect([...e.reads].sort()).toEqual([...TYRE_PACE_IDS, FUEL_EVOLUTION_ID].sort());
+    expect([...e.reads].sort()).toEqual([...TYRE_PACE_IDS, FUEL_EVOLUTION_ID, RATING_GUESS_ID].sort());
     expect(e.levelReads ?? []).toEqual([]);
   });
 
@@ -241,10 +246,10 @@ describe('car-pace estimator: which sessions teach (R58; design §4)', () => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-describe('car-pace estimator: the AI drivers’ declared defaults (R60)', () => {
+describe('car-pace estimator: the AI drivers’ rating terms at the learned β (R89; R60, R70)', () => {
   const offsets = plantedOffsets(createRng(31));
 
-  it('the estimate holds car values only: no driver profile, no rating, no β_guess, no driver-pace value is learned', () => {
+  it('the estimate holds car values only: no driver profile, no rating, no β, no driver-pace value is learned', () => {
     const out = estimateOf(pushes(32, offsets, { myTeam: true }));
     for (const [profile, byKey] of Object.entries(out)) {
       expect(profile.startsWith('car:'), profile).toBe(true);
@@ -252,7 +257,7 @@ describe('car-pace estimator: the AI drivers’ declared defaults (R60)', () => 
     }
   });
 
-  it('the declared defaults are subtracted as fixed numbers: team 3’s drivers rated 10 above r_ref (laps faster by β_guess · 10) give their car the value drivers at r_ref give', () => {
+  it('the rating terms are subtracted at the read β: team 3’s drivers rated 10 above r_ref (laps faster by β · 10) give their car the value drivers at r_ref give', () => {
     const team3 = new Set([AI_DRIVERS[6], AI_DRIVERS[7]]);
     const rated = (d: ProfileId): number => (team3.has(d) ? R_REF + 10 : ratingOf(d));
     const atRef = (d: ProfileId): number => (team3.has(d) ? R_REF : ratingOf(d));
@@ -262,36 +267,52 @@ describe('car-pace estimator: the AI drivers’ declared defaults (R60)', () => 
     sameCars(high, ref, 1e-5);
   });
 
-  it('the subtracted default is the declared one, never the learned push pace: snapshot values of team 3’s driver-pace.offset far from their defaults move no car', () => {
+  it('the subtracted term is the rating term, never the learned push pace: snapshot values of team 3’s driver-pace.offset far from their defaults move no car', () => {
     const sessions = pushes(34, offsets);
     const learnedFar = merged(VALUES, Object.fromEntries([AI_DRIVERS[6]!, AI_DRIVERS[7]!].map((d) => [d, { 'driver-pace.offset': pv(0.004, 0.0005) }])));
     sameCars(estimateOf(sessions, learnedFar), estimateOf(sessions));
   });
 
-  it('declares what the default rests on under subtracts (C62a; B11FIX): driver-pace.ratingGuess, ratings.paceRef, ratings.pace, besides the lap formula\'s T and difficulty slope; none of them an ordering edge in reads (R44)', () => {
+  it('declares what the rating term rests on (C62a; B11FIX; R89): β through its estimator in reads (an ordering edge), ratings.paceRef and ratings.pace under subtracts besides the lap formula\'s T and difficulty slope (R44)', () => {
     const e = E();
-    expect([...(e.subtracts ?? [])].sort()).toEqual(['driver-pace.difficultySlope', 'driver-pace.ratingGuess', 'ratings.pace', 'ratings.paceRef', 'session-levels.base'].sort());
+    expect([...(e.subtracts ?? [])].sort()).toEqual(['driver-pace.difficultySlope', 'ratings.pace', 'ratings.paceRef', 'session-levels.base'].sort());
+    expect(e.reads).toContain(RATING_GUESS_ID);
     for (const k of RATING_INPUTS) expect(e.reads, k).not.toContain(k);
   });
 
-  it('its sensitivities to the rating default\'s inputs stay 0 (fixed numbers, R60): no learned car value names driver-pace.ratingGuess, ratings.paceRef or ratings.pace', () => {
-    const out = estimateOf(pushes(36, offsets, { myTeam: true }));
+  it('a car value names its sensitivity to the learned β (C62a, math §8.1): the central finite difference of the car estimate in β; none to the game-stated r_ref or pace ratings', () => {
+    const sessions = pushes(36, offsets, { myTeam: true });
+    const out = estimateOf(sessions);
+    const beta = VALUES['driver:ai-population']?.['driver-pace.ratingGuess'] as ProfileValue;
+    const h = 1e-3 * Math.abs(num(beta));
+    const at = (b: number): ProfileValues => estimateOf(sessions, merged(VALUES, { 'driver:ai-population': { 'driver-pace.ratingGuess': { ...beta, value: { known: true, value: b, at: 0 } } } }));
+    const up = at(num(beta) + h);
+    const down = at(num(beta) - h);
+    let moved = 0;
+    for (const c of TEAMS) {
+      const fd = (offsetIn(up, c) - offsetIn(down, c)) / (2 * h);
+      const s = out[c]?.[KEY]?.sensitivities?.[BETA_REF] ?? 0;
+      expect(Math.abs(s - fd), `${c}: sensitivity ${s}, finite difference ${fd}`).toBeLessThanOrEqual(0.02 * Math.abs(fd) + 1e-6);
+      if (Math.abs(fd) > 1e-3) moved += 1;
+    }
+    // the teams' drivers are rated apart, so β moves some car
+    expect(moved).toBeGreaterThan(0);
     for (const [profile, byKey] of Object.entries(out)) {
       for (const [k, v] of Object.entries(byKey)) {
-        const named = Object.entries(v.sensitivities ?? {}).filter(([ref, s]) => RATING_INPUTS.some((r) => ref.endsWith(`|${r}`)) && s !== 0);
+        const named = Object.entries(v.sensitivities ?? {}).filter(([ref, s]) => GAME_STATED_INPUTS.some((r) => ref.endsWith(`|${r}`)) && s !== 0);
         expect(named, `${profile} ${k}`).toEqual([]);
       }
     }
   });
 
-  it('the subtracted default is the one owner\'s (C43; B11FIX): car-pace calls shared/rating-default\'s aiRatingDefault and holds no copy of β · (pace − r_ref)', () => {
+  it('the subtracted term is the one owner\'s (C43; B11FIX): car-pace calls shared/rating-default\'s aiRatingDefault and holds no copy of β · (pace − r_ref)', () => {
     const code = CAR_PACE_CODE();
     expect(code).toMatch(/from\s+'\.\.\/shared\/rating-default\.ts'/);
     expect(code).toMatch(/\baiRatingDefault\s*\(/);
     expect(code, 'a product with a difference against a reference').not.toMatch(RATING_FORMULA);
   });
 
-  it('β_guess is read from the snapshot, never fitted: a β_guess twice the declared one, in the laps and the snapshot alike, gives the same car values', () => {
+  it('β is read (the learned value, R89), never fitted by car-pace: a β twice the declared one, in the laps and the snapshot alike, gives the same car values', () => {
     const declared = estimateOf(pushes(35, offsets));
     const doubled = estimateOf(pushes(35, offsets, { beta: 2 * BETA }), carValues({ beta: 2 * BETA }));
     // 1e-5: laps are whole ms (E7 Q2 a)

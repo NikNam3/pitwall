@@ -31,9 +31,18 @@ export const CAR_OFFSET = 'car-pace.offset';
 export const AI_POPULATION: ProfileId = 'driver:ai-population';
 export const DRIVER_DEFAULTS: ProfileId = 'driver:defaults';
 
-/** The row's reads: `car-pace.offset`, `tyre-pace.*`, `track-evolution.fuel-evolution`. */
+/** The row's reads: `car-pace.offset`, `tyre-pace.*`, `track-evolution.fuel-evolution`, and the learned β (`driver-pace.rating-guess`, R89: its AI parent). */
 // R84: the lap noise is the field's × the driver role's factor (tyre-pace's two noise estimators)
-export const READS = ['car-pace.offset', 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.field-lap-noise', 'tyre-pace.driver-lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'] as const;
+export const READS = [
+  'car-pace.offset',
+  'tyre-pace.fresh-offset',
+  'tyre-pace.loss-curve',
+  'tyre-pace.field-lap-noise',
+  'tyre-pace.driver-lap-noise',
+  'tyre-pace.loss-scale',
+  'track-evolution.fuel-evolution',
+  'driver-pace.rating-guess',
+] as const;
 /** What the row's observation subtracts beyond its reads (R44; the ruling: T through `session-levels.base`, as E7). */
 export const SUBTRACTS = ['session-levels.base', 'driver-pace.raceMode', 'driver-pace.difficultySlope'] as const;
 
