@@ -9,52 +9,35 @@
 //    of `packages/analysis/test/pit-sweep/support.ts`); the trigger runs only while `pitSweep.car` is subscribed;
 //  - row 12: the trigger is `strategy`'s (each line crossing of ours, a stop, the race's session phase, a decision); a
 //    mini-sector crossing without a line crossing does not run it.
+// Simulator switch Task T (review B2, R92; supervisor ruling Q1 a; C82: ported, not dropped): the job forecasts on the
+// race model, so the scheduler gets the run snapshot a recording without a snapshot sidecar enters
+// (`declaredProfilesOf`: every key its declared default, the association of the slots) and every calculator the
+// feature reads (`calculatorsFor`, the refined outputs included); row 10's single views run the job on the input the
+// scheduler prepares on them (`preparedOn`), its outputs (`pit-window`, `rejoin` among them) computed by the scheduler.
 import type { TopicName } from '@pitwall/contracts';
 import { unknown, type FrameNumber } from '@pitwall/domain';
 import { createRng, type EngineView } from '@pitwall/engine/readers';
 import { CalculatorRegistry, projectionLengths, Scheduler, type SchedulerInput } from '@pitwall/engine';
 import { PIT_SWEEP_JOB, STRATEGY_TRIGGER, type PitSweepOutput } from '@pitwall/analysis';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Feature } from '../../../src/features/feature.ts';
-import { FEATURES } from '../../../src/features/index.generated.ts';
 import { FeedJobs, jobCalculatorId } from '../../../src/jobs/feed-jobs.ts';
 import type { JobResult } from '../../../src/jobs/job-runner.ts';
 import { demandOf } from '../../../src/pipeline/demand.ts';
-import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../../test-support/builders/index.ts';
+import { NO_DRIVERS, NO_PRIORS } from '../../../../../test-support/builders/index.ts';
 import { generated, OURS, PARAMS, PLAYER, TEAMMATE, viewAtFrame, type ViewSpec } from '../../../../../packages/analysis/test/strategy/support.ts';
 import { SWEEP_CAP, sweepViewAt } from '../../../../../packages/analysis/test/pit-sweep/support.ts';
 import { run } from '../../../../../packages/analysis/src/pit-sweep/job.ts';
+import { calculatorsFor, declaredProfilesOf, deployedSc, featureOf, preparedOn } from '../strategy/support.ts';
 
 const TOPIC: TopicName = 'pitSweep.car';
 const TRIGGER = jobCalculatorId('pit-sweep');
+/** The job's input: what its trigger's `prepare` gives. */
+type PitSweepInput = Parameters<typeof run>[0];
 /** Every feed's jobs, closed after each test. */
 const open: FeedJobs[] = [];
 
 /** A short race: the small generator field, 6 laps, one stop each on lap 3 or 4. */
 const RACE = generated({ ...PARAMS, laps: 6, field: PARAMS.field.map((car, i) => ({ ...car, stops: [{ lap: 3 + (i % 2), compound: 'hard' as const }] })) });
-
-function featureOf(name: string): Feature {
-  const f = FEATURES.find((x) => x.name === name);
-  if (f === undefined) throw new Error(`no ${name} feature in the generated feature index`);
-  return f;
-}
-
-/** The calculators of every feature, by id. */
-const ALL = new Map(FEATURES.flatMap((f) => f.calculators).map((c) => [c.id as string, c]));
-
-/** The calculators the job reads and, transitively, what they read. */
-function readClosure(): (typeof ALL extends Map<string, infer C> ? C : never)[] {
-  const ids = new Set<string>();
-  const visit = (id: string): void => {
-    if (ids.has(id)) return;
-    const calc = ALL.get(id);
-    if (calc === undefined) throw new Error(`no feature registers the calculator ${id}`);
-    ids.add(id);
-    for (const r of calc.reads) if (typeof r === 'object' && 'calculator' in r) visit(r.calculator);
-  };
-  for (const r of PIT_SWEEP_JOB.reads) if (typeof r === 'object' && 'calculator' in r) visit(r.calculator);
-  return [...ids].map((id) => ALL.get(id)!);
-}
 
 /** The fact lists and the change tag each sets when it grows. */
 const LIST_TAGS = { laps: 'laps', stints: 'stints', pitStops: 'pitStops', crossings: 'miniSectors', events: 'events', penalties: 'penalties', decisions: 'decisions', clock: 'clock' } as const;
@@ -81,12 +64,15 @@ const viewOf = (frame: FrameNumber, spec: ViewSpec = {}): EngineView => {
   return { ...v, config: { ...v.config, 'pit-sweep': { maxScenarioPolicies: SWEEP_CAP } } };
 };
 
-/** The scheduler's input after `frame`, its change tags from the frame before, its delta optionally replaced. */
+/**
+ * The scheduler's input after `frame`, its change tags from the frame before, its delta optionally replaced: the run
+ * snapshot a recording without a snapshot sidecar enters (R92).
+ */
 function inputOf(frame: FrameNumber, spec: ViewSpec = {}, delta?: SchedulerInput['delta']): SchedulerInput {
   const cur = viewOf(frame, spec);
   const prev = frame > 1 ? viewOf(frame - 1, spec) : undefined;
-  const { outputs: _outputs, priors: _priors, drivers: _drivers, ...view } = cur;
-  return { ...view, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES, changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
+  const { outputs: _outputs, priors: _priors, drivers: _drivers, profiles: _profiles, ...view } = cur;
+  return { ...view, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: declaredProfilesOf(cur), changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
 }
 
 /** Per frame after the first: whether one of the job's triggers changed, and whether only mini-sector crossings grew without a lap record of ours. */
@@ -118,7 +104,7 @@ function feed(subscribed: TopicName[]) {
     results.push(r);
     waiting.splice(0).forEach((w) => w());
   });
-  const registry = CalculatorRegistry.build([...readClosure(), ...sweep.calculators, ...jobs.calculators]);
+  const registry = CalculatorRegistry.build([...calculatorsFor(sweep), ...jobs.calculators]);
   const scheduler = new Scheduler(registry);
   scheduler.setNeeded(demandOf([sweep], registry)(new Set(subscribed)));
   const triggered: FrameNumber[] = [];
@@ -193,21 +179,21 @@ describe('pit-sweep feature', () => {
   // row 10
   it('notApplicable outside the race phase and in the pit lane (auto unknown, byCompound empty); on demand only (C49)', async () => {
     const NOT_APPLICABLE = unknown('notApplicable');
-    const outOf = (view: EngineView) => run(structuredClone(PIT_SWEEP_JOB.prepare(view)), createRng(1));
+    const outOf = async (view: EngineView): Promise<PitSweepOutput> => run((await preparedOn(featureOf('pit-sweep'), TOPIC, view)) as PitSweepInput, createRng(1));
     const lap = 3;
     // outside the race phase: every car of ours
-    const qualifying = outOf(sweepViewAt(RACE, lap, { weekendPhase: 'qualifying' }));
+    const qualifying = await outOf(sweepViewAt(RACE, lap, { weekendPhase: 'qualifying' }));
     for (const car of OURS) expect(qualifying[car], `qualifying, car ${car}`).toMatchObject({ carId: car, auto: NOT_APPLICABLE, byCompound: {} });
     // our car in the pit lane (its box stop) or on its in-lap: that car only; the other is swept
     for (const kind of ['boxStop', 'inLap']) {
-      const out = outOf(sweepViewAt(RACE, lap, { spans: [{ machine: 'car-activity-race', carId: PLAYER, kind }] }));
+      const out = await outOf(sweepViewAt(RACE, lap, { spans: [{ machine: 'car-activity-race', carId: PLAYER, kind }] }));
       expect(out[PLAYER], `${kind}, the player`).toMatchObject({ carId: PLAYER, auto: NOT_APPLICABLE, byCompound: {} });
       expect(Object.keys(out[TEAMMATE]?.byCompound ?? {}).length, `${kind}, the teammate`).toBeGreaterThan(0);
     }
     // under a neutralisation the sweep computes (a stop lap under it costs that condition's loss through the DP);
     // taken on a racing lap of both cars: at lap 3 the even cars are on their in-lap, which stays notApplicable
     const racingLap = 2;
-    const neutralised = outOf(sweepViewAt(RACE, racingLap, { spans: [{ machine: 'session-phase-race', kind: 'neutralised' }] }));
+    const neutralised = await outOf(deployedSc(sweepViewAt(RACE, racingLap, { spans: [{ machine: 'session-phase-race', kind: 'neutralised' }] })));
     for (const car of OURS) expect(Object.keys(neutralised[car]?.byCompound ?? {}).length, `neutralised, car ${car}`).toBeGreaterThan(0);
 
     // on demand: the trigger runs only while pitSweep.car is subscribed
