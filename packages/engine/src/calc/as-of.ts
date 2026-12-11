@@ -5,7 +5,7 @@
 import { known, unknown, type CarId, type CarKey, type ForecastSample, type FrameNumber, type GameSettings, type Known, type MachineId, type OpenSpan, type RaceLength, type SessionRef, type SessionTime, type Span } from '@pitwall/domain';
 import type { DeepReadonly } from '../util/deep-readonly.ts';
 import type { LiveState } from '../state/live-state.ts';
-import type { Projection } from '../log/types.ts';
+import type { HistoryDelta, Projection } from '../log/types.ts';
 import { situationAt } from '../log/projection.ts';
 import type { Situation } from '../situations/situation.ts';
 import type { ProfileCtx, StoredDriverSession } from './profiles.ts';
@@ -62,8 +62,24 @@ export type AsOfView = Pick<EngineView, 'config' | 'priors' | 'drivers' | 'profi
   outputs: ReadonlyMap<CalculatorId, unknown>;
 };
 
-/** A unit's "as of" form, as `runAsOf` runs it: its id, its reads (the order), and the form. */
-export type AsOfUnit = { id: CalculatorId; reads: readonly Dependency[]; asOf(view: AsOfView): unknown };
+/**
+ * An incremental unit's as-of fold (C31): its accumulator over the cut projection, `init` from scratch, `update` by the
+ * delta between two cuts of one timeline, `output` at the cut (simulator switch Task I).
+ */
+export type AsOfFold<Acc = unknown> = {
+  init(view: AsOfView): Acc;
+  update(acc: Acc, delta: HistoryDelta, view: AsOfView): Acc;
+  output(acc: Acc, view: AsOfView): unknown;
+};
+
+/**
+ * A unit's "as of" form, as `runAsOf` runs it: its id, its reads (the order), and the form; an incremental unit also
+ * its fold (`asOf` is then `output` of `init`), which `runAsOfSeries` folds frame by frame.
+ */
+export type AsOfUnit = { id: CalculatorId; reads: readonly Dependency[]; asOf(view: AsOfView): unknown; fold?: AsOfFold };
+
+/** One frame of an as-of series: its number, its race-clock time, and the run inputs in force there where they differ from the view's. */
+export type AsOfFrame = { frame: FrameNumber; at: SessionTime; profiles?: AsOfView['profiles']; basis?: AsOfView['basis'] };
 
 /** The live state's team and race number per slot (C62): `null` for a slot Participants left empty; unknown before Participants. */
 const carKeysNow = (view: EngineView): Known<readonly (CarKey | null)[]> => {
@@ -141,6 +157,16 @@ export function runAsOf(units: readonly AsOfUnit[], view: AsOfView): ReadonlyMap
   const outputs = new Map(view.outputs);
   for (const unit of inReadsOrder(units)) if (!outputs.has(unit.id)) outputs.set(unit.id, unit.asOf({ ...view, outputs }));
   return outputs;
+}
+
+/**
+ * `runAsOf` at each of `frames` (ascending), `view`'s projection and situation cut at each (`projectionAsOf`), with each
+ * frame's `at` and run inputs: an incremental unit's accumulator is made by `init` at the first frame and then folds the
+ * delta of the cut projection between consecutive frames (`update`), never made again; every other unit runs its form
+ * at each frame. Equals `runAsOf` at every frame. Stub (simulator switch Task I, test phase).
+ */
+export function runAsOfSeries(_units: readonly AsOfUnit[], _view: AsOfView, _frames: readonly AsOfFrame[]): ReadonlyMap<CalculatorId, unknown>[] {
+  throw new Error('runAsOfSeries: not implemented yet (simulator switch Task I)');
 }
 
 /** When a stored session ended: the latest end of its spans (every span of a complete log is closed, C18), else 0. */
