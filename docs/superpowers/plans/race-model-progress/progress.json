@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-11T07:53+01:00",
+ "updated": "2026-12-11T11:53+01:00",
  "branch": "race-model/switch",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -478,20 +478,20 @@
     {
      "id": "SW-B",
      "name": "Builders, raceModelOf, stop laps",
-     "state": "implement",
-     "updated": "2026-12-11T05:18+01:00"
+     "state": "done",
+     "updated": "2026-12-11T08:49+01:00"
     },
     {
      "id": "SW-C",
      "name": "Simulator on the model",
-     "state": "test",
-     "updated": "2026-12-11T05:18+01:00"
+     "state": "implement",
+     "updated": "2026-12-11T11:53+01:00"
     },
     {
      "id": "SW-D",
      "name": "Starting point, strategy input",
-     "state": "test",
-     "updated": "2026-12-11T07:53+01:00"
+     "state": "implement",
+     "updated": "2026-12-11T11:53+01:00"
     },
     {
      "id": "SW-T",
@@ -512,8 +512,8 @@
     {
      "id": "SW-F",
      "name": "Stop-cost readers",
-     "state": "test",
-     "updated": "2026-12-11T07:53+01:00"
+     "state": "implement",
+     "updated": "2026-12-11T11:53+01:00"
     },
     {
      "id": "SW-G",
@@ -524,18 +524,26 @@
     {
      "id": "SW-H",
      "name": "Interaction, noise, hazard",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T11:50+01:00"
     },
     {
      "id": "SW-U",
      "name": "Stop-cost displays",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T11:50+01:00"
+    },
+    {
+     "id": "SW-I",
+     "name": "Refined units incremental (user 11 Dec: replaces the per-trigger recompute)",
+     "state": "test",
+     "updated": "2026-12-11T11:53+01:00"
     },
     {
      "id": "SW-S1",
      "name": "Score: as-of rebuild",
-     "state": "implement",
-     "updated": "2026-12-11T07:23+01:00"
+     "state": "review",
+     "updated": "2026-12-11T08:57+01:00"
     },
     {
      "id": "SW-S2",
@@ -579,5 +587,5 @@
    ]
   }
  ],
- "eta": "Simulator switch (approved rev 4); branch race-model/switch stays off main until the Euler run. Merged: P0, P1, A, Q, R, K. Tests written: C, D, T, S1. Now: B implement (its gate run), S1 implement, F and G tests. Then the group {C, D, T} implements, W, E, H, U, S2."
+ "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Merged: P0, P1, A, Q, R, K, B. New task I (user 11 Dec): the refined units become incremental (replacing the per-trigger recompute), so the score job meets its budget. Now: I test, C/D/F implement. Usage limit 09:45-11:30 paused C and D."
 }
