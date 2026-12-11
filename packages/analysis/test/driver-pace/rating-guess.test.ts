@@ -321,7 +321,7 @@ describe('car-pace and driver-pace.offset read the learned β (R89; math §5.2)'
     const seen = new Map<string, AnyEstimator>();
     for (const [name, list] of Object.entries(analysis)) {
       if (!name.endsWith('_ESTIMATORS') || !Array.isArray(list)) continue;
-      for (const e of list as AnyEstimator[]) if (!seen.has(e.id)) seen.set(e.id, e);
+      for (const e of list as unknown as AnyEstimator[]) if (!seen.has(e.id)) seen.set(e.id, e);
     }
     return [...seen.values()];
   };
