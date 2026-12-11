@@ -24,14 +24,10 @@ import { startLapOf, yieldedRejoinMs } from './stop.ts';
 export {
   rejoinOnRoad,
   startLapOf,
-  stopCostMs,
-  stopCostOf,
-  stopCostOfLoss,
   stopperRejoin,
   yieldedRejoinMs,
   type RoadAtLine,
   type StopCondition,
-  type StopLosses,
   type StopperRejoin,
 } from './stop.ts';
 export { holdsCompound } from './field.ts';

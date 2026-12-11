@@ -7,26 +7,11 @@
 //   out-lap remainder). It rejoins behind every running car crossing before T, and yields once to the first car that
 //   stayed out crossing in [T, T + minGapMs) (the pit-exit yield, SP4.3b Task 11h): it rejoins `minGapMs` behind that
 //   car. A retired car is nobody's neighbour.
-// - The old stop cost (the track's loss less a fixed human saving: `stopCostOfLoss`, `stopCostOf`, `stopCostMs`) stays
-//   only for its last readers (`rejoin`, the DP) until they read `stop-cost` (simulator switch Tasks E and F).
 import type { StartingPoint } from '@pitwall/domain';
 import { rejoinLossMs } from '../stop-cost/index.ts';
-import { HUMAN_STOP_SAVING_MS } from './constants.ts';
 
 /** The condition a stop is made under. */
 export type StopCondition = 'green' | 'vsc' | 'sc';
-
-/** The pit losses a stop is priced from: per condition (ms) and the in-lap's share. */
-export type StopLosses = StartingPoint['track']['pitLossMs'];
-
-/** The whole time a stop with loss `lossMs` costs: the loss, less a human's shorter stationary time (the model's core). */
-export const stopCostOfLoss = (lossMs: number, human: boolean): number => lossMs - (human ? HUMAN_STOP_SAVING_MS : 0);
-
-/** The whole time a stop costs under `condition`. */
-export const stopCostOf = (losses: StopLosses, human: boolean, condition: StopCondition): number => stopCostOfLoss(losses[condition], human);
-
-/** The whole time a stop costs car `car` of `start` under `condition`. */
-export const stopCostMs = (start: StartingPoint, car: number, condition: StopCondition): number => stopCostOf(start.track.pitLossMs, start.human[car] === 1, condition);
 
 /**
  * The pit-exit yield of a rejoin time `t`: the first time of `count` others' (`timeOf(k)`, `undefined` for a car that
