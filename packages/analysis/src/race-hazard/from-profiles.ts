@@ -8,48 +8,19 @@
 //   equals the refined rate (the rate's exposure is every race lap, lap 1 included);
 // - each duration pmf keeps the file's shape, its support shifted so its mean equals the refined mean duration (a
 //   fractional shift splits a lap's mass linearly between the two whole laps around it; mass below 1 lap moves to 1).
-import {
-  isPerRaceLength,
-  known,
-  unknown,
-  valueAt,
-  type EntryKey,
-  type Known,
-  type ModelContext,
-  type ModelRoles,
-  type ProfileValue,
-  type RaceHazard,
-  type RaceHazardTable,
-  type TrackHazard,
-} from '@pitwall/domain';
-import { profileFor, type AsOfView, type DeepReadonly } from '@pitwall/engine/readers';
-import type { ModelValues } from '../shared/model-values/index.ts';
+import { known, unknown, type EntryKey, type Known, type ModelContext, type ModelRoles, type RaceHazard, type RaceHazardTable, type TrackHazard } from '@pitwall/domain';
+import type { AsOfView, DeepReadonly } from '@pitwall/engine/readers';
+import { modelValuesOf, pointValuesOf, rolesOf, type ModelValues } from '../shared/model-values/index.ts';
 import { chancesOn, raceHazardWith } from './asof.ts';
-import { RACE_HAZARD_ENTRIES } from './entries.ts';
-import { RACE_HAZARD_REFINED, type RaceHazardRefined } from './refined.ts';
+import { RACE_HAZARD_CONFIG } from './config.ts';
 
 type Refined = { sc: number; vsc: number; scLaps: number; vscLaps: number };
 
 const KEYS = { sc: 'race-hazard.sc', vsc: 'race-hazard.vsc', scLaps: 'race-hazard.scLaps', vscLaps: 'race-hazard.vscLaps' } as const;
 
-/** The refined values of the track role's profile (`profileFor`, C39), at the race's race-length setting where the entry has one (R68). */
-function refinedOf(view: AsOfView): Known<Refined> {
-  const profiles = view.profiles;
-  if (!profiles.known) return profiles;
-  const output = view.outputs.get(RACE_HAZARD_REFINED) as Known<DeepReadonly<RaceHazardRefined>> | undefined;
-  if (output === undefined) return unknown('notApplicable');
-  if (!output.known) return output;
-  const profile = profileFor(profiles.value, { kind: 'track' });
-  if (profile === null) return unknown('notApplicable');
-  const byProfile = output.value.byProfile;
-  const values = Object.hasOwn(byProfile, profile) ? byProfile[profile] : undefined;
-  if (values === undefined) return unknown('notApplicable');
-  const rl = view.fixed.raceLength;
-  const read = (key: EntryKey): Known<number> => {
-    const entry = RACE_HAZARD_ENTRIES.find((e) => e.key === key);
-    const perSetting = entry !== undefined && isPerRaceLength(entry);
-    return (valueAt(values as Readonly<Record<EntryKey, ProfileValue>>, key, perSetting ? rl : 'unknown') as ProfileValue).value;
-  };
+/** The track role's refined rates and mean durations from a source of values, at the race's setting where the entry has one (R68). */
+function refinedFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>): Known<Refined> {
+  const read = (key: EntryKey): Known<number> => m.read(roles.track, key, roles.raceLength);
   const sc = read(KEYS.sc);
   const vsc = read(KEYS.vsc);
   const scLaps = read(KEYS.scLaps);
@@ -84,6 +55,20 @@ function shifted(pmf: readonly number[], d: number): number[] {
   return out;
 }
 
+/** `meanLaps(shifted(pmf, d))` without building the pmf: each mass at its two whole laps, below 1 lap at 1. */
+function shiftedMean(pmf: readonly number[], d: number): number {
+  let mean = 0;
+  for (let i = 0; i < pmf.length; i++) {
+    const p = pmf[i] as number;
+    const at = i + 1 + d;
+    const lower = Math.floor(at);
+    const frac = at - lower;
+    mean += Math.max(1, lower) * p * (1 - frac);
+    if (frac > 0) mean += Math.max(1, lower + 1) * p * frac;
+  }
+  return mean;
+}
+
 /**
  * The file's duration pmf shifted so its mean is `target` laps: by `target − file mean`; where mass below 1 lap moved to
  * 1 raises the mean, the shift that gives `target` (the mean grows with the shift; a target below 1 lap gives 1 lap).
@@ -96,10 +81,10 @@ function durationWith(file: readonly number[], target: number): number[] {
   // the clamp at 1 lap raised the mean: bisect the shift between all mass at 1 lap and the direct shift
   let lo = 1 - pmf.length;
   let hi = target - meanLaps(pmf);
-  if (meanLaps(shifted(pmf, lo)) >= target) return shifted(pmf, lo);
-  for (let n = 0; n < 100; n++) {
+  if (shiftedMean(pmf, lo) >= target) return shifted(pmf, lo);
+  for (let n = 0; n < 100 && hi - lo > 1e-12; n++) {
     const mid = (lo + hi) / 2;
-    if (meanLaps(shifted(pmf, mid)) < target) lo = mid;
+    if (shiftedMean(pmf, mid) < target) lo = mid;
     else hi = mid;
   }
   return shifted(pmf, (lo + hi) / 2);
@@ -130,15 +115,48 @@ function tableOn(file: DeepReadonly<TrackHazard>, total: number, r: Refined): Kn
 }
 
 /**
- * The race's hazard table from a source of values (simulator switch Task B): today's table (`tableOn`) over
- * `ctx.hazardFile` for a race of `ctx.lapsTotal` laps, per lap 1…lapsTotal its SC and VSC chance, the durations.
- * Type-only stub of the test phase.
+ * The lobby's factor on every start chance (SP4.3b spec §5.2): off 0, reduced and increased `race-hazard`'s declared
+ * factors, standard 1; a setting not received (`safetyCar` absent or `null`) reads as standard (Task B, open question).
  */
-export declare function hazardTableFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, ctx: DeepReadonly<ModelContext>): Known<RaceHazardTable>;
+function lobbyFactorOf(safetyCar: ModelContext['safetyCar']): number {
+  const c = RACE_HAZARD_CONFIG.defaults;
+  return safetyCar === 'off' ? 0 : safetyCar === 'reduced' ? c.reducedFactor : safetyCar === 'increased' ? c.increasedFactor : 1;
+}
 
-/** The remaining race's hazard as of `view`'s frame, on the refined values of the track role's profile. */
+/**
+ * The race's hazard table from a source of values (simulator switch Task B): today's table (`tableOn`, the track file's
+ * shape at the track role's refined rates and mean durations) over `ctx.hazardFile` for a race of `ctx.lapsTotal` laps,
+ * per lap 1…lapsTotal its SC and VSC chance × the lobby factor, the durations' pmfs. Unknown without a hazard file or a
+ * race length, or when a refined value is unknown (C3).
+ */
+export function hazardTableFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, ctx: DeepReadonly<ModelContext>): Known<RaceHazardTable> {
+  const refined = refinedFrom(m, roles);
+  if (!refined.known) return refined;
+  if (ctx.hazardFile === null) return unknown('notApplicable');
+  const total = ctx.lapsTotal;
+  if (!(total > 0)) return unknown('insufficientData');
+  const table = tableOn(ctx.hazardFile, total, refined.value);
+  if (!table.known) return table;
+  const lobbyFactor = lobbyFactorOf(ctx.safetyCar);
+  const byLap: RaceHazardTable['byLap'] = [];
+  for (let lap = 1; lap <= total; lap++) {
+    const c = chancesOn(table.value, lap, total);
+    byLap.push({ lap, sc: lobbyFactor * c.sc, vsc: lobbyFactor * c.vsc });
+  }
+  return known({ byLap, durationLaps: { sc: [...table.value.durationLaps.sc], vsc: [...table.value.durationLaps.vsc] }, lobbyFactor }, 0);
+}
+
+/**
+ * The remaining race's hazard as of `view`'s frame, on the refined values of the track role's profile: `raceHazardWith`
+ * over the table `hazardTableFrom` builds, its values the view's point values (`pointValuesOf`, C43).
+ */
 export function raceHazardFromProfiles(view: AsOfView): RaceHazard {
-  const refined = refinedOf(view);
+  if (!view.profiles.known) return view.profiles;
+  const roles = rolesOf(view);
+  if (!roles.known) return roles;
+  const points = pointValuesOf(view, roles.value, 'live');
+  if (!points.known) return points;
+  const refined = refinedFrom(modelValuesOf(points.value), roles.value);
   if (!refined.known) return refined;
   return raceHazardWith(view, (file, total) => tableOn(file, total, refined.value));
 }
