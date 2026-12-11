@@ -12,7 +12,7 @@
 // - releaseGapMs  `pit-stop.releaseGapMs` of that profile.
 // `pit-stop.repairMs` enters no stop: none's policy says repair in Plan 2 (R41b).
 import { carId, known, unknown, type Association, type CarId, type EntryKey, type FrameNumber, type Known, type ProfileId, type ProfileValue, type ProfilesView, type StopCost, type StopTimeMixture } from '@pitwall/domain';
-import type { EngineView } from '@pitwall/engine/readers';
+import { asOfNow, type EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { carState, engineView, RACING } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
@@ -20,6 +20,7 @@ import type { SetValues } from '../../src/lap-model/from-profiles.ts';
 import { PIT_LOSS_REFINED } from '../../src/pit-loss/refined.ts';
 import { PIT_STOP_REFINED } from '../../src/pit-stop/refined.ts';
 import type { RefinedValues } from '../../src/shared/entries/refined.ts';
+import { rolesOf } from '../../src/shared/model-values/index.ts';
 import type { LapValues } from '../../src/shared/lap-formula/index.ts';
 import { doubleStackWaitMs, STOP_COST, stopCostCalculator, stopCostOverLaps } from '../../src/stop-cost/index.ts';
 import { withEstimatorOutputs } from '../shared/race-model/support.ts';
@@ -292,7 +293,8 @@ describe('unknown → unknown (C3)', () => {
     expect(stopCostCalculator.compute(view({ profiles: unknown('notApplicable') })).known).toBe(false);
   });
 
-  it('a car without a driver role at the frame: its stationary time and release gap unknown, the track’s terms known', () => {
+  it('a car without a car-driver span reads the role rolesOf gives (AI by default): its AI driver, never learned here, so stationary and release gap unknown, the track’s terms known', () => {
+    expect(rolesOf(asOfNow(view())).value.cars[NO_ROLE]).toMatchObject({ role: 'ai', ai: 'driver:ai:15' });
     const c = costOf(NO_ROLE);
     expect(c.stationary.known).toBe(false);
     expect(c.releaseGapMs.known).toBe(false);
