@@ -209,7 +209,7 @@ export function createField(start: StartingPoint, model: RaceModel, context: Mod
   for (const x of scenario.neutralisations) {
     for (let l = Math.max(0, x.fromLap); l <= Math.min(laps - 1, x.toLap); l++) neutralByLap[l] = Math.max(neutralByLap[l] ?? 0, NEUTRAL[x.kind]);
   }
-  fillStopTable(a.stopCompound, start, policies, laps);
+  fillStopTable(a.stopCompound, start, model, policies, laps);
   copyCars(a.compound, start.compound, n);
   copyCars(a.wearPct, start.wearPct, n);
   copyCars(a.fuelKg, start.fuelKg, n);
@@ -278,17 +278,33 @@ export const lineIndex = (f: Field, car: number, lap: number): number => car * (
 
 /**
  * Every car's stops by lap (`lineIndex`): the compound index of its policy's first stop at the end of that lap, -1 for
- * none (never at or after the flag). Built once, so a lap's start reads one entry instead of walking the policy.
+ * none (never at or after the flag). Built once, so a lap's start reads one entry instead of walking the policy. A stop
+ * onto a compound the car's race model holds no values for is not made (review A8; C3): no builder offers one, and a
+ * policy that still names one (a committed or saved plan) races without it, the car keeping its set, as the one set
+ * rule drops a stop onto a compound without a set left.
  */
-function fillStopTable(table: Int8Array, start: StartingPoint, policies: readonly Policy[], laps: number): void {
+function fillStopTable(table: Int8Array, start: StartingPoint, model: RaceModel, policies: readonly Policy[], laps: number): void {
   table.fill(-1);
   for (let c = 0; c < start.cars; c++) {
+    const modelled = model.cars[c] != null;
     for (const stop of policies[c]?.stops ?? []) {
       if (!Number.isInteger(stop.lap) || stop.lap < 0 || stop.lap >= start.lapsTotal) continue;
+      if (modelled && !holdsCompound(model, c, stop.compound)) continue;
       const at = c * laps + stop.lap;
       if (table[at] === -1) table[at] = NOISE_COMPOUNDS.indexOf(stop.compound);
     }
   }
+}
+
+/**
+ * Whether car slot `k`'s race model holds `compound` (review A8; C3): its lap values and its wear, what a car on it reads
+ * every lap; a compound without either is never offered (the one rule the builder, the rivals and the stops read).
+ * Without a model for the slot: false; without a model at all (`undefined`): true (nothing to read).
+ */
+export function holdsCompound(model: { readonly cars: readonly (Pick<CarModel, 'lap' | 'wear'> | null)[] } | undefined, k: number, compound: NoiseCompound): boolean {
+  if (model === undefined) return true;
+  const car = model.cars[k];
+  return car !== null && car !== undefined && car.lap[compound] !== null && car.wear[compound] !== null;
 }
 
 /** Car `c`'s stop at the end of lap `lap`: its compound index, -1 for none. */

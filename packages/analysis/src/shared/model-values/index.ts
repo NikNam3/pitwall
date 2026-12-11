@@ -105,8 +105,12 @@ export const MODEL_ESTIMATORS: readonly Estimator<unknown>[] = chainOrder([
   ...RACE_HAZARD_ESTIMATORS,
 ]);
 
-/** What a caller of `pointValuesOf` and `rolesOf` declares (C41): every model estimator's refined output, the decisions (profiles), the session (its setting), the tyres (the sets naming the slick roles), the car-driver spans. */
-export const modelReads: Dependency[] = [...MODEL_ESTIMATORS.map((e) => ({ calculator: refinedId(e.id) })), 'decisions', 'session', 'tyres', 'spans:car-driver'];
+/**
+ * What a caller of `pointValuesOf` and `rolesOf` declares (C41): every model estimator's refined output, the decisions
+ * (profiles), the session (its setting), the tyres and the laps (the sets, else the laps, naming the slick roles), the
+ * car-driver spans.
+ */
+export const modelReads: Dependency[] = [...MODEL_ESTIMATORS.map((e) => ({ calculator: refinedId(e.id) })), 'decisions', 'session', 'tyres', 'laps', 'spans:car-driver'];
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The point values
@@ -266,10 +270,13 @@ const CODE_OF: ReadonlyMap<ActualCompound, number> = new Map(
 /** A slick's visual compound. */
 type Slick = 'soft' | 'medium' | 'hard';
 
+const isSlick = (visual: string): visual is Slick => visual === 'soft' || visual === 'medium' || visual === 'hard';
+
 /**
- * The actual compound each slick (soft, medium, hard) is this session (ruling Q2 a): from the as-of view's sets
- * (`fixed.setsNow`, in planning the qualifying's at its end, R92), the first set of that visual compound any car holds;
- * none where no car holds one.
+ * The actual compound each slick (soft, medium, hard) is this session (ruling Q2 a; group {C, D, T} fix round ruling
+ * B a): from the as-of view's sets (`fixed.setsNow`, in planning the qualifying's at its end, R92), the first set of that
+ * visual compound any car holds; else from the projection's newest lap on that visual compound (a lap pairs the visual
+ * and the actual compound); none where neither shows one.
  */
 const slickCompounds = (view: DeepReadonly<AsOfView>): Partial<Record<Slick, ActualCompound>> => {
   const out: Partial<Record<Slick, ActualCompound>> = {};
@@ -277,8 +284,15 @@ const slickCompounds = (view: DeepReadonly<AsOfView>): Partial<Record<Slick, Act
     if (!sets.known) continue;
     for (const s of sets.value.sets) {
       const visual = s.visualCompound;
-      if ((visual === 'soft' || visual === 'medium' || visual === 'hard') && out[visual] === undefined && s.actualCompound !== ActualCompound.unknown) out[visual] = s.actualCompound;
+      if (isSlick(visual) && out[visual] === undefined && s.actualCompound !== ActualCompound.unknown) out[visual] = s.actualCompound;
     }
+  }
+  const laps = view.history.laps;
+  for (let i = laps.length - 1; i >= 0 && (out.soft === undefined || out.medium === undefined || out.hard === undefined); i--) {
+    const lap = laps[i];
+    if (lap === undefined) continue;
+    const visual = lap.visualCompound;
+    if (isSlick(visual) && out[visual] === undefined && lap.actualCompound !== ActualCompound.unknown) out[visual] = lap.actualCompound;
   }
   return out;
 };
@@ -287,7 +301,8 @@ const slickCompounds = (view: DeepReadonly<AsOfView>): Partial<Record<Slick, Act
  * The profile each role names per car slot (C62c, R55; review A18): the track; per slot its car (`null`: no car role),
  * AI driver, human role (unassigned: `driver:defaults`) and the role driving now (its open car-driver span, else
  * `isHumanDriver` by forecast-field's `unknownDriverIsHuman`); per compound its tyre profile (soft, medium, hard by the
- * session's sets, the inter by compound 7, the wet by 8; `null` where none); the as-of view's setting. Plain (C50,
+ * session's sets, else its laps, `slickCompounds`; the inter by compound 7, the wet by 8; `null` where none); the as-of
+ * view's setting. Plain (C50,
  * C51). Unknown without profiles (C3).
  */
 export function rolesOf(view: DeepReadonly<AsOfView>): Known<ModelRoles> {

@@ -34,6 +34,7 @@ export {
   type StopLosses,
   type StopperRejoin,
 } from './stop.ts';
+export { holdsCompound } from './field.ts';
 
 export const SIMULATOR = defineSimulator('race-forecast');
 
