@@ -14,7 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { raceForecast } from '../../src/race-forecast/index.ts';
 import { passChance as interactionPassChance } from '../../src/race-interaction/index.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
-import { generated, materialised, PARAMS, plainNoise, TRACK, upstreamOf, type Generated } from '../shared/forecast-field/support.ts';
+import { generated, materialised, PARAMS, plainNoise, upstreamOf, type Generated } from '../shared/forecast-field/support.ts';
 import { CURVE, drawn, interaction, noStops, NOISY, PACE_MS, PLAIN, startingPoint, traceAt, type CarSpec } from './start.ts';
 
 type PassChance = (curve: PassCurve, wet: boolean, drs: boolean, advantageMs: number) => number;
@@ -117,7 +117,9 @@ describe('race-forecast: the fitted DRS factor, rewind (SP4.3b Task 10b R1)', ()
     const g = gen();
     const target = g.race.framesOfLap(8)[0]!;
     const undone = g.race.framesOfLap(11)[0]!;
-    const rewoundView: EngineView = { ...g.race.viewAt(target, { from: undone }), track: TRACK };
+    // the rewound view dressed as the fresh one (the track's id and file, the game's sets, the empty run snapshot): the
+    // two differ only by the undone frames (C33; ported in the group {C, D, T} fix round: it lacked all three)
+    const rewoundView: EngineView = g.viewAt(target, { from: undone });
     expect(rewoundView.delta.rewound).toBeDefined();
     const rewound = buildAt(rewoundView);
     const fresh = buildAt(g.viewAt(target));

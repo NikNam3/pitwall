@@ -24,7 +24,7 @@ import { RACE_INTERACTION_CONFIG } from '../../src/race-interaction/config.ts';
 import { PIT_LOSS_CONFIG } from '../../src/pit-loss/index.ts';
 import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
-import { generated, materialised, PARAMS, plainNoise, TRACK, upstreamOf, type Generated } from '../shared/forecast-field/support.ts';
+import { generated, materialised, PARAMS, plainNoise, upstreamOf, type Generated } from '../shared/forecast-field/support.ts';
 import { interaction, noStops, PACE_MS, PLAIN, startingPoint, STATIONARY_MS, traceAt } from './start.ts';
 
 const run = (start: StartingPoint, policies: readonly Policy[], toLap?: number) =>
@@ -144,7 +144,9 @@ describe('race-forecast and forecast-field: rewind (SP4.3b R1)', () => {
     const g = gen();
     const target = g.race.framesOfLap(8)[0]!;
     const undone = g.race.framesOfLap(11)[0]!;
-    const rewoundView: EngineView = { ...g.race.viewAt(target, { from: undone }), track: TRACK };
+    // the rewound view dressed as the fresh one (the track's id and file, the game's sets, the empty run snapshot): the
+    // two differ only by the undone frames (C33; ported in the group {C, D, T} fix round: it lacked the track's id and sets)
+    const rewoundView: EngineView = g.viewAt(target, { from: undone });
     expect(rewoundView.delta.rewound).toBeDefined();
     // ported in SP4.3b Task 11c: the share's override was forecast-field's `inLapLossShare`, now pit-loss's prior
     const config = { [PIT_LOSS_CONFIG.key]: { inLapShare: 0.3 }, [RACE_INTERACTION_CONFIG.key]: { drsRangeMs: 800 } };

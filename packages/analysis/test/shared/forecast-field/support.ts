@@ -174,8 +174,11 @@ export function withProfilesOf<V extends Pick<AsOfView, 'profiles'>>(view: V, li
 /** A generated race with its final projection's append frames and its views. */
 export type Generated = {
   race: BuilderRace;
-  /** The view after frame N, with the track file, the game's tyre sets (`withGameSets`) and the empty run snapshot (`withDeclaredProfiles`). */
-  viewAt(frame: FrameNumber): EngineView;
+  /**
+   * The view after frame N, with the track file, the game's tyre sets (`withGameSets`) and the empty run snapshot
+   * (`withDeclaredProfiles`); `o.from`: the view of a rewind from that frame back to N (the race's `viewAt`), dressed alike.
+   */
+  viewAt(frame: FrameNumber, o?: { from?: FrameNumber }): EngineView;
   /** The final projection, with its append frames, and the final situation: what `startingPointAt` cuts. */
   full: { history: Projection; situation: EngineView['situation'] };
   /** Every crossing of the race, by car, oldest first. */
@@ -188,8 +191,8 @@ export const GENERATED_TRACK_ID = 26;
 /** `params`' race, seeded with `seed`. */
 export function generated(params: GeneratorParams = PARAMS, seed = 7): Generated {
   const { race } = generateRace(params, seed);
-  const viewAt = (frame: FrameNumber): EngineView => {
-    const v = race.viewAt(frame);
+  const viewAt = (frame: FrameNumber, o: { from?: FrameNumber } = {}): EngineView => {
+    const v = o.from === undefined ? race.viewAt(frame) : race.viewAt(frame, { from: o.from });
     const onTrack: EngineView = { ...v, live: { ...v.live, session: { ...v.live.session, trackId: GENERATED_TRACK_ID } }, track: TRACK };
     return withDeclaredProfiles(withGameSets(onTrack));
   };

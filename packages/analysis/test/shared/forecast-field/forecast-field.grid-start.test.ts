@@ -32,6 +32,8 @@ import { PER_LAP_RATE_CONFIG } from '../../../src/per-lap-rate/index.ts';
 import { RACE_INTERACTION } from '../../../src/race-interaction/index.ts';
 import { createRun, forecast, policiesIn, scenarioOf } from '../../../src/race-monte-carlo/scenarios.ts';
 import { scoreAll } from '../../../src/race-monte-carlo/index.ts';
+import { fittedStart } from '../../../src/race-monte-carlo/start.ts';
+import { raceForecast } from '../../../src/race-forecast/index.ts';
 import { RIVAL_STOPS } from '../../../src/rival-stops/index.ts';
 import { buildGridStart, buildStartingPoint, FORECAST_FIELD_CONFIG } from '../../../src/shared/forecast-field/index.ts';
 import { burnPerLapKg } from '../../../src/shared/fuel-burn.ts';
@@ -333,29 +335,41 @@ describe('the grid start (SP4.3d2 Task 7)', () => {
     const sp = gridStart();
     const run = createRun(sp, ZERO_HAZARD(LAPS), RIVAL_RULES, { [TEAMMATE]: { startCompound: 'medium', stops: [] } }, createRng(5));
     const noStop = { startCompound: 'hard' as const, stops: [] };
+    // ported in the group {C, D, T} fix round: the race runs on the race model (simulator switch), so the race time is
+    // bounded by the same scenario played on the starting point's point model, not by `weekend-pace`'s pace, which the
+    // simulator no longer reads (the model's lap is its declared default on this track)
+    const pointRaces: number[] = [];
     for (let id = 0; id < 5; id++) {
-      const r = forecast(run, policiesIn(run, id, PLAYER, noStop), scenarioOf(run, id).scenario, { trace: true });
+      const policies = policiesIn(run, id, PLAYER, noStop);
+      const { scenario } = scenarioOf(run, id);
+      const r = forecast(run, policies, scenario, { trace: true });
       expect(r.trace!.map((t) => t.lap), `scenario ${id}`).toEqual(Array.from({ length: LAPS }, (_, i) => i + 1));
       // our car's race time is its `laps` lap times
       const laps = r.trace!.map((t) => t.lapTimeMs[PLAYER]!);
       // every lap played until the car finishes (lapped) or retires; none after (C3: 0 only past its race)
       const end = laps.findIndex((ms) => ms === 0);
-      expect(laps.slice(0, end === -1 ? laps.length : end).every((ms) => ms > 0), `scenario ${id}: laps played`).toBe(true);
+      const played = laps.slice(0, end === -1 ? laps.length : end);
+      expect(played.every((ms) => ms > 0), `scenario ${id}: laps played`).toBe(true);
       if (end !== -1) expect(laps.slice(end).every((ms) => ms === 0), `scenario ${id}: nothing after its end`).toBe(true);
       // a retired car (plainNoise's retire rate) has no race time; it must have stopped playing laps
       if (r.raceTimeMs[PLAYER] === 0) {
         expect(end, `scenario ${id}: retired`).not.toBe(-1);
         continue;
       }
-      expect(r.raceTimeMs[PLAYER], `scenario ${id}`).toBeGreaterThan(LAPS * 0.9 * PACE[PLAYER]!.paceMs);
-      expect(r.raceTimeMs[PLAYER], `scenario ${id}`).toBeLessThan(LAPS * 1.2 * PACE[PLAYER]!.paceMs);
+      // the race time is the sum of its laps (each rounded to the ms)
+      expect(Math.abs(r.raceTimeMs[PLAYER]! - played.reduce((s, ms) => s + ms, 0)), `scenario ${id}: the sum of its laps`).toBeLessThanOrEqual(LAPS);
+      // the same scenario (its weather, the same policies) on the point model, plain: the drawn race lies near it
+      const point = raceForecast(fittedStart(run.start, policies, sp.model!), policies, { ...scenario, plain: true }, createRng(0)).raceTimeMs[PLAYER]!;
+      pointRaces.push(point);
+      expect(r.raceTimeMs[PLAYER], `scenario ${id}`).toBeGreaterThan(0.9 * point);
+      expect(r.raceTimeMs[PLAYER], `scenario ${id}`).toBeLessThan(1.2 * point);
     }
     // the Monte Carlo scores the 0-stop plan from the grid start
     const result = scoreAll(mcInput(sp, { [PLAYER]: [noStop] }), createRng(3), 40);
     const row = carOf(result, PLAYER).rows[0]!;
     expect(Number.isFinite(row.meanMs)).toBe(true);
-    expect(row.meanMs).toBeGreaterThan(LAPS * 0.9 * PACE[PLAYER]!.paceMs);
-    expect(row.meanMs).toBeLessThan(LAPS * 1.2 * PACE[PLAYER]!.paceMs);
+    expect(row.meanMs).toBeGreaterThan(0.9 * Math.min(...pointRaces));
+    expect(row.meanMs).toBeLessThan(1.2 * Math.max(...pointRaces));
   });
 
   it("6b: pace: the grid start's paceMs and paceSdMs per car are weekend-pace's", () => {

@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { raceForecast } from '../../src/race-forecast/index.ts';
 import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
-import { generated, materialised, PARAMS, plainNoise, TRACK, upstreamOf } from '../shared/forecast-field/support.ts';
+import { generated, materialised, PARAMS, plainNoise, upstreamOf } from '../shared/forecast-field/support.ts';
 import { drawn, interaction, LAP_MODEL, noStops, PACE_MS, PLAIN, startingPoint, STATIONARY_MS, traceAt, withLapsLeftBurn, type CarSpec } from './start.ts';
 
 const run = (start: StartingPoint, policies: readonly Policy[], scenario = PLAIN) => raceForecast(start, policies, scenario, createRng(42), { trace: true });
@@ -120,7 +120,9 @@ describe('race-forecast: a car just past its line, rewind (SP4.3b Task 11a R1)',
     const g = generated();
     const target = g.race.framesOfLap(8)[0]!;
     const undone = g.race.framesOfLap(11)[0]!;
-    const rewoundView: EngineView = withDeclaredProfiles({ ...g.race.viewAt(target, { from: undone }), track: TRACK });
+    // the rewound view dressed as the fresh one (the track's id and file, the game's sets, the empty run snapshot): the
+    // two differ only by the undone frames (C33; ported in the group {C, D, T} fix round: it lacked the track's id and sets)
+    const rewoundView: EngineView = g.viewAt(target, { from: undone });
     expect(rewoundView.delta.rewound).toBeDefined();
     const build = (now: EngineView): StartingPoint => {
       const view = materialised(asOfNow(now));
