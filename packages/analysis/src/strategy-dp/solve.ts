@@ -4,7 +4,7 @@
 // A free start (`startCompound` `null`, SP4.3d spec §7.2) is solved once per start compound with a set left
 // (`freeStarts`), each on a new set of it (`solveWorld`'s `start`); its start node is the best over them.
 import { NOISE_COMPOUNDS, type NoiseCompound } from '@pitwall/domain';
-import { adaptiveGraph, feasibleSequences, greenPath, layoutOf, nodeAt, planGraph, plansOf, solveGraph, valueAtStart, worldOf, type DpNode, type GraphSolution, type Layout, type Play } from './state.ts';
+import { adaptiveGraph, feasibleSequences, greenPath, layoutOf, nodeAt, offered, planGraph, plansOf, solveGraph, valueAtStart, worldOf, type DpNode, type GraphSolution, type Layout, type Play } from './state.ts';
 import type { DpInput, DpPlan, DpResult, DpTable } from './types.ts';
 
 /** One world's solve: the plan graph and the adaptive graph, solved together. */
@@ -36,18 +36,21 @@ function aloneIn(input: DpInput, w: number): DpInput {
   return { ...input, worlds: [{ ...world, weight: 1 }] };
 }
 
-/** The compounds a free start may start on: those with a new set left (none for a car on its tyres). */
-export const freeStarts = (input: DpInput): NoiseCompound[] => (input.startCompound === null ? NOISE_COMPOUNDS.filter((c) => input.sets[c] >= 1) : []);
+/**
+ * The compounds a free start may start on: those with a new set left whose values the car's model holds (review A8;
+ * none for a car on its tyres).
+ */
+export const freeStarts = (input: DpInput): NoiseCompound[] => (input.startCompound === null ? NOISE_COMPOUNDS.filter((c) => input.sets[c] >= 1 && offered(input, c)) : []);
 
 /**
- * A free start fixed on a new set of `compound`: the car on it at age 0 and wear 0 with a new set's laps to the limit,
+ * A free start fixed on a new set of `compound`: the car on it at age 0 and wear 0 (so its stint limit is a new set's),
  * that set taken from the sets left, so the compound rule reads it as the car's compound.
  */
 function fixedOn(input: DpInput, compound: NoiseCompound): DpInput {
   return {
     ...input,
     startCompound: compound,
-    carParams: { ...input.carParams, compound, tyreAge: 0, wearPct: 0, fittedLapsToLimit: input.carParams.lapsToLimit?.[compound] ?? null },
+    carParams: { ...input.carParams, compound, tyreAge: 0, wearPct: 0 },
     sets: { ...input.sets, [compound]: input.sets[compound] - 1 },
   };
 }

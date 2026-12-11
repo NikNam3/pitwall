@@ -1,12 +1,13 @@
 // `strategy-dp` (SP4.3b spec §6; SP4.3c spec §5.4, Task 19): a simulator (C50): one car's stops and compounds to the flag
 // by dynamic programming, expected over the SC/VSC chances of each lap, per weather world, each plan a stop list
-// (SP4.3d spec §5.1). Pure, no randomness; no reads, no cadence, no topic. Its one config entry (`worlds`, C47) is read
-// by the shared strategy input that builds its input.
+// (SP4.3d spec §5.1), on the point race model (`DpInput.model`, math §12; simulator switch Task E: `state.ts` holds how
+// it reads laps, stops, wear, burn and the stint limit). Pure, no randomness; no reads, no cadence, no topic. Its one
+// config entry (`worlds`, C47) is read by the shared strategy input that builds its input.
 //
 // One solve per world (`solveWorld`, `solve.ts`) holds every node's values and decisions; `solveDp` reads every world's
 // result from them, and `bestWith` (`best-with.ts`) queries one, so a caller that needs several reads of one world
 // solves it once.
-// - `plans`: per world one plan per compound sequence that meets the sets, the rule and the 70 % limit with at most
+// - `plans`: per world one plan per compound sequence that meets the sets, the rule and the stint limit with at most
 //   `MAX_STOPS` stops (so the best of each stop count 0–3 where one is feasible), best first, tagged with the world; its
 //   `expectedMs` is the expected remaining race time of the best closed-loop play making exactly that sequence's stops,
 //   its `stops` that play's stops where no neutralisation comes (a stop list, SP4.3d spec §5.1).
