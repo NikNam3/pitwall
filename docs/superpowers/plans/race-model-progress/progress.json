@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-11T01:25+01:00",
+ "updated": "2026-12-11T02:04+01:00",
  "branch": "race-model/switch",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -442,29 +442,32 @@
     {
      "id": "SW-P0",
      "name": "Docs: R89–R93",
-     "state": "implement",
-     "updated": "2026-12-11T01:25+01:00"
+     "state": "merged",
+     "updated": "2026-12-11T02:04+01:00"
     },
     {
      "id": "SW-P1",
      "name": "Plain model types",
-     "state": "implement",
-     "updated": "2026-12-11T01:25+01:00"
+     "state": "merged",
+     "updated": "2026-12-11T02:04+01:00"
     },
     {
      "id": "SW-A",
      "name": "Wet term, ModelValues, grid slots",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T02:04+01:00"
     },
     {
      "id": "SW-Q",
      "name": "Refined values as of a frame",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T02:04+01:00"
     },
     {
      "id": "SW-R",
      "name": "ratingGuess learned",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T02:04+01:00"
     },
     {
      "id": "SW-B",
@@ -563,5 +566,5 @@
    ]
   }
  ],
- "eta": "Simulator switch running overnight from 11 Dec (approved rev 4). Branch race-model/switch stays off main until the one Euler run confirms it. Now: P0 docs, P1 types; next wave A, Q, R."
+ "eta": "Simulator switch running overnight from 11 Dec (approved rev 4). Branch race-model/switch stays off main until the one Euler run confirms it. Done: P0 docs, P1 types. Now: wave 1 test phases A, Q, R."
 }
