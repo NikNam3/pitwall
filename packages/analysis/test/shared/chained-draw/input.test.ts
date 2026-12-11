@@ -125,7 +125,7 @@ describe("chainedInput: the race's setting (R68; review L7, O3)", () => {
     'track:3': { ...fieldValues()['track:3'], 'wear-factors.trackCorrection.16': learned(1, 0.05) },
   };
 
-  it("in a short race the draw's median wear factor is the #short value (review L7; R93: a log-scale level combines as v·exp(level/v̂), so v̂ is its median)", () => {
+  it("in a short race the draw's mean wear factor is the #short value (review L7; R93, R95: a log-scale value and its level are moment-matched, so v̂ is its mean)", () => {
     const { view } = withOutputs(any(toyDriverWear()), refineView({ kind: 'race', raceLength: 'short', values }));
     const input = inputOf(view, [any(toyDriverWear())]);
     const short = ref('driver:ai:5', `${K}#short`);
@@ -137,8 +137,8 @@ describe("chainedInput: the race's setting (R68; review L7, O3)", () => {
     expect(input.levels.map((l) => l.ref)).toContain(short);
     expect(input.levels.some((l) => l.ref === ref('driver:ai:5', K))).toBe(false);
     const draws = of(drawMany(input, 20_000), short);
-    const sorted = [...draws].sort((x, y) => x - y);
-    expect(Math.abs((sorted[sorted.length >> 1] ?? Number.NaN) - 1.2)).toBeLessThan(0.005);
+    // within 4 standard errors (review N11)
+    expect(Math.abs(mean(draws) - 1.2)).toBeLessThanOrEqual((4 * sd(draws)) / Math.sqrt(draws.length));
   });
 });
 
