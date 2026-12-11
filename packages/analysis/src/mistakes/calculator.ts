@@ -7,9 +7,10 @@
 // it, D15), else `own`; `big` over `bigLossMs`. A segment without a reference has no entry (C3), nor one with no racing pace (a pit visit: the behaviour
 // table's `excluded`). Incremental (C31): the accumulator folds the projection alone (`fold.ts`); `output` adds what the
 // open spans say (C20), and per car and lap the summary of the lap's entries (`lapSummaries`, F6SUM), built in the same
-// pass as the entries, so equal to them by construction. A calculator: no topic (C42).
+// pass as the entries, so equal to them by construction. A calculator: no topic (C42). Its as-of form (`mistakesAsOf`,
+// simulator switch Task Q, review N3) is `init` over the projection cut at a frame, then `output` with the situation then.
 import { MINI_SECTORS, type CarId, type LapLossSummary, type MachineId, type MiniSectorLoss, type MistakesOutput, type OpenSpan } from '@pitwall/domain';
-import { openSpansOf, type DeepReadonly, type EngineView, type IncrementalCalculator } from '@pitwall/engine/readers';
+import type { AsOfView, DeepReadonly, EngineView, IncrementalCalculator } from '@pitwall/engine/readers';
 import { DAMAGE_CONFIG } from '../damage/config.ts';
 import {
   covers,
@@ -33,21 +34,27 @@ export type { MistakesAcc } from './fold.ts';
 
 const ZONE_FLAGS = 'zone-flags';
 
-const foldConfigOf = (view: EngineView): FoldConfig => {
+/** What the calculator reads of a view: the projection, the open spans (C20) and the config; a live or an as-of view. */
+type MistakesView = Pick<EngineView, 'history' | 'situation' | 'config'>;
+
+/** A sub-machine's open spans (C20). */
+const openSpans = (view: MistakesView, machine: MachineId): readonly DeepReadonly<OpenSpan>[] => view.situation.byMachine[machine] ?? [];
+
+const foldConfigOf = (view: MistakesView): FoldConfig => {
   const { jumpPct, jumpWindowMs } = DAMAGE_CONFIG.read(view);
   return { jumpPct, jumpWindowMs, trafficGapMs: MISTAKES_CONFIG.read(view).trafficGapMs };
 };
 
-const init = (view: EngineView): MistakesAcc => foldMistakes(emptyMistakes(), view, foldConfigOf(view));
+const init = (view: MistakesView): MistakesAcc => foldMistakes(emptyMistakes(), view, foldConfigOf(view));
 
 /** An open span with an effect on the mini-sectors it covers. */
 type OpenEffect = { machine: MachineId; span: DeepReadonly<OpenSpan>; effect: 'neutralised' | 'excluded' };
 
 /** The open spans (C20) whose row has an effect. */
-function openEffects(view: EngineView): OpenEffect[] {
+function openEffects(view: MistakesView): OpenEffect[] {
   const list: OpenEffect[] = [];
   for (const machine of SPAN_MACHINES) {
-    for (const span of openSpansOf(view, machine)) {
+    for (const span of openSpans(view, machine)) {
       const effect = rowOf(machine, span.kind);
       if (effect !== 'measured') list.push({ machine, span, effect });
     }
@@ -59,10 +66,10 @@ function openEffects(view: EngineView): OpenEffect[] {
  * Where each marshal zone ends on the lap: at the next zone's start, the last one at the line. The zones' starts come
  * from their closed spans (the fold's) and their open ones (every zone has one while the session runs).
  */
-function zoneEndsOf(acc: MistakesAcc, view: EngineView): (zone: number) => number {
+function zoneEndsOf(acc: MistakesAcc, view: MistakesView): (zone: number) => number {
   const starts = new Map<number, number>();
   acc.zoneStarts.forEach((start, zone) => starts.set(zone, start));
-  for (const span of openSpansOf(view, ZONE_FLAGS)) {
+  for (const span of openSpans(view, ZONE_FLAGS)) {
     const start = zoneStartOf(span);
     if (span.zone !== undefined && start !== undefined) starts.set(span.zone, start);
   }
@@ -97,7 +104,7 @@ function openOverlay(car: { segments: readonly Segment[] }, carId: CarId, effect
   return overlay;
 }
 
-function output(acc: MistakesAcc, view: EngineView): MistakesOutput {
+function output(acc: MistakesAcc, view: MistakesView): MistakesOutput {
   const { bigLossMs } = MISTAKES_CONFIG.read(view);
   const effects = openEffects(view);
   const zoneEnd = zoneEndsOf(acc, view);
@@ -167,3 +174,10 @@ export const mistakesCalculator: IncrementalCalculator<MistakesAcc, MistakesOutp
   update: (acc, delta, view) => (delta.rewound !== undefined ? init(view) : foldMistakes(acc, view, foldConfigOf(view))),
   output,
 };
+
+/**
+ * The calculator's output as of the view's frame (simulator switch Task Q, review N3): `init` over the projection cut
+ * there, then `output` with the situation then; equal to the run's output at that frame (C31.3). Pure, so a rewind
+ * needs nothing (C33).
+ */
+export const mistakesAsOf = (view: AsOfView): MistakesOutput => output(init(view), view);

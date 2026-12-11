@@ -6,7 +6,7 @@
 // C26), so the running race judges a lap as the same race stored does. `measure` folds a stored race at once
 // (`heldZonesOf`), so the refined values read exactly what `measure` reads of the same race stored (C43).
 import { carStatusSpans, sessionPhaseRaceSpans } from '@pitwall/domain';
-import type { CalculatorId, ChangeTag, DeepReadonly, EngineView, HistoryDelta, IncrementalCalculator, SessionSlice } from '@pitwall/engine/readers';
+import type { AsOfView, CalculatorId, ChangeTag, DeepReadonly, EngineView, HistoryDelta, IncrementalCalculator, SessionSlice } from '@pitwall/engine/readers';
 import { emptyHeldZones, foldHeldZones, heldZonesWithOpen, type HeldZone, type HeldZonesState } from './held-zones.ts';
 import { sessionZonesOf, type ZoneStat } from './zones.ts';
 
@@ -16,7 +16,8 @@ export const RACE_INTERACTION_ZONES: CalculatorId = 'race-interaction-zones';
 /** The output: this session's dry held zones in the episodes' order. */
 export type RaceInteractionZones = readonly HeldZone[];
 
-const init = (view: EngineView): HeldZonesState => foldHeldZones(emptyHeldZones(view.track.known ? view.track.value : undefined), view.history, {}, view.config);
+const init = (view: Pick<EngineView, 'track' | 'history' | 'config'>): HeldZonesState =>
+  foldHeldZones(emptyHeldZones(view.track.known ? view.track.value : undefined), view.history, {}, view.config);
 
 const update = (acc: HeldZonesState, delta: HistoryDelta, view: EngineView): HeldZonesState =>
   delta.rewound !== undefined ? init(view) : foldHeldZones(acc, view.history, delta.before, view.config);
@@ -36,6 +37,13 @@ const calculator: IncrementalCalculator<HeldZonesState, RaceInteractionZones> = 
 
 /** The held-zones calculator (see the file header); its accumulator is private (C31.4). */
 export const raceInteractionZonesCalculator = calculator as unknown as IncrementalCalculator<unknown, RaceInteractionZones>;
+
+/**
+ * The calculator's output as of the view's frame (simulator switch Task Q, review N3): `init` over the projection cut
+ * there, then `output` with the open spans then (C20, C26); equal to the run's output at that frame (C31.3). Pure, so a
+ * rewind needs nothing (C33).
+ */
+export const raceInteractionZonesAsOf = (view: AsOfView): RaceInteractionZones => heldZonesWithOpen(init(view), view);
 
 /**
  * M8's `liveFrom` statistic of both estimators: this session's zones from the calculator's output, each held zone with

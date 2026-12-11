@@ -9,7 +9,7 @@
 //    the driver roles from the slice's role frames, the profiles from its association, which laps are dry from its
 //    weather and car-driver spans), so the refined values read exactly what `measureWear` reads of the live slice (C43).
 import { addLaps, emptyCurrentLaps, type CurrentLaps, type LapRecord } from '@pitwall/domain';
-import type { CalculatorId, ChangeTag, DeepReadonly, EngineView, HistoryDelta, IncrementalCalculator, SessionSlice } from '@pitwall/engine/readers';
+import type { AsOfView, CalculatorId, ChangeTag, DeepReadonly, EngineView, HistoryDelta, IncrementalCalculator, SessionSlice } from '@pitwall/engine/readers';
 import { teachesWear, wearLapOf, wearStatOf, type WearLap, type WearStat } from './wear.ts';
 
 /** The calculator id. */
@@ -38,7 +38,7 @@ const fold = (s: State, laps: readonly Lap[], from: number): State => {
   return s;
 };
 
-const init = (view: EngineView): State => fold({ current: emptyCurrentLaps(), wear: [] }, view.history.laps as readonly Lap[], 0);
+const init = (view: Pick<EngineView, 'history'>): State => fold({ current: emptyCurrentLaps(), wear: [] }, view.history.laps as readonly Lap[], 0);
 
 const update = (acc: State, delta: HistoryDelta, view: EngineView): State =>
   delta.rewound !== undefined ? init(view) : fold(acc, view.history.laps as readonly Lap[], delta.before.laps ?? 0);
@@ -67,6 +67,12 @@ const calculator: IncrementalCalculator<State, WearFactorsLive> = {
 
 /** The live-statistic calculator (see the file header); its accumulator is private (C31.4). */
 export const wearFactorsLiveCalculator = calculator as unknown as IncrementalCalculator<unknown, WearFactorsLive>;
+
+/**
+ * The calculator's output as of the view's frame (simulator switch Task Q, review N3): `init` over the projection cut
+ * there, then `output`; equal to the run's output at that frame (C31.3). Pure, so a rewind needs nothing (C33).
+ */
+export const wearFactorsLiveAsOf = (view: AsOfView): WearFactorsLive => output(init(view));
 
 const isLive = (out: unknown): out is WearFactorsLive => typeof out === 'object' && out !== null && (out as { kind?: unknown }).kind === 'wear-factors-live';
 

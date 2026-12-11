@@ -3,7 +3,9 @@
 // (`sessionValue`, `rateSessionValue`, on the level's scale `levelScale`), the whole term's start spread (`termMembers`,
 // `termVariance`), the sessions refinement reads (`basisRoleFrames`, `liveSlice`, `basisSlices`) and the round and
 // refined calculators. Only kind-1 values of the profiles the roles name that are not deferred move; every other value
-// passes through from the run snapshot unchanged.
+// passes through from the run snapshot unchanged. Each calculator computes over an `AsOfView` (simulator switch Task Q,
+// user B1 a, review N4): the projection and situation as of a frame, the session's settings from `fixed`; the live
+// calculator is that computation as of the current frame (`asOfNow`), its form registered for `as-of.ts` (`asOfFormOf`).
 import {
   carDriverSpans,
   isDeferred,
@@ -30,7 +32,9 @@ import {
   type ValueRef,
 } from '@pitwall/domain';
 import {
+  asOfNow,
   roleFramesOf,
+  type AsOfView,
   type CalculatorId,
   type ChangeTag,
   type ChangeTrigger,
@@ -497,40 +501,46 @@ export function basisRoleFrames(b: DeepReadonly<StoredSession>, seat: CarKey, ro
 
 const sessionKindOf = (kind: string | undefined): SessionKind | 'none' => (kind === 'practice' || kind === 'qualifying' || kind === 'race' ? kind : 'none');
 
-/** This session's race-length setting (R68, R72): the live state's; a practice or qualifying reads pooled ('unknown'). */
-const raceLengthOf = (view: EngineView): RaceLength | 'unknown' => view.live.session.settings.raceLength;
+/** This session's race-length setting (R68, R72): the session's (`fixed`); a practice or qualifying reads pooled ('unknown'). */
+const raceLengthOf = (view: AsOfView): RaceLength | 'unknown' => view.fixed.raceLength;
 
-const associationOf = (view: EngineView): Association => {
+const associationOf = (view: Pick<AsOfView, 'profiles'>): Association => {
   if (!view.profiles.known) throw new Error('refine: no profiles in the view');
   return view.profiles.value.association as Association;
 };
 
-/** This session's ref: weekend id `String(session.link.weekend)`. */
-const liveRef = (view: EngineView): SessionRef => ({ sessionUid: view.live.sessionUid, weekendId: String(view.live.session.link.weekend) });
+/** This session's ref (`fixed.session`, P1): its uid and weekend id `String(session.link.weekend)`. */
+const liveRef = (view: AsOfView): SessionRef => view.fixed.session;
 
 /**
  * The round of this session and its basis sessions (C62 "Rounds"): the round its basis defines, its id by the stored
  * rounds' rule (`roundIdOf`) over this session and every basis session; never a weekend id.
  */
-const liveRoundOf = (view: EngineView): string =>
+const liveRoundOf = (view: AsOfView): string =>
   roundIdOf([liveRef(view), ...(view.basis?.sessions ?? []).map((b) => ({ sessionUid: b.sessionUid, weekendId: b.weekendId }))]);
 
-/** This session as a slice (review H8, I14): weekend id `String(session.link.weekend)`, no game version, no start time (C2); its role frames from the closed and open car-driver spans; its round its basis's. */
-export function liveSlice(view: EngineView): DeepReadonly<SessionSlice> {
-  const s = view.live.session;
+/**
+ * This session as a slice as of the view's frame (review H8, I14; simulator switch Task Q): weekend id
+ * `String(session.link.weekend)`, no game version, no start time (C2); its projection the view's (cut at its frame); its
+ * settings the session's (`fixed`); its role frames from the closed and open car-driver spans; its round its basis's.
+ * Throws without our car (a live or stored session always has it).
+ */
+export function liveSliceAsOf(view: AsOfView): DeepReadonly<SessionSlice> {
+  const { fixed } = view;
+  if (!fixed.playerCar.known) throw new Error('refine: no player car in the view');
   const association = associationOf(view);
   const roleFrames = association.car.map((_, slot) => ({ car: slot as never, ...roleFramesOf(view, slot as never) }));
   return {
     ref: liveRef(view),
     round: liveRoundOf(view),
-    feedCar: view.live.playerCar,
+    feedCar: fixed.playerCar.value,
     kind: sessionKindOf(view.situation.weekendPhase.kind),
     startedAt: '',
     projection: view.history,
     settings: {
-      aiDifficulty: known(s.settings.aiDifficulty, s.updatedAt),
-      equalCars: known(s.settings.equalCarPerformance, s.updatedAt),
-      totalLaps: known(s.totalLaps, s.updatedAt),
+      aiDifficulty: fixed.aiDifficulty,
+      equalCars: fixed.equalCars,
+      totalLaps: fixed.totalLaps,
       raceLength: raceLengthOf(view),
     },
     track: view.track,
@@ -540,8 +550,14 @@ export function liveSlice(view: EngineView): DeepReadonly<SessionSlice> {
   } as DeepReadonly<SessionSlice>;
 }
 
+/** This session as a slice now: `liveSliceAsOf` as of the current frame (`asOfNow`). */
+export const liveSlice = (view: EngineView): DeepReadonly<SessionSlice> => liveSliceAsOf(asOfNow(view));
+
 /** The basis's sessions as slices, oldest first: each with its recorded association, settings and start time, this run's race-length setting (R72) and this session's round. */
-export function basisSlices(view: EngineView): DeepReadonly<SessionSlice>[] {
+export const basisSlices = (view: EngineView): DeepReadonly<SessionSlice>[] => basisSlicesAsOf(asOfNow(view));
+
+/** `basisSlices` of an as-of view (the basis is the run's, whatever the frame). */
+export function basisSlicesAsOf(view: AsOfView): DeepReadonly<SessionSlice>[] {
   const rl = raceLengthOf(view);
   const sessions = view.basis?.sessions ?? [];
   const round = sessions.length === 0 ? '' : liveRoundOf(view);
@@ -578,23 +594,25 @@ type Run = {
   baseMs: number | null;
   ctx: EstimatorCtx;
   kind: SessionKind | 'none';
-  difficulty: number;
+  /** The session's AI difficulty; null where the view holds none (its term's coefficient is then 0). */
+  difficulty: number | null;
   progressLaps: () => number;
   fuelKg: (driver: ProfileId | null) => number;
 };
 
-const runOf = (view: EngineView, withLaps: boolean): Run => {
-  const profiles = view.profiles as Extract<EngineView['profiles'], { known: true }>;
+/** What one pass knows of the run as of the view's frame: the session's settings from `fixed`, the progress as of `at` (R48). */
+const runOf = (view: AsOfView, withLaps: boolean): Run => {
+  const profiles = view.profiles as Extract<AsOfView['profiles'], { known: true }>;
   const values = profiles.value.values as Values;
   const association = profiles.value.association as Association;
   const t = held(values, association.track, 'session-levels.base');
   const baseMs = t !== undefined && t.value.known ? t.value.value : null;
   const rl = raceLengthOf(view);
   const kind = sessionKindOf(view.situation.weekendPhase.kind);
-  const session = view.live.session;
+  const { aiDifficulty, totalLaps } = view.fixed;
   // session progress (R48) once per pass, read only by the terms whose coefficients need it
   let progress: number | undefined;
-  const progressLaps = (): number => (progress ??= withLaps ? progressLapsAt(view.history.laps, view.live.sessionTime) : 0);
+  const progressLaps = (): number => (progress ??= withLaps ? progressLapsAt(view.history.laps, view.at) : 0);
   const learnedAt = (profile: ProfileId | null, key: EntryKey): number | null => {
     if (profile === null) return null;
     const v = held(values, profile, keyAt(entryOf(key), key, rl));
@@ -607,14 +625,15 @@ const runOf = (view: EngineView, withLaps: boolean): Run => {
     baseMs,
     ctx: { config: view.config, hyper: LEARN_HYPER_DEFAULTS },
     kind,
-    difficulty: session.settings.aiDifficulty,
+    difficulty: aiDifficulty.known ? aiDifficulty.value : null,
     progressLaps,
-    // γ's coefficient: the lap's fuel load, the laps left × fuel.base × fuel.burnFactor; none outside a race (unknown there)
+    // γ's coefficient: the lap's fuel load, the laps left × fuel.base × fuel.burnFactor; none outside a race or without
+    // the race's laps (unknown there)
     fuelKg: (driver) => {
-      if (kind !== 'race') return 0;
+      if (kind !== 'race' || !totalLaps.known) return 0;
       const base = learnedAt(association.track, 'fuel.base');
       if (base === null) return 0;
-      return Math.max(0, session.totalLaps - progressLaps()) * base * (learnedAt(driver, 'fuel.burnFactor') ?? 1);
+      return Math.max(0, totalLaps.value - progressLaps()) * base * (learnedAt(driver, 'fuel.burnFactor') ?? 1);
     },
   };
 };
@@ -938,23 +957,56 @@ const unknownOf = <T>(k: unknown): Known<T> | undefined => {
 
 /**
  * R47: whether basis session `b`'s observation of a driver role's value counts: this role's seat (team and race number
- * of the car slot the association names its profile for, from the live state's identity) has frames in `b` where b's
- * recorded final association names the same profile for that role (`basisRoleFrames`). A slot whose live identity is no
- * seat of `b` takes no frames of `b` (C62). Car and field values: by seat (C62), always counted.
+ * of the car slot the association names its profile for, the session's `fixed.carKeys`, C62) has frames in `b` where b's
+ * recorded final association names the same profile for that role (`basisRoleFrames`). A slot whose seat is no seat of
+ * `b`, or unknown, takes no frames of `b` (C62). Car and field values: by seat (C62), always counted.
  */
-const countsForRole = (view: EngineView, run: Run, b: DeepReadonly<StoredSession>, m: Moving): boolean => {
+const countsForRole = (view: AsOfView, run: Run, b: DeepReadonly<StoredSession>, m: Moving): boolean => {
   if (m.entry.type !== 'driver') return true;
   const a = run.association;
+  const keys = view.fixed.carKeys;
   for (const role of ['ai', 'human'] as const) {
     const slots = (role === 'ai' ? a.aiDriver : a.humanDriver).flatMap((p, slot) => (p === m.profile ? [slot] : []));
     for (const slot of slots) {
-      const identity = view.live.cars[slot]?.identity;
-      const seat = identity === undefined ? undefined : b.cars.find((c) => c.carKey.teamId === identity.teamId && c.carKey.raceNumber === identity.raceNumber)?.carKey;
+      const key = keys.known ? keys.value[slot] : undefined;
+      const seat = key === undefined || key === null ? undefined : b.cars.find((c) => c.carKey.teamId === key.teamId && c.carKey.raceNumber === key.raceNumber)?.carKey;
       if (seat !== undefined && basisRoleFrames(b, seat, role, m.profile).length > 0) return true;
     }
   }
   return false;
 };
+
+/**
+ * Each round, refined and aggregate calculator's as-of form, by its `compute` (simulator switch Task Q; review N4): the
+ * one computation, over an `AsOfView`; the live calculator runs it as of the current frame (`asOfNow`). Keyed by the
+ * function, so a unit's copy of the calculator (`{ ...calc, reads }`) keeps its form.
+ */
+const AS_OF_FORMS = new WeakMap<object, (view: AsOfView) => unknown>();
+
+/**
+ * The current view as the refine computation reads it: `asOfNow(view)` with each slot's seat (team and race number, C62)
+ * its live identity, as the live calculators always read it; the same as `fixed.carKeys` once Participants named the
+ * slots (a run snapshot exists only then, C62a).
+ */
+const refineNow = (view: EngineView): AsOfView => {
+  const now = asOfNow(view);
+  const fixed = Object.defineProperties({} as AsOfView['fixed'], {
+    ...Object.getOwnPropertyDescriptors(now.fixed),
+    carKeys: { get: (): AsOfView['fixed']['carKeys'] => known(view.live.cars.map((c) => ({ teamId: c.identity.teamId, raceNumber: c.identity.raceNumber })), view.live.sessionTime), enumerable: true },
+  });
+  return Object.defineProperties({} as AsOfView, { ...Object.getOwnPropertyDescriptors(now), fixed: { value: fixed, enumerable: true } });
+};
+
+/** A live `compute` that is `asOf` as of the current frame, its form registered (`asOfFormOf`). */
+const withAsOf = <T>(asOf: (view: AsOfView) => T): ((view: EngineView) => T) => {
+  const compute = (view: EngineView): T => asOf(refineNow(view));
+  AS_OF_FORMS.set(compute, asOf);
+  return compute;
+};
+
+/** A round, refined or aggregate calculator's as-of form (the live `compute` as of a frame); undefined for any other calculator. */
+export const asOfFormOf = (calc: { kind: string; compute?: unknown }): ((view: AsOfView) => unknown) | undefined =>
+  typeof calc.compute === 'function' ? AS_OF_FORMS.get(calc.compute) : undefined;
 
 /** The round part: the round levels from the basis (R47 by the stored association, never twice by provenance). */
 export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<DeepReadonly<RoundOutput>>> {
@@ -964,7 +1016,7 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
     kind: 'quick',
     reads: [...upstream.map((id) => ({ calculator: roundId(id) })), 'decisions', 'session', 'identity'],
     cadence: { onChange: ['basis', 'profiles'] },
-    compute: (view) => {
+    compute: withAsOf((view): Known<DeepReadonly<RoundOutput>> => {
       if (!view.profiles.known) return view.profiles;
       const ups: DeepReadonly<RoundOutput>[] = [];
       for (const id of upstream) {
@@ -979,7 +1031,7 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
       const observations: Record<ValueRef, RoundObservation[]> = {};
       const names: string[] = [];
       const stored = view.basis?.sessions ?? [];
-      for (const [i, slice] of basisSlices(view).entries()) {
+      for (const [i, slice] of basisSlicesAsOf(view).entries()) {
         const name = sessionName(slice.ref);
         const b = stored[i] as DeepReadonly<StoredSession>;
         names.push(name);
@@ -1010,7 +1062,7 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
         } as DeepReadonly<RoundOutput>,
         0,
       );
-    },
+    }),
   };
 }
 
@@ -1184,7 +1236,7 @@ export function refinedCalculator(
     kind: 'quick',
     reads: unique,
     cadence: { onChange: [...spec.live, 'profiles'] },
-    compute: (view) => {
+    compute: withAsOf((view): Known<DeepReadonly<LiveOutput>> => {
       if (!view.profiles.known) return view.profiles;
       const roundOut = view.outputs.get(roundId(e.id));
       const badRound = unknownOf<DeepReadonly<LiveOutput>>(roundOut);
@@ -1208,8 +1260,9 @@ export function refinedCalculator(
       }
       const run = runOf(view, true);
       const memo = memoOf(e, run);
-      const name = sessionName({ sessionUid: view.live.sessionUid, weekendId: String(view.live.session.link.weekend) });
-      const slice = liveSlice(view);
+      if (!view.fixed.playerCar.known) return view.fixed.playerCar;
+      const name = sessionName(liveRef(view));
+      const slice = liveSliceAsOf(view);
       const stat = spec.liveFrom === undefined ? e.measure(slice, run.ctx) : spec.liveFrom.statistic(view.outputs.get(spec.liveFrom.unit), slice);
       const levelValues = readsRoundPush(e) ? upRounds.map((u) => u.round as Values) : ups.map((u) => u.live as Values);
       const liveObs = new Map<ValueRef, RoundObservation[]>();
@@ -1256,7 +1309,7 @@ export function refinedCalculator(
         });
       }
       return known({ live: valuesWith(memo.base, live), next: valuesWith(memo.base, next), levels, nextLevels } as DeepReadonly<LiveOutput>, 0);
-    },
+    }),
   };
 }
 
@@ -1267,7 +1320,7 @@ export function unitRefinedCalculator<Out extends RefinedValues>(id: CalculatorI
     kind: 'quick',
     reads: [...estimators.map((e) => ({ calculator: refinedId(e.id) })), 'decisions'],
     cadence: 'frame',
-    compute: (view) => {
+    compute: withAsOf((view): Known<DeepReadonly<Out>> => {
       if (!view.profiles.known) return view.profiles;
       const byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
       for (const e of estimators) {
@@ -1277,7 +1330,7 @@ export function unitRefinedCalculator<Out extends RefinedValues>(id: CalculatorI
         for (const [profile, byKey] of Object.entries((out as { value: DeepReadonly<LiveOutput> }).value.live)) byProfile[profile] = { ...byProfile[profile], ...(byKey as Record<EntryKey, ProfileValue>) };
       }
       return known({ byProfile } as DeepReadonly<Out>, 0);
-    },
+    }),
   };
 }
 export { REFINE_BEHAVIOUR, type RefineEffect } from './behaviour.ts';
