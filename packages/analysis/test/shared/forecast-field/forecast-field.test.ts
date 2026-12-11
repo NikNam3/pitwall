@@ -29,7 +29,6 @@ import {
   type Percent,
   type StartingPoint,
   type TrackData,
-  type TyreModelCompound,
   type TyreModelOutput,
   type TyreSet,
 } from '@pitwall/domain';
@@ -52,6 +51,8 @@ import {
   lapModelParams,
   startingPointAt,
 } from '../../../src/shared/forecast-field/index.ts';
+import { lapsToLimitFrom } from '../../../src/shared/race-model/index.ts';
+import { REFINED_AS_OF } from '../../../src/shared/refine/as-of.ts';
 import { engineView } from '../../../../../test-support/builders/index.ts';
 import { zandvoortTrack } from '../../../../../test-support/track.ts';
 import { gapsOf } from '../../gaps/output.ts';
@@ -86,9 +87,6 @@ function numberOf(k: Known<number>, what: string): number {
   return k.value;
 }
 
-/** A compound's wear rate at its worst corner, as the starting point carries it (one rate per car and compound). */
-const worstRate = (c: TyreModelCompound, what: string): number => Math.max(...(['fl', 'fr', 'rl', 'rr'] as const).map((k) => numberOf(c.wearRatePct[k].value, `${what} ${k}`)));
-
 /** The leader's crossing of the line that starts its lap `n`: the frame N, the leader and the time. */
 function leaderCrossing(n: number): { frame: FrameNumber; leader: CarId; at: number } {
   const frame = g.race.framesOfLap(n)[0]!;
@@ -119,11 +117,17 @@ function expectFinite(sp: StartingPoint): void {
 
 describe('forecast-field (Task 16)', () => {
   it('at every crossing frame the as-of build equals the live build, but lap fraction and gap within placementToleranceMs; the crossing car exactly', () => {
-    // the nine units, run in their reads' order (SP4.3c Task 12: tyre-model among them; SP4.3d2 Task 7: weekend-pace)
-    expect(FORECAST_UNITS.map((u) => u.id).sort()).toEqual(
-      [DEGRADATION, PIT_LOSS, TYRE_MODEL, TYRE_LIFE, TRACK_WETNESS, DRIVER_NOISE, RIVAL_STOPS, RACE_INTERACTION, WEEKEND_PACE].sort(),
-    );
+    // the units, run in their reads' order (SP4.3c Task 12: tyre-model among them; SP4.3d2 Task 7: weekend-pace);
+    // ported in the simulator switch (Task D, review B3): the refined and round calculators the race model reads
+    // (`REFINED_AS_OF`) among them, each once
+    const ids = FORECAST_UNITS.map((u) => u.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of [DEGRADATION, PIT_LOSS, TYRE_MODEL, TYRE_LIFE, TRACK_WETNESS, DRIVER_NOISE, RIVAL_STOPS, RACE_INTERACTION, WEEKEND_PACE, ...REFINED_AS_OF.map((u) => u.id)]) {
+      expect(ids, id).toContain(id);
+    }
     const cars = PARAMS.cars;
+    // the uncut view's race-clock time: the race's end (Task D: `startingPointAt` builds at the time it is given)
+    const end = g.viewAt(g.race.lastFrame).live.sessionTime;
     let checked = 0;
     for (let n = 2; n <= g.race.laps; n++) {
       const { frame, leader, at } = leaderCrossing(n);
@@ -131,7 +135,7 @@ describe('forecast-field (Task 16)', () => {
       // outputs, as the strategy input passes it), carried forward by forecast-field; the as-of build extrapolates
       const liveView = liveViewAt(frame, { at });
       const liveBuild = buildStartingPoint(liveView, new Map([...runAsOf(FORECAST_UNITS, liveView), [GAPS, gapsOf(g.viewAt(frame))]]));
-      const asOfBuild = startingPointAt(asOfViewAt(g, frame, at), frame);
+      const asOfBuild = startingPointAt(asOfViewAt(g, frame, end), frame, at);
       // ported in SP4.3c Task 13 (O2): before every car has a paced stint both builds are insufficientData (no raw-lap pace)
       if (!liveBuild.known || !asOfBuild.known) {
         expect(asOfBuild, `lap ${n}: both builds agree`).toEqual(liveBuild);
@@ -184,28 +188,43 @@ describe('forecast-field (Task 16)', () => {
     expect(stints).toBeGreaterThan(0);
   });
 
-  it("the tyre terms per car and compound are tyre-model's: each compound its own rate (worst corner), loss per % and fresh laps to the limit", () => {
+  // ported in the simulator switch (Task D; P1, review B8; R90): the wear rate is the race model's (the mean of the four
+  // corners), the laps to the limit `lapsToLimitFrom`'s on it (the one owner: the worst corner by the corner shares); the
+  // loss per % stays tyre-model's until the old fields go (Task Y)
+  it("the tyre terms per car and compound: the model's wear rate, lapsToLimitFrom's laps to the limit, tyre-model's loss per %", () => {
     const view = liveViewAt(g.race.framesOfLap(7)[0]!);
     const outputs = upstreamOf(view, plainNoise(PARAMS.cars, HUMANS, view.at));
     const sp = valueOf(buildStartingPoint(view, outputs), 'lap 7');
+    const race = sp.model!;
+    const ctx = sp.context!;
+    expect(race, 'the starting point carries its model').toBeDefined();
     const model = outputs.get(TYRE_MODEL) as TyreModelOutput;
+    let compared = 0;
     for (let car = 0; car < PARAMS.cars; car++) {
       const m = model[carId(car)];
       expect(m, `car ${car}: tyre-model's entry`).toBeDefined();
+      const own = race.cars[car];
+      expect(own, `car ${car}: its model`).not.toBeNull();
       for (let i = 0; i < NOISE_COMPOUNDS.length; i++) {
         const compound = NOISE_COMPOUNDS[i]!;
         const terms = m!.compounds[compound];
         const what = `car ${car}, ${compound}`;
         const t = tyreIndex(car, i);
-        expect(sp.tyre.wearRatePct[t], `${what}: wear rate`).toBeCloseTo(worstRate(terms, what), 9);
         // degradation per % wear (ruling R18) is tyre-model's loss per %
         expect(sp.tyre.degMsPerLap[t], `${what}: loss per %`).toBeCloseTo(numberOf(terms.lossMsPerPct.value, `${what} loss`), 9);
-        expect(sp.tyre.lapsToLimit[t], `${what}: fresh laps to the limit`).toBe(Math.floor(numberOf(terms.lapsToLimit, `${what} laps`)));
         expect(sp.tyre.degSdMs[t]!, `${what}: σ`).toBeGreaterThanOrEqual(0);
+        const wear = own!.wear[compound];
+        // a compound the model has no values of is never offered (review A8): no rate or limit read of it here
+        if (wear === null) continue;
+        expect(sp.tyre.wearRatePct[t], `${what}: the model's wear rate`).toBeCloseTo(wear.ratePct, 9);
+        expect(sp.tyre.lapsToLimit[t], `${what}: a fresh set's laps to the limit`).toBe(Math.floor(lapsToLimitFrom(race, ctx, car, compound, 0)));
+        compared++;
       }
+      // the fitted set's laps left (one owner, B8): from the car's wear now on its compound, at or past the limit 0
+      const fitted = NOISE_COMPOUNDS[sp.compound[car]!]!;
+      expect(sp.fittedLapsToLimit[car], `car ${car}: the fitted set's laps left`).toBe(Math.max(0, Math.floor(lapsToLimitFrom(race, ctx, car, fitted, sp.wearPct[car]!))));
     }
-    // the compounds differ (each its own terms, B5): a soft wears faster than a hard here (the game's usable lives)
-    expect(sp.tyre.wearRatePct[tyreIndex(0, NOISE_COMPOUNDS.indexOf('soft'))]!).toBeGreaterThan(sp.tyre.wearRatePct[tyreIndex(0, NOISE_COMPOUNDS.indexOf('hard'))]!);
+    expect(compared).toBeGreaterThan(0);
     expectFinite(sp);
   });
 
@@ -249,7 +268,9 @@ describe('forecast-field (Task 16)', () => {
     expectFinite(sp);
   });
 
-  it("a realism-hidden rival's wear is tyre age × tyre-model's rate on its compound, never NaN", () => {
+  // ported in the simulator switch (Task D; P1; R90): the rate the starting point carries is the model's mean rate; the
+  // hidden wear is the worst corner's, the mean rate × the corner's share (1 before it has worn)
+  it("a realism-hidden rival's wear is tyre age × the model's rate on its compound at its worst corner, never NaN", () => {
     // lap 6, every car on its medium start set; car 2's wear and sets are `unknown('realism')` in every lap record (C8)
     const rival = carId(2);
     const hidden: Corners<Known<Percent>> = { fl: unknown('realism'), fr: unknown('realism'), rl: unknown('realism'), rr: unknown('realism') };
@@ -259,12 +280,14 @@ describe('forecast-field (Task 16)', () => {
     const view = liveViewAt(frame, { history: { ...h, laps } });
     const outputs = upstreamOf(view, plainNoise(PARAMS.cars, HUMANS, view.at));
     const sp = valueOf(buildStartingPoint(view, outputs), 'lap 6');
-    const rate = worstRate((outputs.get(TYRE_MODEL) as TyreModelOutput)[rival]!.compounds.medium, 'rival medium');
+    const rate = sp.model!.cars[rival]!.wear.medium!.ratePct;
+    const shares = sp.context!.cornerShare[rival]!.medium;
+    const worst = Math.max(shares.fl, shares.fr, shares.rl, shares.rr);
 
     expect(NOISE_COMPOUNDS[sp.compound[rival]!]).toBe('medium');
     expect(sp.tyre.wearRatePct[tyreIndex(rival, sp.compound[rival]!)]).toBeCloseTo(rate, 9);
     expect(sp.tyreAge[rival]).toBeGreaterThan(0);
-    expect(sp.wearPct[rival]).toBeCloseTo(sp.tyreAge[rival]! * rate, 9);
+    expect(sp.wearPct[rival]).toBeCloseTo(sp.tyreAge[rival]! * rate * worst, 9);
     expectFinite(sp);
   });
 
@@ -322,7 +345,7 @@ describe('forecast-field (Task 16)', () => {
         }),
       );
       const view: AsOfView = { ...asOfViewAt(g, frame, at), history: { ...full, ...guarded } as Projection };
-      valueOf(startingPointAt(view, frame), `lap ${n}`);
+      valueOf(startingPointAt(view, frame, at), `lap ${n}`);
       expect(reads.after, `lap ${n}: facts read that were appended after frame ${frame}`).toBe(0);
       expect(reads.upTo, `lap ${n}: the guard sees the reads`).toBeGreaterThan(0);
     }

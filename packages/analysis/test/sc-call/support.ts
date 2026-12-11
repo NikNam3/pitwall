@@ -34,6 +34,7 @@ import type { BuilderRace } from '../../../../test-support/builders/long-race.ts
 import { REJOIN, type RejoinOutput } from '../../src/rejoin/index.ts';
 import { SC_CALL_CONFIG } from '../../src/sc-call/index.ts';
 import { generated, once, OURS, PARAMS, viewAt, viewAtFrame, type ViewSpec } from '../strategy/support.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 
 export { OURS, PLAYER, TEAMMATE } from '../strategy/support.ts';
 
@@ -92,8 +93,12 @@ export type ScViewSpec = ViewSpec & {
   phase?: 'practice' | 'qualifying' | 'race' | 'none';
 };
 
-/** `view` with `rejoin`'s output, `sc-call`'s config and the weekend phase of `spec`. */
-export function withScCall(view: EngineView, spec: ScViewSpec = {}): EngineView {
+/**
+ * `view` with `rejoin`'s output, `sc-call`'s config and the weekend phase of `spec`; ported in the simulator switch (Task
+ * D; R92): with the empty run snapshot (`withDeclaredProfiles`), so the starting point carries its race model.
+ */
+export function withScCall(given: EngineView, spec: ScViewSpec = {}): EngineView {
+  const view = withDeclaredProfiles(given);
   const outputs = new Map(view.outputs);
   outputs.set(REJOIN, spec.rejoin ?? rejoinOutput());
   const config = { ...view.config, [SC_CALL_CONFIG.key]: { maxScenarioPolicies: CAP, ...spec.scConfig } };

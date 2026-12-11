@@ -5,6 +5,9 @@
 // `test-support/fixtures/priors-texas.json`, C84), the committed track file (`data/tracks/15.json`, C62b). The starting
 // point's units run on it (`FORECAST_UNITS`), the grid is `gridOf`'s, our cars' start compounds free and every rival's
 // drawn. Invariants only, no fact of the recording.
+//
+// Ported in the simulator switch (Task D; R92): the segment has no snapshot sidecar, so it replays with the empty run
+// snapshot (`withDeclaredProfiles`); the grid start carries its race model, every grid car one, at gap 0.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { feedId, IMPORTED, known, trackDataOf, unknown, validateTrackFile, type CarId, type Known, type NoiseCompound, type PriorsSnapshot, type StartOption } from '@pitwall/domain';
@@ -12,6 +15,7 @@ import { SessionRunner, SessionTracker, situationOf, type StepResult } from '@pi
 import { asOfNow, runAsOf, type AsOfView, type EngineView } from '@pitwall/engine/readers';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { IDLE_FEED } from '../../../../../test-support/builders/index.ts';
+import { withDeclaredProfiles } from '../../../../../test-support/builders/declared-profiles.ts';
 import { SEGMENTS, segmentPackets } from '../../../../../test-support/segments.ts';
 import { buildGridStart, FORECAST_UNITS } from '../../../src/shared/forecast-field/index.ts';
 import { gridOf } from '../../../src/shared/grid.ts';
@@ -31,7 +35,7 @@ function texasTrack(): EngineView['track'] {
   return known(trackDataOf(v.file), 0);
 }
 
-/** The engine's view after the segment's last frame, with the priors, the track file and no profiles. */
+/** The engine's view after the segment's last frame, with the priors, the track file and the empty run snapshot (R92). */
 async function endedView(file: string): Promise<EngineView> {
   const tracker = new SessionTracker({ feedId: feedId(file) });
   const events = (await segmentPackets(file)).flatMap(({ packet, receivedAtMs }) => tracker.push(packet, receivedAtMs));
@@ -43,7 +47,7 @@ async function endedView(file: string): Promise<EngineView> {
   for (const f of frames.slice(frames.indexOf(first))) runner.apply(f, (r) => (last = r));
   if (last === undefined) throw new Error(`${file}: no frame applied`);
   const { state, changed, delta } = last;
-  return {
+  return withDeclaredProfiles({
     live: state,
     situation: situationOf(state),
     history: state.history,
@@ -57,7 +61,7 @@ async function endedView(file: string): Promise<EngineView> {
     profiles: unknown('notApplicable'),
     track: texasTrack(),
     outputs: new Map(),
-  };
+  });
 }
 
 describe('the grid start on the qualifying-texas-send segment (SP4.3d2 Task 7)', () => {
@@ -85,6 +89,13 @@ describe('the grid start on the qualifying-texas-send segment (SP4.3d2 Task 7)',
     const s = sp.value;
     expect(Array.from(s.order)).toEqual([...grid.value]);
     expect(s.lapsTotal).toBe(RACE_LAPS);
+    // the race model (Task D): every grid car its own, at gap 0, its slot its grid place
+    expect(s.model, 'the point model').toBeDefined();
+    grid.value.forEach((k, i) => {
+      expect(s.model!.cars[k], `car ${k}: its model`).not.toBeNull();
+      expect(s.gapMs[k], `car ${k}: gap`).toBe(0);
+      expect(s.context!.slots[k], `car ${k}: slot`).toBe(i + 1);
+    });
     for (const [name, values] of arraysOf(s)) for (let i = 0; i < values.length; i++) expect(Number.isNaN(values[i]), `${name}[${i}]`).toBe(false);
     // our cars free; every rival's options sum to 1, no NaN in them
     expect(s.start).not.toBeNull();
