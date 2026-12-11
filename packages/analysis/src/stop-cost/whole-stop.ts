@@ -58,7 +58,7 @@ function firstUnknown(cost: DeepReadonly<StopCost>): Known<never> {
  * (`pit-loss-refined`, C43: its one owner); unknown with its reason without a run snapshot, a track role or a refined
  * value, or when the value is unknown (C3).
  */
-export function stretchEndFractionOf(view: DeepReadonly<EngineView>): Known<number> {
+export function stretchEndFractionOf(view: DeepReadonly<Pick<EngineView, 'profiles' | 'outputs'>>): Known<number> {
   const profiles = view.profiles;
   if (!profiles.known) return profiles;
   const track: ProfileId | null = profileFor(profiles.value, { kind: 'track' });

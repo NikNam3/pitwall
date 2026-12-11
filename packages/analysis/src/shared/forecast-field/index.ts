@@ -75,6 +75,8 @@ import { FORECAST_FIELD_CONFIG } from './config.ts';
 import { lapModelParams } from './lap-model-params.ts';
 import { distanceAsOf, distanceOf, leaderTimeAt, leaderTimes, newestCrossings, orderOf } from './placement.ts';
 import { wetParamsOf } from './wet-params.ts';
+import { lobbyFactorAt } from '../../race-hazard/lobby.ts';
+import { stretchEndFractionOf } from '../../stop-cost/whole-stop.ts';
 
 export * from './config.ts';
 export { lapModelParams } from './lap-model-params.ts';
@@ -137,21 +139,20 @@ class Needs {
 type ModelParts = Required<Pick<StartingPoint, 'model' | 'points' | 'roles' | 'context'>> & Pick<StartingPoint, 'profileDraws'>;
 
 /**
- * The stretch's end a future stop's out-lap reads (`stopLapsMs`; the share of the lap before the first mini-sector
- * boundary after pit exit): no owner gives one for a stop not yet made, so the out-lap's tyre remainder covers the whole
- * lap (simulator switch Task D: open question to the supervisor).
- */
-const FUTURE_STRETCH_END_FRACTION = 0;
-
-/**
  * The build context (plain, fixed for the race; P1): the game's usable life per compound (`tyre-model`'s
  * `raceUsableLifeOf`, C43; `null` where it is unknown), the track file's hazard,
  * the race's laps, the pass curve's slope, cap and factors (race-interaction's config, C47), per car slot its corner
  * shares (`tyre-model`'s `cornerShareOf`, R90) and grid slot (`gridSlotsOf`, R92, B6: `grid` the order before lights
- * out), the AI difficulty and the lobby's safety-car setting, the wet values (`wetParamsOf`, R92) and the wear limit
+ * out), the AI difficulty, the lobby factor (`race-hazard`'s `lobbyFactorAt`; null where the setting was not received),
+ * the pit-exit stretch's end (`stop-cost`'s `stretchEndFractionOf`, R94; unknown → the context unknown, C3), the wet
+ * values (`wetParamsOf`, R92) and the wear limit
  * (`tyre-model`'s `limitPct`, B8).
  */
-function modelContextOf(view: AsOfView, lapsTotal: number, slots: number, grid: readonly CarId[] | null): ModelContext {
+function modelContextOf(view: AsOfView, lapsTotal: number, slots: number, grid: readonly CarId[] | null): Known<ModelContext> {
+  // the pit-exit stretch's end a future stop's out-lap reads: the track profile's entry (R94, `stop-cost`'s one reader)
+  const stretchEnd = stretchEndFractionOf(view);
+  if (!stretchEnd.known) return stretchEnd;
+  const lobby = lobbyFactorAt(view);
   const usableLifeLaps = Object.fromEntries(
     NOISE_COMPOUNDS.map((c) => {
       const life = raceUsableLifeOf(view, c, slots);
@@ -162,8 +163,8 @@ function modelContextOf(view: AsOfView, lapsTotal: number, slots: number, grid: 
   const hazard = track?.defaults.hazard;
   const { level: _level, ...passCurve } = defaultCurve(interactionConfigOf(view.config));
   const gridSlots = gridSlotsOf(view, grid);
-  const { aiDifficulty, safetyCar } = view.fixed;
-  return {
+  const { aiDifficulty } = view.fixed;
+  return known({
     usableLifeLaps,
     hazardFile: hazard?.known === true ? (structuredClone(hazard.value.value) as TrackHazard) : null,
     lapsTotal,
@@ -171,11 +172,11 @@ function modelContextOf(view: AsOfView, lapsTotal: number, slots: number, grid: 
     cornerShare: Array.from({ length: slots }, (_, k) => cornerShareOf(view, carId(k))),
     slots: Array.from({ length: slots }, (_, k) => gridSlots.get(k as CarId) ?? null),
     difficulty: aiDifficulty.known ? aiDifficulty.value : null,
-    stretchEndFraction: FUTURE_STRETCH_END_FRACTION,
+    stretchEndFraction: stretchEnd.value,
     wet: wetParamsOf(view),
     limitPct: TYRE_MODEL_CONFIG.read(view).limitPct,
-    safetyCar: safetyCar?.known === true ? safetyCar.value : null,
-  };
+    lobbyFactor: lobby.known ? lobby.value : null,
+  }, view.at);
 }
 
 /**
@@ -192,7 +193,9 @@ function modelPartsOf(view: AsOfView, outputs: ReadonlyMap<CalculatorId, unknown
   if (!roles.known) return roles;
   const points = pointValuesOf(on, roles.value, target);
   if (!points.known) return points;
-  const context = modelContextOf(on, lapsTotal, Math.max(cars, roles.value.cars.length), grid);
+  const ctx = modelContextOf(on, lapsTotal, Math.max(cars, roles.value.cars.length), grid);
+  if (!ctx.known) return ctx;
+  const context = ctx.value;
   const model = raceModelOf(modelValuesOf(points.value), roles.value, context);
   if (!model.known) return model;
   const draws = chainedInput(on, MODEL_ESTIMATORS, target);

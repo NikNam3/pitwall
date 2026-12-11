@@ -64,22 +64,12 @@ function leaderLaps(
 }
 
 /**
- * The remaining race's SC and VSC chances per lap on the track file's own table, as of `view`'s frame. The calculator
- * publishes `raceHazardFromProfiles` (simulator switch Task H); this form's one remaining caller is the planning input
- * (`shared/strategy-input/planning.ts`), which the supervisor ports to `raceHazardFromProfiles(view, 'next')` at Task
- * H's merge, deleting this function with it.
- */
-export function raceHazardAsOf(view: AsOfView): RaceHazard {
-  return raceHazardWith(view, (file) => known(file, 0));
-}
-
-/**
- * The hazard table the remaining race uses, from the track file's (`file`) of a `total`-lap race: the file's own
- * (`raceHazardAsOf`), or one on the profiles (`raceHazardFromProfiles`, Plan 2 task C4); unknown → the output unknown.
+ * The hazard table the remaining race uses, from the track file's (`file`) of a `total`-lap race: one on the profiles
+ * (`raceHazardFromProfiles`, Plan 2 task C4); unknown → the output unknown.
  */
 export type HazardTable = (file: DeepReadonly<TrackHazard>, total: number) => Known<DeepReadonly<TrackHazard>>;
 
-/** `raceHazardAsOf`'s rule over the hazard table `table` makes of the track file's. */
+/** The remaining race's SC and VSC chances per lap as of `view`'s frame, over the hazard table `table` makes of the track file's. */
 export function raceHazardWith(view: AsOfView, table: HazardTable): RaceHazard {
   const notApplicable = unknown('notApplicable');
   const weekendPhase = view.situation.weekendPhase.kind;

@@ -58,7 +58,7 @@ export function planningInputFrom(asOf: AsOfView, round: PlanningRound): Strateg
   }
   return {
     start,
-    hazard: raceHazardFromProfiles(withOutputs),
+    hazard: raceHazardFromProfiles(withOutputs, 'next'),
     ourCars: cars,
     planned: cars,
     committed,

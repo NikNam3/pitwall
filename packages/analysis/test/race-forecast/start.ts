@@ -338,6 +338,7 @@ function withModel(start: StartingPoint, cars: readonly BuiltCar[], spec: StartS
     stretchEndFraction: 0,
     wet,
     limitPct: 70,
+    lobbyFactor: 1,
     ...spec.context,
   };
   return { ...start, model, context };

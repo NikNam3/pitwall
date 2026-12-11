@@ -305,6 +305,7 @@ export function modelOf(spec: DpSpec = {}): { model: RaceModel; context: ModelCo
     stretchEndFraction: spec.stretchEndFraction ?? 0,
     wet,
     limitPct: spec.limitPct ?? Number.POSITIVE_INFINITY,
+    lobbyFactor: 1,
   };
   return { model, context };
 }

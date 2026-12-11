@@ -136,9 +136,9 @@ describe("the planning input's race model (simulator switch Task D)", () => {
     expect(sp.profileDraws, "the draw's inputs for the next session").toEqual(valueOf(chainedInput(asOf, MODEL_ESTIMATORS, 'next'), 'the chained input'));
   });
 
-  it("planning's hazard is the profiles' (raceHazardFromProfiles) on the round's view", () => {
+  it("planning's hazard is the profiles' (raceHazardFromProfiles) on the round's view, for the next session (R92)", () => {
     const asOf = planted();
-    expect(inputOn(asOf).hazard).toEqual(raceHazardFromProfiles(asOf));
+    expect(inputOn(asOf).hazard).toEqual(raceHazardFromProfiles(asOf, 'next'));
   });
 
   it("planning offers every compound of our cars' sets at the qualifying's end (B19): each has its tyre role and our cars' model of it", () => {

@@ -2,13 +2,13 @@
 // report; SP4.3b spec §5.2; C3, C43, C47, C62d; R92):
 // - `lobbyFactorAt(view)` is the one owner of the lobby's factor: the received setting mapped through the run's config
 //   (`RACE_HAZARD_CONFIG.read(view)`, so a `config.json` override reaches it, C47); a setting not received is unknown (C3);
-// - `hazardTableFrom` reads the factor from its context (`ctx.lobbyFactor`), never the setting (`ctx.safetyCar`); absent
-//   or `null` → the table is unknown, and so `raceModelOf`'s model (C3);
+// - `hazardTableFrom` reads the factor from its context (`ctx.lobbyFactor`, the context holds no setting); `null` → the
+//   table is unknown, and so `raceModelOf`'s model (C3);
 // - the unit's as-of form and the builder agree on one view: one mapping (C43);
 // - `raceHazardFromProfiles` takes a target: `'next'` reads the refined outputs' `next` values, as planning does
 //   everywhere (R92).
 // The factors here are planted overrides (no research value is pinned): what comes back is what the config holds.
-import { known, unknown, type GameSettings, type Known, type ModelContext, type RaceHazardTable, type TrackHazard } from '@pitwall/domain';
+import { known, unknown, type GameSettings, type Known, type RaceHazardTable, type TrackHazard } from '@pitwall/domain';
 import { asOfNow, type AsOfView, type EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { engineView } from '../../../../test-support/builders/index.ts';
@@ -107,18 +107,8 @@ describe('hazardTableFrom reads the context’s lobby factor (C3, C43, C47)', ()
     expectScaled(table, known$(tableAt(1)), REDUCED, 'reduced (overridden)');
   });
 
-  it('reads the factor, not the setting: the context’s safetyCar changes nothing', () => {
-    const base = known$(tableAt(1));
-    for (const level of LEVELS) {
-      const withSetting = { ...contextOf(RACE.view, { lobbyFactor: 1 }), safetyCar: level } as ModelContext;
-      expectScaled(known$(hazardTableFrom(M, RACE.roles, withSetting), level), base, 1, `safetyCar ${level}, factor 1`);
-    }
-  });
-
-  it('the factor null or absent → the table unknown, and raceModelOf’s model unknown (C3)', () => {
+  it('the factor null → the table unknown, and raceModelOf’s model unknown (C3)', () => {
     expect(tableAt(null).known, 'null').toBe(false);
-    const { lobbyFactor: _absent, ...rest } = contextOf(RACE.view, { lobbyFactor: 1, safetyCar: 'standard' });
-    expect(hazardTableFrom(M, RACE.roles, rest as ModelContext).known, 'absent').toBe(false);
     expect(raceModelOf(M, RACE.roles, contextOf(RACE.view, { lobbyFactor: null })).known, 'raceModelOf').toBe(false);
     // the same context with a factor gives a model: the factor alone made it unknown
     expect(raceModelOf(M, RACE.roles, contextOf(RACE.view, { lobbyFactor: 1 })).known, 'raceModelOf at 1').toBe(true);
