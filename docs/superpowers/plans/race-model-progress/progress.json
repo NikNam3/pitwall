@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-11T11:53+01:00",
+ "updated": "2026-12-11T14:28+01:00",
  "branch": "race-model/switch",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -484,48 +484,50 @@
     {
      "id": "SW-C",
      "name": "Simulator on the model",
-     "state": "implement",
-     "updated": "2026-12-11T11:53+01:00"
+     "state": "review",
+     "updated": "2026-12-11T13:06+01:00"
     },
     {
      "id": "SW-D",
      "name": "Starting point, strategy input",
-     "state": "implement",
-     "updated": "2026-12-11T11:53+01:00"
+     "state": "test",
+     "updated": "2026-12-11T13:56+01:00"
     },
     {
      "id": "SW-T",
      "name": "Old recordings, bridge ports",
-     "state": "test",
-     "updated": "2026-12-11T05:18+01:00"
+     "state": "implement",
+     "updated": "2026-12-11T13:56+01:00"
     },
     {
      "id": "SW-W",
      "name": "track-wetness off old params",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T14:28+01:00"
     },
     {
      "id": "SW-E",
      "name": "Strategy DP",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T14:28+01:00"
     },
     {
      "id": "SW-F",
      "name": "Stop-cost readers",
-     "state": "implement",
-     "updated": "2026-12-11T11:53+01:00"
+     "state": "review",
+     "updated": "2026-12-11T14:19+01:00"
     },
     {
      "id": "SW-G",
      "name": "tyre-model on profiles",
-     "state": "test",
-     "updated": "2026-12-11T07:53+01:00"
+     "state": "review",
+     "updated": "2026-12-11T13:56+01:00"
     },
     {
      "id": "SW-H",
      "name": "Interaction, noise, hazard",
      "state": "test",
-     "updated": "2026-12-11T11:50+01:00"
+     "updated": "2026-12-11T14:28+01:00"
     },
     {
      "id": "SW-U",
@@ -536,8 +538,8 @@
     {
      "id": "SW-I",
      "name": "Refined units incremental (user 11 Dec: replaces the per-trigger recompute)",
-     "state": "test",
-     "updated": "2026-12-11T11:53+01:00"
+     "state": "blocked",
+     "updated": "2026-12-11T14:28+01:00"
     },
     {
      "id": "SW-S1",
