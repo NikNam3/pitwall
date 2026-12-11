@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-11T14:28+01:00",
+ "updated": "2026-12-12T00:27+01:00",
  "branch": "race-model/switch",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -478,74 +478,110 @@
     {
      "id": "SW-B",
      "name": "Builders, raceModelOf, stop laps",
-     "state": "done",
-     "updated": "2026-12-11T08:49+01:00"
+     "state": "review",
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-C",
      "name": "Simulator on the model",
      "state": "review",
-     "updated": "2026-12-11T13:06+01:00"
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-D",
      "name": "Starting point, strategy input",
-     "state": "test",
-     "updated": "2026-12-11T13:56+01:00"
+     "state": "review",
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-T",
      "name": "Old recordings, bridge ports",
-     "state": "implement",
-     "updated": "2026-12-11T13:56+01:00"
+     "state": "review",
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-W",
      "name": "track-wetness off old params",
-     "state": "test",
-     "updated": "2026-12-11T14:28+01:00"
+     "state": "review",
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-E",
      "name": "Strategy DP",
-     "state": "test",
-     "updated": "2026-12-11T14:28+01:00"
+     "state": "review",
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-F",
      "name": "Stop-cost readers",
-     "state": "review",
-     "updated": "2026-12-11T14:19+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-G",
      "name": "tyre-model on profiles",
      "state": "review",
-     "updated": "2026-12-11T13:56+01:00"
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-H",
      "name": "Interaction, noise, hazard",
-     "state": "test",
-     "updated": "2026-12-11T14:28+01:00"
+     "state": "implement",
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-U",
      "name": "Stop-cost displays",
-     "state": "test",
-     "updated": "2026-12-11T11:50+01:00"
+     "state": "review",
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-I",
-     "name": "Refined units incremental (user 11 Dec: replaces the per-trigger recompute)",
-     "state": "blocked",
-     "updated": "2026-12-11T14:28+01:00"
+     "name": "Refined as-of series (user 11 Dec, closed at (a): refined stay quick; incremental later)",
+     "state": "merged",
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-S1",
      "name": "Score: as-of rebuild",
      "state": "review",
-     "updated": "2026-12-11T08:57+01:00"
+     "updated": "2026-12-12T00:27+01:00"
+    },
+    {
+     "id": "SW-GX",
+     "name": "Held compounds and sets (forecast field, rivals)",
+     "state": "review",
+     "updated": "2026-12-12T00:27+01:00"
+    },
+    {
+     "id": "SW-L",
+     "name": "Round and session levels on their value's scale (R95)",
+     "state": "review",
+     "updated": "2026-12-12T00:27+01:00"
+    },
+    {
+     "id": "SW-J",
+     "name": "Pit-exit stretch end as a track-profile entry (R94)",
+     "state": "merged",
+     "updated": "2026-12-12T00:27+01:00"
+    },
+    {
+     "id": "SW-O",
+     "name": "Driver stop odds joint fit fast (§8.1 secants)",
+     "state": "merged",
+     "updated": "2026-12-12T00:27+01:00"
+    },
+    {
+     "id": "SW-F2",
+     "name": "Rejoin and whole stop on stop-cost (F follow-up)",
+     "state": "implement",
+     "updated": "2026-12-12T00:27+01:00"
+    },
+    {
+     "id": "SW-X",
+     "name": "Batch fix: seat source, closure wet laps, NaN row, §8.1 secants",
+     "state": "test",
+     "updated": "2026-12-12T00:27+01:00"
     },
     {
      "id": "SW-S2",
@@ -589,5 +625,5 @@
    ]
   }
  ],
- "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Merged: P0, P1, A, Q, R, K, B. New task I (user 11 Dec): the refined units become incremental (replacing the per-trigger recompute), so the score job meets its budget. Now: I test, C/D/F implement. Usage limit 09:45-11:30 paused C and D."
+ "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Merged into switch: P0, P1, A, Q, R, K, B, I, F, J, O. Group branch (C, D, T, GX, L, E) in its related run before it joins switch with S1. Running: H, F2 implement, X test. Then S2, Y, Z (gates, UI screenshots for the user, review, Euler)."
 }
