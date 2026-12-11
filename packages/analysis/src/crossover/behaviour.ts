@@ -12,7 +12,17 @@ export type CrossoverEffect = {
   notApplicable?: boolean;
   /** A lap whose membership holds this kind is no green lap. */
   excluded?: boolean;
+  /** The driver role whose stop the payback's whole stop reads (`stop-cost`'s, C62c; simulator switch Task F). */
+  stopRole?: 'aiDriver' | 'humanDriver';
+  /** A crossing in a span of this kind lies before pit exit: the pit-exit stretch the whole stop's end measures. */
+  pitExit?: boolean;
 };
+
+/** The whole stop's rows (simulator switch Task F): whose stop it reads, and where the pit-exit stretch ends. */
+export const WHOLE_STOP_ROWS = {
+  'car-driver': { ai: { stopRole: 'aiDriver' }, human: { stopRole: 'humanDriver' } },
+  'car-location': { track: {}, pitLane: { pitExit: true }, garage: { pitExit: true } },
+} as const satisfies BehaviourTable<CrossoverEffect>;
 
 const IN: CrossoverEffect = {};
 
@@ -36,6 +46,7 @@ export const CROSSOVER_BEHAVIOUR: BehaviourTable<CrossoverEffect> = {
     postSession: IN,
   },
   'weekend-phase': WEEKEND_PHASE_ROWS,
+  ...WHOLE_STOP_ROWS,
 };
 
 /** The weekend-phase row of `phase`: a pending phase has no span yet and reads as the race (C14, `lapPhaseRowOf`). */

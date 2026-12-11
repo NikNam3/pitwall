@@ -1,6 +1,9 @@
 // `rejoin` (SP4.2 spec 3.2): our car as if it were in the pit lane now, per condition (green, VSC, SC). The rejoin is
-// the one stop-and-rejoin model's (`race-forecast`'s `rejoinOnRoad`, SP4.3c Task 17, O8): the stop costs the loss (less
-// a human's saving), and our car yields at pit exit to a car crossing within `minGapMs`. For every other car X,
+// the one stop-and-rejoin model's (`race-forecast`'s `rejoinOnRoad`, SP4.3c Task 17, O8): the stop costs the loss to pit
+// exit of our car's own stop (simulator switch Task F; reviews A15, B14; C43): `stop-cost`'s values for its driver role,
+// `rejoinLossMs` (the lane loss + the stop mixture's mean stationary time; no out-lap remainder and no human saving:
+// R87's mixture by driver role holds it), its source the track's lane value's (`laneSourceOf`); and our car yields at
+// pit exit to a car crossing within `minGapMs`. For every other car X,
 // `t_X = gapMs_X − rejoin` (its time behind us now on our crossing history, SP4.3d spec §6.5, minus our rejoin time);
 // the physical order sorts by `t`, the ghost at 0. On every frame, so a car that stops slides back at once. The map
 // point is `rejoin-ghost`'s (SP4.3c §5.7, O18), from the loss output here. Quick (C31), race only (C14), our cars only.
@@ -13,20 +16,19 @@ import {
   type Known,
   type Ms,
   type PitCondition,
-  type PitLosses,
   type RejoinAt,
   type SessionTime,
+  type StopCost,
 } from '@pitwall/domain';
-import type { EngineView, QuickCalculator } from '@pitwall/engine/readers';
+import type { DeepReadonly, EngineView, QuickCalculator } from '@pitwall/engine/readers';
 import { GAPS, type GapsOutput } from '../gaps/index.ts';
-import { PIT_LOSS } from '../pit-loss/index.ts';
+import { laneSourceOf, laneSourceReads } from '../pit-loss/lane-source.ts';
 import { RACE_INTERACTION_CONFIG } from '../race-interaction/config.ts';
-import { rejoinOnRoad, stopCostOfLoss, type RoadAtLine } from '../race-forecast/index.ts';
+import { rejoinOnRoad, type RoadAtLine } from '../race-forecast/index.ts';
 import { behaviourByCar, behaviourFor } from '../shared/behaviour.ts';
-import { FORECAST_FIELD_CONFIG } from '../shared/forecast-field/config.ts';
 import { liveProgress, timeBehind } from '../shared/crossing-history.ts';
 import { latestTime } from '../shared/gapper-lines.ts';
-import { isHumanDriver } from '../shared/human-driver.ts';
+import { rejoinLossMs, STOP_COST, stopValuesOf, type StopCostOutput } from '../stop-cost/index.ts';
 import { ourCars } from '@pitwall/domain';
 import { REJOIN_BEHAVIOUR } from './behaviour.ts';
 import { REJOIN_CONFIG } from './config.ts';
@@ -39,7 +41,6 @@ const NOT_RECEIVED = unknown('notReceived');
 
 const WEEKEND_PHASE = { 'weekend-phase': REJOIN_BEHAVIOUR['weekend-phase'] ?? {} };
 const CAR_ROWS = { 'car-activity-race': REJOIN_BEHAVIOUR['car-activity-race'] ?? {}, 'car-status': REJOIN_BEHAVIOUR['car-status'] ?? {} };
-const DRIVER_ROWS = { 'car-driver': REJOIN_BEHAVIOUR['car-driver'] ?? {} };
 
 /** Another car with a known gap to ours at the same point of the road, and its `t` under the loss. */
 type Other = { carId: CarId; position: number; gapMs: Ms; lapsDown: number; t: Ms };
@@ -60,9 +61,13 @@ function orderOf(others: readonly Other[], ourCarId: CarId, rejoinPosition: numb
   return rows;
 }
 
+/** One condition's loss to pit exit of our car's stop and its source. */
+type Loss = { lossMs: Known<Ms>; lossSource: RejoinAt['lossSource'] };
+
 /** What every condition of one car reads. */
 type CarContext = {
-  losses: PitLosses;
+  /** Our car's loss to pit exit per condition, with its source. */
+  losses: Record<PitCondition, Loss>;
   gaps: readonly GapToCar[] | undefined;
   /** The cars out of the race (`gaps`' `outOfRace`): nobody's neighbour. */
   outOfRace: ReadonlySet<CarId>;
@@ -70,8 +75,6 @@ type CarContext = {
   now: SessionTime;
   position: number;
   carId: CarId;
-  /** A human drives our car (`isHumanDriver`): its stop is shorter (the stop model's). */
-  human: boolean;
   /** `race-interaction`'s minimum following gap: the pit-exit yield's window. */
   minGapMs: Ms;
   positionOf: (id: CarId) => number;
@@ -139,16 +142,30 @@ function liveGaps(view: EngineView, gaps: GapsOutput, carId: CarId, now: Session
   return rows;
 }
 
+/**
+ * The loss to pit exit of one stop cost (`rejoinLossMs`, the one owner: the lane loss + the mixture's mean stationary
+ * time), known since its values are; the first unknown value's reason when any is (C3).
+ */
+function lossOf(cost: DeepReadonly<StopCost> | undefined): Known<Ms> {
+  if (cost === undefined) return NOT_APPLICABLE;
+  let at = 0;
+  for (const v of [cost.laneMs, cost.stationary, cost.inLapShare, cost.releaseGapMs]) {
+    if (!v.known) return v;
+    at = Math.max(at, v.at);
+  }
+  const stop = stopValuesOf(cost);
+  return stop === null ? INSUFFICIENT : known(rejoinLossMs(stop), at);
+}
+
 /** Our car under one condition: the one stop-and-rejoin model's rejoin (`race-forecast`, C43). */
 function rejoinAt(condition: PitCondition, ctx: CarContext): RejoinAt {
-  const { lossMs, source } = ctx.losses.conditions[condition];
-  const base = { condition, lossMs, lossSource: source };
+  const { lossMs, lossSource } = ctx.losses[condition];
+  const base = { condition, lossMs, lossSource };
   if (!lossMs.known) return { ...base, rejoinPosition: lossMs, order: lossMs };
   if (ctx.gaps === undefined) return { ...base, rejoinPosition: INSUFFICIENT, order: INSUFFICIENT };
   const at = Math.max(ctx.now, lossMs.at);
-  const costMs = stopCostOfLoss(lossMs.value, ctx.human);
   const { road, car } = roadOf(ctx.gaps, ctx);
-  const { position: rejoinPosition, rejoinMs } = rejoinOnRoad(road, car, costMs, ctx.minGapMs);
+  const { position: rejoinPosition, rejoinMs } = rejoinOnRoad(road, car, lossMs.value, ctx.minGapMs);
   const others: Other[] = [];
   for (const g of ctx.gaps) {
     if (g.carId === ctx.carId || !g.gapMs.known) continue;
@@ -163,35 +180,39 @@ function rejoinAt(condition: PitCondition, ctx: CarContext): RejoinAt {
 export const rejoinCalculator: QuickCalculator<RejoinOutput> = {
   id: REJOIN,
   kind: 'quick',
-  reads: [{ calculator: GAPS }, { calculator: PIT_LOSS }, 'identity', 'timing', 'session', 'spans:weekend-phase', 'spans:car-activity-race', 'spans:car-status', 'spans:car-driver'],
+  reads: [{ calculator: GAPS }, { calculator: STOP_COST }, ...laneSourceReads, 'identity', 'timing', 'session', 'spans:weekend-phase', 'spans:car-activity-race', 'spans:car-status'],
   cadence: 'frame',
   compute: (view): RejoinOutput => {
     const gaps = view.outputs.get(GAPS) as GapsOutput | undefined;
-    const losses = view.outputs.get(PIT_LOSS) as PitLosses | undefined;
-    if (gaps === undefined || losses === undefined) throw new Error('rejoin: gaps and pit-loss run before it');
+    const costs = view.outputs.get(STOP_COST) as StopCostOutput | undefined;
+    if (gaps === undefined || costs === undefined) throw new Error('rejoin: gaps and stop-cost run before it');
     const { ghostLaps, orderAround } = REJOIN_CONFIG.read(view);
     const mine = ourCars(view.live);
     const now = view.live.sessionTime;
-    const ghost = { gaps, losses: Object.fromEntries(CONDITIONS.map((c) => [c, losses.conditions[c].lossMs])) as Record<PitCondition, Known<Ms>>, ourCars: mine, ghostLaps };
+    // each condition's source: the track's lane value's (one per condition, whichever car stops)
+    const sources = Object.fromEntries(CONDITIONS.map((c) => [c, laneSourceOf(view, c)])) as Record<PitCondition, RejoinAt['lossSource']>;
+    /** Car `car`'s loss to pit exit per condition with its source (its own stop: its driver role's, C62c). */
+    const lossesOf = (car: CarId): Record<PitCondition, Loss> =>
+      Object.fromEntries(CONDITIONS.map((c) => [c, { lossMs: costs.known ? lossOf(costs.value[car]?.[c]) : costs, lossSource: sources[c] }])) as Record<PitCondition, Loss>;
+    const losses = new Map(mine.map((car) => [car, lossesOf(car)]));
+    const lossMsOf = (car: CarId | undefined): Record<PitCondition, Known<Ms>> => {
+      const l = car === undefined ? undefined : losses.get(car);
+      return Object.fromEntries(CONDITIONS.map((c) => [c, l?.[c].lossMs ?? NOT_APPLICABLE])) as Record<PitCondition, Known<Ms>>;
+    };
+    const ghost: RejoinOutput['ghost'] = { gaps, losses: lossMsOf(mine[0]), lossesByCar: Object.fromEntries(mine.map((car) => [car, lossMsOf(car)])), ourCars: mine, ghostLaps };
     const cars: Record<CarId, Rejoin> = {};
     // a pending weekend phase has no span and reads as the race (C14)
     if (behaviourFor(WEEKEND_PHASE, view).some((row) => 'notApplicable' in row)) return { cars, ghost };
     const rowsOf = behaviourByCar(CAR_ROWS, view);
-    const driverOf = behaviourByCar(DRIVER_ROWS, view);
     const positionOf = (id: CarId): number => view.live.cars[id]?.timing.position ?? 0;
     const outOfRace = new Set(gaps.outOfRace);
     // the pit-exit yield's window: race-interaction's minimum following gap, the starting point's too
     const { minGapMs } = RACE_INTERACTION_CONFIG.read(view);
-    // a car without a car-driver span: forecast-field's key, the starting point's too (C43, C47)
-    const { unknownDriverIsHuman } = FORECAST_FIELD_CONFIG.read(view);
     for (const carId of mine) {
       const rows = rowsOf(carId);
       if (rows.some((row) => 'notApplicable' in row || ('car' in row && row.car !== 'running'))) continue;
       const position = positionOf(carId);
-      // who drives our car: its car-driver span, else forecast-field's rule for a car without one (R55)
-      const kind = driverOf(carId).find((row) => 'driver' in row && row.driver !== undefined);
-      const human = isHumanDriver(kind !== undefined && 'driver' in kind ? kind.driver : undefined, unknownDriverIsHuman);
-      const ctx: CarContext = { losses, gaps: liveGaps(view, gaps, carId, now), outOfRace, now, position, carId, human, minGapMs, positionOf, around: orderAround };
+      const ctx: CarContext = { losses: losses.get(carId) ?? lossesOf(carId), gaps: liveGaps(view, gaps, carId, now), outOfRace, now, position, carId, minGapMs, positionOf, around: orderAround };
       cars[carId] = { carId, position, conditions: Object.fromEntries(CONDITIONS.map((c) => [c, rejoinAt(c, ctx)])) as Rejoin['conditions'] };
     }
     return { cars, ghost };

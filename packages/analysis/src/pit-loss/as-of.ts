@@ -1,7 +1,9 @@
 // `pit-loss` as of frame N (SP4.3a spec 4.3, 4.4, 6.1, plan Task 15b): every car's stops of the session with their loss,
-// and per condition the blend `(n · sessionMedian + k · prior) / (n + k)` of the session's counted stops and the prior:
-// `view.priors`' entry, else the track file's default (C62a, C62b). It reads the projection cut at N, the situation at N
-// and the run's fixed inputs (`AsOfView`); the scheduled run is `pitLossAsOf(asOfNow(view))`. No accumulator holds priors (C31).
+// per condition the median stationary time and the counted stops (the observations; simulator switch Task F), and,
+// until Task Y removes them (ruling Q3 b), the blend `(n · sessionMedian + k · prior) / (n + k)` of the session's
+// counted stops and the track file's default, and the in-lap share's blend, which `forecast-field` reads until then (a
+// stop's cost is `stop-cost`'s, C43). It reads the projection cut at N, the situation at N and the run's fixed inputs
+// (`AsOfView`); the scheduled run is `pitLossAsOf(asOfNow(view))`. No accumulator (C31).
 import {
   currentLaps,
   known,
@@ -23,7 +25,7 @@ import { median } from '../shared/stats.ts';
 import { PIT_LOSS_BEHAVIOUR, phaseRow, type PitLossEffect } from './behaviour.ts';
 import { PIT_LOSS_CONFIG } from './config.ts';
 import { inLapShareOf, sessionStops, type PitLossOptions } from './loss.ts';
-import { inLapSharePrior, PIT_CONDITIONS, pitLossFallback, pitLossKey } from './priors.ts';
+import { inLapSharePrior, PIT_CONDITIONS, pitLossFallback } from './priors.ts';
 
 /**
  * A condition's prior: its value (unknown without one) and its source as the estimate's without a counted stop, whose
@@ -37,18 +39,8 @@ type Prior = { value: DeepReadonly<Known<number>>; source: EstimateSource };
  */
 const readersOf = (view: AsOfView): EngineView => ({ situation: view.situation, config: view.config }) as Pick<EngineView, 'situation' | 'config'> as EngineView;
 
-/**
- * The prior of `condition`: the priors snapshot's entry, else the entry's declared fallback (the track file's default,
- * else none), the one default the run and the calibration panel use (C43).
- */
-const priorOf = (view: AsOfView, condition: PitCondition): Prior => {
-  if (view.priors.known) {
-    const entry = view.priors.value.entries[pitLossKey(condition)];
-    const { setName, sources } = view.priors.value;
-    if (entry?.known) return { value: entry, source: { kind: 'calibration', setName, sources, sessionShare: 0, parts: 'calibration' } };
-  }
-  return pitLossFallback(condition)({ config: view.config, track: view.track });
-};
+/** The prior of `condition`: the track file's default, else none (`pitLossFallback`; no priors entry since Task F). */
+const priorOf = (view: AsOfView, condition: PitCondition): Prior => pitLossFallback(condition)({ config: view.config, track: view.track });
 
 /** `n stops`: `1 stop`, `3 stops`. */
 const stopsWord = (n: number): string => (n === 1 ? '1 stop' : `${n} stops`);
