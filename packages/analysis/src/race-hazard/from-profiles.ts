@@ -149,8 +149,9 @@ export function hazardTableFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>,
 /**
  * The remaining race's hazard as of `view`'s frame, on the refined values of the track role's profile: `raceHazardWith`
  * over the table `hazardTableFrom` builds, its values the view's point values (`pointValuesOf`, C43).
+ * `_target`: which refined values (`'live'`, or planning's `'next'`, R92); type-only in the test phase (Task H round 2).
  */
-export function raceHazardFromProfiles(view: AsOfView): RaceHazard {
+export function raceHazardFromProfiles(view: AsOfView, _target: 'live' | 'next' = 'live'): RaceHazard {
   if (!view.profiles.known) return view.profiles;
   const roles = rolesOf(view);
   if (!roles.known) return roles;

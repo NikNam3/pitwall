@@ -107,8 +107,8 @@ export function withHazardProfiles(view: EngineView, refined?: Refined, total?: 
   return { ...view, profiles, outputs };
 }
 
-/** The unit's as-of form, the one the calculator publishes (`raceHazardFromProfiles`). */
-export const hazardAsOf = (view: AsOfView): RaceHazardOutput => raceHazardFromProfiles(view);
+/** The unit's as-of form, the one the calculator publishes (`raceHazardFromProfiles` on the refined outputs' `live`). */
+export const hazardAsOf = (view: AsOfView): RaceHazardOutput => raceHazardFromProfiles(view, 'live');
 
 /** A hazard table whose bins and pmfs are easy to tell apart. */
 export const HAZARD: TrackHazard = {

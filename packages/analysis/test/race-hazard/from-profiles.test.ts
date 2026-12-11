@@ -98,7 +98,7 @@ function view({ total = 20, raceLength = 'full', refined = REFINED, output, prof
   });
 }
 
-const hazardOn = (v: EngineView) => raceHazardFromProfiles(asOfNow(v));
+const hazardOn = (v: EngineView) => raceHazardFromProfiles(asOfNow(v), 'live');
 
 const valueOf = (out: ReturnType<typeof raceHazardFromProfiles>) => {
   if (!out.known) throw new Error(`raceHazardFromProfiles: unknown (${out.reason})`);
