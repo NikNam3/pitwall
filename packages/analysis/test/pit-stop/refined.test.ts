@@ -8,7 +8,7 @@ import { chainOrder, type DeepReadonly, type EngineView, type Estimator, type Pr
 import { PIT_STOP_ESTIMATORS, PIT_STOP_REFINED, pitStopRefinedCalculator, refinedCalculator, refinedId, roundCalculator, roundId, type PitStopRefined } from '../../src/index.ts';
 import { engineView } from '../../../../test-support/builders/index.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
-import { learned } from '../shared/refine/support.ts';
+import { fromScratch, learned } from '../shared/refine/support.ts';
 import { DRIVER_ODDS, JITTER_MS, LEVEL_MS, LEVEL_ODDS, merged, repairValues } from './mixture.ts';
 import { AI, KEYS, LIVE, num, PERSON, populationValues, raceSlice, RELEASE_GAP_MS, REPAIR_MS, SEATS, type Stop } from './support.ts';
 
@@ -79,7 +79,7 @@ const runUnit = (view: EngineView): DeepReadonly<PitStopRefined> => {
   const outputs = new Map<string, unknown>(view.outputs);
   for (const e of ESTIMATORS) {
     outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
-    outputs.set(refinedId(e.id), refinedCalculator(e, { live: LIVE }).compute({ ...view, outputs }));
+    outputs.set(refinedId(e.id), fromScratch(refinedCalculator(e, { live: LIVE }), { ...view, outputs }));
   }
   const out = pitStopRefinedCalculator.compute({ ...view, outputs });
   if (!out.known) throw new Error(`pit-stop-refined unknown: ${out.reason}`);

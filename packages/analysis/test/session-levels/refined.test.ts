@@ -14,7 +14,7 @@ import { guardedView } from '../../../engine/test/support/scheduler.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
 import { SESSION_LEVELS_ESTIMATORS } from '../../src/session-levels/estimators.ts';
 import { SESSION_LEVELS_LEVEL_CALCULATORS, SESSION_LEVELS_LIVE, SESSION_LEVELS_REFINED, sessionLevelsRefinedCalculator, type SessionLevelsRefined } from '../../src/session-levels/refined.ts';
-import { basisOf, seatOf } from '../shared/refine/support.ts';
+import { basisOf, fromScratch, seatOf } from '../shared/refine/support.ts';
 import { LEARN_HYPER_DEFAULTS } from '@pitwall/domain';
 import { levelScale, sessionValue } from '../../src/shared/refine/index.ts';
 import { ALL_ENTRIES } from '../../src/shared/entries/index.ts';
@@ -118,7 +118,7 @@ const runUnit = (view: EngineView): DeepReadonly<SessionLevelsRefined> => {
   const outputs = new Map<string, unknown>(view.outputs);
   for (const e of ESTIMATORS()) {
     outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
-    outputs.set(refinedId(e.id), refinedCalculator(e, { live: SESSION_LEVELS_LIVE }).compute({ ...view, outputs }));
+    outputs.set(refinedId(e.id), fromScratch(refinedCalculator(e, { live: SESSION_LEVELS_LIVE }), { ...view, outputs }));
   }
   const out = sessionLevelsRefinedCalculator.compute({ ...view, outputs });
   if (!out.known) throw new Error(`session-levels-refined unknown: ${out.reason}`);
@@ -222,7 +222,7 @@ describe('session-levels-refined (M8: unitRefinedCalculator over the unit’s es
     expect(refined.length).toBe(ESTIMATORS().length);
     for (const calc of SESSION_LEVELS_LEVEL_CALCULATORS) {
       const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
-      const out = calc.compute(guarded) as { known: boolean };
+      const out = fromScratch(calc, guarded) as { known: boolean };
       expect(out.known, calc.id).toBe(true);
       outputs = new Map([...outputs, [calc.id, out]]);
     }

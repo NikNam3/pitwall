@@ -8,7 +8,7 @@ import type { DeepReadonly, EngineView, Estimator, ProfileValues, ReadValue } fr
 import { describe, expect, it } from 'vitest';
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { refinedCalculator, roundCalculator, roundId, type LiveOutput } from '../../src/shared/refine/index.ts';
-import { learned } from '../shared/refine/support.ts';
+import { fromScratch, learned } from '../shared/refine/support.ts';
 import {
   CONDITIONS,
   estimatorOf,
@@ -122,7 +122,7 @@ describe("a run on a track whose file holds no lane loss: the refined values are
   const live = (id: string, view: EngineView): DeepReadonly<LiveOutput> => {
     const e = estimatorOf(id);
     const round = roundCalculator(e).compute(view);
-    const out = refinedCalculator(e, { live: [...LIVE] }).compute({ ...view, outputs: new Map([...view.outputs, [roundId(e.id), round]]) });
+    const out = fromScratch(refinedCalculator(e, { live: [...LIVE] }), { ...view, outputs: new Map([...view.outputs, [roundId(e.id), round]]) });
     if (!out.known) throw new Error(`unknown output: ${out.reason}`);
     return out.value;
   };

@@ -10,7 +10,7 @@ import { INCIDENT_RATES_ESTIMATORS, INCIDENT_RATES_LIVE } from '../../src/incide
 import { incidentRatesRefinedCalculator } from '../../src/incident-rates/refined.ts';
 import { rateSessionValue, refinedCalculator, sessionValue, refinedId, roundCalculator, roundId, type LiveOutput, type RoundOutput } from '../../src/shared/refine/index.ts';
 import { chain, raceOf, runAt, viewAt, type Race } from '../mistakes/race.ts';
-import { association, learned, NU_NORMAL, num } from '../shared/refine/support.ts';
+import { association, fromScratch, learned, NU_NORMAL, num } from '../shared/refine/support.ts';
 import { BIG_MISTAKE, BIG_MISTAKE_KEY, BIG_MISTAKE_SIZE, estimatorOf, RETIREMENT, RETIREMENT_KEY, SIGMA_KEY, SIZE_KEY, SIZE_SPREAD } from './support.ts';
 
 const ALL = [RETIREMENT, BIG_MISTAKE, BIG_MISTAKE_SIZE, SIZE_SPREAD] as const;
@@ -76,7 +76,7 @@ const viewOf = (race: Race, t?: number, delta?: EngineView['delta']): EngineView
 const runBoth = (e: Estimator<unknown>, view: EngineView) => {
   const roundOut = roundCalculator(e).compute(view);
   const withRound = { ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) };
-  const liveOut = refinedCalculator(e, specOf(e.id)).compute(withRound);
+  const liveOut = fromScratch(refinedCalculator(e, specOf(e.id)), withRound);
   return { round: value<RoundOutput>(roundOut), live: value<LiveOutput>(liveOut), outputs: new Map([...withRound.outputs, [refinedId(e.id), liveOut]]) };
 };
 
@@ -143,7 +143,7 @@ describe('this session moves the driver levels (R35; C43: F6 through liveFrom)',
       const roundOut = roundCalculator(e).compute(view);
       const calc = refinedCalculator(e, specOf(id));
       const guarded = guardedView({ ...view, outputs: new Map([...view.outputs, [roundId(id), roundOut]]) }, calc.reads, { unit: calc.id });
-      expect(calc.compute(guarded).known).toBe(true);
+      expect(fromScratch(calc, guarded).known).toBe(true);
     });
   }
 });

@@ -8,7 +8,8 @@ import { createRng, type EngineView, type Estimator } from '@pitwall/engine/read
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { DRIVER_PACE_ESTIMATORS, refinedCalculator, refinedId, roundCalculator, roundId } from '../../src/index.ts';
-import { learned, openDriverSpan } from '../shared/refine/support.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
+import { fromScratch, learned, openDriverSpan } from '../shared/refine/support.ts';
 import { AI_DRIVERS, aiDriverOf, basisOf, carOfSlot, driverSession, driverValues, KEY, levelsStubOutputs, LIVE, merged, MODE_ID, SLOPE_ID, storedOf, TAU_ROUND, TAU_SESSION } from './support.ts';
 
 const PASSES = 5;
@@ -57,7 +58,7 @@ const upstreamAt = (e: Estimator<unknown>, frame: number): Map<string, unknown> 
   for (const u of DRIVER_PACE_ESTIMATORS as readonly Estimator<unknown>[]) {
     if (u.id === e.id) break;
     outputs.set(roundId(u.id), roundCalculator(u).compute(viewAt(frame, outputs)));
-    outputs.set(refinedId(u.id), refinedCalculator(u, { live: LIVE }).compute(viewAt(frame, outputs)));
+    outputs.set(refinedId(u.id), fromScratch(refinedCalculator(u, { live: LIVE }), viewAt(frame, outputs)));
   }
   return outputs;
 };
@@ -81,11 +82,8 @@ describe('driver-pace refinement budgets', () => {
       const views = frames.map((f) => viewAt(f, outputs));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(e, { live: LIVE });
-      expect(calc.compute(views[0]!).known).toBe(true);
-      const ms =
-        best(() => {
-          for (const v of views) calc.compute(v);
-        }) / views.length;
+      expect(fromScratch(calc, views[0]!).known).toBe(true);
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, outputs), views, PASSES) / views.length;
       console.info(`[driver-pace budget] refined:${e.id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);

@@ -22,7 +22,7 @@ import {
 } from '../../src/index.ts';
 import { engineView } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
-import { learned, NU_NORMAL } from '../shared/refine/support.ts';
+import { fromScratch, learned, NU_NORMAL } from '../shared/refine/support.ts';
 import { basisOf, IDS, INTER, KEYS, LAPS, LEVELS_ID, levelsOutputs, LIVE, merged, num, SLICKS, storedOf, tyreOf, TYRE_POPULATION, WARM, warmSession, warmValues, WET, type Code, type Lap, type Warm } from './support.ts';
 
 type AnyEstimator = Estimator<unknown>;
@@ -94,7 +94,7 @@ const runUnit = (view: EngineView): DeepReadonly<TyreWarmupRefined> => {
   const outputs = new Map<string, unknown>(view.outputs);
   for (const e of ESTIMATORS()) {
     outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
-    outputs.set(refinedId(e.id), refinedCalculator(e, { live: TYRE_WARMUP_LIVE }).compute({ ...view, outputs }));
+    outputs.set(refinedId(e.id), fromScratch(refinedCalculator(e, { live: TYRE_WARMUP_LIVE }), { ...view, outputs }));
   }
   const out = tyreWarmupRefinedCalculator.compute({ ...view, outputs });
   if (!out.known) throw new Error(`tyre-warmup-refined unknown: ${out.reason}`);
@@ -221,7 +221,7 @@ describe('tyre-warmup-refined (M8: unitRefinedCalculator over lap-1 and lap-2)',
     expect(TYRE_WARMUP_LEVEL_CALCULATORS.filter((c) => c.id.startsWith('refined:')).length).toBe(2);
     for (const calc of TYRE_WARMUP_LEVEL_CALCULATORS) {
       const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
-      const out = calc.compute(guarded) as { known: boolean };
+      const out = fromScratch(calc, guarded) as { known: boolean };
       expect(out.known, calc.id).toBe(true);
       outputs = new Map([...outputs, [calc.id, out]]);
     }

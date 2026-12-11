@@ -10,7 +10,7 @@
 //  - any other aggregate reads only the profiles and the outputs (its reads: `decisions` and calculators, C41), so its
 //    `compute` runs on a view holding those alone.
 // Pure, so a rewind needs nothing (C31, C33).
-import type { AsOfUnit, AsOfView, Calculator, CalculatorId, Dependency, EngineView } from '@pitwall/engine/readers';
+import type { AsOfFold, AsOfUnit, AsOfView, Calculator, CalculatorId, Dependency, EngineView } from '@pitwall/engine/readers';
 import * as carPace from '../../car-pace/refined.ts';
 import * as driverPace from '../../driver-pace/refined.ts';
 import * as fuel from '../../fuel/refined.ts';
@@ -137,11 +137,30 @@ const inDependencyOrder = (calcs: ReadonlyMap<CalculatorId, Calculator>): Calcul
 };
 
 /**
+ * An incremental calculator's as-of fold (simulator switch Task I; C31): its own `init`, `update` and `output` over the
+ * as-of view. The `liveFrom` units read of the view only what an as-of view holds (the projection, the situation, the
+ * config, the track file), so their as-of form is `output` of `init` (see `LIVE_FROM`); undefined for a quick one.
+ */
+const foldOf = (c: Calculator): AsOfFold | undefined => {
+  if (c.kind !== 'incremental') return undefined;
+  const engine = (view: AsOfView): EngineView => view as unknown as EngineView;
+  return {
+    init: (view) => c.init(engine(view)),
+    update: (acc, delta, view) => c.update(acc, delta, engine(view)),
+    output: (acc, view) => c.output(acc, engine(view)),
+  };
+};
+
+/**
  * Every refined, round and aggregate calculator the race model reads and the three `liveFrom` units (`mistakes`,
  * `wear-factors-live`, `race-interaction-zones`), as as-of units (`{ id, reads, asOf }`, as `FORECAST_UNITS`), in
- * dependency order; each as-of form shares its live calculator's computation and equals its output at the frame.
+ * dependency order; each as-of form shares its live calculator's computation and equals its output at the frame. An
+ * incremental one also carries its fold, which `runAsOfSeries` folds frame by frame.
  */
-export const REFINED_AS_OF: readonly AsOfUnit[] = inDependencyOrder(CALCULATORS).map((c) => ({ id: c.id, reads: c.reads, asOf: formOf(c) }));
+export const REFINED_AS_OF: readonly AsOfUnit[] = inDependencyOrder(CALCULATORS).map((c) => {
+  const fold = foldOf(c);
+  return { id: c.id, reads: c.reads, asOf: formOf(c), ...(fold !== undefined && { fold }) };
+});
 
 /** The frame-independent ones of `REFINED_AS_OF`: the round outputs (computed once per run snapshot and basis). */
 export const ROUND_AS_OF: readonly CalculatorId[] = REFINED_AS_OF.map((u) => u.id).filter((id) => id.startsWith('round:'));

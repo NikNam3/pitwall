@@ -9,7 +9,7 @@ import { type Known, type ProfileValue } from '@pitwall/domain';
 import { type DeepReadonly, type EngineView, type Estimator, type ProfileValues } from '@pitwall/engine/readers';
 import { ALL_ENTRIES } from '../../../src/shared/entries/index.ts';
 import { refinedCalculator, roundCalculator, roundId, type LiveOutput } from '../../../src/shared/refine/index.ts';
-import { fieldValues, learned, merged, refineView, toyLevel } from './support.ts';
+import { fieldValues, fromScratch, learned, merged, refineView, toyLevel } from './support.ts';
 
 type AnyEstimator = Estimator<unknown>;
 
@@ -20,7 +20,7 @@ const TC7 = 'wear-factors.trackCorrection.7';
 
 const live = (e: AnyEstimator, view: EngineView): DeepReadonly<LiveOutput> => {
   const withRound = { ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundCalculator(e).compute(view)]]) };
-  const out = refinedCalculator(e, { live: ['laps'] }).compute(withRound) as Known<DeepReadonly<LiveOutput>>;
+  const out = fromScratch(refinedCalculator(e, { live: ['laps'] }), withRound) as Known<DeepReadonly<LiveOutput>>;
   if (!out.known) throw new Error(`unknown output: ${out.reason}`);
   return out.value;
 };

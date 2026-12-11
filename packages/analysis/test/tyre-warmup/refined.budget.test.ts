@@ -10,7 +10,8 @@ import { createRng, type EngineView, type Estimator } from '@pitwall/engine/read
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId, TYRE_WARMUP_ESTIMATORS } from '../../src/index.ts';
-import { learned, openDriverSpan } from '../shared/refine/support.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
+import { fromScratch, learned, openDriverSpan } from '../shared/refine/support.ts';
 import { aiDriverOf, basisOf, KEYS, LAPS, levelsOutputs, LIVE, merged, SLICKS, storedOf, tyreOf, warmSession, warmValues } from './support.ts';
 
 const PASSES = 5;
@@ -71,11 +72,8 @@ describe('tyre-warmup refinement budgets', () => {
       const views = frames.map((f) => viewAt(f, outputs));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(e, { live: LIVE });
-      expect(calc.compute(views[0]!).known).toBe(true);
-      const ms =
-        best(() => {
-          for (const v of views) calc.compute(v);
-        }) / views.length;
+      expect(fromScratch(calc, views[0]!).known).toBe(true);
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, outputs), views, PASSES) / views.length;
       console.info(`[tyre-warmup budget] refined:${e.id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);
