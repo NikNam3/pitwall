@@ -122,6 +122,13 @@ export const sourceWord = {
   default: 'default',
 } as const satisfies Record<EstimateSource['kind'], string>;
 
+/**
+ * A profile value's resolution (the `profile` source's `value`, simulator switch Task U, rulings Q1 b and Q2 a): its mark
+ * after the value (a learned value bare, `ᵈ` declared, `ᵒ` overridden) and its word in a SOURCE column.
+ */
+export const profileValueMark = { learned: '', declared: 'ᵈ', override: 'ᵒ' } as const;
+export const profileValueWord = { learned: 'learned', declared: 'declared', override: 'override' } as const;
+
 /** Body of a gallery cell whose moment file is missing. */
 export const momentMissing = 'moment not generated, run pnpm gen:moments';
 
