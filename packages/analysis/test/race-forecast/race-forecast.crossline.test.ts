@@ -17,7 +17,7 @@ import { raceForecast } from '../../src/race-forecast/index.ts';
 import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
 import { generated, materialised, PARAMS, plainNoise, TRACK, upstreamOf } from '../shared/forecast-field/support.ts';
-import { drawn, interaction, LAP_MODEL, noStops, PACE_MS, PLAIN, startingPoint, traceAt, withLapsLeftBurn, type CarSpec } from './start.ts';
+import { drawn, interaction, LAP_MODEL, noStops, PACE_MS, PLAIN, startingPoint, STATIONARY_MS, traceAt, withLapsLeftBurn, type CarSpec } from './start.ts';
 
 const run = (start: StartingPoint, policies: readonly Policy[], scenario = PLAIN) => raceForecast(start, policies, scenario, createRng(42), { trace: true });
 
@@ -33,10 +33,13 @@ function field(cars: CarSpec[], fractions: number[], o: Partial<Parameters<typeo
   return withLapsLeftBurn({ ...start, lapFraction: Float64Array.from(fractions) });
 }
 
-/** Row 2's loss and share (as the F2 rows: 5,590 ms on the in-lap, 15,910 ms on the out-lap). */
+/**
+ * Row 2's loss and share (as the F2 rows): the in-lap carries the share of the lane loss, the loss less the stationary
+ * time (math §2.4, B's `stopLapsMs`; ported in the simulator switch Task C test-fix round, ruling Q1 a).
+ */
 const LOSS_MS = 21_500;
 const SHARE = 0.26;
-const IN_LAP_MS = SHARE * LOSS_MS;
+const IN_LAP_MS = SHARE * (LOSS_MS - STATIONARY_MS);
 const PIT_LOSS = { green: LOSS_MS, vsc: 13_000, sc: 11_000, inLapShare: SHARE };
 
 const stopAtEndOf = (lap: number): Policy => ({ stops: [{ lap, compound: 'hard' }] });

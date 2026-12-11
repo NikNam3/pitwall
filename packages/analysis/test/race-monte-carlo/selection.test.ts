@@ -56,7 +56,9 @@ describe('race-monte-carlo: selection', () => {
     // the two cars ahead of ours (1.5 s and 3 s) have their stop still ahead, on lap 4: the rule can cover them
     const start = testRace();
     for (const k of [0, 1]) for (const window of [start.stopLow, start.stopMid, start.stopHigh]) window[k] = 4;
-    const run = (rivalRules: { coverRule: boolean; coverGapMs?: number }) => carOf(raceMonteCarlo(mcInput(start, { 2: CANDIDATES }, { hazard: HAZARD, rivalRules }), createRng(91), 5_000), 2).rows;
+    // at a fixed scenario count (`scoreAll`; test-fix round, ruling Q8 b): the capped search's call cap charges the rule's
+    // extra calls, so the rule on and off would stop after different scenario counts
+    const run = (rivalRules: { coverRule: boolean; coverGapMs?: number }) => carOf(scoreAll(mcInput(start, { 2: CANDIDATES }, { hazard: HAZARD, rivalRules }), createRng(91), 250), 2).rows;
     const off = run({ coverRule: false });
     expect(run({ coverRule: true, coverGapMs: 0 })).toEqual(off);
     // a gap wide enough for every rival ahead: the rule covers, the rows move

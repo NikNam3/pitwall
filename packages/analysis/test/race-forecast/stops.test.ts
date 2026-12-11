@@ -68,6 +68,8 @@ describe('race-forecast: the double stack (R41)', () => {
         ],
         ours: [0, 1],
         interaction: interaction({ curve: { cap: 0 } }),
+        // no DRS, so the gap the second car arrives with stays its start gap (test-fix round, ruling Q4 a)
+        drsZones: [],
       });
       const second = stopAt(10);
       const stacked = raceForecast(start, [stopAt(10), second], PLAIN, createRng(1));

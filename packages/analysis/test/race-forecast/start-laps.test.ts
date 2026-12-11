@@ -27,7 +27,8 @@ const run = (start: StartingPoint) => raceForecast(start, noStops(start.cars), P
 
 describe('race-forecast: the standing start (R82, review A9)', () => {
   it('lap-1 end gaps = gridSlopeMs per slot from gap 0 (once, not twice); lap 2 adds lap2Ms; lap 3 is the formula', () => {
-    const r = run(grid(Array.from({ length: 6 }, () => ({}))));
+    // a minimum gap below the slope, so the hold from lap 3 never acts on the slots' gaps (test-fix round, ruling Q3 a)
+    const r = run(grid(Array.from({ length: 6 }, () => ({})), { minGapMs: START.gridSlopeMs - 50 }));
     const lap1 = traceAt(r, 1);
     for (let car = 0; car < 6; car++) {
       expect(Math.abs(lap1.gapMs[car]! - START.gridSlopeMs * car), `car ${car}'s gap`).toBeLessThanOrEqual(1);

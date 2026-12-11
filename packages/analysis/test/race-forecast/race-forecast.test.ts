@@ -307,10 +307,13 @@ describe('race-forecast: neutralisations', () => {
       cars: range(0, 5).map((i) => ({ gapMs: 3_000 * i, paceMs: PACE_MS - 200 * i })),
       interaction: interaction({ minGapMs: 500, curve: { level: 0, slopePerMs: 0.01, cap: 1 } }),
     });
-    const r = run(start, noStops(6), plainWith([{ kind: 'sc', fromLap: 20, toLap: 23 }]));
+    // the queue rule (R83; ported in the simulator switch Task C test-fix round, ruling Q2 a): a car behind closes at the
+    // delta pace, but so does the car ahead until it sits in its slot, so the queue forms one car a lap from the front;
+    // the five cars behind the leader need five SC laps (20–24), the sixth holds the queue
+    const r = run(start, noStops(6), plainWith([{ kind: 'sc', fromLap: 20, toLap: 25 }]));
     const before = Array.from(traceAt(r, 19).position);
-    for (const lap of range(20, 23)) expect(Array.from(traceAt(r, lap).position)).toEqual(before);
-    const queue = traceAt(r, 22);
+    for (const lap of range(20, 25)) expect(Array.from(traceAt(r, lap).position)).toEqual(before);
+    const queue = traceAt(r, 25);
     const order = range(0, 5).sort((x, y) => queue.position[x]! - queue.position[y]!);
     for (let k = 1; k < order.length; k++) {
       const gap = queue.gapMs[order[k]!]! - queue.gapMs[order[k - 1]!]!;

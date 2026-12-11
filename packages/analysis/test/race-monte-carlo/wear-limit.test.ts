@@ -30,7 +30,8 @@ describe('race-monte-carlo: the stint limits (R90; review B8)', () => {
   it("a policy's start set: its limit = lapsToLimitFrom on the race's model (the worst corner), not the old table", () => {
     const start = gridStart();
     const fitted = fittedStart(start, [{ startCompound: 'medium', stops: [] }, { stops: [] }]);
-    const expected = lapsToLimitFrom(start.model!, start.context!, 0, 'medium', 0);
+    // the starting point's field holds whole laps (`Int16Array`): the owner's value floored (test-fix round, ruling Q5 a)
+    const expected = Math.floor(lapsToLimitFrom(start.model!, start.context!, 0, 'medium', 0));
     expect(fitted.fittedLapsToLimit[0]).toBe(expected);
     expect(expected).not.toBe(99);
     // the worst corner binds: fewer laps than the mean rate alone gives
@@ -43,6 +44,6 @@ describe('race-monte-carlo: the stint limits (R90; review B8)', () => {
     const start: StartingPoint = { ...base, start: { freeCompound: new Uint8Array(2), odds } };
     const { start: drawn } = drawStarts(start, new Set([0]), drawsInto(1, 1, new Int32Array(3)));
     expect(drawn.compound[1]).toBe(NOISE_COMPOUNDS.indexOf('hard'));
-    expect(drawn.fittedLapsToLimit[1]).toBe(lapsToLimitFrom(start.model!, start.context!, 1, 'hard', 0));
+    expect(drawn.fittedLapsToLimit[1]).toBe(Math.floor(lapsToLimitFrom(start.model!, start.context!, 1, 'hard', 0)));
   });
 });

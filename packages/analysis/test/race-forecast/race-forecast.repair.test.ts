@@ -25,7 +25,7 @@ import { PIT_LOSS_CONFIG } from '../../src/pit-loss/index.ts';
 import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
 import { generated, materialised, PARAMS, plainNoise, TRACK, upstreamOf, type Generated } from '../shared/forecast-field/support.ts';
-import { interaction, noStops, PACE_MS, PLAIN, startingPoint, traceAt } from './start.ts';
+import { interaction, noStops, PACE_MS, PLAIN, startingPoint, STATIONARY_MS, traceAt } from './start.ts';
 
 const run = (start: StartingPoint, policies: readonly Policy[], toLap?: number) =>
   raceForecast(start, policies, PLAIN, createRng(42), { trace: true, ...(toLap !== undefined && { toLap }) });
@@ -33,8 +33,14 @@ const run = (start: StartingPoint, policies: readonly Policy[], toLap?: number) 
 /** Row 1's loss and share: F1 25's green stop, about 5.5 s on the in-lap and 16 s on the out-lap (research 12 §5). */
 const LOSS_MS = 21_500;
 const SHARE = 0.26;
-const IN_LAP_MS = SHARE * LOSS_MS; // 5,590
-const OUT_LAP_MS = LOSS_MS - IN_LAP_MS; // 15,910
+/**
+ * The in-lap carries the share of the lane loss only (math §2.4, B's `stopLapsMs`; ported in the simulator switch Task C
+ * test-fix round, ruling Q1 a): the lane loss is the loss less the stationary time (`start.ts`'s `STATIONARY_MS`); the
+ * out-lap carries the rest of the lane loss and the stationary time, so the total stays the loss.
+ */
+const LANE_MS = LOSS_MS - STATIONARY_MS;
+const IN_LAP_MS = SHARE * LANE_MS;
+const OUT_LAP_MS = LOSS_MS - IN_LAP_MS;
 const PIT_LOSS = { green: LOSS_MS, vsc: 13_000, sc: 11_000, inLapShare: SHARE };
 
 // ---- forecast-field builds on the generator race (built once, on first use) ----
@@ -64,7 +70,7 @@ const buildAtLap6 = (config: AsOfView['config'] = {}): StartingPoint => buildAt(
 
 describe('race-forecast: the pit loss split (SP4.3b F2)', () => {
   // row 1
-  it('a stop puts inLapShare of the loss on the in-lap and the rest on the out-lap; the total is unchanged', () => {
+  it('a stop puts inLapShare of the lane loss on the in-lap and the rest on the out-lap; the total is unchanged', () => {
     // forecast-field fills the share from pit-loss's, before any measured stop its config's prior (0.26 by default; an
     // override is followed). Ported in SP4.3b Task 11c: the override was forecast-field's `inLapLossShare`.
     expect(buildAtLap6().track.pitLossMs.inLapShare).toBeCloseTo(SHARE, 9);
