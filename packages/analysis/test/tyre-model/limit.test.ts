@@ -1,7 +1,7 @@
 // The 70 % limit (SP4.3c spec §5.2 "a hard rule", plan Task 12 rows 7 and 10; Review Focus 2; C43): `tyre-model` gives
 // the rate and the limit, and every reader (`tyre-life`, `pit-window`, `forecast-field`) shows the same laps to it, run
 // as a chain on one builder view: tyre-model → tyre-life → pit-window, and the starting point from tyre-model's output.
-import { carId, known, NOISE_COMPOUNDS, tyreIndex, type MiniSectorCrossing, type PitWindow, type StartingPoint } from '@pitwall/domain';
+import { carId, NOISE_COMPOUNDS, tyreIndex, type MiniSectorCrossing, type PitWindow, type StartingPoint } from '@pitwall/domain';
 import { asOfNow, type EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { pitWindowCalculator } from '../../src/pit-window/calculator.ts';
@@ -16,9 +16,12 @@ import { TYRE_MODEL, tyreModelCalculator } from '../../src/tyre-model/index.ts';
 import { crossings } from '../../../../test-support/builders/index.ts';
 import { materialised, plainInteraction, plainNoise, TRACK } from '../shared/forecast-field/support.ts';
 import { guardedQuick, openSpan } from '../situated.ts';
-import { CORNERS, gainLaps, LAP_MS, liveSets, modelView, tyreSet, valueOf } from './support.ts';
+import { CORNERS, gainLaps, LAP_MS, liveSets, modelView, plantedRate, tyreSet, valueOf, withModelValues } from './support.ts';
 
 const FLAG = 50;
+/** The planted mean wear rates (% per lap) of the medium and the hard (the race model's, not measured; R90, R92). */
+const RATE = 4;
+const HARD_RATE = 1.5;
 
 /** The view of our car 0 (AI) on lap `lap` + 1 on mediums at `wearPct`, over `laps`; a fresh hard and a fresh medium left. */
 function limitView(laps: ReturnType<typeof gainLaps>, wearPct: number, lap: number): EngineView {
@@ -31,21 +34,24 @@ function limitView(laps: ReturnType<typeof gainLaps>, wearPct: number, lap: numb
     },
   );
   const cars = view.live.cars.map((c) => (c.id === carId(0) ? { ...c, timing: { ...c.timing, lap: lap + 1 } } : c));
-  return { ...view, live: { ...view.live, cars, session: { ...view.live.session, totalLaps: FLAG } } };
+  const own = { ...view, live: { ...view.live, cars, session: { ...view.live.session, totalLaps: FLAG } } };
+  // the race model's rates (simulator switch Task G): the medium's planted at 4 %/lap on its 28 laps, the hard's at HARD_RATE on its 40
+  return withModelValues(own, [...plantedRate(own, 0, 'medium', RATE, 28), ...plantedRate(own, 0, 'hard', HARD_RATE, 40)]);
 }
 
 /** The chain on `view`: tyre-model, then tyre-life on it, then pit-window on both (each through its guarded view, C41). */
 function chain(view: EngineView) {
   const tm = guardedQuick(tyreModelCalculator).compute(view);
-  const withTm = { ...view, outputs: new Map<string, unknown>([[TYRE_MODEL, tm]]) };
+  const withTm = { ...view, outputs: new Map<string, unknown>([...view.outputs, [TYRE_MODEL, tm]]) };
   const tl = guardedQuick(tyreLifeCalculator).compute(withTm);
-  const withBoth = { ...view, outputs: new Map<string, unknown>([[TYRE_MODEL, tm], [TYRE_LIFE, tl]]) };
+  const withBoth = { ...view, outputs: new Map<string, unknown>([...view.outputs, [TYRE_MODEL, tm], [TYRE_LIFE, tl]]) };
   const pw = guardedQuick(pitWindowCalculator).compute(withBoth)[carId(0)];
   if (pw === undefined || !pw.known) throw new Error(`no pit window: ${pw === undefined ? 'none' : pw.reason}`);
   return { tm, tl, pw: pw.value as PitWindow, outputs: withBoth.outputs };
 }
 
 describe('row 7: wear 50 %, rate 4 → 5 laps to the limit in every reader', () => {
+  // simulator switch Task G: the rate is the race model's (planted 4), no longer measured from the laps (the 3-lap switch is gone)
   // laps 1–12 on mediums from 2 % at 4 % a lap: 50 % at the end of lap 12, the car on lap 13
   const laps = gainLaps(Array.from({ length: 12 }, () => 4), { startPct: 2 });
   const view = limitView(laps, 50, 12);
@@ -103,8 +109,8 @@ describe('row 7: wear 50 %, rate 4 → 5 laps to the limit in every reader', () 
     expect(sp.tyre.wearRatePct[t]).toBeCloseTo(4, 9);
     expect((70 - sp.wearPct[0]!) / sp.tyre.wearRatePct[t]!).toBeCloseTo(5, 9);
     expect(sp.tyre.lapsToLimit[t]).toBe(17);
-    // each compound its own terms (B5): the hard's are its prior, 0.86 × 70 / 40
-    expect(sp.tyre.wearRatePct[tyreIndex(0, NOISE_COMPOUNDS.indexOf('hard'))]).toBeCloseTo((0.86 * 70) / 40, 9);
+    // each compound its own terms (B5): the hard's are its own planted rate
+    expect(sp.tyre.wearRatePct[tyreIndex(0, NOISE_COMPOUNDS.indexOf('hard'))]).toBeCloseTo(HARD_RATE, 9);
   });
 });
 
@@ -131,11 +137,10 @@ describe('row 10: past the limit when the engine joins (Review Focus 2)', () => 
     expect(pw.stint.stopNeeded).toMatchObject({ known: true, value: true });
   });
 
-  it('tyre-model gives its rate from the prior (no lap yet), never a stint past the limit', () => {
+  it('tyre-model gives its rate from the race model (no lap yet), never a stint past the limit', () => {
     const { tm } = chain(view);
     const medium = tm[carId(0)]!.compounds.medium;
-    expect(medium.wearRatePct.fl.source).toBe('game');
-    expect(valueOf(medium.lapsToLimit)).toBeCloseTo(28 / 0.86, 6);
-    void known;
+    for (const c of CORNERS) expect(valueOf(medium.wearRatePct[c])).toBeCloseTo(RATE, 9);
+    expect(valueOf(medium.lapsToLimit)).toBeCloseTo(70 / RATE, 6);
   });
 });

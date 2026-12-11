@@ -25,9 +25,14 @@ import {
   type TyreTerm,
   type VisualCompound,
 } from '@pitwall/domain';
-import type { EngineView } from '@pitwall/engine/readers';
+import { asOfNow, type EngineView } from '@pitwall/engine/readers';
+import type { EntryKey, ModelRoles, ProfileId, ProfileValue } from '@pitwall/domain';
 import { carState, lap } from '../../../../test-support/builders/index.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
+import type { GeneratorParams } from '../../../../test-support/race-generator/index.ts';
+import { rolesOf } from '../../src/shared/model-values/index.ts';
 import { openSpan, situatedView, type Situated } from '../situated.ts';
+import { withRefinedOutputs } from '../shared/race-model/support.ts';
 
 export const CORNERS = ['fl', 'fr', 'rl', 'rr'] as const;
 export type Corner = (typeof CORNERS)[number];
@@ -318,3 +323,83 @@ export const freshCounts = (sets: readonly { compound: VisualCompound; wearPct?:
   }
   return out;
 };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The race model's values `tyre-model` reads (simulator switch Task G; R90, R92; C39, C62a, C62c, C84): the empty run
+// snapshot (`withDeclaredProfiles`: every key its declared default, the start association from the view's slots) and the
+// refined outputs over it (every model estimator's `refined:<id>` output and every unit aggregate, as the scheduler hands
+// them over), with planted values in place of the declared ones where a test names them. No profile file, no data dir.
+
+/** A planted value: profile `profile`'s `key` (its pooled value and every race-length setting's copy) at `value`. */
+export type Planted = readonly [profile: ProfileId, key: EntryKey, value: number];
+
+/** Whether held key `held` is `key` itself or a setting's copy of it (`<key>#<rl>`), never a key generated from it. */
+const isCopyOf = (held: EntryKey, key: EntryKey): boolean => held === key || (held.startsWith(`${key}#`) && !held.slice(key.length + 1).includes('.'));
+
+/** The profiles and the refined outputs of a view's empty run snapshot with planted values in it: built once, laid on many frames of one race (`onModel`). */
+export type DeclaredModel = { profiles: EngineView['profiles']; outputs: ReadonlyMap<string, unknown> };
+
+/** `view`'s empty run snapshot and its refined outputs, `planted` in place of the declared values. */
+export function declaredModelOf(view: EngineView, planted: readonly Planted[] = []): DeclaredModel {
+  const declared = withDeclaredProfiles(view);
+  const refined = withRefinedOutputs({ ...declared, outputs: new Map() }, (profile, key, v) => {
+    const p = planted.find(([pp, pk]) => pp === profile && isCopyOf(key, pk));
+    return p === undefined ? v : ({ ...v, value: known(p[2], 0) } as ProfileValue);
+  });
+  return { profiles: declared.profiles, outputs: refined.outputs };
+}
+
+/** `view` with `values`' profiles and refined outputs (its own outputs kept, over them). */
+export const onModel = (view: EngineView, values: DeclaredModel): EngineView => ({ ...view, profiles: values.profiles, outputs: new Map([...values.outputs, ...view.outputs]) });
+
+/** `view` on its empty run snapshot with `planted` in it and the refined outputs over it: what `tyre-model` reads (R92). */
+export const withModelValues = (view: EngineView, planted: readonly Planted[] = []): EngineView => onModel(view, declaredModelOf(view, planted));
+
+/** The roles of `view` on its empty run snapshot (`rolesOf`, C62c): the profiles a test plants values in. */
+export function rolesOfModel(view: EngineView): ModelRoles {
+  const roles = rolesOf(asOfNow(withDeclaredProfiles(view)));
+  if (!roles.known) throw new Error(`no roles: ${roles.reason}`);
+  return roles.value;
+}
+
+/**
+ * Car slot `slot`'s mean wear rate on `compound` planted at `ratePct` % per lap on a set of `usableLifeLaps` (math §2.2:
+ * 70 / usableLife × tyre factor × the track's correction × the driver's factor): the tyre factor `ratePct × usableLife /
+ * 70`, the track's correction of the compound and the slot's driver role's factor 1. The tyre's factor is its profile's:
+ * every car on the compound shares it.
+ */
+export function plantedRate(view: EngineView, slot: number, compound: NoiseCompound, ratePct: number, usableLifeLaps: number): Planted[] {
+  const roles = rolesOfModel(view);
+  const tyre = roles.tyres[compound];
+  const car = roles.cars[slot];
+  if (tyre === null || car === null || car === undefined) throw new Error(`plantedRate: no ${compound} or no car in slot ${slot}`);
+  const driver = car.role === 'ai' && car.ai !== null ? car.ai : car.human;
+  return [
+    [tyre, 'wear-factors.tyre', (ratePct * usableLifeLaps) / 70],
+    [roles.track, `wear-factors.trackCorrection.${tyre.slice('tyre:'.length)}`, 1],
+    [driver, 'wear-factors.driver', 1],
+  ];
+}
+
+/**
+ * The generator's wear rates as planted values (the race model's mean rate, math §2.2: 70 / usableLife × tyre factor ×
+ * the track's correction × the driver's factor): per compound the tyre factor that gives `params`' `wearPctPerLap` on
+ * the game sets' usable life (`GAME_LIFE`, `withGameSets`), per AI car its driver's factor its `wearFactor`; the humans'
+ * (one driver-defaults profile, C62c) their common `wearFactor`.
+ */
+export function generatorWear(view: EngineView, params: GeneratorParams): Planted[] {
+  const roles = rolesOfModel(view);
+  const out: Planted[] = [];
+  for (const c of NOISE_COMPOUNDS) {
+    const tyre = roles.tyres[c];
+    if (tyre !== null) out.push([tyre, 'wear-factors.tyre', (params.compounds[c].wearPctPerLap * GAME_LIFE[c]) / 70]);
+  }
+  const humans = new Set(params.field.filter((car) => car.human).map((car) => car.wearFactor));
+  if (humans.size > 1) throw new Error('generatorWear: the humans share driver defaults: one wearFactor for all of them');
+  params.field.forEach((car, slot) => {
+    const role = roles.cars[slot];
+    if (!car.human && role?.ai !== null && role?.ai !== undefined) out.push([role.ai, 'wear-factors.driver', car.wearFactor]);
+  });
+  for (const f of humans) out.push(['driver:defaults', 'wear-factors.driver', f]);
+  return out;
+}

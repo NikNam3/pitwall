@@ -19,7 +19,7 @@ import { trackWetnessCalculator } from '../../src/track-wetness/calculator.ts';
 import { TRACK_WETNESS } from '../../src/track-wetness/index.ts';
 import { tyreModelAsOf, tyreModelCalculator } from '../../src/tyre-model/index.ts';
 import { generateRace, GENERATOR_DEFAULTS, type GeneratorParams } from '../../../../test-support/race-generator/index.ts';
-import { ACTUAL, tyreSet } from './support.ts';
+import { ACTUAL, declaredModelOf, onModel, tyreSet, type DeclaredModel } from './support.ts';
 
 /** A short race: six cars of the default field (four AI, the two humans) over 12 laps, one stop each on laps 5 to 7. */
 const PARAMS: GeneratorParams = {
@@ -94,6 +94,9 @@ describe('tyre-model as of frame N (row 8)', () => {
       fc.property(fc.integer({ min: 1, max: 10_000 }), (seed) => {
         const { race } = generateRace(PARAMS, seed);
         let compared = 0;
+        // the race model's values (simulator switch Task G): the empty run snapshot and the refined outputs over it, built
+        // once per race on its first compared frame (the association, from the slots and our car's sets, holds for the race)
+        let model: DeclaredModel | undefined;
         for (let n = 2; n <= race.laps; n++) {
           const frame = race.framesOfLap(n)[0] as FrameNumber | undefined;
           if (frame === undefined) continue;
@@ -105,8 +108,10 @@ describe('tyre-model as of frame N (row 8)', () => {
             const l = newest.get(c.id);
             return l === undefined ? c : carFrom(c, l);
           });
-          const view: EngineView = { ...base, history, live: { ...base.live, cars } };
-          const outputs = new Map<string, unknown>();
+          const own: EngineView = { ...base, history, live: { ...base.live, cars } };
+          model ??= declaredModelOf(own);
+          const view: EngineView = onModel(own, model);
+          const outputs = new Map<string, unknown>(view.outputs);
           outputs.set(DEGRADATION, degradationCalculator.compute({ ...view, outputs }));
           outputs.set(TRACK_WETNESS, trackWetnessCalculator.compute({ ...view, outputs }));
           const live = tyreModelCalculator.compute({ ...view, outputs });

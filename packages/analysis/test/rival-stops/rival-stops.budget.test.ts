@@ -16,6 +16,7 @@ import { TRACK_WETNESS } from '../../src/track-wetness/index.ts';
 import { trackWetnessCalculator } from '../../src/track-wetness/calculator.ts';
 import { TYRE_MODEL, tyreModelCalculator } from '../../src/tyre-model/index.ts';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
+import { declaredModelOf, onModel } from '../tyre-model/support.ts';
 
 /** Warm passes per frame; the best of them counts (docs/testing.md 6). */
 const PASSES = 25;
@@ -28,6 +29,8 @@ describe('rival-stops budget', () => {
     const race = longRace();
     const frames = race.framesOfLap(70);
     expect(frames.length).toBeGreaterThan(0);
+    // simulator switch Task G: tyre-model reads the race model's values: the race's empty run snapshot (R92), once
+    const model = declaredModelOf(race.viewAt(frames[0]!));
     const views = frames
       .map((frame) => {
         const outputs = new Map<string, unknown>();
@@ -35,7 +38,7 @@ describe('rival-stops budget', () => {
         outputs.set(DEGRADATION, degradationCalculator.compute(race.viewAt(frame, { outputs })));
         // SP4.3c Task 12: tyre-life reads tyre-model (on degradation's and track-wetness's); rival-stops reads tyre-model's fresh sets
         outputs.set(TRACK_WETNESS, trackWetnessCalculator.compute(race.viewAt(frame, { outputs })));
-        outputs.set(TYRE_MODEL, tyreModelCalculator.compute(race.viewAt(frame, { outputs })));
+        outputs.set(TYRE_MODEL, tyreModelCalculator.compute(onModel(race.viewAt(frame, { outputs }), model)));
         outputs.set(TYRE_LIFE, tyreLifeCalculator.compute(race.viewAt(frame, { outputs })));
         outputs.set(SESSION_REMAINING, sessionRemainingCalculator.compute(race.viewAt(frame, { outputs })));
         return race.viewAt(frame, { outputs });

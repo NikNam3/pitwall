@@ -22,16 +22,19 @@ import { degradationCalculator } from '../../src/degradation/calculator.ts';
 import { TRACK_WETNESS } from '../../src/track-wetness/index.ts';
 import { trackWetnessCalculator } from '../../src/track-wetness/calculator.ts';
 import { TYRE_MODEL, tyreModelCalculator } from '../../src/tyre-model/index.ts';
+import { liveSets, rolesOfModel, tyreSet, withModelValues, type Planted } from '../tyre-model/support.ts';
 
 /**
  * `view`'s outputs with `tyre-model`'s on it (on `degradation`'s and `track-wetness`'s): the upstream `tyre-life` reads
- * (ported in SP4.3c Task 12: tyre-life is a reader of tyre-model).
+ * (ported in SP4.3c Task 12: tyre-life is a reader of tyre-model). Ported in the simulator switch (Task G): tyre-model
+ * reads the race model's values, so it runs on the view's empty run snapshot (R92) with the values `plant` names.
  */
-const withTyreModel = (view: EngineView): Map<string, unknown> => {
-  const outputs = new Map<string, unknown>(view.outputs);
-  outputs.set(DEGRADATION, degradationCalculator.compute({ ...view, outputs }));
-  outputs.set(TRACK_WETNESS, trackWetnessCalculator.compute({ ...view, outputs }));
-  return new Map([...view.outputs, [TYRE_MODEL, tyreModelCalculator.compute({ ...view, outputs })]]);
+const withTyreModel = (view: EngineView, plant: (view: EngineView) => Planted[] = () => []): Map<string, unknown> => {
+  const model = withModelValues(view, plant(view));
+  const outputs = new Map<string, unknown>(model.outputs);
+  outputs.set(DEGRADATION, degradationCalculator.compute({ ...model, outputs }));
+  outputs.set(TRACK_WETNESS, trackWetnessCalculator.compute({ ...model, outputs }));
+  return new Map([...view.outputs, [TYRE_MODEL, tyreModelCalculator.compute({ ...model, outputs })]]);
 };
 import { NONE, openSpan, PRACTICE, QUALIFYING, RACE, situatedView } from '../situated.ts';
 import { withSetup } from '../own-car.ts';
@@ -883,20 +886,28 @@ describe('hidden data of one of our cars (Review Focus 5)', () => {
       ersStoreAtStartJ: restricted,
       ersStoreAtEndJ: restricted,
     }));
-  /** The teammate on its 5-lap-old set with 65 % wear and 3 kg of fuel: 2 laps to the 70 % limit, 2 laps of fuel for 10 laps left. */
+  /**
+   * The teammate on its 5-lap-old set with 65 % wear and 3 kg of fuel: 2 laps to the 70 % limit, 2 laps of fuel for 10
+   * laps left. Its set's usable life is 20 laps (the game's sets, the race model's usable life).
+   */
   const teammate = () =>
     carState({
       id: TEAMMATE,
-      tyres: { age: 5, corners: perCorner(() => ({ wearPct: known(65, 0) })) },
+      tyres: { age: 5, corners: perCorner(() => ({ wearPct: known(65, 0) })), sets: liveSets([tyreSet('soft', { fitted: true, actualCompound: 'C3', usableLifeLaps: 20 })]) },
       energy: { fuel: known({ kg: 3, capacityKg: 110, remainingLaps: 2, mix: 'standard' as const }, 0) },
     });
+  /** The race model's wear rate of the teammate's soft planted at its laps' 3 %/lap (math §2.2: 70 / 20 × the tyre's factor). */
+  const plantedWear = (view: EngineView): Planted[] => {
+    const soft = rolesOfModel(view).tyres.soft;
+    return soft === null ? [] : [[soft, 'wear-factors.tyre', (3 * 20) / 70]];
+  };
 
   /** The real upstream calculators over the view, then `alarms` over their outputs. */
   const chain = (car: ReturnType<typeof carState>, laps: ReturnType<typeof lap>[]) => {
     const remaining: SessionRemaining = { basis: 'laps', lapsLeft: known(10, 0), timeLeftMs: unknown('notApplicable') };
     const base = situatedView({ cars: [carState(), car], history: { laps }, sessionTime: NOW, outputs: new Map([[SESSION_REMAINING, remaining]]) });
     const view: EngineView = { ...base, live: { ...base.live, teammateCar: TEAMMATE } };
-    const tyreLife = tyreLifeCalculator.compute({ ...view, outputs: withTyreModel(view) });
+    const tyreLife = tyreLifeCalculator.compute({ ...view, outputs: withTyreModel(view, plantedWear) });
     const outputs = new Map<string, unknown>([
       [SESSION_REMAINING, remaining],
       [TYRE_WEAR, tyreWearCalculator.compute({ ...view, outputs: new Map([[TYRE_LIFE, tyreLife]]) })],
