@@ -448,7 +448,7 @@ const fileDefaultsOf = (fileValues: EstimatorCheck<unknown>['fileValues'], entri
           const d = entries.find((x) => x.key === key)?.declared;
           const spread = d !== undefined && 'file' in d ? d.spread : 0;
           const from = d !== undefined && 'file' in d ? `${d.file} file` : 'file';
-          return [key, { value: { known: true, value, at: 0 }, total: spread, own: spread, df: 0, spreadKind: 'parameter', sensitivities: {}, source: { kind: 'declared', from }, stale: false }];
+          return [key, { value: { known: true, value, at: 0 }, total: spread, own: spread, df: 0, spreadKind: 'parameter', sensitivities: {}, source: { kind: 'declared', from, ...(d !== undefined && 'file' in d && { file: d.file }) }, stale: false }];
         }),
       ),
     ]),
