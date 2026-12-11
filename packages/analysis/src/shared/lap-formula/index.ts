@@ -1,6 +1,6 @@
 // The one lap formula (design §1, §8; math §2.1 stored form): every estimator and consumer predicts a lap through it.
 // Wet terms are absent: wet values are deferred (R31) and slick values learn from dry laps, where w = 0.
-import { currentLaps, type LapRecord, type LapValues, type LossCurveMs, type Ms, type RaceStartState, type RaceStartValues, type StintRecord, type TyreType } from '@pitwall/domain';
+import { currentLaps, type LapRecord, type LapValues, type LossCurveMs, type Ms, type RaceStartState, type RaceStartValues, type StintRecord, type TyreType, type WetParams } from '@pitwall/domain';
 import type { DeepReadonly } from '@pitwall/engine/readers';
 
 // The lap's values and the start's live in the domain (the race model's plain types, simulator switch P1); re-exported
@@ -75,7 +75,7 @@ const ownFraction = (v: LapValues, s: LapState): number =>
  * + lossScale · lossCurve(wear%) + warmup(setAge) + γ · fuel; on race lap 1 or 2 of a standing start the start term
  * (`raceStartTermMs`) instead of warm-up (R82).
  */
-export function lapFormulaMs(v: LapValues, s: LapState, start?: RaceStartValues): number {
+export function lapFormulaMs(v: LapValues, s: LapState, start?: RaceStartValues, _wet?: WetParams): number {
   return statePartMs(v, s) + v.baseMs * (v.fieldLevel + ownFraction(v, s)) + raceStartTermMs(s, start);
 }
 

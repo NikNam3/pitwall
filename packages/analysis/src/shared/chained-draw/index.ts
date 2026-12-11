@@ -4,11 +4,18 @@
 // amended, R81). `chainedInput` builds what a race draws from the view; `drawRace` draws one race from its injected
 // generator (C2). Its moments are `chainCovariance`'s (M2b) over both layers.
 import { isPerRaceLength, known, type Association, type ChainedValue, type EntryKey, type Known, type LevelDraw, type ProfileId, type ProfileValue, type RaceLength, type ValueRef } from '@pitwall/domain';
-import type { DeepReadonly, Dependency, EngineView, Estimator, Rng } from '@pitwall/engine/readers';
+import type { AsOfView, DeepReadonly, Dependency, EngineView, Estimator, Rng } from '@pitwall/engine/readers';
 import { entryOf } from '../entries/index.ts';
 import { levelPosterior, termMembersOf } from '../estimation/chain.ts';
 import { rateLevel } from '../estimation/index.ts';
 import { refinedId, type LiveOutput } from '../refine/index.ts';
+
+/**
+ * The scale a value and its levels are drawn on (R93, math §12): `log` a positive quantity (range from 0, learned value
+ * above 0), `logit` a share, `linear` every other. Type-only stub of the test phase: `ChainedValue` and `LevelDraw`
+ * gain it (supervisor-owned, `packages/domain/src/forecast.ts`).
+ */
+export type DrawScale = 'log' | 'logit' | 'linear';
 
 /** What one race's draw reads: the learned values in chain order, then the levels (math §12). */
 export type ChainedInput = { values: ChainedValue[]; levels: LevelDraw[] };
@@ -128,7 +135,10 @@ export const chainedReads = (estimators: readonly Estimator<unknown>[]): Depende
  * (`refined:<id>`), `levels` for this session (`'live'`), `nextLevels` for the next one (`'next'`, the planning pass;
  * review P3), their observations' reads at the race's setting. A unit calling it declares `chainedReads(estimators)`.
  */
-export function chainedInput(view: DeepReadonly<EngineView>, estimators: readonly Estimator<unknown>[], target: 'live' | 'next' = 'live'): Known<ChainedInput> {
+// The test phase's type-only widening (simulator switch Task A, review A17): the implement phase takes the as-of view
+// only, its setting from `view.fixed`.
+export function chainedInput(asOf: DeepReadonly<AsOfView> | DeepReadonly<EngineView>, estimators: readonly Estimator<unknown>[], target: 'live' | 'next' = 'live'): Known<ChainedInput> {
+  const view = asOf as DeepReadonly<EngineView>;
   if (!view.profiles.known) return view.profiles;
   const values = view.profiles.value.values as Values;
   const rl = view.live.session.settings.raceLength;

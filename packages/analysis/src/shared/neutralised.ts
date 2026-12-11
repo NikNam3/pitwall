@@ -5,7 +5,7 @@
 // the time-loss exclusion every caller of `timeLossEvents` passes, and whether a car is in the pit lane at a frame (a
 // pit-lane starter, R82); no unit matches these span kinds or the car-location kinds itself.
 import type { CarId, MachineId, NeutralisedDetail, OpenSpan, Span } from '@pitwall/domain';
-import { coverageOf, spansOverlapping, type Coverage, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import { coverageOf, spansOverlapping, type AsOfView, type Coverage, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
 import type { TimeLossExcluded } from './time-loss/index.ts';
 
 /** The span kinds that are a neutralisation, by session-phase sub-machine; the readers declare each `spans:<machine>` (C41). */
@@ -140,6 +140,13 @@ const PIT_LANE = 'pitLane';
 export function startedFromPitLane(source: ExclusionSource, carId: CarId, frame: number): boolean {
   return spansOverlapping(source, frame, frame + 1, CAR_LOCATION, carId).some((s) => s.kind === PIT_LANE);
 }
+
+/**
+ * Each car's grid slot (R82, R92; review B6; C43, the one owner): after lights out the race's `grid` facts, a car in
+ * the pit lane at the frame its fact describes (`startedFromPitLane`) a pit-lane starter (`null`); before them the
+ * place of each car in `grid`, the order the caller gives (from 1). Type-only stub of the test phase.
+ */
+export declare function gridSlotsOf(view: DeepReadonly<AsOfView>, grid: readonly CarId[] | null): Map<CarId, number | null>;
 
 /**
  * What `timeLossExcludedOf` reads in a race (C41): the race's session-phase spans and car-location. In another weekend

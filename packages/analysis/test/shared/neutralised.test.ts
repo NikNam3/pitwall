@@ -4,7 +4,7 @@
 // `neutralised` span closed with `confirmed: false` is no neutralisation (C18), an open one still waiting for its
 // confirmation is one (ruling 2). `leaderLapAt` (`gaps`', O10, imported from its owner) gives the leader's lap
 // at a frame from the projection's laps (ruling 3, C26, C45).
-import { carId, type LapRecord, type OpenSpan, type Span } from '@pitwall/domain';
+import { carId, type CarId, type GridRecord, type LapRecord, type OpenSpan, type Span } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import { engineView, lap, neutralisation, openNeutralisation, phaseSpans } from '../../../../test-support/builders/index.ts';
 import { gapsCalculator } from '../../src/gaps/calculator.ts';
@@ -15,6 +15,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  gridSlotsOf,
   isEnding,
   lastNeutralisation,
   neutralisedSpans,
@@ -22,7 +23,7 @@ import {
   startedFromPitLane,
   timeLossExcludedOf,
 } from '../../src/shared/neutralised.ts';
-import type { EngineView } from '@pitwall/engine/readers';
+import { asOfNow, type EngineView } from '@pitwall/engine/readers';
 import { gaps } from '../gaps/race.ts';
 import { incidents, isClosedSpan, LAPS, leaderLaps, location, race, viewOf } from '../incidents/race.ts';
 import { HUMAN, SLOW_END, SLOW_START, timeLossCase } from './time-loss-cases.ts';
@@ -417,5 +418,50 @@ describe('guard: no unit judges span coverage from frame numbers itself (Task 4b
         .flatMap((line, i) => (/\b(startFrame|endFrame)\b/.test(line) ? [`damage/${relative(join(SRC, 'damage'), file)}:${i + 1}: ${line.trim()}`] : [])),
     );
     expect(named).toEqual([]);
+  });
+});
+
+describe('gridSlotsOf (R82, R92; review B6): the one owner of the grid slot (C43)', () => {
+  /** A closed pitLane span of car `car` over frames `[from, to)`. */
+  const pitLane = (car: number, from: number, to: number): Span =>
+    ({ machine: 'car-location', id: 0, carId: carId(car), kind: 'pitLane', start: from, end: to, confirmed: true, detail: null, startFrame: from, endFrame: to }) as Span;
+  const fact = (car: number, slot: number, frame = 100): GridRecord => ({ carId: carId(car), slot, at: frame, frame: frame as GridRecord['frame'] });
+
+  it("before lights out (no grid fact): each car's place in the given grid order, from 1", () => {
+    const slots = gridSlotsOf(asOfNow(engineView({ history: { grid: [] } })), [carId(3), carId(1), carId(2)]);
+    expect(slots).toEqual(
+      new Map([
+        [carId(3), 1],
+        [carId(1), 2],
+        [carId(2), 3],
+      ]),
+    );
+  });
+
+  it('a race view on the grid: the grid order 0 … n − 1 gives slots 1 … n', () => {
+    const n = 20;
+    const slots = gridSlotsOf(asOfNow(engineView({ history: { grid: [] } })), Array.from({ length: n }, (_, i) => carId(i)));
+    expect(Array.from({ length: n }, (_, i) => slots.get(carId(i)))).toEqual(Array.from({ length: n }, (_, i) => i + 1));
+  });
+
+  it("after lights out: the grid facts, a car in the pit lane at its fact's frame a pit-lane starter (null); the given order is not read", () => {
+    const view = asOfNow(engineView({ history: { grid: [fact(0, 2), fact(1, 1), fact(4, 3)], spans: { 'car-location': [pitLane(4, 90, 200)] } } }));
+    expect(gridSlotsOf(view, [carId(4), carId(0), carId(1)])).toEqual(
+      new Map<CarId, number | null>([
+        [carId(0), 2],
+        [carId(1), 1],
+        [carId(4), null],
+      ]),
+    );
+  });
+
+  it('after lights out without a given order: the grid facts', () => {
+    const view = asOfNow(engineView({ history: { grid: [fact(2, 1), fact(5, 2)] } }));
+    expect(gridSlotsOf(view, null)).toEqual(
+      new Map([
+        [carId(2), 1],
+        [carId(5), 2],
+      ]),
+    );
   });
 });
