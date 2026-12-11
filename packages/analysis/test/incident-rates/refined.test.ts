@@ -4,6 +4,7 @@
 import { known, type Known, type ProfileValue } from '@pitwall/domain';
 import type { DeepReadonly, EngineView, Estimator, ProfileValues } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
+import { pv } from '../../../engine/test/support/profile-values.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
 import { INCIDENT_RATES_ESTIMATORS, INCIDENT_RATES_LIVE } from '../../src/incident-rates/estimators.ts';
 import { incidentRatesRefinedCalculator } from '../../src/incident-rates/refined.ts';
@@ -145,6 +146,24 @@ describe('this session moves the driver levels (R35; C43: F6 through liveFrom)',
       expect(calc.compute(guarded).known).toBe(true);
     });
   }
+});
+
+describe('a log spread unknown in the run snapshot (simulator switch, task K; C3, C62a)', () => {
+  /** `view` with AI driver 5's log spread `sigma` in the snapshot (unknown: a declared default no source holds). */
+  const withSigma = (view: EngineView, sigma: ProfileValue): EngineView => ({
+    ...view,
+    profiles: known({ snapshot: 'S', association: association(), values: { ...VALUES, 'driver:ai:5': { ...driverEntries(), [SIGMA_KEY]: sigma } } }, 0),
+  });
+  const sizeOf = (view: EngineView, driver: string) => at(runBoth(est(BIG_MISTAKE_SIZE), view).live.live, driver, SIZE_KEY);
+
+  it(`${BIG_MISTAKE_SIZE}: AI driver 5's big loss observes nothing, its refined size the one without the loss; no throw`, () => {
+    const loss = viewOf(raceWith({ lossMs: 15_000 }));
+    const none = viewOf(raceWith());
+    // with its log spread known the loss moves its size
+    expect(sizeOf(withSigma(loss, LEARNED[SIGMA_KEY].v), 'driver:ai:5')).not.toEqual(sizeOf(withSigma(none, LEARNED[SIGMA_KEY].v), 'driver:ai:5'));
+    expect(() => sizeOf(withSigma(loss, pv(null, 0)), 'driver:ai:5')).not.toThrow();
+    expect(sizeOf(withSigma(loss, pv(null, 0)), 'driver:ai:5')).toEqual(sizeOf(withSigma(none, pv(null, 0)), 'driver:ai:5'));
+  });
 });
 
 describe('rewinds and the unit calculator (C31, C33)', () => {

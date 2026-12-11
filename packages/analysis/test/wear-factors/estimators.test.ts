@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { type EntryKey, type ParentRef, type ProfileId, type ProfileKind, type ValueRef } from '@pitwall/domain';
-import { chainOrder, createRng, type DeepReadonly, type Estimator, type ProfileValues, type Rng, type SessionSlice } from '@pitwall/engine/readers';
+import { chainOrder, createRng, type DeepReadonly, type Estimator, type ProfileValues, type ReadValue, type Rng, type SessionSlice } from '@pitwall/engine/readers';
+import { pv } from '../../../engine/test/support/profile-values.ts';
 import { ALL_ENTRIES, ZERO_POINTS } from '../../src/shared/entries/index.ts';
 import { WEAR_FACTORS_ESTIMATORS } from '../../src/wear-factors/index.ts';
 import { checkEstimator, closeTo, type Simulated } from '../../../engine/test/support/estimator-properties.ts';
@@ -595,6 +596,30 @@ describe('the field and the drivers (R36, R42, R46, R49; math §3.2)', () => {
       expect(o?.kind, c.driver).toBe('normal');
       if (o?.kind === 'normal') expect(Math.abs(o.value - 1), c.driver).toBeLessThan(0.01);
     }
+  });
+
+  // simulator switch, task K (C3, C62a, C62b): a run snapshot of declared defaults holds unknown where no source holds a
+  // declared default, and a key missing from it reads its declared default; observe then gives no observation of what
+  // needs the value, never a throw or a stand-in
+  it.each([
+    ['unknown', pv(null, 0)],
+    ['missing', undefined],
+  ] as const)("a value the observations read %s in the run snapshot: no observation of what needs it, no throw; the other drivers still observe", (_, v) => {
+    const cars: SessionCar[] = ai.map((c, i) => ({ ...c, ratios: Array.from({ length: 6 }, (_, n) => (F_FIXED[16] ?? 1) * 1.05 * (1 + 0.004 * (((i + n) % 3) - 1))) }));
+    const slice = wearSession({ uid: 'k-unknown', weekend: 'k-unknown-w', track: 3, cars });
+    const over = (profile: ProfileId, key: EntryKey): ReadValue => (p, k, s) => (p === profile && k === key ? v : readOf(VALUES)(p, k, s));
+    // the compound's tyre factor: the field's correction of compound 16 has no lap to observe
+    const field = est(IDS.compound(16));
+    expect(field.observe(field.measure(slice, CTX), readOf(VALUES), CTX).values[ref('track:3', K.compound(16))]).toBeDefined();
+    expect(() => field.observe(field.measure(slice, CTX), over('tyre:16', K.tyre), CTX)).not.toThrow();
+    expect(field.observe(field.measure(slice, CTX), over('tyre:16', K.tyre), CTX).values[ref('track:3', K.compound(16))]).toBeUndefined();
+    // one driver's own factor: no observation of that driver; every other driver still observes
+    const driver = est(IDS.driver);
+    const gone = ai[0]!.driver;
+    expect(() => driver.observe(driver.measure(slice, CTX), over(gone, K.driver), CTX)).not.toThrow();
+    const obs = driver.observe(driver.measure(slice, CTX), over(gone, K.driver), CTX).values;
+    expect(obs[ref(gone, K.driver)]).toBeUndefined();
+    for (const c of ai.slice(1)) expect(obs[ref(c.driver, K.driver)], c.driver).toBeDefined();
   });
 
   it('a car with no learned values in the view leaves the field reference (R49): the other drivers observe as without it', () => {

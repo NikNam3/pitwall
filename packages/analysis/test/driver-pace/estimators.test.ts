@@ -4,7 +4,7 @@
 // laps in a race-clock window, each against its full learned prediction, the other drivers at their prior; R42, R46,
 // R49) minus its car's offset, push sessions only, outside warm-up windows; AI drivers in the AI stage (the reference
 // AI-driven laps only), persons after it with every AI-stage value fixed (the cut, R44). An AI driver's parent is its
-// rating default `β_guess · (ratings.pace − r_ref)`, a person's driver defaults' value. Through `checkEstimator` (its
+// rating default `β · (ratings.pace − r_ref)` at the learned β it reads (R89), a person's driver defaults' value. Through `checkEstimator` (its
 // observe properties included), then the row's own tests.
 import { describe, expect, it } from 'vitest';
 import type { ProfileId, ProfileValue } from '@pitwall/domain';
@@ -137,11 +137,12 @@ describe('driver-pace estimator: the declaration (P0 catalogue; entry keys §1, 
     for (const k of e.entries) expect(e.parents[k], k).toEqual(doc[k]);
   });
 
-  it('reads car-pace.offset, tyre-pace.* and track-evolution.fuel-evolution (the row); no levelReads; subtracts T, race mode and the difficulty term (R44)', () => {
+  it('reads car-pace.offset, tyre-pace.*, track-evolution.fuel-evolution and the learned β (the row; R89); no levelReads; subtracts T, race mode and the difficulty term (R44), β no longer (read, not subtracted)', () => {
     const e = E();
     expect([...e.reads].sort()).toEqual([...READS].sort());
     expect(e.levelReads ?? []).toEqual([]);
     expect(e.subtracts ?? []).toEqual(expect.arrayContaining([...SUBTRACTS]));
+    expect(e.subtracts ?? []).not.toContain(RATING_GUESS);
   });
 });
 
@@ -304,7 +305,7 @@ describe('driver-pace estimator: parents and thin data (R60, R61, R63, R65; desi
     }
   });
 
-  it('an AI driver’s learned pace moves away from its rating default with its own push laps; ratingGuess never moves (R60)', () => {
+  it('an AI driver’s learned pace moves away from its rating default with its own push laps; the offset estimator holds no ratingGuess (β is driver-pace.rating-guess’s, R89)', () => {
     const dev = (s: number): number => (s === 0 ? 0.006 : s === 1 ? -0.006 : 0);
     const sessions = [...pushes(83, { dev }), ...pushes(84, { dev, round: 'r2' })];
     const out = estimateOf(sessions);
@@ -315,7 +316,7 @@ describe('driver-pace estimator: parents and thin data (R60, R61, R63, R65; desi
     for (const [profile, byKey] of Object.entries(out)) expect(Object.keys(byKey), profile).not.toContain(RATING_GUESS);
   });
 
-  it('β_guess is read from the snapshot, never fitted: a β_guess twice the declared one, in the laps and the snapshot alike, gives every AI driver the same deviation from its default', () => {
+  it('β is read (the learned value, R89), never fitted by the offset: a β twice the declared one, in the laps and the snapshot alike, gives every AI driver the same deviation from its default', () => {
     const dev = (s: number): number => (s === 0 ? 0.004 : 0);
     const declared = estimateOf(pushes(85, { dev }));
     const doubled = estimateOf(pushes(85, { dev, beta: 2 * BETA }), driverValues({ beta: 2 * BETA }));

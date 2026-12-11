@@ -212,6 +212,17 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     expect(neutralOf('ratings.paceSd')).toMatchObject({ gameStated: true });
   });
 
+  it('β, `driver-pace.ratingGuess`, is learned (R89, supersedes R60\'s "never learned"): estimator driver-pace.rating-guess, the AI driver population\'s, kind 3, AI frames, taught by push sessions (practice, qualifying), its declared default from research (its parent)', () => {
+    const e = entryOf('driver-pace.ratingGuess');
+    expect(e, 'driver-pace.ratingGuess is declared').toBeDefined();
+    if (e === undefined) return;
+    expect([e.owner, e.type, e.scope, e.holder, e.frames, e.kind, e.estimator]).toEqual(['driver-pace', 'driver', 'population', 'driver:ai-population', 'ai', 3, 'driver-pace.rating-guess']);
+    expect([...e.teaches].sort()).toEqual(['practice', 'qualifying']);
+    expect(e.declared.from.kind).toBe('research');
+    // a learned value starts from neutral in the from-neutral check, never from the game's statement
+    expect(neutralOf('driver-pace.ratingGuess')).not.toMatchObject({ gameStated: true });
+  });
+
   it("every entry's estimator id is owned by its owner unit", () => {
     for (const e of ALL_ENTRIES) expect(e.estimator.startsWith(`${e.owner}.`), `${e.key}: ${e.estimator}`).toBe(true);
     expect(entryOf('ratings.pace')?.estimator).toBe('ratings.game-stated');
