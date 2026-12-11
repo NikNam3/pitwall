@@ -33,8 +33,8 @@
 <div class="gap">
   <!-- The parts of the line, a space apart; an unknown part (the lap time, or the reference car's code) shows its mark there. -->
   <div class="ref" style:color={role('textDim')} style:height="{rowPx}px">
-    {#if showReference}<CellParts parts={header} separator=" " />{/if}{#if showReference && losses.length > 0}{separator}{/if}{#if losses.length > 0}{text.pit}{#each losses as l (l.condition)}
-        {l.letter} <TextCell {...l.loss} /><SourceBadge source={l.source} />{/each}{/if}
+    {#if showReference}<CellParts parts={header} separator=" " />{/if}{#if showReference && losses.length > 0}{separator}{/if}{#if losses.length > 0}{text.pit}{#each losses as l (l.condition)}{` ${l.letter}`}
+        <TextCell {...l.loss} /><SourceBadge source={l.source} />{/each}{/if}
   </div>
   {#if field.length === 0}
     <div class="empty" style:color={role('textDim')}>{noDataYet}</div>

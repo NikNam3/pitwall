@@ -1,10 +1,10 @@
 <script lang="ts">
-  // The pit loss per condition with its source, and this session's stops newest first (spec 6; mockup
-  // docs/design/2026-11-06-sp4.1a/source-badge.html). The source's kind is the calculator's (C43); the badge maps it (C65).
+  // The stop cost per condition (lane loss, in-lap share, mean stationary time) with the lane value's source, and this
+  // session's stops newest first (spec 6; mockup docs/design/2026-11-06-sp4.1a/source-badge.html; simulator switch Task U).
+  // The source is the calculator's (C43); the kit words and marks it (C65, C68).
   import type { WidgetProps } from '../../kit/types.ts';
   import { fitCell } from '../../kit/grid/grid.ts';
   import { fitColumns } from '../../kit/size/size.ts';
-  import { sourceWord } from '../../kit/text.ts';
   import { sourceTitle } from '../../kit/values/source-badge.ts';
   import SourceBadge from '../../kit/values/SourceBadge.svelte';
   import TextCell from '../../kit/values/TextCell.svelte';
@@ -24,7 +24,7 @@
   const conditionRows = $derived(buildConditionRows(data.losses));
   const kept = $derived(fitColumns(CONDITION_COLUMNS, size.cols, 1));
   const columns = $derived(CONDITION_COLUMNS.filter((c) => kept.includes(c.key)));
-  // While SOURCE shows the source in words, the loss carries no badge mark; without it, the badge follows the loss.
+  // While SOURCE shows the source in words, the lane loss carries no badge mark; without it, the badge follows the lane loss.
   const sourceInWords = $derived(kept.includes('source'));
   const stopKept = $derived(fitColumns(STOP_COLUMNS, size.cols, 1));
   const stopColumns = $derived(STOP_COLUMNS.filter((c) => stopKept.includes(c.key)));
@@ -38,25 +38,24 @@
     <div class="line faint">{columns.map((c) => fitCell(text.conditionHeaders[c.key], c.widthCols, c.align)).join(' ')}</div>
   {/if}
   {#each conditionRows as r (r.condition)}
-    <div class="line" style:color={roleOrUndefined(conditionRole(r.source.kind))}>{#each columns as c, i (c.key)}{i === 0 ? '' : ' '}{#if c.key === 'cond'}<TextCell
+    <div class="line" style:color={roleOrUndefined(conditionRole(r.source))}>{#each columns as c, i (c.key)}{i === 0 ? '' : ' '}{#if c.key === 'cond'}<TextCell
             text={text.conditions[r.condition]}
             width={c.widthCols}
             align={c.align}
-          />{:else if c.key === 'loss'}{#if sourceInWords}<TextCell
-              {...r.loss}
+          />{:else if c.key === 'lane'}{#if sourceInWords}<TextCell
+              {...r.lane}
               width={c.widthCols}
               align={c.align}
-              title={sourceTitle(r.source)}
             />{:else}<TextCell
-              {...r.loss}
+              {...r.lane}
               width={c.widthCols - 1}
               align={c.align}
-            /><SourceBadge source={r.source} />{/if}{:else if c.key === 'stat'}<TextCell {...r.stat} width={c.widthCols} align={c.align} />{:else if c.key === 'n'}<TextCell
-            text={r.n}
+            /><SourceBadge source={r.source} />{/if}{:else if c.key === 'share'}<TextCell
+            {...r.share}
             width={c.widthCols}
             align={c.align}
-          />{:else}<TextCell
-            text={sourceWord[r.source.kind]}
+          />{:else if c.key === 'stat'}<TextCell {...r.stat} width={c.widthCols} align={c.align} />{:else}<TextCell
+            text={text.sourceWordOf(r.source)}
             width={c.widthCols}
             align={c.align}
             title={sourceTitle(r.source)}
