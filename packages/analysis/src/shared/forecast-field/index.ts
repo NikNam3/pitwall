@@ -23,6 +23,7 @@ import {
   type RaceInteraction,
   type RivalStop,
   type RivalStops,
+  type SessionTime,
   type StartingPoint,
   type StartOption,
   type StintRecord,
@@ -751,8 +752,12 @@ function raceSetsOf(view: AsOfView, tyreModel: DeepReadonly<TyreModelOutput>, ca
   return out;
 }
 
-/** The starting point as of `frame`: `view` cut with `projectionAsOf`, the `FORECAST_UNITS` run on it (`runAsOf`), then built. */
-export function startingPointAt(view: AsOfView, frame: FrameNumber): Known<StartingPoint> {
+/**
+ * The starting point as of `frame`: `view` cut with `projectionAsOf`, the `FORECAST_UNITS` run on it (`runAsOf`), then
+ * built. `at`: the frame's race-clock time, the cut view's `at` (simulator switch Task D: never the uncut view's). Test
+ * phase: the parameter is declared, the implement phase reads it.
+ */
+export function startingPointAt(view: AsOfView, frame: FrameNumber, _at: SessionTime): Known<StartingPoint> {
   const cut = projectionAsOf({ history: view.history, situation: view.situation }, frame);
   const asOf: AsOfView = { ...view, history: cut.history, situation: cut.situation, frame };
   return buildStartingPoint(asOf, runAsOf(FORECAST_UNITS, asOf));

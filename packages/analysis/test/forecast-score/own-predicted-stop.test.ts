@@ -4,7 +4,8 @@
 // baseline never predicts a stop, and stop timing is scored by the experiments. A predicted stop on the last lap, and
 // another car's predicted stop, leave the case in. The natural experiments are unchanged, and after a flashback the
 // report equals a run without the undone frames (C33).
-import { unknown, type Policy } from '@pitwall/domain';
+import type { Policy } from '@pitwall/domain';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { createRng, projectionAsOf, runAsOf, type AsOfView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { actualStops, naturalExperiments } from '../../src/forecast-score/experiments.ts';
@@ -28,6 +29,8 @@ const once = <T>(f: () => T): (() => T) => {
   return () => (v ??= { value: f() }).value;
 };
 const inputOnce = once(() => inputAt(race));
+/** The race's empty run snapshot (R92): every key its declared default, the start association from its slots. */
+const profilesOnce = once(() => withDeclaredProfiles(viewOf(race)).profiles);
 const reportOnce = once(() => run(inputOnce(), createRng(0)));
 
 /**
@@ -42,7 +45,9 @@ function predictedStops(input: ScoreInput): Map<number, number[][]> {
   for (const c of forecastCases(history, HORIZONS)) {
     if (out.has(c.lap)) continue;
     const cut = projectionAsOf({ history, situation }, c.predictFrame);
-    const asOf: AsOfView = { ...input, profiles: unknown('notApplicable'), history: cut.history, situation: cut.situation, frame: c.predictFrame, at: c.predictAt, outputs: new Map() };
+    // ported in the simulator switch (Task D; R92): the race's empty run snapshot (`withDeclaredProfiles`), so the
+    // starting point carries its race model (the job's own as-of rebuild reads its run snapshot, Task S1)
+    const asOf: AsOfView = { ...input, profiles: profilesOnce(), history: cut.history, situation: cut.situation, frame: c.predictFrame, at: c.predictAt, outputs: new Map() };
     const outputs = runAsOf(FORECAST_UNITS, asOf);
     const start = buildStartingPoint(asOf, outputs);
     if (!start.known) continue;
