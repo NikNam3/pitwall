@@ -102,8 +102,11 @@ const BURN_FROM_FUEL = /\bburn\w*(?:\[[^\]\n]*\])?\s*=(?!=)[^;\n]*\bfuel\w*[^;\n
  */
 const STOP_COST_FROM_LOSS = /(?<!defaults\.)\bpitLossMs\s*(?:\.\s*(?:green|vsc|sc|inLapShare)\b|\[)/;
 
-/** The stop model's terms: the human saving, the double stack, and `rejoin`'s private rule (SP4.3c Task 17, O8). */
-const STOP_MODEL_TERMS = ['HUMAN_STOP_SAVING_MS', 'DOUBLE_STACK_MS', 'passedBy'];
+/**
+ * The stop model's terms: the double stack and `rejoin`'s private rule (SP4.3c Task 17, O8); the human saving is gone
+ * (simulator switch Task F2: a human's stop is its own role's in `stop-cost`, R87).
+ */
+const STOP_MODEL_TERMS = ['DOUBLE_STACK_MS', 'passedBy'];
 
 /**
  * A rival's plan read raw (SP4.3c Task 18, O9): the starting point's window and plan fields (`stopLow`, `stopMid`,
@@ -301,8 +304,8 @@ const OWNERS: OwnerRow[] = [
   // SP4.3c Task 15 (O15): the burn the simulators use is `shared/fuel-burn.ts`' through the starting point; no other
   // unit computes a burn from a fuel load (`race-forecast/field.ts`, `strategy-dp/state.ts`).
   { judgement: 'the fuel burn', owner: 'shared/fuel-burn.ts', source: (u) => codeMatches(u, BURN_FROM_FUEL), allowed: [] },
-  // SP4.3c Task 17 (O8, B8): the rejoin of a stopper and the stop's cost (in-lap share, human saving, double stack,
-  // pit-exit yield) are `race-forecast`'s (`stopperRejoin`, `stopCostMs`); no other unit prices a stop from the raw loss
+  // SP4.3c Task 17 (O8, B8): the rejoin of a stopper (double stack, pit-exit yield) is `race-forecast`'s (`stopperRejoin`);
+  // the stop's cost is `stop-cost`'s (`rejoinLossMs`, simulator switch Tasks F, F2); no other unit prices a stop from the raw loss
   // or holds the model's terms (`rejoin`'s private rule, the DP's inline costs and `trafficOf`'s rejoin are deleted).
   { judgement: 'rejoin of a stopper', owner: 'race-forecast', source: (u) => codeMatches(u, STOP_COST_FROM_LOSS) || codeNames(u, STOP_MODEL_TERMS), allowed: [] },
   // SP4.3c Task 18 (O9, O5): a rival's plain policy (next stop lap, compound, tyre-type switch) is

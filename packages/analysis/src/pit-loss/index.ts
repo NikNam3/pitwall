@@ -1,6 +1,6 @@
 // `pit-loss` (spec 4.3): the session's observed stops (each stop's loss and use, per condition the median stationary
 // time and the counted stops), the race model's entries, estimators and refined values of the pit lane, the lane value's
-// source (`lane-source.ts`) and the whole stop against the green laps (`whole-stop.ts`). A stop's cost is `stop-cost`'s
+// source (`lane-source.ts`). A stop's cost and the whole stop (`stop-cost/whole-stop.ts`) are `stop-cost`'s
 // (simulator switch Task F, C43); the old blend's `lossMs` and in-lap share stay until Task Y. A calculator: no topic.
 import type { PitLosses } from '@pitwall/domain';
 
