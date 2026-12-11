@@ -10,7 +10,7 @@
 // car-status span other than `absent` (C17); a stored session's weekend phase is its projection's `weekend-phase` span
 // (`BasisContext`); a stored session's slots differ from this session's (a league lobby reorders them), so only the
 // car keys match them.
-import { carId, known, unknown, type CarId, type CarKey, type FactRef, type LapRecord, type Span, type WeekendPhase } from '@pitwall/domain';
+import { carId, known, unknown, type CarId, type CarKey, type FactRef, type LapRecord, type SessionUid, type Span, type WeekendPhase } from '@pitwall/domain';
 import type { AsOfView, Projection, StoredSession, BasisContext } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { history, lap, storedBasisFields } from '../../../../test-support/builders/index.ts';
@@ -109,6 +109,8 @@ function sessionView(phase: WeekendPhase, times: readonly Timed[], weekend?: Bas
       safetyCar: unknown('notReceived'),
       raceLength: 'unknown',
       carKeys: known(keys, 0),
+      session: { sessionUid: '1' as SessionUid, weekendId: '0' },
+      equalCars: unknown('notReceived'),
       setsNow: null,
       weatherNow: null,
     },

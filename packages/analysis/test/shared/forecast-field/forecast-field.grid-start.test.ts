@@ -14,7 +14,7 @@
 // - a rival's tyre sets are visible where `tyre-model`'s `freshSets` are known (C43: availability is tyre-model's); a
 //   compound with 0 fresh sets has no set; `rivalStartOdds` is read only through its effect (options summing to 1);
 // - `weekend-pace`'s output is given as a plain `WeekendPace` (Task 6b's unit is written apart), under `WEEKEND_PACE`.
-import { carId, IMPORTED, known, NOISE_COMPOUNDS, unknown, type CarId, type ForecastSample, type Known, type LapRecord, type NoiseCompound, type RaceAssumptions, type RivalStop, type RivalStops, type StartingPoint, type TyreSet, type WeekendPace } from '@pitwall/domain';
+import { carId, IMPORTED, known, NOISE_COMPOUNDS, unknown, type CarId, type ForecastSample, type Known, type LapRecord, type NoiseCompound, type RaceAssumptions, type RivalStop, type RivalStops, type SessionUid, type StartingPoint, type TyreSet, type WeekendPace } from '@pitwall/domain';
 import { asOfNow, createRng, type AsOfView, type CalculatorId, type Projection } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { history, lap } from '../../../../../test-support/builders/index.ts';
@@ -151,6 +151,8 @@ function qualifyingView(o: { nextForecast?: ForecastSample[]; weatherNow?: null 
       safetyCar: unknown('notReceived'),
       raceLength: 'unknown',
       carKeys: known(Array.from({ length: CARS }, (_, k) => ({ teamId: k, raceNumber: k + 1 })), 0),
+      session: { sessionUid: '1' as SessionUid, weekendId: '0' },
+      equalCars: unknown('notReceived'),
       setsNow: null,
       weatherNow: o.weatherNow === null ? null : { weather: 'overcast', forecast: OWN_FORECAST, forecastAccuracy: 'perfect', nextForecast: o.nextForecast ?? RACE_FORECAST },
     },

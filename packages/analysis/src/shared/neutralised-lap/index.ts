@@ -20,21 +20,15 @@
 // ahead's same lap is in the queue (queue laps chain from the leader); the leader's fully SC laps are. A green or partly
 // neutralised lap is in no queue (supervisor ruling 2026-12-10, Q1 a). Positions on track, whoever drives: a human car
 // ahead is a link.
-import type { CarId, LapRecord } from '@pitwall/domain';
+import type { CarId, LapRecord, NeutralisedValues, QueueState } from '@pitwall/domain';
 import type { DeepReadonly } from '@pitwall/engine/readers';
 import { neutralisedMsByKind } from '../../lap-classes/index.ts';
 
-/** The values a neutralised lap reads: the race's base lap `T_s` (`T` at the race's session value, R88) and R83's four entries. */
-export type NeutralisedValues = { baseMs: number; scPaceFactor: number; scDeltaFactor: number; scQueueGapMs: number; vscPaceFactor: number };
+// The neutralised lap's values and the queue state live in the domain (simulator switch P1); re-exported for every reader.
+export type { NeutralisedValues, QueueState } from '@pitwall/domain';
 
 /** The neutralisation a lap runs under. */
 export type Neutralisation = 'sc' | 'vsc';
-
-/**
- * A car's queue state at the lap's start: its gap to the car ahead (ms; `null`: no car ahead, the queue's leader) and
- * whether it is in the queue already.
- */
-export type QueueState = { gapAheadMs: number | null; inQueue: boolean };
 
 /**
  * The share of an SC lap a car spends closing up at the delta pace (`f` above): 0 for the leader, a queued car or a car

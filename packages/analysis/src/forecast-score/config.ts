@@ -23,4 +23,9 @@ export const FORECAST_SCORE_CONFIG = defineConfig('forecast-score', {
   crpsFirstLap: 2,
   /** CRPS: a predict lap every this many leader laps from `crpsFirstLap`. Source: SP4.3b spec §8.4 (every 5 laps, within the 1.5 s job budget, §11). */
   crpsEveryLaps: 5,
+  /**
+   * Predictive scoring: the drawn races (`scenarioModel`) each forecast case runs, for its coverage rows; 0 scores the
+   * point forecast only. A measuring knob (C47). Source: simulator switch plan, Task S2 (review A24); default off.
+   */
+  predictiveRaces: 0,
 });

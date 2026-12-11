@@ -101,7 +101,7 @@ export function prepareScore(view: EngineView): ScoreInput {
     track: view.track,
     basis: view.basis,
     names: namesOf(view),
-    fixed: { totalLaps: fixed.totalLaps, playerCar: fixed.playerCar, teammateCar: fixed.teammateCar, aiDifficulty: fixed.aiDifficulty, safetyCar: fixed.safetyCar, raceLength: fixed.raceLength, carKeys: fixed.carKeys, setsNow: null, weatherNow: null },
+    fixed: { totalLaps: fixed.totalLaps, playerCar: fixed.playerCar, teammateCar: fixed.teammateCar, aiDifficulty: fixed.aiDifficulty, safetyCar: fixed.safetyCar, raceLength: fixed.raceLength, carKeys: fixed.carKeys, session: fixed.session, equalCars: fixed.equalCars, setsNow: null, weatherNow: null },
   };
 }
 

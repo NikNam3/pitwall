@@ -13,4 +13,11 @@ export type EstimateSource =
   /** `note`: the default's source note (the track file's, or the unit's config). */
   | { kind: 'default'; note: string; sessionShare: number; parts: string }
   /** `person`: the driver profile's person (C62c); `laps`: the laps the profile entry rests on. */
-  | { kind: 'profile'; person: string; laps: number; sessionShare: number; parts: string };
+  | { kind: 'profile'; person: string; laps: number; sessionShare: number; parts: string }
+  /**
+   * A profile value's (simulator switch, review A15): `value` its resolution, `ValueSource['kind']` of `profiles.ts`
+   * (declared, learned or overridden; the stop cost's lane value; spelled out here, which the log path reaches through
+   * `analyses/driver-noise.ts`, so `profiles.ts` stays out of the rules version's walk), `sessionShare` how much this
+   * race moved it, `parts` what it rests on.
+   */
+  | { kind: 'profile'; value: 'declared' | 'learned' | 'override'; sessionShare: number; parts: string };

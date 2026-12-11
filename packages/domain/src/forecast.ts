@@ -7,6 +7,7 @@ import type { TyreType } from './analyses/crossover.ts';
 import type { CarId } from './ids.ts';
 import type { Known } from './known.ts';
 import type { ValueRef } from './profile-refs.ts';
+import type { ModelContext, ModelRoles, PointValues, RaceModel } from './race-model.ts';
 import type { Ms } from './units.ts';
 import { NOISE_COMPOUNDS } from './policy.ts';
 
@@ -87,6 +88,17 @@ export type StartingPoint = {
   start: null | { freeCompound: Uint8Array; odds: (StartOption[] | null)[] };
   /** The two-layer draw's inputs (math §12, R39): the learned values with their own spreads and sensitivities, then the levels. */
   profileDraws?: { values: ChainedValue[]; levels: LevelDraw[] };
+  /**
+   * The point race model (simulator switch; math §12): `raceModelOf` over `points`, `roles` and `context`. Optional until
+   * the builder fills them (simulator switch Task D); required once the old fields go (Task Y).
+   */
+  model?: RaceModel;
+  /** The point values the model is built from (the refined outputs' `live`, `next` in planning), `#rl` resolved. */
+  points?: PointValues;
+  /** The profile each role names per car slot (C62c), as the model was built with. */
+  roles?: ModelRoles;
+  /** What the model's builder reads besides the values (plain, fixed for the race). */
+  context?: ModelContext;
 };
 
 /** One learned value of the chained draw (math §8.1, §12): its value, own spread, degrees of freedom and sensitivities by `ValueRef`. */
@@ -159,5 +171,8 @@ export type Scenario = { id: number; plain: boolean; neutralisations: { kind: 's
 /** Per lap, every car's position, gap and lap time. */
 export type ForecastTrace = { lap: number; position: Int8Array; gapMs: Float64Array; lapTimeMs: Float64Array }[];
 
-/** The field at the flag (or `toLap`), with the optional trace. */
-export type ForecastResult = { position: Int8Array; gapMs: Float64Array; raceTimeMs: Float64Array; trace?: ForecastTrace };
+/**
+ * The field at the flag (or `toLap`), with the optional trace. `drawn`: whether the race ran on a drawn model (false: the
+ * point model, also where the draw's inputs are unknown; review A24); optional until the simulator sets it (Task C).
+ */
+export type ForecastResult = { position: Int8Array; gapMs: Float64Array; raceTimeMs: Float64Array; trace?: ForecastTrace; drawn?: boolean };

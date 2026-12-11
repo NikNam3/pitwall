@@ -1,42 +1,11 @@
 // The one lap formula (design §1, §8; math §2.1 stored form): every estimator and consumer predicts a lap through it.
 // Wet terms are absent: wet values are deferred (R31) and slick values learn from dry laps, where w = 0.
-import { currentLaps, type LapRecord, type Ms, type StintRecord } from '@pitwall/domain';
+import { currentLaps, type LapRecord, type LapValues, type LossCurveMs, type Ms, type RaceStartState, type RaceStartValues, type StintRecord, type TyreType } from '@pitwall/domain';
 import type { DeepReadonly } from '@pitwall/engine/readers';
 
-/** A lap's learned values; %-offsets as fractions of T (`baseMs`). */
-export type LapValues = {
-  baseMs: number;
-  fieldLevel: number;
-  evolution: number;
-  car: number;
-  driver: number;
-  difficulty: number;
-  raceMode: number;
-  freshOffset: number;
-  /** The game's stated tyre loss of the compound at each knot (ms; `tyre-pace.lossCurve.<knot>`, R80, math §3.2). */
-  lossCurveMs: LossCurveMs;
-  /** The learned scale on the game's stated loss (`tyre-pace.lossScale`, R80), at the session's race-length setting. */
-  lossScale: number;
-  warmupMs: readonly [number, number];
-  fuelEffectMsPerKg: number;
-};
-
-/**
- * The standing start's values (R82, math §2.1): race lap 1's extra time at grid slot 1 (`race-start.lap1Ms`), lap 1's
- * extra time per slot behind slot 1 (`race-start.gridSlopeMs`), race lap 2's (`race-start.lap2Ms`) and the driver
- * role's own start against the field's lap 1 at its slot (`race-start.driverMs`, lap 1 only). `lapFormulaMs` and
- * `fullResidualMs` take them as their third argument on a race-start lap; absent: every start value 0.
- */
-export type RaceStartValues = { lap1Ms: number; gridSlopeMs: number; lap2Ms: number; driverMs: number };
-
-/**
- * A lap's race-start state (R82): lap 1 or 2 of a standing start, and the car's grid slot (from 1, pole 1; the `grid`
- * fact), or `null` for a pit-lane starter (no slope, no `driverMs`).
- */
-export type RaceStartState = { lap: 1 | 2; slot: number | null };
-
-/** The game's stated loss at the knots 3, 6, 9, 12, 15, 20, 30 % wear (ms; R80); the curve is 0 at 0 %. */
-export type LossCurveMs = readonly [number, number, number, number, number, number, number];
+// The lap's values and the start's live in the domain (the race model's plain types, simulator switch P1); re-exported
+// here so every reader keeps importing them from the formula.
+export type { LapValues, LossCurveMs, RaceStartState, RaceStartValues } from '@pitwall/domain';
 
 /** The curve's knots in wear % (R80), in `LossCurveMs` order; the curve is 0 at 0 % with no entry (ruling Q1 a). */
 export const LOSS_CURVE_KNOTS_PCT = [3, 6, 9, 12, 15, 20, 30] as const;
@@ -68,6 +37,10 @@ export type LapState = {
   race: boolean;
   /** Race lap 1 or 2 of a standing start (R82): the start term replaces warm-up on it; absent on every other lap. */
   raceStart?: RaceStartState;
+  /** The track's wetness on the lap (ms; R92's wet term, simulator switch Task A); absent or 0: a dry lap. */
+  wetnessMs?: number;
+  /** The tyre type the lap runs on (R92); absent: slick. */
+  tyreType?: TyreType;
 };
 
 /** The difficulty the difficulty term is centred on: `difficulty · (D − 90)` (math §2.1 stored form). */

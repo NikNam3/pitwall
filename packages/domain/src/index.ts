@@ -12,6 +12,7 @@ export * from './estimates.ts';
 export * from './drivers.ts';
 export * from './teams.ts';
 export * from './forecast.ts';
+export type * from './race-model.ts';
 export * from './weekend-phase.ts';
 export * from './span-scopes.ts';
 export { spans as carFlagsSpans } from './situations/car-flags.ts';

@@ -2,7 +2,7 @@
 // and the situation at N, with the run's fixed inputs; its scheduled run calls it at the current frame (`asOfNow`).
 // `runAsOf` runs several such units in dependency order, so a profile aggregate or the scoreboard can rebuild a past
 // frame's outputs.
-import { known, unknown, type CarId, type CarKey, type ForecastSample, type FrameNumber, type GameSettings, type Known, type MachineId, type OpenSpan, type RaceLength, type SessionTime, type Span } from '@pitwall/domain';
+import { known, unknown, type CarId, type CarKey, type ForecastSample, type FrameNumber, type GameSettings, type Known, type MachineId, type OpenSpan, type RaceLength, type SessionRef, type SessionTime, type Span } from '@pitwall/domain';
 import type { DeepReadonly } from '../util/deep-readonly.ts';
 import type { LiveState } from '../state/live-state.ts';
 import type { Projection } from '../log/types.ts';
@@ -41,6 +41,13 @@ export type AsOfFixed = {
    * session's slots to `view.basis`'s. `unknown('notReceived')` before Participants.
    */
   carKeys: Known<readonly (CarKey | null)[]>;
+  /**
+   * The session itself (C62, C62a; simulator switch P1, review N3): its uid and weekend id, as the refined calculators
+   * name the session they observe (the live state's, a stored session's own).
+   */
+  session: SessionRef;
+  /** The lobby's equal car performance setting (C12a; fixed for the session); unknown for a stored session, which stores none here. */
+  equalCars: Known<boolean>;
   setsNow: readonly LiveSets[] | null;
   weatherNow: LiveWeather | null;
 };
@@ -99,6 +106,8 @@ export function asOfNow(view: EngineView): AsOfView {
       get safetyCar() { return known(view.live.session.settings.safetyCar, view.live.sessionTime); },
       get raceLength() { return view.live.session.settings.raceLength; },
       get carKeys() { return carKeysNow(view); },
+      get session() { return { sessionUid: view.live.sessionUid, weekendId: String(view.live.session.link.weekend) }; },
+      get equalCars() { return known(view.live.session.settings.equalCarPerformance, view.live.session.updatedAt); },
       get setsNow() { return view.live.cars.map((c) => c.tyres.sets); },
       get weatherNow() {
         const { weather, forecast, forecastAccuracy, nextForecast } = view.live.session;
@@ -123,10 +132,14 @@ const inReadsOrder = (units: readonly AsOfUnit[]): AsOfUnit[] => {
   return order;
 };
 
-/** Runs `units` on `view` in dependency order, each unit's output in the next one's `outputs`; returns every output. */
+/**
+ * Runs `units` on `view` in dependency order, each unit's output in the next one's `outputs`; returns every output. A
+ * unit whose output `view.outputs` already holds is not run: its given output stays (review N3: a caller seeds the
+ * outputs it has, e.g. the live refined and round outputs, and only the rest are rebuilt).
+ */
 export function runAsOf(units: readonly AsOfUnit[], view: AsOfView): ReadonlyMap<CalculatorId, unknown> {
   const outputs = new Map(view.outputs);
-  for (const unit of inReadsOrder(units)) outputs.set(unit.id, unit.asOf({ ...view, outputs }));
+  for (const unit of inReadsOrder(units)) if (!outputs.has(unit.id)) outputs.set(unit.id, unit.asOf({ ...view, outputs }));
   return outputs;
 }
 
@@ -209,6 +222,18 @@ export function asOfStored(session: StoredDriverSession, ctx: ProfileCtx, profil
     track: session.track,
     basis: undefined,
     outputs: new Map(),
-    fixed: { totalLaps: session.totalLaps, playerCar: known(session.session.feedCar, 0), teammateCar: unknown('notReceived'), aiDifficulty: session.aiDifficulty, safetyCar: unknown('notReceived'), raceLength: 'unknown', carKeys: carKeysStored(session), setsNow: null, weatherNow: null },
+    fixed: {
+      totalLaps: session.totalLaps,
+      playerCar: known(session.session.feedCar, 0),
+      teammateCar: unknown('notReceived'),
+      aiDifficulty: session.aiDifficulty,
+      safetyCar: unknown('notReceived'),
+      raceLength: 'unknown',
+      carKeys: carKeysStored(session),
+      session: { sessionUid: session.session.sessionUid, weekendId: session.session.weekendId },
+      equalCars: unknown('notReceived'),
+      setsNow: null,
+      weatherNow: null,
+    },
   };
 }

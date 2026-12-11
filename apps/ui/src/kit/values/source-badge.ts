@@ -12,7 +12,7 @@ export function sourceTitle(source: EstimateSource): string {
     case 'calibration':
       return sourceHover.calibration(source.setName, source.sources, source.parts);
     case 'profile':
-      return sourceHover.profile(source.person, source.laps, source.parts);
+      return 'person' in source ? sourceHover.profile(source.person, source.laps, source.parts) : sourceHover.profileValue(source.value, source.parts);
     case 'default':
       return sourceHover.default(source.note);
   }

@@ -37,7 +37,9 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
 // judged per lap by the laps recorder, so the segment's lap records changed again (ruled, user 2026-12-02).
 // FIXRUN5 pre-steps (2026-12-08): the `race-hazard` feature's config gains R83's queue knobs (`scQueueMaxGapMs`,
 // `scQueueMaxGapChangeMs`, C47), so the effective config changed; with them reverted the old reference holds.
-const REFERENCE = 'b001c4a86c8985f8b79cc7eb84caa073c424ccf1588b9ada7619cccb32ba73b6';
+// Simulator switch P1 (2026-12-11): `forecast-score`'s config gains `predictiveRaces` (C47), so the effective config
+// changed; with it reverted the old reference (`b001c4a8…73b6`) holds.
+const REFERENCE = '562c9a983052fca3f7adeb47e51aa12c8f559a0b767bcd2725ba5ac98ffcc4e8';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */

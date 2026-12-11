@@ -14,7 +14,7 @@ import { viewOf } from '../support/scheduler.ts';
 
 /** An as-of view of an empty race, with `outputs` before the units. */
 const viewWith = (outputs: AsOfView['outputs'] = new Map()): AsOfView => ({
-  fixed: { totalLaps: unknown('notReceived'), playerCar: unknown('notReceived'), teammateCar: unknown('notReceived'), aiDifficulty: unknown('notReceived'), safetyCar: unknown('notReceived'), raceLength: 'unknown', carKeys: unknown('notReceived'), setsNow: null, weatherNow: null },
+  fixed: { totalLaps: unknown('notReceived'), playerCar: unknown('notReceived'), teammateCar: unknown('notReceived'), aiDifficulty: unknown('notReceived'), safetyCar: unknown('notReceived'), raceLength: 'unknown', carKeys: unknown('notReceived'), session: { sessionUid: '1' as SessionUid, weekendId: '0' }, equalCars: unknown('notReceived'), setsNow: null, weatherNow: null },
   history: history(),
   situation: { weekendPhase: { kind: 'race', format: 'grandPrix' }, byMachine: {} },
   frame: 'now',
@@ -37,6 +37,13 @@ describe('asOfNow', () => {
     expect(now.at).toBe(view.live.sessionTime);
     expect([now.config, now.priors, now.drivers, now.track, now.basis]).toEqual([view.config, view.priors, view.drivers, view.track, view.basis]);
     expect(now.outputs.get('a')).toBe(1);
+  });
+
+  it("asOfNow's fixed inputs name the session and its equal-cars setting (review N3)", () => {
+    const view = viewOf(run(script(gridStart(10))).results.at(-1)!);
+    const now = asOfNow(view);
+    expect(now.fixed.session).toEqual({ sessionUid: view.live.sessionUid, weekendId: String(view.live.session.link.weekend) });
+    expect(now.fixed.equalCars).toEqual(known(view.live.session.settings.equalCarPerformance, view.live.session.updatedAt));
   });
 });
 
@@ -67,6 +74,18 @@ describe('runAsOf (P2)', () => {
     ];
     const outputs = runAsOf(units, viewWith(new Map([['given', '>']])));
     expect([outputs.get('a'), outputs.get('b'), outputs.get('c')]).toEqual(['>a', '>ab', '>abc']);
+  });
+
+  it('a seeded output is not recomputed: its unit does not run, its readers see the given output (review N3)', () => {
+    const ran: string[] = [];
+    const units: AsOfUnit[] = [
+      { id: 'seeded', reads: [], asOf: () => { ran.push('seeded'); return 'recomputed'; } },
+      { id: 'reader', reads: [{ calculator: 'seeded' }], asOf: (v) => { ran.push('reader'); return `${v.outputs.get('seeded') as string}!`; } },
+    ];
+    const outputs = runAsOf(units, viewWith(new Map([['seeded', 'given']])));
+    expect(ran).toEqual(['reader']);
+    expect(outputs.get('seeded')).toBe('given');
+    expect(outputs.get('reader')).toBe('given!');
   });
 
   it('runAsOf hands every unit the same cut: projection, situation and frame', () => {
@@ -110,6 +129,9 @@ describe('asOfStored', () => {
     expect(v.track).toBe(track);
     expect(v.basis).toBeUndefined();
     expect([...v.outputs.keys()]).toEqual([]);
+    // the stored session names itself; it stores no equal-cars setting here (C3)
+    expect(v.fixed.session).toEqual({ sessionUid: '7', weekendId: 'w' });
+    expect(v.fixed.equalCars.known).toBe(false);
   });
 });
 

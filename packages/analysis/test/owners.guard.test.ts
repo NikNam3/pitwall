@@ -86,12 +86,6 @@ const RAIN_FROM_SAMPLES = /\boffsetMs\s*>=?\s*0(?![\d.])|\brainPct\s*>=/;
 /** The weather path's dynamics: the wetness a rain lap adds, a dry lap takes and the ceiling (SP4.3c Task 14, O3b). */
 const WETNESS_DYNAMICS = ['WETNESS_RISE_MS_PER_LAP', 'WETNESS_FALL_MS_PER_LAP', 'WETNESS_MAX_MS'];
 
-/**
- * The lap model's compound and wetness term computed outside it: a tyre type's wetness slope read by index
- * (`wetnessMsPerMs[type]`), as `race-monte-carlo/rivals.ts`' `typeMs` did (SP4.3c Task 15, O4).
- */
-const TYPE_TERM = /\bwetnessMsPerMs\s*\[/;
-
 /** The pass curve evaluated: its slope times an advantage (`slopePerMs * …`), as `race-forecast`'s copy did (SP4.3c Task 15, O13). */
 const PASS_CURVE = /\bslopePerMs\s*\*/;
 
@@ -199,6 +193,27 @@ const OWN_QUEUE_STATES = /\bfunction\s+queueStates\b|\b(?:const|let)\s+queueStat
  */
 const MIXTURE_MEAN = /\blevelMs\s*\.\s*reduce\s*\(|\bprobabilities\s*\[\s*[A-Za-z_]\w*\s*\]/;
 
+/** A stationary time drawn from the mixture (simulator switch P1, review A16): its jitter read (`<mixture>.jitterMs`). */
+const STATIONARY_DRAW = /\.\s*jitterMs\b/;
+
+/**
+ * A set's usable life read as the set's field (`<set>.usableLifeLaps`, or destructured from a set), not the race model's
+ * context field of that name (`ctx.usableLifeLaps`, `context.usableLifeLaps`; simulator switch P1, review A16).
+ */
+const SET_USABLE_LIFE = /(?<!\b(?:ctx|context)\s*)\.\s*usableLifeLaps\b|\{[^{}]*\busableLifeLaps\b[^{}]*\}\s*=(?![=>])/;
+
+/** The wet term's config keys (`forecast-field`'s; R92): read only by `wetParamsOf`. */
+const WET_PARAM_KEYS = ['interOffsetMs', 'wetOffsetMs', 'interMsPerWetnessMs', 'wetMsPerWetnessMs'];
+
+/** A unit's own definition of one of `names` (`function name`, `const name =`): an owner function defined anywhere else is a copy. */
+const definitionOf = (names: readonly string[]): RegExp => new RegExp(`\\bfunction\\s+(?:${names.join('|')})\\b|\\b(?:const|let|var)\\s+(?:${names.join('|')})\\s*=`);
+
+/**
+ * Units a row names that a task of the simulator switch creates (`shared/race-model`, Task B): unknown to the guard until
+ * their folder exists. Emptied by Task Y.
+ */
+const PENDING_UNITS: ReadonlySet<string> = new Set(['shared/race-model']);
+
 /** `code` without its string and template literals (a note that quotes "70" is no literal of the limit). */
 const withoutStrings = (code: string): string => code.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''");
 
@@ -224,9 +239,12 @@ const OWNERS: OwnerRow[] = [
   {
     judgement: 'tyre rates, offsets and availability',
     owner: 'tyre-model',
-    source: (u) => codeNames(u, ['tyreSets', 'fittedIdx', 'usableLifeLaps', 'lapDeltaMs', 'lifeSpanLaps', 'tyres\\.sets', 'setsNow']),
+    source: (u) => codeNames(u, ['tyreSets', 'fittedIdx', 'lapDeltaMs', 'lifeSpanLaps', 'tyres\\.sets', 'setsNow']) || codeMatches(u, SET_USABLE_LIFE),
     // `forecast-score` only writes `setsNow: null` into the past views it builds (a past frame has no sets now).
     // `shared/tyre-prior.ts` holds the shared rules over the sets (fix round 2: the fresh-set pick, the game's loss).
+    // Simulator switch P1 (review A16): a set's usable life is read as a set's field (`SET_USABLE_LIFE`), so the race
+    // model's context field of that name (`ModelContext.usableLifeLaps`, filled through `tyre-model`'s `usableLifeOf`)
+    // is no read of the sets.
     // race model E12 (math §2.2), E3 (math §3.2): `wear-factors` measures wear against the fitted set's 70 / usableLife,
     // `tyre-pace` the game's stated deltas of the sets (the race model's
     // replacement of tyre-model's rates; contract preface: the replaced code stays until the migration).
@@ -237,7 +255,7 @@ const OWNERS: OwnerRow[] = [
   {
     judgement: "the game's set fields (degradation through shared/tyre-prior)",
     owner: 'tyre-model',
-    source: (u) => codeNames(u, ['usableLifeLaps', 'lapDeltaMs', 'fittedIdx', 'lifeSpanLaps']),
+    source: (u) => codeNames(u, ['lapDeltaMs', 'fittedIdx', 'lifeSpanLaps']) || codeMatches(u, SET_USABLE_LIFE),
     allowed: ['shared/tyre-prior.ts', 'track-wetness', 'wear-factors', 'tyre-pace'],
   },
   // SP4.3c Task 12 fix round 2 (C43): which set is fresh (new, `wearPct === 0`) is decided by `tyre-model` and the shared
@@ -245,7 +263,9 @@ const OWNERS: OwnerRow[] = [
   { judgement: 'the fresh-set pick', owner: 'tyre-model', source: (u) => codeMatches(u, FRESH_SET), allowed: ['shared/tyre-prior.ts'] },
   // SP4.3c Task 12 fix round 2 (C43): laps to the wear limit ((limit − wear) / rate, 0 at or past it) are computed by
   // `lapsToLimitOf` of `shared/tyre-prior.ts` alone; tyre-model and tyre-life call it.
-  { judgement: 'laps to the limit', owner: 'shared/tyre-prior.ts', source: (u) => codeMatches(u, LAPS_TO_LIMIT), allowed: [] },
+  // Simulator switch P1 (review B8): `shared/race-model`'s `lapsToLimitFrom` is the one owner of the stint limit on the
+  // race model (the worst corner's mean × share against `limitPct`); it may take the rule itself.
+  { judgement: 'laps to the limit', owner: 'shared/tyre-prior.ts', source: (u) => codeMatches(u, LAPS_TO_LIMIT), allowed: ['shared/race-model'] },
   // SP4.3c Task 12 fix round 2 (C47, C3): the wear limit 70 % is `tyre-model`'s config key `limitPct` alone; no other
   // unit has a literal 70 in its code (strings and comments left out).
   // race model E12: `shared/tyre-prior.ts` holds the game's usable-life wear % (`GAME_USABLE_LIFE_WEAR_PCT`), the one
@@ -268,10 +288,11 @@ const OWNERS: OwnerRow[] = [
   // SP4.3c Task 14 (O3b, spec §5.4a): the weather path (rain chance → wetness per lap) is `weather-paths`'; no other unit
   // holds the wetness dynamics (`race-monte-carlo`'s own timeline is moved, the MC calls `weatherPath`).
   { judgement: 'weather path', owner: 'weather-paths', source: (u) => codeNames(u, WETNESS_DYNAMICS), allowed: [] },
-  // SP4.3c Task 15 (O4): the lap time's compound and wetness term is `lap-model`'s (`typeTermMs`); no other unit reads a
-  // tyre type's wetness slope to price a compound (`rivals.ts`' `typeMs` is deleted). `track-wetness` reads the slopes
-  // as the slick scale and the dry reference's slope per type (O3: "the slick scale from the lap model's parameters").
-  { judgement: 'the compound and wetness term', owner: 'lap-model', source: (u) => codeMatches(u, TYPE_TERM), allowed: ['track-wetness'] },
+  // Simulator switch P1 (R92, review A16): the wet term's values (the wet types' dry offsets, the wetness slopes) are
+  // `shared/forecast-field`'s one owner `wetParamsOf` (`wet-params.ts`); no other unit reads their config keys. The lap
+  // formula adds the term (`lapFormulaMs`); SP4.3c Task 15's row on `lap-model`'s `typeTermMs` is gone with that code
+  // (Task C). `tyre-model`'s inter and wet type modules read the offsets until they read `wetParamsOf`.
+  { judgement: 'the wet values', owner: 'shared/forecast-field', source: (u) => codeNames(u, WET_PARAM_KEYS), allowed: ['tyre-model'] },
   // SP4.3c Task 15 (O13): "can a car pass" is `race-interaction`'s one pass curve (`passChance`, its fit); no other unit
   // evaluates the curve (`race-forecast`'s copy is deleted; `battle`'s fixed margin gives way to the chance).
   { judgement: 'the pass curve', owner: 'race-interaction', source: (u) => codeMatches(u, PASS_CURVE), allowed: [] },
@@ -352,8 +373,18 @@ const OWNERS: OwnerRow[] = [
   { judgement: "a lap's queue state", owner: 'shared/neutralised-lap', source: (u) => codeMatches(u, QUEUE_RULE) || codeMatches(u, OWN_QUEUE_STATES), allowed: [] },
   // FIXRUN5 review finding 1 (R87; C43): a stop's parts (its lane parts, the stationary part: the mixture's mean plus
   // the wait, the out-lap's remainder) are `stop-cost`'s (`stopCostOverLaps`); no reader takes the mixture's mean itself.
-  // `pit-stop` owns the mixture (`probabilities`, `routineReference` on the learning side).
-  { judgement: "the stop mixture's mean", owner: 'stop-cost', source: (u) => codeMatches(u, MIXTURE_MEAN), allowed: ['pit-stop'] },
+  // `pit-stop` owns the mixture (`probabilities`, `routineReference` on the learning side). Simulator switch P1 (review
+  // A16): `stop-cost`'s `meanStationaryMs` and `drawStationaryMs` are the mean and the one level draw (with its jitter);
+  // the simulator and `pit-losses` call them.
+  { judgement: "the stop mixture's mean and draw", owner: 'stop-cost', source: (u) => codeMatches(u, MIXTURE_MEAN) || codeMatches(u, STATIONARY_DRAW), allowed: ['pit-stop'] },
+  // Simulator switch P1 (review A16, B8, B14): the race model's owner functions are defined by their owners only (no copy):
+  // `tyre-model`'s usable life and corner shares, `stop-cost`'s stationary mean, draw and loss to pit exit,
+  // `shared/forecast-field`'s wet values, `shared/race-model`'s stint limit. Their raw-source rows join as the code lands.
+  // `wear-factors` has a `usableLifeOf(lap)` of its own (a lap's fitted set's life, E13 Q1 a): another function of the name.
+  { judgement: "tyre-model's race-model functions", owner: 'tyre-model', source: (u) => codeMatches(u, definitionOf(['usableLifeOf', 'cornerShareOf'])), allowed: ['wear-factors'] },
+  { judgement: "stop-cost's race-model functions", owner: 'stop-cost', source: (u) => codeMatches(u, definitionOf(['meanStationaryMs', 'drawStationaryMs', 'rejoinLossMs'])), allowed: [] },
+  { judgement: 'the wet values function', owner: 'shared/forecast-field', source: (u) => codeMatches(u, definitionOf(['wetParamsOf'])), allowed: [] },
+  { judgement: 'the stint limit on the race model', owner: 'shared/race-model', source: (u) => codeMatches(u, definitionOf(['lapsToLimitFrom'])), allowed: [] },
   // Out of this guard's scope (it sees the analysis units only): O1a, the lap record's tyre fields, is the engine
   // recorder's (`engine/src/recorders`, step 3, its own tests); O17's bridge side (the bridge's `humanLapCount` deleted,
   // the bridge shows `driver-noise`'s `samples`) is `apps/bridge`'s (`bridge/test/drivers`).
@@ -436,7 +467,7 @@ describe('owners guard (spec §5.8)', () => {
 
   it('every row names a known owner and known allowed readers', () => {
     const names = new Set(UNITS.map((u) => u.unit));
-    const unknownNames = OWNERS.flatMap((row) => [row.owner, ...row.allowed].filter((n) => !names.has(n)).map((n) => `${row.judgement}: ${n}`));
+    const unknownNames = OWNERS.flatMap((row) => [row.owner, ...row.allowed].filter((n) => !names.has(n) && !PENDING_UNITS.has(n)).map((n) => `${row.judgement}: ${n}`));
     expect(unknownNames).toEqual([]);
   });
 
@@ -529,10 +560,7 @@ describe('owners guard (spec §5.8)', () => {
       expect(mc?.imports).toContain('packages/analysis/src/weather-paths/index.ts');
     });
 
-    it('Task 15 patterns: a type term by index, the pass curve evaluated, a burn from a fuel load (in code only)', () => {
-      expect(TYPE_TERM.test(codeOf('const ms = p.compoundOffsetMs[c] + p.wetnessMsPerMs[typeOf(c)] * w;'))).toBe(true);
-      expect(TYPE_TERM.test(codeOf('wetnessMsPerMs: { slick: 1, inter: 0, wet: 0 },'))).toBe(false);
-      expect(TYPE_TERM.test(codeOf('// p.wetnessMsPerMs[type]\nconst s = params.wetnessMsPerMs.slick;'))).toBe(false);
+    it('Task 15 patterns: the pass curve evaluated, a burn from a fuel load (in code only)', () => {
       expect(PASS_CURVE.test(codeOf('const eta = curve.level + curve.slopePerMs * advantageMs;'))).toBe(true);
       expect(PASS_CURVE.test(codeOf('slopePerMs: config.passSlopePerMs,'))).toBe(false);
       expect(PASS_CURVE.test(codeOf('// cap · σ(level + slopePerMs * u)\nconst p = passChance(u, gap, ctx);'))).toBe(false);
@@ -541,10 +569,7 @@ describe('owners guard (spec §5.8)', () => {
       expect(BURN_FROM_FUEL.test(codeOf('const burn = burnPerLapKg(laps, options);'))).toBe(false);
       expect(BURN_FROM_FUEL.test(codeOf('const lapsOfFuel = fuelKg / burn;'))).toBe(false);
       expect(BURN_FROM_FUEL.test(codeOf('const burn = start.fuelBurnKgPerLap[c] ?? 0;'))).toBe(false);
-      // the readers call the owners: rivals the lap model's term, race-forecast and battle the one pass chance
-      const mc = unit('race-monte-carlo');
-      expect(mc !== undefined && codeNames(mc, ['typeTermMs']), 'race-monte-carlo calls typeTermMs').toBe(true);
-      expect(mc?.imports).toContain('packages/analysis/src/lap-model/index.ts');
+      // the readers call the owners: race-forecast and battle the one pass chance
       for (const name of ['race-forecast', 'battle']) {
         const u = unit(name);
         expect(u !== undefined && codeNames(u, ['passChance']), `${name} calls passChance`).toBe(true);
@@ -652,6 +677,25 @@ describe('owners guard (spec §5.8)', () => {
       }
       const closureUnit = unit('shared/closure');
       expect(closureUnit !== undefined && codeNames(closureUnit, ['meanLevelMs']), 'shared/closure keeps no mixture mean').toBe(false);
+    });
+
+    it('simulator switch P1 patterns: a set\'s usable life, the stationary draw, an owner function\'s definition (in code only)', () => {
+      expect(SET_USABLE_LIFE.test(codeOf('if (!(set.usableLifeLaps > 0)) return undefined;'))).toBe(true);
+      expect(SET_USABLE_LIFE.test(codeOf('const { usableLifeLaps, fitted } = set;'))).toBe(true);
+      expect(SET_USABLE_LIFE.test(codeOf('const life = ctx.usableLifeLaps[compound];'))).toBe(false);
+      expect(SET_USABLE_LIFE.test(codeOf('const life = start.context.usableLifeLaps.soft;'))).toBe(false);
+      expect(SET_USABLE_LIFE.test(codeOf('const context = { usableLifeLaps: lives, lapsTotal };'))).toBe(false);
+      expect(SET_USABLE_LIFE.test(codeOf('// set.usableLifeLaps\nconst x = 1;'))).toBe(false);
+      expect(STATIONARY_DRAW.test(codeOf('return level + z * m.jitterMs;'))).toBe(true);
+      expect(STATIONARY_DRAW.test(codeOf('return known({ levelMs, probabilities, jitterMs }, at);'))).toBe(false);
+      const defined = definitionOf(['rejoinLossMs']);
+      expect(defined.test(codeOf('export function rejoinLossMs(stop: StopValues): Ms {'))).toBe(true);
+      expect(defined.test(codeOf('const rejoinLossMs = (stop: StopValues): Ms => stop.laneMs;'))).toBe(true);
+      expect(defined.test(codeOf('const lossMs = rejoinLossMs(stop);'))).toBe(false);
+      expect(defined.test(codeOf("export { rejoinLossMs } from '../stop-cost/index.ts';"))).toBe(false);
+      // the owners hold their sources today: stop-cost the mixture, forecast-field the wet keys
+      const forecastField = unit('shared/forecast-field');
+      expect(forecastField !== undefined && codeNames(forecastField, WET_PARAM_KEYS), 'shared/forecast-field reads the wet keys').toBe(true);
     });
 
     it("no file of the analysis package (sources and tests) imports gaps' leaderLapAt from shared/neutralised.ts", () => {
