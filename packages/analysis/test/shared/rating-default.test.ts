@@ -1,6 +1,7 @@
-// B11FIX (C43, C62a; R60, R70): the AI drivers' rating default `driver-pace.ratingGuess · (ratings.pace −
-// ratings.paceRef)` has one owner, `shared/rating-default.ts`; the bridge's declared default and car-pace's subtracted
-// default call it. Unknown in, unknown out (C3). The numbers are planted inputs, not research values.
+// B11FIX (C43, C62a; R60, R70, R89): the AI drivers' rating term `driver-pace.ratingGuess · (ratings.pace −
+// ratings.paceRef)` has one owner, `shared/rating-default.ts`; the bridge's declared default (at the declared β_guess)
+// and car-pace's subtracted term (at the learned β it reads, R89) call it. Unknown in, unknown out (C3). The numbers
+// are planted inputs, not research values.
 import { known, unknown, type Known } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import { aiRatingDefault as fromIndex } from '../../src/index.ts';
@@ -14,7 +15,7 @@ const valueOf = (r: Known<number>): number => {
   return r.known ? r.value : Number.NaN;
 };
 
-describe('aiRatingDefault: β_guess · (pace − r_ref) (R60, R70)', () => {
+describe('aiRatingDefault: β · (pace − r_ref) (R70; β learned, R89)', () => {
   it('is β · (pace − ref) for planted numbers', () => {
     expect(valueOf(aiRatingDefault(k(-0.0003), k(92), k(87)))).toBeCloseTo(-0.0003 * (92 - 87), 15);
     expect(valueOf(aiRatingDefault(k(0.5), k(80), k(84)))).toBeCloseTo(0.5 * (80 - 84), 15);

@@ -1,6 +1,6 @@
 // `driver-pace`'s entries (race model, Plan 1 F8; estimator tasks E9, E11): one pace offset for every driver (AI frames
 // first, then human frames with the AI values fixed; an AI driver's parent is its rating, a person's driver defaults,
-// design §5), a driver's own AI difficulty slope, its race mode and the rating guess β_guess (R60). Keys:
+// design §5), a driver's own AI difficulty slope, its race mode and the rating slope β, learned within teams (R89). Keys:
 // `docs/superpowers/specs/2026-11-22-race-model-entry-keys.md`.
 import { known, type EntryDeclaration } from '@pitwall/domain';
 import { neutralWithTau, withTau } from '../shared/entries/tau.ts';
@@ -61,8 +61,9 @@ export const DRIVER_PACE_ENTRIES: readonly EntryDeclaration[] = withTau([
     conditions: ['sessionKind', 'raceLength'],
   },
   {
-    // R60: β_guess, an AI driver's push-pace default per pace-rating point, `ratingGuess · (ratings.pace − ratings.paceRef)`
-    // (R70); declared, never learned (no estimator). Negative by the catalogue's slope rule: a higher rating is faster.
+    // β, an AI driver's push pace per pace-rating point, `ratingGuess · (ratings.pace − ratings.paceRef)` (R70); learned
+    // within teams from push sessions (R89, superseding R60's "never learned"), its parent the research β_guess declared
+    // here. Negative by the catalogue's slope rule: a higher rating is faster.
     key: 'driver-pace.ratingGuess',
     type: 'driver',
     owner: 'driver-pace',
@@ -80,7 +81,7 @@ export const DRIVER_PACE_ENTRIES: readonly EntryDeclaration[] = withTau([
     expected: { value: -0.00026, source: 'research 26 §6 (25.1 ms per point in qualifying, r 0.62)' },
     kind: 3,
     between: false,
-    teaches: [],
+    teaches: ['practice', 'qualifying'],
     conditions: [],
   },
 ]);
