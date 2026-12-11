@@ -31,6 +31,7 @@ import { engineView } from '../../../../test-support/builders/index.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { raceHazardFromProfiles } from '../../src/race-hazard/from-profiles.ts';
 import { RACE_HAZARD_REFINED, type RaceHazardRefined } from '../../src/race-hazard/index.ts';
+import { withEstimatorOutputs } from '../shared/race-model/support.ts';
 import { chanceOn, HAZARD, TRACK, trackWith } from './support.ts';
 
 /** The track role's profile in these views, and another track's that no role names. */
@@ -92,7 +93,8 @@ function view({ total = 20, raceLength = 'full', refined = REFINED, output, prof
     session: { totalLaps: total, settings: { safetyCar: 'standard', raceLength } },
     track,
     profiles,
-    outputs: out === null ? new Map() : new Map([[RACE_HAZARD_REFINED, out]]),
+    // every model estimator's `refined:<id>` output beside the aggregate, as the scheduler holds both (simulator switch Task B)
+    outputs: withEstimatorOutputs(out === null ? new Map() : new Map([[RACE_HAZARD_REFINED, out]])),
   });
 }
 

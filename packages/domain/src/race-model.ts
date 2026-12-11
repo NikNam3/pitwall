@@ -8,7 +8,7 @@ import type { NoiseCompound } from './analyses/driver-noise.ts';
 import type { PassCurve } from './analyses/race-interaction.ts';
 import type { StopTimeMixture } from './analyses/stop-cost.ts';
 import type { ProfileId, ValueRef } from './profile-refs.ts';
-import type { RaceLength } from './session.ts';
+import type { GameSettings, RaceLength } from './session.ts';
 import type { TrackHazard } from './track-file.ts';
 
 /** The game's stated loss at the knots 3, 6, 9, 12, 15, 20, 30 % wear (ms; R80); the curve is 0 at 0 %. */
@@ -105,6 +105,8 @@ export type ModelContext = {
   wet: WetParams;
   /** The wear limit a stint runs to (%; `tyre-model`'s `limitPct`, C47): `lapsToLimitFrom`'s one input of it (review B8). */
   limitPct: number;
+  /** The lobby's safety-car setting (`AsOfFixed.safetyCar`), absent or `null` when not received: the hazard table's lobby factor reads it (Task B ruling Q5 a). */
+  safetyCar?: GameSettings['safetyCar'] | null;
 };
 
 /** A stop's values as the simulators read them: plain (the closure unwraps `StopCost`'s `Known`s). */

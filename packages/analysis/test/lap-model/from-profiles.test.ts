@@ -34,6 +34,8 @@ import type { RefinedValues } from '../../src/shared/entries/refined.ts';
 import { TRACK_EVOLUTION_REFINED } from '../../src/track-evolution/refined.ts';
 import { TYRE_PACE_REFINED } from '../../src/tyre-pace/refined.ts';
 import { TYRE_WARMUP_REFINED } from '../../src/tyre-warmup/refined.ts';
+import { modelReads } from '../../src/shared/model-values/index.ts';
+import { tyreSet, withEstimatorOutputs } from '../shared/race-model/support.ts';
 
 /** A profile value (a learned value's shape; the spreads are not read here). */
 const pv = (value: number): ProfileValue => ({
@@ -114,9 +116,19 @@ const SNAPSHOT: Values = (() => {
 
 const PROFILES: ProfilesView = { snapshot: 'snap', association: ASSOCIATION, values: SNAPSHOT };
 
-/** The refined outputs as the scheduler hands them over (`view.outputs`), `over` replacing a unit's. */
-const outputs = (over: Record<string, unknown> = {}): Map<string, unknown> =>
+/** The unit aggregates (`<unit>-refined`), `over` replacing a unit's. */
+const aggregates = (over: Record<string, unknown> = {}): Map<string, unknown> =>
   new Map<string, unknown>([...Object.entries(REFINED).map(([id, byProfile]): [string, unknown] => [id, known<RefinedValues>({ byProfile }, 0)]), ...Object.entries(over)]);
+
+/**
+ * The refined outputs as the scheduler hands them over (`view.outputs`): the unit aggregates and every model
+ * estimator's `refined:<id>` output beside them (simulator switch Task B: the wrapper reads the point values, Task A's
+ * `pointValuesOf`), `over` replacing a unit's.
+ */
+const outputs = (over: Record<string, unknown> = {}): Map<string, unknown> => withEstimatorOutputs(aggregates(over));
+
+/** The session's sets: soft is the C4 (17), medium the C3 (18), so the tyre roles name both (Task A's `rolesOf`). */
+const SETS = known({ sets: [tyreSet('soft'), tyreSet('medium')], fittedIdx: 0 }, 0);
 
 /** The view: a session at race-length setting `raceLength` ('unknown' = a live practice or qualifying). */
 function view({
@@ -126,19 +138,23 @@ function view({
   compound = ActualCompound.C3,
 }: { raceLength?: RaceLength | 'unknown'; out?: Map<string, unknown>; profiles?: EngineView['profiles']; compound?: ActualCompound } = {}): EngineView {
   return engineView({
-    cars: [carState({ id: CAR, tyres: { actualCompound: compound } }), carState({ id: OTHER, tyres: { actualCompound: ActualCompound.C4 } })],
+    cars: [carState({ id: CAR, tyres: { actualCompound: compound, sets: SETS } }), carState({ id: OTHER, tyres: { actualCompound: ActualCompound.C4, sets: SETS } })],
     session: { settings: { raceLength } },
     outputs: out,
     profiles,
   });
 }
 
-/** What a unit calling these declares (C41): the session (its setting), the tyres (the fitted compound), the profiles, the six refined outputs. */
+/**
+ * What a unit calling these declares (C41): the session (its setting), the tyres (the fitted compound, the session's
+ * sets), the profiles, the six unit aggregates, and what the point values read (`modelReads`, simulator switch Task B).
+ */
 const READS: readonly Dependency[] = [
   'session',
   'tyres',
   'decisions',
   ...[SESSION_LEVELS_REFINED, CAR_PACE_REFINED, DRIVER_PACE_REFINED, TYRE_PACE_REFINED, TYRE_WARMUP_REFINED, TRACK_EVOLUTION_REFINED].map((calculator) => ({ calculator })),
+  ...modelReads,
 ];
 
 /** The AI role of car 3 in a full-length race, by hand from `REFINED` (the `#full` keys). */
@@ -226,7 +242,7 @@ describe('lapValuesOf: the refined values per role', () => {
     expect(v.difficulty).toBeCloseTo(-0.0009, 12);
   });
 
-  it('reads only what a caller declares (C41): the session, the tyres, the profiles and the six refined outputs', () => {
+  it('reads only what a caller declares (C41): the session, the tyres, the profiles, the refined outputs', () => {
     const v = view();
     expectValues(known$(lapValuesOf(guardedView(v, READS, { unit: 'lap-model' }), CAR, 'ai')), AI_FULL);
   });
@@ -392,9 +408,9 @@ describe('unknown → unknown (C3)', () => {
   });
 
   it('a refined output missing from the view', () => {
-    const out = outputs();
-    out.delete(TYRE_WARMUP_REFINED);
-    unknownOf(view({ out }));
+    const agg = aggregates();
+    agg.delete(TYRE_WARMUP_REFINED);
+    unknownOf(view({ out: withEstimatorOutputs(agg) }));
   });
 
   it('a value it reads unknown', () => {

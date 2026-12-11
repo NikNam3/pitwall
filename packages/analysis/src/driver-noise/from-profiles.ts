@@ -1,71 +1,73 @@
-// `driver-noise`'s path on the race model's profiles (race model Plan 2 C6; math §2.7): a car's imperfection (its
-// small-mistake distribution's scale and shape, its big-mistake rate and size, its retirement rate per lap) from the
-// refined values of `imperfection` and `incident-rates` (their unit aggregates, C43), for the car's driver role through
-// `profileFor` (C39). The unit does not call it yet; Plan 3 switches it.
-import { known, unknown, valueAt, type CarId, type CarImperfection, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength } from '@pitwall/domain';
-import { driverRoleNow, profileFor, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
-import { IMPERFECTION_REFINED, type ImperfectionRefined } from '../imperfection/refined.ts';
-import { INCIDENT_RATES_REFINED, type IncidentRatesRefined } from '../incident-rates/refined.ts';
+// `driver-noise`'s path on the race model's profiles (race model Plan 2 C6; math §2.7; R91): a car's imperfection (its
+// small-mistake distribution's scale and shape and mean, its big-mistake rate and size, its retirement rate per lap) from
+// the refined values of `imperfection` and `incident-rates` (C43) over a source of values and the session's roles
+// (`imperfectionFrom`, simulator switch Task B); the view reader is its wrapper on the view's point values.
+import { known, unknown, type CarId, type CarImperfection, type CarModel, type EntryKey, type Known, type ModelRoles } from '@pitwall/domain';
+import { asOfNow, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import { modelValuesOf, pointValuesOf, rolesOf, type ModelValues } from '../shared/model-values/index.ts';
+import { driverProfileOf } from '../shared/race-model/roles.ts';
 
-/** The profile an unassigned human role reads (C62c). */
-const DRIVER_DEFAULTS: ProfileId = 'driver:defaults';
-
-type Values = DeepReadonly<Record<EntryKey, ProfileValue>>;
-type Refined = Known<DeepReadonly<{ byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> }>>;
+/** The imperfection's values, each known or not on its own (C3). */
+type Fields = { scale: Known<number>; shape: Known<number>; bigRatePerLap: Known<number>; bigSizeMs: Known<number>; retireRatePerLap: Known<number> };
 
 /**
- * Car `car`'s imperfection for its driver role now, from `imperfection-refined` and `incident-rates-refined`, the rates at
- * this session's race-length setting (`valueAt`; 'unknown' reads the pooled keys, R68). Every refined value already
- * carries its levels: nothing is added, nothing shrunk.
+ * The imperfection's values of car `car`'s driver role now (the role `roles` names, C62c, R55), each on its own: the
+ * imperfection's scale and shape, the incident rates' big-mistake rate and size and retirement rate, each at the race's
+ * setting where its entry has one (R68); a negative value (outside every entry's range) is no value. Unknown as a whole
+ * only without a driver profile.
  */
-export function imperfectionFromProfiles(view: EngineView, car: CarId): Known<CarImperfection> {
-  if (!view.profiles.known) return view.profiles;
-  const profile = driverProfileNow(view, car);
-  if (profile === undefined) return unknown('notApplicable');
-
-  const imperfection = profileValues(view.outputs.get(IMPERFECTION_REFINED) as Known<DeepReadonly<ImperfectionRefined>> | undefined, profile);
-  const incidents = profileValues(view.outputs.get(INCIDENT_RATES_REFINED) as Known<DeepReadonly<IncidentRatesRefined>> | undefined, profile);
-  const rl: RaceLength | 'unknown' = view.live.session.settings.raceLength;
-
-  const pooled = (values: Values | undefined, key: EntryKey): Known<number> => (values === undefined ? unknown('notApplicable') : read(values, key, 'unknown'));
-  const atSetting = (values: Values | undefined, key: EntryKey): Known<number> => (values === undefined ? unknown('notApplicable') : read(values, key, rl));
-
+function fieldsFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, car: CarId): Known<Fields> {
+  const profile = driverProfileOf(roles, car);
+  if (profile === null) return unknown('notApplicable');
+  const read = (key: EntryKey): Known<number> => {
+    const v = m.read(profile, key, roles.raceLength);
+    return !v.known || v.value >= 0 ? v : unknown('notApplicable');
+  };
   return known(
     {
-      scale: pooled(imperfection, 'imperfection.scale'),
-      shape: pooled(imperfection, 'imperfection.shape'),
-      bigRatePerLap: atSetting(incidents, 'incident-rates.bigMistake'),
-      // No entry declares the size's log spread yet (supervisor ruling Q1 (a)).
-      bigSize: { medianMs: pooled(incidents, 'incident-rates.bigMistakeSize'), sigmaLog: unknown('notApplicable') },
-      retireRatePerLap: atSetting(incidents, 'incident-rates.retirement'),
+      scale: read('imperfection.scale'),
+      shape: read('imperfection.shape'),
+      bigRatePerLap: read('incident-rates.bigMistake'),
+      bigSizeMs: read('incident-rates.bigMistakeSize'),
+      retireRatePerLap: read('incident-rates.retirement'),
     },
-    view.live.sessionTime,
+    0,
   );
 }
 
 /**
- * The profile car `car`'s driver role now names: the role of its open car-driver span (`driverRoleNow`, C39), its
- * profile by the association (`profileFor`); an unassigned human reads driver defaults (C62c). `undefined`: no role
- * now, or an AI role the association names no profile for.
+ * Car `car`'s imperfection for the role `roles` names now, from a source of values (simulator switch Task B; math §2.7,
+ * R91): the gamma's scale and shape, `meanMs` its mean E[ε] = scale · shape (the family is the gamma, the imperfection
+ * estimator's), the big-mistake rate and size (drawn at the size, no spread: no entry declares its log spread, R92), the
+ * retirement rate per lap. Unknown when any of them is (C3).
  */
-function driverProfileNow(view: EngineView, car: CarId): ProfileId | undefined {
-  if (!view.profiles.known) return undefined;
-  const role = driverRoleNow(view, car);
-  if (role === 'ai') return profileFor(view.profiles.value, { kind: 'aiDriver', car }) ?? undefined;
-  if (role === 'human') return profileFor(view.profiles.value, { kind: 'humanDriver', car }) ?? DRIVER_DEFAULTS;
-  return undefined;
+export function imperfectionFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, car: CarId): Known<CarModel['imperfection']> {
+  const f = fieldsFrom(m, roles, car);
+  if (!f.known) return f;
+  const { scale, shape, bigRatePerLap, bigSizeMs, retireRatePerLap } = f.value;
+  for (const v of [scale, shape, bigRatePerLap, bigSizeMs, retireRatePerLap]) if (!v.known) return v;
+  const n = (v: Known<number>): number => (v as { value: number }).value;
+  return known(
+    { scale: n(scale), shape: n(shape), meanMs: n(scale) * n(shape), bigRatePerLap: n(bigRatePerLap), bigSizeMs: n(bigSizeMs), retireRatePerLap: n(retireRatePerLap) },
+    0,
+  );
 }
 
-/** A refined aggregate's values of `profile`; `undefined` when the aggregate is missing or unknown, or does not hold it. */
-function profileValues(output: Refined | undefined, profile: ProfileId): Values | undefined {
-  if (output === undefined || !output.known) return undefined;
-  const byProfile = output.value.byProfile;
-  return Object.hasOwn(byProfile, profile) ? byProfile[profile] : undefined;
-}
-
-/** One refined value at setting `rl`: unknown stays unknown (C3); a negative one (outside every entry's range) is no value. */
-function read(values: Values, key: EntryKey, rl: RaceLength | 'unknown'): Known<number> {
-  const v = valueAt(values as Readonly<Record<EntryKey, ProfileValue>>, key, rl).value;
-  if (!v.known) return v;
-  return v.value >= 0 ? v : unknown('notApplicable');
+/**
+ * Car `car`'s imperfection for its driver role now (the role `rolesOf` names, R55), from the view's point values of
+ * `imperfection` and `incident-rates` (`pointValuesOf`, C43), the rates at this session's race-length setting (R68). Every
+ * refined value already carries its levels: nothing is added, nothing shrunk.
+ */
+export function imperfectionFromProfiles(view: EngineView, car: CarId): Known<CarImperfection> {
+  if (!view.profiles.known) return view.profiles;
+  const asOf = asOfNow(view);
+  const roles = rolesOf(asOf);
+  if (!roles.known) return roles;
+  const points = pointValuesOf(asOf, roles.value, 'live');
+  if (!points.known) return points;
+  const f = fieldsFrom(modelValuesOf(points.value), roles.value, car);
+  if (!f.known) return f;
+  const { scale, shape, bigRatePerLap, bigSizeMs, retireRatePerLap } = f.value;
+  // No entry declares the size's log spread yet (supervisor ruling Q1 (a)).
+  return known({ scale, shape, bigRatePerLap, bigSize: { medianMs: bigSizeMs, sigmaLog: unknown('notApplicable') }, retireRatePerLap }, view.live.sessionTime);
 }

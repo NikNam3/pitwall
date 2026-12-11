@@ -12,7 +12,7 @@
 // - releaseGapMs  `pit-stop.releaseGapMs` of that profile.
 // `pit-stop.repairMs` enters no stop: none's policy says repair in Plan 2 (R41b).
 import { carId, known, unknown, type Association, type CarId, type EntryKey, type FrameNumber, type Known, type ProfileId, type ProfileValue, type ProfilesView, type StopCost, type StopTimeMixture } from '@pitwall/domain';
-import type { EngineView } from '@pitwall/engine/readers';
+import { asOfNow, type EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { carState, engineView, RACING } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
@@ -20,8 +20,10 @@ import type { SetValues } from '../../src/lap-model/from-profiles.ts';
 import { PIT_LOSS_REFINED } from '../../src/pit-loss/refined.ts';
 import { PIT_STOP_REFINED } from '../../src/pit-stop/refined.ts';
 import type { RefinedValues } from '../../src/shared/entries/refined.ts';
+import { rolesOf } from '../../src/shared/model-values/index.ts';
 import type { LapValues } from '../../src/shared/lap-formula/index.ts';
 import { doubleStackWaitMs, STOP_COST, stopCostCalculator, stopCostOverLaps } from '../../src/stop-cost/index.ts';
+import { withEstimatorOutputs } from '../shared/race-model/support.ts';
 
 /** A profile value (a learned value's shape; the spreads are not read here). */
 const pv = (value: number): ProfileValue => ({
@@ -140,9 +142,15 @@ const span = (car: CarId, id: number, kind: 'ai' | 'human', start: number, end?:
   ...(end !== undefined && { end: end * 10, endFrame: end as FrameNumber }),
 });
 
-/** The refined outputs as the scheduler hands them over (`view.outputs`), `over` replacing a unit's. */
-const outputs = (over: Record<string, unknown> = {}): Map<string, unknown> =>
+/** The unit aggregates (`<unit>-refined`), `over` replacing a unit's. */
+const aggregates = (over: Record<string, unknown> = {}): Map<string, unknown> =>
   new Map<string, unknown>([...Object.entries(REFINED).map(([id, byProfile]): [string, unknown] => [id, known<RefinedValues>({ byProfile }, 0)]), ...Object.entries(over)]);
+
+/**
+ * The refined outputs as the scheduler hands them over (`view.outputs`): the unit aggregates and every model
+ * estimator's `refined:<id>` output beside them (simulator switch Task B), `over` replacing a unit's.
+ */
+const outputs = (over: Record<string, unknown> = {}): Map<string, unknown> => withEstimatorOutputs(aggregates(over));
 
 function view({ out = outputs(), profiles = known(PROFILES, 0) }: { out?: Map<string, unknown>; profiles?: EngineView['profiles'] } = {}): EngineView {
   return engineView({
@@ -256,10 +264,8 @@ describe('stop-cost: the calculator (C42: no topic)', () => {
     for (const car of [AI_CAR, HUMAN_CAR, UNASSIGNED]) for (const condition of ['green', 'vsc', 'sc'] as const) { const s = costOf(car, condition).stationary; expect(s.known).toBe(true); if (s.known) expect(s.value.jitterMs).toBeGreaterThanOrEqual(0); }
   });
 
-  it('reads only what it declares (C41): the profiles, the car-driver spans, the two refined outputs', () => {
+  it('reads only what it declares (C41): the profiles, the car-driver spans, the refined outputs', () => {
     const reads = stopCostCalculator.reads;
-    expect(reads).toContainEqual({ calculator: PIT_LOSS_REFINED });
-    expect(reads).toContainEqual({ calculator: PIT_STOP_REFINED });
     expect(reads).toContain('decisions');
     expect(reads).toContain('spans:car-driver');
     const guarded = known$<Costs>(stopCostCalculator.compute(guardedView(view(), reads, { unit: STOP_COST })));
@@ -287,7 +293,9 @@ describe('unknown → unknown (C3)', () => {
     expect(stopCostCalculator.compute(view({ profiles: unknown('notApplicable') })).known).toBe(false);
   });
 
-  it('a car without a driver role at the frame: its stationary time and release gap unknown, the track’s terms known', () => {
+  it('a car without a car-driver span reads the role rolesOf gives (AI by default): its AI driver, never learned here, so stationary and release gap unknown, the track’s terms known', () => {
+    const roles = rolesOf(asOfNow(view()));
+    expect(roles.known && roles.value.cars[NO_ROLE]).toMatchObject({ role: 'ai', ai: 'driver:ai:15' });
     const c = costOf(NO_ROLE);
     expect(c.stationary.known).toBe(false);
     expect(c.releaseGapMs.known).toBe(false);
@@ -302,9 +310,9 @@ describe('unknown → unknown (C3)', () => {
   });
 
   it('pit-stop’s refined output missing: stationary time and release gap unknown', () => {
-    const out = outputs();
-    out.delete(PIT_STOP_REFINED);
-    const c = costOf(HUMAN_CAR, 'green', view({ out }));
+    const agg = aggregates();
+    agg.delete(PIT_STOP_REFINED);
+    const c = costOf(HUMAN_CAR, 'green', view({ out: withEstimatorOutputs(agg) }));
     expect(c.stationary.known).toBe(false);
     expect(c.releaseGapMs.known).toBe(false);
     expect(known$(c.laneMs)).toBe(LANE.green);

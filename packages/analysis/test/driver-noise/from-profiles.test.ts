@@ -33,6 +33,7 @@ import { pv } from '../../../engine/test/support/profile-values.ts';
 import { imperfectionFromProfiles } from '../../src/driver-noise/from-profiles.ts';
 import { IMPERFECTION_REFINED } from '../../src/imperfection/index.ts';
 import { INCIDENT_RATES_REFINED } from '../../src/incident-rates/index.ts';
+import { withEstimatorOutputs } from '../shared/race-model/support.ts';
 
 const CAR_DRIVER = 'car-driver';
 
@@ -156,7 +157,8 @@ function viewOf(o: Over = {}): EngineView {
       weekendPhase: { kind: 'race', format: 'grandPrix' },
       byMachine: { [CAR_DRIVER]: o.open ?? OPEN_SPANS },
     } as unknown as EngineView['situation'],
-    outputs,
+    // every model estimator's `refined:<id>` output beside the aggregates, as the scheduler holds both (simulator switch Task B)
+    outputs: withEstimatorOutputs(outputs),
     profiles: o.profiles ?? known({ snapshot: 'A', association: o.association ?? ASSOCIATION, values: snapshotValues() }, 0),
   });
 }
@@ -325,8 +327,8 @@ describe('imperfectionFromProfiles: unknown → unknown (C3)', () => {
     expect(isUnknown(r, (c) => c.retireRatePerLap), JSON.stringify(r)).toBe(true);
   });
 
-  it('a car with no driver role now (no open car-driver span) is unknown', () => {
-    expect(of(viewOf(), 3).known).toBe(false);
+  it('a car with no open car-driver span reads the role rolesOf gives (isHumanDriver: AI by default, R55): its AI driver’s values', () => {
+    expect(quantities(of(viewOf(), 3))).toEqual(WRONG);
   });
 
   it('an AI role the association names no profile for is unknown', () => {

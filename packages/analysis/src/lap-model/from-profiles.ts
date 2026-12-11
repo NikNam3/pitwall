@@ -2,31 +2,11 @@
 // the refined outputs (`<unit>-refined`, C43), read per role through `profileFor` (C39), and a lap through L1's one
 // formula. Every refined value already carries its levels (M8: refined T = this session's T + W + E; refined C_c, p_d
 // their own levels), so no level term is added here. The unit does not call these yet; Plan 3 switches it.
-import {
-  actualCompoundFromCode,
-  ActualCompound,
-  known,
-  unknown,
-  valueAt,
-  type CarId,
-  type EntryKey,
-  type Known,
-  type Ms,
-  type ProfileId,
-  type ProfileRole,
-  type ProfilesView,
-  type ProfileValue,
-  type RaceLength,
-} from '@pitwall/domain';
-import { profileFor, type CalculatorId, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
-import { CAR_PACE_REFINED } from '../car-pace/refined.ts';
-import { DRIVER_PACE_REFINED } from '../driver-pace/refined.ts';
-import { SESSION_LEVELS_REFINED } from '../session-levels/refined.ts';
-import type { RefinedValues } from '../shared/entries/refined.ts';
+import { ActualCompound, known, unknown, type CarId, type EntryKey, type Known, type ModelRoles, type Ms, type NoiseCompound, type ProfileId } from '@pitwall/domain';
+import { asOfNow, profileFor, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
 import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, type LapState, type LapValues, type LossCurveMs } from '../shared/lap-formula/index.ts';
-import { TRACK_EVOLUTION_REFINED } from '../track-evolution/refined.ts';
-import { TYRE_PACE_REFINED } from '../tyre-pace/refined.ts';
-import { TYRE_WARMUP_REFINED } from '../tyre-warmup/refined.ts';
+import { modelValuesOf, pointValuesOf, rolesOf, type ModelValues } from '../shared/model-values/index.ts';
+import { carRolesOf, driverProfileOf, tyreCodeOf, withTyreRole } from '../shared/race-model/roles.ts';
 
 /** A driver role (C62c): which of a car's driver profiles a frame belongs to (`driverRoleAt`). */
 export type DriverRole = 'ai' | 'human';
@@ -34,15 +14,7 @@ export type DriverRole = 'ai' | 'human';
 /** A set's own tyre values: its compound's fresh offset (fraction of T) and its warm-up on laps 1 and 2 (ms). */
 export type SetValues = Pick<LapValues, 'freshOffset' | 'warmupMs'>;
 
-/** The profile an unassigned human role reads (C62c). */
-const DRIVER_DEFAULTS: ProfileId = 'driver:defaults';
-
-/** The game's code of each actual compound (`actualCompoundFromCode` inverted): the tyre role's key (C62c). */
-const CODE_OF: ReadonlyMap<ActualCompound, number> = new Map(
-  Array.from({ length: 32 }, (_, code) => [actualCompoundFromCode(code), code] as const).filter(([compound]) => compound !== ActualCompound.unknown),
-);
-
-/** Thrown inside `lapValuesOf` for an unknown input; turned into its `unknown` (C3). */
+/** Thrown inside `lapValuesFrom` for an unknown input; turned into its `unknown` (C3). */
 class Missing {
   readonly reason: Parameters<typeof unknown>[0];
   constructor(reason: Parameters<typeof unknown>[0]) {
@@ -50,90 +22,136 @@ class Missing {
   }
 }
 
-type Refined = DeepReadonly<RefinedValues>['byProfile'];
-
-/** A refined output's values by profile; `Missing` when the output is absent or unknown. */
-function refinedOf(view: DeepReadonly<EngineView>, id: CalculatorId): Refined {
-  const out = view.outputs.get(id) as Known<DeepReadonly<RefinedValues>> | undefined;
-  if (out === undefined) throw new Missing('notApplicable');
-  if (!out.known) throw new Missing(out.reason);
-  return out.value.byProfile;
-}
-
-/** Profile `profile`'s refined value of `key` at setting `rl` (`valueAt`: 'unknown' → the pooled key). */
-function valueOf(refined: Refined, profile: ProfileId, key: EntryKey, rl: RaceLength | 'unknown'): number {
-  const values = Object.hasOwn(refined, profile) ? refined[profile] : undefined;
-  if (values === undefined) throw new Missing('notApplicable');
-  const v = valueAt(values as Readonly<Record<EntryKey, ProfileValue>>, key, rl).value;
-  if (!v.known) throw new Missing(v.reason);
-  return v.value;
-}
+/** The loss curve's knots as entry keys (`tyre-pace.lossCurve.<knot>`, R80). */
+const LOSS_CURVE_KEYS = LOSS_CURVE_KNOTS_PCT.map((knot): EntryKey => `tyre-pace.lossCurve.${knot}`);
 
 /**
- * Profile `profile`'s loss curve (`tyre-pace.lossCurve.<knot>`, R80): the game's stated loss, without the race-length
- * condition, so the pooled keys (supervisor ruling Q2 a).
+ * Car `car`'s lap values for driver role `role` on `compound` from a source of values (`ModelValues`: the point values or
+ * one race's draw) and the session's roles (simulator switch Task B; math §2.1): T (the track's `session-levels.base`),
+ * the track's evolution and fuel effect, the car's offset, the role's offset, difficulty slope and race mode, and the
+ * compound's fresh offset, loss curve (the game's stated loss, R80), loss scale and warm-up, each at the race's setting
+ * where its entry has one (R68). `fieldLevel` is 0: refined T carries the field's levels. An inter or wet reads the
+ * medium's slick values, its warm-up included (R92; Task B ruling Q7 a): the wet term adds its offset and slope. Unknown
+ * when a role names no profile or a value is unknown (C3).
  */
-function lossCurveOf(refined: Refined, profile: ProfileId): LossCurveMs {
-  const at = (knot: number): number => valueOf(refined, profile, `tyre-pace.lossCurve.${knot}`, 'unknown');
-  const [x3, x6, x9, x12, x15, x20, x30] = LOSS_CURVE_KNOTS_PCT;
-  return [at(x3), at(x6), at(x9), at(x12), at(x15), at(x20), at(x30)];
+export function lapValuesFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, car: CarId, role: DriverRole, compound: NoiseCompound): Known<LapValues> {
+  const c = carLapValuesFrom(m, roles, car, role);
+  if (!c.known) return c;
+  const t = tyreLapValuesFrom(m, roles, compound);
+  if (!t.known) return t;
+  return known(lapValuesOfParts(c.value, t.value), 0);
 }
 
-/** The profile a role names; `Missing` when none (an unassigned human reads `driver:defaults`, C62c). */
-function roleProfile(profiles: DeepReadonly<ProfilesView>, role: ProfileRole): ProfileId {
-  const p = profileFor(profiles, role);
-  if (p !== null) return p;
-  if (role.kind === 'humanDriver') return DRIVER_DEFAULTS;
-  throw new Missing('notApplicable');
-}
+/** A lap's values of the car and its driver role: everything but the tyre's (`lapValuesFrom`'s car part). */
+export type CarLapValues = Omit<LapValues, keyof TyreLapValues>;
 
-/**
- * Car `car`'s lap values for driver role `role` on `compound` (default: its fitted compound), from the refined outputs
- * of `session-levels`, `car-pace`, `driver-pace`, `tyre-pace`, `tyre-warmup` and `track-evolution`, at this session's
- * race-length setting (`valueAt`; 'unknown' reads the pooled keys). `fieldLevel` is 0: refined T carries the field's
- * levels. The difficulty coefficient is the driver's own full slope (`driver-pace.difficultySlope`, δ_diff its parent).
- */
-export function lapValuesOf(view: DeepReadonly<EngineView>, car: CarId, role: DriverRole, compound?: ActualCompound): Known<LapValues> {
-  const profiles = view.profiles;
-  if (!profiles.known) return profiles;
+/** A lap's values of the compound (`lapValuesFrom`'s tyre part). */
+export type TyreLapValues = Pick<LapValues, 'freshOffset' | 'lossCurveMs' | 'lossScale' | 'warmupMs'>;
+
+/** `fn` with a `Missing` it throws turned into its `unknown` (C3). */
+function orUnknown<T>(fn: () => T): Known<T> {
   try {
-    const rl = view.live.session.settings.raceLength;
-    const fitted = compound ?? view.live.cars[car]?.tyres.actualCompound ?? ActualCompound.unknown;
-    const code = CODE_OF.get(fitted);
-    if (code === undefined) throw new Missing('notReceived');
-    const track = roleProfile(profiles.value, { kind: 'track' });
-    const carProfile = roleProfile(profiles.value, { kind: 'car', car });
-    const driver = roleProfile(profiles.value, role === 'ai' ? { kind: 'aiDriver', car } : { kind: 'humanDriver', car });
-    const tyre = roleProfile(profiles.value, { kind: 'tyre', compound: code });
-
-    const levels = refinedOf(view, SESSION_LEVELS_REFINED);
-    const cars = refinedOf(view, CAR_PACE_REFINED);
-    const drivers = refinedOf(view, DRIVER_PACE_REFINED);
-    const tyrePace = refinedOf(view, TYRE_PACE_REFINED);
-    const warmup = refinedOf(view, TYRE_WARMUP_REFINED);
-    const evolution = refinedOf(view, TRACK_EVOLUTION_REFINED);
-
-    return known(
-      {
-        baseMs: valueOf(levels, track, 'session-levels.base', 'unknown'),
-        fieldLevel: 0,
-        evolution: valueOf(evolution, track, 'track-evolution.evolution', rl),
-        car: valueOf(cars, carProfile, 'car-pace.offset', 'unknown'),
-        driver: valueOf(drivers, driver, 'driver-pace.offset', 'unknown'),
-        difficulty: valueOf(drivers, driver, 'driver-pace.difficultySlope', 'unknown'),
-        raceMode: valueOf(drivers, driver, 'driver-pace.raceMode', rl),
-        freshOffset: valueOf(tyrePace, tyre, 'tyre-pace.freshOffset', 'unknown'),
-        lossCurveMs: lossCurveOf(tyrePace, tyre),
-        lossScale: valueOf(tyrePace, tyre, 'tyre-pace.lossScale', rl),
-        warmupMs: [valueOf(warmup, tyre, 'tyre-warmup.lap1', 'unknown'), valueOf(warmup, tyre, 'tyre-warmup.lap2', 'unknown')],
-        fuelEffectMsPerKg: valueOf(evolution, track, 'track-evolution.fuelEffect', rl),
-      },
-      profiles.at,
-    );
+    return known(fn(), 0);
   } catch (e) {
     if (e instanceof Missing) return unknown(e.reason);
     throw e;
   }
+}
+
+/** A reader of `m` at the race's setting that throws `Missing` for an unknown value. */
+const valuesOf =
+  (m: ModelValues, roles: DeepReadonly<ModelRoles>) =>
+  (profile: ProfileId, key: EntryKey): number => {
+    const v = m.read(profile, key, roles.raceLength);
+    if (!v.known) throw new Missing(v.reason);
+    return v.value;
+  };
+
+/**
+ * `lapValuesFrom`'s car part (the race model builds it once per car): T, the track's evolution and fuel effect, the car's
+ * offset, driver role `role`'s offset, difficulty slope and race mode. Unknown when a role names no profile or a value is
+ * unknown (C3).
+ */
+export function carLapValuesFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, car: CarId, role: DriverRole): Known<CarLapValues> {
+  return orUnknown(() => {
+    const carProfile = carRolesOf(roles, car)?.car ?? null;
+    const driver = driverProfileOf(roles, car, role);
+    if (carProfile === null || driver === null) throw new Missing('notApplicable');
+    const value = valuesOf(m, roles);
+    const track = roles.track;
+    return {
+      baseMs: value(track, 'session-levels.base'),
+      fieldLevel: 0,
+      evolution: value(track, 'track-evolution.evolution'),
+      car: value(carProfile, 'car-pace.offset'),
+      driver: value(driver, 'driver-pace.offset'),
+      difficulty: value(driver, 'driver-pace.difficultySlope'),
+      raceMode: value(driver, 'driver-pace.raceMode'),
+      fuelEffectMsPerKg: value(track, 'track-evolution.fuelEffect'),
+    };
+  });
+}
+
+/**
+ * `lapValuesFrom`'s tyre part (the race model builds it once per compound): the compound's fresh offset, loss curve (the
+ * game's stated loss, R80), loss scale and warm-up; an inter or wet the medium's (R92; Task B ruling Q7 a). Unknown
+ * without the compound's tyre role or a value (C3).
+ */
+export function tyreLapValuesFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, compound: NoiseCompound): Known<TyreLapValues> {
+  return orUnknown(() => {
+    if (roles.tyres[compound] === null) throw new Missing('notApplicable');
+    const tyre = compound === 'inter' || compound === 'wet' ? roles.tyres.medium : roles.tyres[compound];
+    if (tyre === null) throw new Missing('notApplicable');
+    const value = valuesOf(m, roles);
+    const lossCurveMs: number[] = [];
+    for (const k of LOSS_CURVE_KEYS) lossCurveMs.push(value(tyre, k));
+    return {
+      freshOffset: value(tyre, 'tyre-pace.freshOffset'),
+      lossCurveMs: lossCurveMs as unknown as LossCurveMs,
+      lossScale: value(tyre, 'tyre-pace.lossScale'),
+      warmupMs: [value(tyre, 'tyre-warmup.lap1'), value(tyre, 'tyre-warmup.lap2')],
+    };
+  });
+}
+
+/** One lap's values from its car part and its tyre part (`lapValuesFrom`'s), the tyre's arrays copied (each lap its own, plain). */
+export function lapValuesOfParts(c: DeepReadonly<CarLapValues>, t: DeepReadonly<TyreLapValues>): LapValues {
+  return {
+    baseMs: c.baseMs,
+    fieldLevel: c.fieldLevel,
+    evolution: c.evolution,
+    car: c.car,
+    driver: c.driver,
+    difficulty: c.difficulty,
+    raceMode: c.raceMode,
+    freshOffset: t.freshOffset,
+    lossCurveMs: [...t.lossCurveMs] as unknown as LossCurveMs,
+    lossScale: t.lossScale,
+    warmupMs: [t.warmupMs[0], t.warmupMs[1]],
+    fuelEffectMsPerKg: c.fuelEffectMsPerKg,
+  };
+}
+
+/**
+ * Car `car`'s lap values for driver role `role` on `compound` (default: its fitted compound): `lapValuesFrom` on the
+ * view's point values (`pointValuesOf` of the refined outputs' `live`, at the roles `rolesOf` names, the compound's tyre
+ * role the association's; C43), at this session's race-length setting.
+ */
+export function lapValuesOf(view: DeepReadonly<EngineView>, car: CarId, role: DriverRole, compound?: ActualCompound): Known<LapValues> {
+  const profiles = view.profiles;
+  if (!profiles.known) return profiles;
+  const code = tyreCodeOf(compound ?? view.live.cars[car]?.tyres.actualCompound ?? ActualCompound.unknown);
+  if (code === undefined) return unknown('notReceived');
+  const tyre = profileFor(profiles.value, { kind: 'tyre', compound: code });
+  if (tyre === null) return unknown('notApplicable');
+  const asOf = asOfNow(view as EngineView);
+  const roles = rolesOf(asOf);
+  if (!roles.known) return roles;
+  const at = withTyreRole(roles.value, code, tyre);
+  const points = pointValuesOf(asOf, at.roles, 'live');
+  if (!points.known) return points;
+  const v = lapValuesFrom(modelValuesOf(points.value), at.roles, car, role, at.compound);
+  return v.known ? known(v.value, profiles.at) : v;
 }
 
 /** L1's `lapFormulaMs` on `lapValuesOf(view, car, role)`. */
