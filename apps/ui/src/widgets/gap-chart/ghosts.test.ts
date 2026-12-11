@@ -11,7 +11,8 @@
 //    keeps its label first, ties by distance to the nearest rank-0 end;
 //  - `ghostLosses(rejoin)` in `text.ts`: per condition, in the order green, VSC, SC, `{ condition, letter, loss, source }`
 //    with `loss` the loss in seconds to tenths as a kit cell part (an unknown loss its unknown part) and `source` the
-//    loss's source for the badge; `text.pit` is the header's word before them; no `rejoin.car` gives `[]`.
+//    loss's source for the badge; `text.pit` is the header's word before them; no `rejoin.car` gives `[]`; the badge's
+//    mark is `text.sourceMarkOf(source)` (simulator switch Task U: the lane value's resolution, see text.test.ts).
 import { describe, expect, it } from 'vitest';
 import type { CarOverview, SessionInfo } from '@pitwall/contracts';
 import { carId, known, unknown } from '@pitwall/domain';
@@ -20,7 +21,6 @@ import { ourCars } from '../../kit/car/our-cars.ts';
 import { endLabels, placeLabels } from '../../kit/chart/labels.ts';
 import { GHOST_DASH, GHOST_ROLE } from '../../kit/ghost/ghost.ts';
 import { unknownPart } from '../../kit/grid/grid.ts';
-import { sourceMark } from '../../kit/text.ts';
 import { role } from '../../theme/index.ts';
 import { ghostLinesOf, KUH, LOSS_SOURCE, rejoinOf, ZHO } from './fixtures.ts';
 import { gapSeries, ghostSeries } from './series.ts';
@@ -145,12 +145,13 @@ describe('ghost labels through placeLabels', () => {
 });
 
 describe('ghostLosses: the header', () => {
-  /** The header as the display shows it: `pit`, then per condition its letter and loss with the badge mark. */
+  /** The header as the display shows it: `pit`, then per condition its letter and loss with the source's mark. */
   const header = (parts: ReturnType<typeof ghostLosses>): string =>
-    [text.pit, ...parts.map((p) => `${p.letter} ${p.loss.reason === undefined ? p.loss.text : `[${p.loss.reason}]`}${sourceMark[p.source.kind]}`)].join(' ');
+    [text.pit, ...parts.map((p) => `${p.letter} ${p.loss.reason === undefined ? p.loss.text : `[${p.loss.reason}]`}${text.sourceMarkOf(p.source)}`)].join(' ');
+  const mark = (c: keyof typeof LOSS_SOURCE): string => text.sourceMarkOf(LOSS_SOURCE[c]);
 
-  it("names rejoin.car's losses per condition with their source badges: pit G 20.3 VSC 13.1ᶜ SC 9.8ᵈ", () => {
-    expect(header(ghostLosses(rejoinOf(KUH)))).toBe('pit G 20.3 VSC 13.1ᶜ SC 9.8ᵈ');
+  it("names rejoin.car's losses per condition with their source marks: pit G 20.3 VSC 13.1 SC 9.8, each with its mark", () => {
+    expect(header(ghostLosses(rejoinOf(KUH)))).toBe(`pit G 20.3${mark('green')} VSC 13.1${mark('vsc')} SC 9.8${mark('sc')}`);
   });
 
   it("gives each loss its own source for the badge's hover", () => {
@@ -164,7 +165,7 @@ describe('ghostLosses: the header', () => {
   it('puts an unknown loss as its unknown part where the loss goes', () => {
     const parts = ghostLosses(rejoinOf(KUH, { vsc: unknown('insufficientData') }));
     expect(parts[1]?.loss).toStrictEqual(unknownPart('insufficientData'));
-    expect(header(parts)).toBe('pit G 20.3 VSC [insufficientData]ᶜ SC 9.8ᵈ');
+    expect(header(parts)).toBe(`pit G 20.3${mark('green')} VSC [insufficientData]${mark('vsc')} SC 9.8${mark('sc')}`);
   });
 
   it('is empty without rejoin.car: the header as today', () => {

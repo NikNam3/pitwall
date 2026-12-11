@@ -27,6 +27,9 @@ export function referenceText(gapper: Pick<GapperLines, 'reference' | 'reference
   return [{ text: reference.prefix }, ...referenceName(gapper.reference, codeOf), knownPart(gapper.referenceLapMs, formatLapTime)];
 }
 
+/** A ghost loss's source as the badge's mark after the loss. Type-only stub of the test phase (simulator switch Task U). */
+export declare function sourceMarkOf(source: EstimateSource): string;
+
 /** The header's word before the ghost losses. */
 export const pit = 'pit';
 

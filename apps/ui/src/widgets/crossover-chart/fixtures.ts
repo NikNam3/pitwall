@@ -50,14 +50,19 @@ export const lapOf = (lapNumber: number, medians: Partial<Record<TyreType, Media
   },
 });
 
-/** The pit loss's sources, as `pit-loss` decided them (C43): the display only shows the badge. */
-export const sessionSource: EstimateSource = { kind: 'session', sessionShare: 1, parts: '6 stops' };
-export const calibrationSource: EstimateSource = {
-  kind: 'calibration', setName: 'league', sources: 4, sessionShare: 0, parts: '1 stop (race 15 Oct) · 0 stops this session',
-};
-export const defaultSource: EstimateSource = {
-  kind: 'default', note: 'Silverstone track file: community value (R3)', sessionShare: 0, parts: 'track file',
-};
+/**
+ * The payback's loss source as `crossover` gives it after the simulator switch (Task F, review A15; C43): the `profile`
+ * variant naming the lane value's resolution and how much this race moved it; the display only marks it.
+ */
+export const profileSource = (value: 'declared' | 'learned' | 'override'): EstimateSource => ({
+  kind: 'profile',
+  value,
+  sessionShare: value === 'declared' ? 0 : 0.2,
+  parts: { declared: 'track file', learned: '9 races · 6 stops this race', override: 'set by hand' }[value],
+});
+export const learned = profileSource('learned');
+export const declared = profileSource('declared');
+export const overridden = profileSource('override');
 
 /** The dry reference of the sample, 1:29.412, and its 110 % line (rounded as the analysis rounds it). */
 export const DRY_REF_MS = 89_412;
@@ -90,7 +95,7 @@ export const dryLaps: CrossoverLap[] = [
 ];
 
 /** The mockup at L34: we are still on slicks, 109.3 % of the dry reference; GAS on inters faster in S2 on L33. */
-export const wet = (lossSource: EstimateSource = sessionSource): Crossover => ({
+export const wet = (lossSource: EstimateSource = learned): Crossover => ({
   ourType: k('slick'),
   byLap: wetLaps,
   dryRefMs: k(DRY_REF_MS),
@@ -126,14 +131,14 @@ export const notApplicable: Crossover = {
 
 export const cases = {
   // The approved mockup at L34: slick median rising since the rain at L30, inters from L32; US 109.3 % of 1:29.412;
-  // first faster GAS on inters in S2 on L33; payback 12.3 laps on a pit loss measured this session (no badge mark).
+  // first faster GAS on inters in S2 on L33; payback 12.3 laps on a learned lane loss (its mark, simulator switch Task U).
   wet: { crossover: wet(), cars },
   // The mockup's dry case at L23: slicks only; first faster and payback not applicable (the kit's unknown mark).
   dry: { crossover: dry, cars },
   // A rival linked as the primary car: the analysis answers only our cars, every field not applicable, no line.
   rival: { crossover: notApplicable, cars },
-  // L34 with the pit loss from the calibration set `league`: the payback carries the ᶜ badge.
-  wetOnCalibration: { crossover: wet(calibrationSource), cars },
+  // L34 before any learning run: the payback rests on a declared lane loss, its own mark.
+  wetOnDeclared: { crossover: wet(declared), cars },
 } satisfies NonNullable<GalleryEntry<typeof widget>['cases']>;
 
 /** The gallery's fit sizes: the mockup's two minimums plus sizes just inside each mode. */

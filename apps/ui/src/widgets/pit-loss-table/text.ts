@@ -1,5 +1,5 @@
 // Wording of the pit-loss-table display; text shared with the kit lives in kit/text.ts.
-import type { PitCondition, PitLossStop } from '@pitwall/domain';
+import type { EstimateSource, PitCondition, PitLossStop } from '@pitwall/domain';
 
 /** Headers of the condition table by column key. */
 export const conditionHeaders = { cond: 'COND', loss: 'LOSS', stat: 'STAT', n: 'N', source: 'SOURCE' } as const;
@@ -14,3 +14,8 @@ export const unused = {
   noReference: 'not counted: no clean reference laps around the stop',
   penalty: 'not counted: the stop served a penalty',
 } as const satisfies Record<Exclude<PitLossStop['use'], 'used'>, string>;
+
+/** The lane value's source in words (the SOURCE column). Type-only stub of the test phase (simulator switch Task U). */
+export declare function sourceWordOf(source: EstimateSource): string;
+/** The lane value's source as the badge's mark after the lane loss. Type-only stub of the test phase (Task U). */
+export declare function sourceMarkOf(source: EstimateSource): string;

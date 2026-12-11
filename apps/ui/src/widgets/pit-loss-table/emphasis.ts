@@ -4,7 +4,8 @@ import { ourCarRole } from '../../emphasis/index.ts';
 import type { Role } from '../../theme/roles.ts';
 
 /** A condition whose loss is the track file's default is dim; a measured or calibrated one keeps the text colour. */
-export function conditionRole(kind: EstimateSource['kind']): Role | undefined {
+// Test phase (simulator switch Task U): the parameter widened, type only, to the source the implement phase reads.
+export function conditionRole(kind: EstimateSource['kind'] | EstimateSource): Role | undefined {
   return kind === 'default' ? 'textDim' : undefined;
 }
 
