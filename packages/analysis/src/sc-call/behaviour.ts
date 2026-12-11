@@ -43,6 +43,8 @@ export const SC_CALL_BEHAVIOUR: BehaviourTable<ScCallEffect> = {
   // read by `driver-noise` inside the starting point (its time-loss exclusion), never whether the call is made; the
   // pit lane's row is `car-activity-race`'s
   'car-location': { track: 'call', pitLane: 'call', garage: 'call' },
+  // the race model's refined values read `mistakes`, which reads the zones' flags (simulator switch)
+  'zone-flags': { noFlag: 'call', green: 'call', blue: 'call', yellow: 'call', unknown: 'call' },
   // the rule is the DP's (`owesSecondCompound`), never whether the call is made
   'compound-rule': { required: 'call', waived: 'call' },
 };
