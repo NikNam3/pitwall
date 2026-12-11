@@ -1,5 +1,5 @@
-// The AI-difficulty bands of `race-interaction` (SP4.3a spec 5.4, 5.5, T4) and each band's default curve: the one rule
-// the calculator and the priors entries both use (C43).
+// The AI-difficulty bands of `race-interaction` (SP4.3a spec 5.4, 5.5, T4) and the config's default curve: the one rule
+// the unit and the pass curve on the profiles (its slope, cap, wet and DRS factors) both use (C43).
 import type { EstimateSource, PassCurve } from '@pitwall/domain';
 import type { EngineView } from '@pitwall/engine/readers';
 import { configOf as sectionConfigOf } from '../shared/config-of.ts';
@@ -32,10 +32,10 @@ export function parseBands(spec: string): DifficultyBand[] {
 export const bandIndexOf = (bands: readonly DifficultyBand[], difficulty: number): number =>
   bands.findIndex((b) => b.fromDifficulty <= difficulty && difficulty <= b.toDifficulty);
 
-/** The effective config from a view's or a priors context's config record (C47). */
+/** The effective config from a view's config record (C47). */
 export const configOf = (config: EngineView['config']): RaceInteractionConfig => sectionConfigOf(RACE_INTERACTION_CONFIG, { config });
 
-/** The config's default pass curve: every band's prior without a calibration entry. */
+/** The config's default pass curve: every band's curve; the profiles' curve takes its fixed parts. */
 export const defaultCurve = (config: RaceInteractionConfig): PassCurve => ({
   level: config.passLevel,
   slopePerMs: config.passSlopePerMs,

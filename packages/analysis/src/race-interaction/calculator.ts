@@ -9,7 +9,7 @@ export const raceInteractionCalculator: QuickCalculator<RaceInteractionOutput> =
   id: RACE_INTERACTION,
   kind: 'quick',
   // `miniSectors`: the change tag of the crossings list (the brief's `crossings`)
-  reads: ['miniSectors', 'laps', 'pitStops', 'session', 'decisions', 'spans:session-phase-race', 'spans:weekend-phase', CAR_STATUS_READS],
+  reads: ['miniSectors', 'laps', 'pitStops', 'session', 'spans:session-phase-race', 'spans:weekend-phase', CAR_STATUS_READS],
   cadence: 'lapCompleted',
   compute: (view) => raceInteractionAsOf(asOfNow(view)),
 };

@@ -1,6 +1,6 @@
 // `race-hazard` on profiles (race model, Plan 2 task C4; C39, C43, C62a, C62b): the remaining race's SC and VSC chances
 // per lap from `race-hazard-refined`'s refined rates, the track file's lap-1 and by-fraction shape normalised to them,
-// and the durations from the refined `scLaps` / `vscLaps`. The unit does not call it yet (Plan 3 switches it).
+// and the durations from the refined `scLaps` / `vscLaps`. The unit's calculator publishes it (simulator switch Task H).
 //
 // The rule over the table is the unit's own (`raceHazardWith`: the lobby factor on top, no start under or the lap after
 // a neutralisation, the laps left of one out now); only the table differs (supervisor rulings Q1–Q3):
@@ -9,10 +9,11 @@
 // - each duration pmf keeps the file's shape, its support shifted so its mean equals the refined mean duration (a
 //   fractional shift splits a lap's mass linearly between the two whole laps around it; mass below 1 lap moves to 1).
 import { known, unknown, type EntryKey, type Known, type ModelContext, type ModelRoles, type RaceHazard, type RaceHazardTable, type TrackHazard } from '@pitwall/domain';
-import type { AsOfView, DeepReadonly } from '@pitwall/engine/readers';
-import { modelValuesOf, pointValuesOf, rolesOf, type ModelValues } from '../shared/model-values/index.ts';
+import { profileFor, type AsOfView, type CalculatorId, type DeepReadonly } from '@pitwall/engine/readers';
+import { modelValuesOf, pointValuesOf, type ModelValues } from '../shared/model-values/index.ts';
+import { refinedId } from '../shared/refine/index.ts';
 import { chancesOn, raceHazardWith } from './asof.ts';
-import { RACE_HAZARD_CONFIG } from './config.ts';
+import { RACE_HAZARD_ESTIMATORS } from './estimators.ts';
 
 type Refined = { sc: number; vsc: number; scLaps: number; vscLaps: number };
 
@@ -115,19 +116,11 @@ function tableOn(file: DeepReadonly<TrackHazard>, total: number, r: Refined): Kn
 }
 
 /**
- * The lobby's factor on every start chance (SP4.3b spec §5.2): off 0, reduced and increased `race-hazard`'s declared
- * factors, standard 1; a setting not received (`safetyCar` absent or `null`) reads as standard (Task B, open question).
- */
-function lobbyFactorOf(safetyCar: ModelContext['safetyCar']): number {
-  const c = RACE_HAZARD_CONFIG.defaults;
-  return safetyCar === 'off' ? 0 : safetyCar === 'reduced' ? c.reducedFactor : safetyCar === 'increased' ? c.increasedFactor : 1;
-}
-
-/**
  * The race's hazard table from a source of values (simulator switch Task B): today's table (`tableOn`, the track file's
  * shape at the track role's refined rates and mean durations) over `ctx.hazardFile` for a race of `ctx.lapsTotal` laps,
- * per lap 1…lapsTotal its SC and VSC chance × the lobby factor, the durations' pmfs. Unknown without a hazard file or a
- * race length, or when a refined value is unknown (C3).
+ * per lap 1…lapsTotal its SC and VSC chance × the context's lobby factor (`lobbyFactorAt`'s, Task H round 2), the
+ * durations' pmfs. Unknown without a hazard file, a race length or a lobby factor (absent or `null`: the setting not
+ * received), or when a refined value is unknown (C3).
  */
 export function hazardTableFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, ctx: DeepReadonly<ModelContext>): Known<RaceHazardTable> {
   const refined = refinedFrom(m, roles);
@@ -135,9 +128,10 @@ export function hazardTableFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>,
   if (ctx.hazardFile === null) return unknown('notApplicable');
   const total = ctx.lapsTotal;
   if (!(total > 0)) return unknown('insufficientData');
+  const lobbyFactor = ctx.lobbyFactor;
+  if (lobbyFactor === undefined || lobbyFactor === null) return unknown('notReceived');
   const table = tableOn(ctx.hazardFile, total, refined.value);
   if (!table.known) return table;
-  const lobbyFactor = lobbyFactorOf(ctx.safetyCar);
   const byLap: RaceHazardTable['byLap'] = [];
   for (let lap = 1; lap <= total; lap++) {
     const c = chancesOn(table.value, lap, total);
@@ -146,16 +140,42 @@ export function hazardTableFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>,
   return known({ byLap, durationLaps: { sc: [...table.value.durationLaps.sc], vsc: [...table.value.durationLaps.vsc] }, lobbyFactor }, 0);
 }
 
+/** The refined outputs the hazard's values come from: its own estimators' (`refined:<id>`), the only ones it reads (C41). */
+export const HAZARD_REFINED_READS: readonly CalculatorId[] = RACE_HAZARD_ESTIMATORS.map((e) => refinedId(e.id));
+
+/**
+ * `view` whose outputs are only the hazard's own refined outputs (`HAZARD_REFINED_READS`): the point values the one source
+ * (`pointValuesOf`) takes from them hold every value the hazard reads, and no other unit's output is read (C41).
+ */
+function withOwnOutputs(view: AsOfView): AsOfView {
+  const outputs = new Map<CalculatorId, unknown>();
+  for (const id of HAZARD_REFINED_READS) if (view.outputs.has(id)) outputs.set(id, view.outputs.get(id));
+  // the rest of the view read through `view` itself (its getters stay lazy, C41)
+  return Object.create(view, { outputs: { value: outputs, enumerable: true } }) as AsOfView;
+}
+
+const NO_TYRES: ModelRoles['tyres'] = { soft: null, medium: null, hard: null, inter: null, wet: null };
+
+/**
+ * The roles the hazard reads (C62c): the track's profile (`profileFor`, the one resolver of a role) and the session's
+ * setting; no car or tyre role (their values never enter the hazard). Unknown without profiles (C3).
+ */
+function trackRolesOf(view: AsOfView): Known<ModelRoles> {
+  if (!view.profiles.known) return view.profiles;
+  const track = profileFor(view.profiles.value, { kind: 'track' });
+  if (track === null) return unknown('notApplicable');
+  return known({ track, cars: [], tyres: NO_TYRES, raceLength: view.fixed.raceLength }, 0);
+}
+
 /**
  * The remaining race's hazard as of `view`'s frame, on the refined values of the track role's profile: `raceHazardWith`
- * over the table `hazardTableFrom` builds, its values the view's point values (`pointValuesOf`, C43).
- * `_target`: which refined values (`'live'`, or planning's `'next'`, R92); type-only in the test phase (Task H round 2).
+ * over the table `hazardTableFrom` builds, its values the view's point values (`pointValuesOf`, C43) of `target`: the
+ * refined outputs' `live` values, or planning's `'next'` (R92). Every caller names its target.
  */
-export function raceHazardFromProfiles(view: AsOfView, _target: 'live' | 'next' = 'live'): RaceHazard {
-  if (!view.profiles.known) return view.profiles;
-  const roles = rolesOf(view);
+export function raceHazardFromProfiles(view: AsOfView, target: 'live' | 'next'): RaceHazard {
+  const roles = trackRolesOf(view);
   if (!roles.known) return roles;
-  const points = pointValuesOf(view, roles.value, 'live');
+  const points = pointValuesOf(withOwnOutputs(view), roles.value, target);
   if (!points.known) return points;
   const refined = refinedFrom(modelValuesOf(points.value), roles.value);
   if (!refined.known) return refined;
