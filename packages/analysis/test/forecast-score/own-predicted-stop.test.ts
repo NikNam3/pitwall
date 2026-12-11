@@ -6,13 +6,14 @@
 // report equals a run without the undone frames (C33).
 import type { Policy } from '@pitwall/domain';
 import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
-import { createRng, projectionAsOf, runAsOf, type AsOfView } from '@pitwall/engine/readers';
+import { asOfNow, createRng, projectionAsOf, runAsOf, type AsOfView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { actualStops, naturalExperiments } from '../../src/forecast-score/experiments.ts';
 import { forecastCases, forecastPolicies, type ForecastCase, type Horizon } from '../../src/forecast-score/forecasts.ts';
 import { prepareScore, run, type ScoreInput } from '../../src/forecast-score/job.ts';
 import { raceLaps } from '../../src/forecast-score/laps.ts';
 import { buildStartingPoint, FORECAST_UNITS } from '../../src/shared/forecast-field/index.ts';
+import { withGameSets } from '../tyre-model/support.ts';
 import { CONFIG, generated, inputAt, SMALL, viewOf } from './support.ts';
 
 const HORIZONS: readonly Horizon[] = [1, 3, 5, 10];
@@ -29,8 +30,15 @@ const once = <T>(f: () => T): (() => T) => {
   return () => (v ??= { value: f() }).value;
 };
 const inputOnce = once(() => inputAt(race));
-/** The race's empty run snapshot (R92): every key its declared default, the start association from its slots. */
-const profilesOnce = once(() => withDeclaredProfiles(viewOf(race)).profiles);
+/**
+ * The race's empty run snapshot (R92): every key its declared default, the start association from its slots and its
+ * cars' sets (the game's, `withGameSets`: every compound of the allocation, as a live race's start association names
+ * them), on Zandvoort, the track of its track file (its role profile names its committed file, C62c).
+ */
+const profilesOnce = once(() => {
+  const v = viewOf(race);
+  return withDeclaredProfiles(withGameSets({ ...v, live: { ...v.live, session: { ...v.live.session, trackId: 26 } } })).profiles;
+});
 const reportOnce = once(() => run(inputOnce(), createRng(0)));
 
 /**
@@ -40,14 +48,17 @@ const reportOnce = once(() => run(inputOnce(), createRng(0)));
  */
 function predictedStops(input: ScoreInput): Map<number, number[][]> {
   const { history, situation } = input;
-  const race = raceLaps(history);
+  const laps = raceLaps(history);
   const out = new Map<number, number[][]>();
   for (const c of forecastCases(history, HORIZONS)) {
     if (out.has(c.lap)) continue;
     const cut = projectionAsOf({ history, situation }, c.predictFrame);
     // ported in the simulator switch (Task D; R92): the race's empty run snapshot (`withDeclaredProfiles`), so the
-    // starting point carries its race model (the job's own as-of rebuild reads its run snapshot, Task S1)
-    const asOf: AsOfView = { ...input, profiles: profilesOnce(), history: cut.history, situation: cut.situation, frame: c.predictFrame, at: c.predictAt, outputs: new Map() };
+    // starting point carries its race model (the job's own as-of rebuild reads its run snapshot, Task S1); the cars'
+    // current sets at the predict frame (`setsNow`), as a live race's view carries them (the generator's cars hold
+    // none: the game's, `withGameSets`)
+    const setsNow = asOfNow(withGameSets(race.viewAt(c.predictFrame))).fixed.setsNow;
+    const asOf: AsOfView = { ...input, fixed: { ...input.fixed, setsNow }, profiles: profilesOnce(), history: cut.history, situation: cut.situation, frame: c.predictFrame, at: c.predictAt, outputs: new Map() };
     const outputs = runAsOf(FORECAST_UNITS, asOf);
     const start = buildStartingPoint(asOf, outputs);
     if (!start.known) continue;
@@ -55,7 +66,7 @@ function predictedStops(input: ScoreInput): Map<number, number[][]> {
     // ported in SP4.3c Task 18 (O9): the policies are the plain policies on the starting point built from rival-stops
     const policies: Policy[] = forecastPolicies(start.value);
     const player = input.fixed.playerCar.known ? input.fixed.playerCar.value : undefined;
-    if (player !== undefined && player < cars) policies[player] = actualStops(history, race, c.predictFrame, cars)[player] as Policy;
+    if (player !== undefined && player < cars) policies[player] = actualStops(history, laps, c.predictFrame, cars)[player] as Policy;
     out.set(c.lap, policies.map((p) => p.stops.map((s) => s.lap)));
   }
   return out;

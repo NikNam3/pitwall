@@ -15,7 +15,9 @@ import { loadFeatureConfig } from '../../src/feature-config.ts';
 import { FEATURES } from '../../src/features/index.generated.ts';
 import { replayForPlanning, type PlanningReplay } from '../../src/planning/replay.ts';
 import type { ReplayJob } from '../../src/storage/rebuild-service-types.ts';
-import { opener, RATINGS, tempDataDir, trackFiles } from '../profiles/support.ts';
+import { committedTrackFiles } from '../../src/profiles/defaults.ts';
+import { loadTrackFile, TRACKS_DIR } from '../../src/track-files/load.ts';
+import { opener, RATINGS, tempDataDir } from '../profiles/support.ts';
 import { cleanUp, newPlace, QUALIFYING_CARS, RULES, silent, storeQualifying, TRACK, type Place } from './round-harness.ts';
 
 const stores = opener();
@@ -42,9 +44,13 @@ const softOnly = (): Association => ({
   humanDriver: QUALIFYING_CARS.map(() => null),
 });
 
-/** A run snapshot of the race-model store (catalogue entries), as the runner resolves it when a round opens. */
+/**
+ * A run snapshot of the race-model store (catalogue entries), as the runner resolves it when a round opens: the
+ * committed track files (C84 allows committed files), so the qualifying's track is among them.
+ */
 function roundSnapshot(): RunSnapshot {
-  const store = stores.open(tempDataDir(), { entries: ALL_ENTRIES, tracks: trackFiles(), ratings: RATINGS, stored: () => ({ trackIds: [], teamIds: [], aiDriverIds: [] }), zeroPoints: ZERO_POINTS });
+  const tracks = committedTrackFiles(TRACKS_DIR, (trackId, dir) => loadTrackFile(trackId, dir));
+  const store = stores.open(tempDataDir(), { entries: ALL_ENTRIES, tracks, ratings: RATINGS, stored: () => ({ trackIds: [], teamIds: [], aiDriverIds: [] }), zeroPoints: ZERO_POINTS });
   store.ensureFor({ trackId: TRACK, teamIds: [], aiDriverIds: [], compounds: [] });
   return { fingerprint: 'fp-round', values: store.resolvedAll(), start: softOnly() };
 }

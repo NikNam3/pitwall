@@ -150,6 +150,9 @@ const drySet = (visualCompound: 'soft' | 'medium' | 'hard', fitted = false): Tyr
 /** Every car's sets at the qualifying's end: a soft fitted, a medium and a hard left. */
 const DRY_SETS: TyreSet[] = [drySet('soft', true), drySet('medium'), drySet('hard')];
 
+/** Every car's open car-driver span: our cars human, the rest AI (the role a car's frame belongs to, C39). */
+const driverSpans = () => Array.from({ length: CARS }, (_, k) => openSpan('car-driver', k === PLAYER || k === TEAMMATE ? 'human' : 'ai', { car: k }));
+
 /**
  * The qualifying's field as the live state named it (Participants): team `k`, AI driver id `30 + k`, our cars human
  * (driver id 255), every car on its fitted soft with `DRY_SETS`: the start association's slots and compounds (C62c).
@@ -165,7 +168,7 @@ const qualifyingField = () =>
       }),
     ),
     session: { trackId: 26 },
-    situation: { weekendPhase: { kind: 'qualifying', format: 'grandPrix', segment: 3 }, byMachine: { 'car-status': Array.from({ length: CARS }, (_, k) => openSpan('car-status', 'competing', { car: k })) } } as never,
+    situation: { weekendPhase: { kind: 'qualifying', format: 'grandPrix', segment: 3 }, byMachine: { 'car-status': Array.from({ length: CARS }, (_, k) => openSpan('car-status', 'competing', { car: k })), 'car-driver': driverSpans() } } as never,
   });
 
 /** The ended qualifying session's planning view (C62d): its `fixed.totalLaps` the entered laps, our cars 0 and 1. */
@@ -173,7 +176,7 @@ function qualifyingView(o: { nextForecast?: ForecastSample[]; weatherNow?: null 
   const status = Array.from({ length: CARS }, (_, k) => openSpan('car-status', 'competing', { car: k }));
   const view: AsOfView = {
     history: history({ laps: Array.from({ length: CARS }, (_, k) => qualifyingLaps(k)).flat().sort((a, b) => a.frame - b.frame) }),
-    situation: { weekendPhase: { kind: 'qualifying', format: 'grandPrix', segment: 3 }, byMachine: { 'car-status': status } },
+    situation: { weekendPhase: { kind: 'qualifying', format: 'grandPrix', segment: 3 }, byMachine: { 'car-status': status, 'car-driver': driverSpans() } },
     frame: 'now',
     at: 900_000,
     config: {},

@@ -182,10 +182,17 @@ export type Generated = {
   crossingsOf(car: CarId): MiniSectorCrossing[];
 };
 
+/** The track the generated races run on (Zandvoort, as `TRACK`): its id names the track's role profile (C62c). */
+export const GENERATED_TRACK_ID = 26;
+
 /** `params`' race, seeded with `seed`. */
 export function generated(params: GeneratorParams = PARAMS, seed = 7): Generated {
   const { race } = generateRace(params, seed);
-  const viewAt = (frame: FrameNumber): EngineView => withDeclaredProfiles(withGameSets({ ...race.viewAt(frame), track: TRACK }));
+  const viewAt = (frame: FrameNumber): EngineView => {
+    const v = race.viewAt(frame);
+    const onTrack: EngineView = { ...v, live: { ...v.live, session: { ...v.live.session, trackId: GENERATED_TRACK_ID } }, track: TRACK };
+    return withDeclaredProfiles(withGameSets(onTrack));
+  };
   const final = viewAt(race.lastFrame);
   const full = { history: withAppendFrames(final.history as Projection), situation: final.situation };
   const byCar = new Map<CarId, MiniSectorCrossing[]>();

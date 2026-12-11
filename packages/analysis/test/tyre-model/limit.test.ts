@@ -17,7 +17,7 @@ import { TYRE_LIFE } from '../../src/tyre-life/index.ts';
 import { tyreLifeCalculator } from '../../src/tyre-life/calculator.ts';
 import { TYRE_MODEL, tyreModelCalculator } from '../../src/tyre-model/index.ts';
 import { crossings } from '../../../../test-support/builders/index.ts';
-import { materialised, plainInteraction, plainNoise, TRACK } from '../shared/forecast-field/support.ts';
+import { GENERATED_TRACK_ID, materialised, plainInteraction, plainNoise, TRACK } from '../shared/forecast-field/support.ts';
 import { guardedQuick, openSpan } from '../situated.ts';
 import { CORNERS, gainLaps, LAP_MS, liveSets, modelView, tyreSet, valueOf } from './support.ts';
 
@@ -92,7 +92,9 @@ describe('row 7: wear 50 %, rate 4 → 5 laps to the limit in every reader', () 
     const lines: MiniSectorCrossing[] = [];
     for (let n = 1; n <= 12; n++) lines.push(...crossings(carId(0), n, LAP_MS, (n - 1) * LAP_MS));
     lines.push({ carId: carId(0), lap: 13, segment: 0, at: 12 * LAP_MS, frame: 12 * LAP_MS });
-    const asOf = materialised(asOfNow(withDeclaredProfiles({ ...view, history: { ...view.history, crossings: lines }, track: TRACK })));
+    // on Zandvoort, the track of `TRACK` (its role profile names its committed file, C62c)
+    const onTrack: EngineView = { ...view, live: { ...view.live, session: { ...view.live.session, trackId: GENERATED_TRACK_ID } }, history: { ...view.history, crossings: lines }, track: TRACK };
+    const asOf = materialised(asOfNow(withDeclaredProfiles(onTrack)));
     const outputs = new Map<string, unknown>([
       ...runAsOf(REFINED_AS_OF, { ...asOf, outputs: new Map() }),
       [TYRE_MODEL, tm],
