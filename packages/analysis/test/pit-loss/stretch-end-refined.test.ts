@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { PIT_LOSS_LEVEL_CALCULATORS, pitLossRefinedCalculator } from '../../src/pit-loss/refined.ts';
 import { refinedId, roundId, type LiveOutput } from '../../src/shared/refine/index.ts';
 import { learned, num } from '../shared/refine/support.ts';
-import { STRETCH_END, STRETCH_END_KEY, stretchPopulation, stretchView, type PlantedExit } from './stretch-support.ts';
+import { lapScatter, STRETCH_END, STRETCH_END_KEY, stretchPopulation, stretchView, type PlantedExit } from './stretch-support.ts';
 
 const TRACK: ProfileId = 'track:3';
 
@@ -50,8 +50,9 @@ const VALUES: ProfileValues = {
   'track:population': stretchPopulation({ value: 0.1, spread: 0.08 }),
 };
 
-/** Three exits whose first crossing after the pit lane lies at a boundary at `share` (segment 8) of the lap. */
+/** Three exits whose first crossing after the pit lane lies at a boundary at `share` (segment 8) of the lap, the clean laps scattered around it. */
 const SHOWN = 0.16;
+const PLAN = { segment: 8, share: SHOWN, lapShare: lapScatter(SHOWN) };
 const raceExits: PlantedExit[] = [
   { car: 5, lap: 3, from: 'stop' },
   { car: 6, lap: 4, from: 'stop' },
@@ -72,7 +73,7 @@ describe('refined:pit-loss.stretch-end (R94)', () => {
   });
 
   it("no pit exit at lights out: the run snapshot's value, widened by its round and session level (kind 1), known", () => {
-    const { live } = runBoth(stretchView({ values: VALUES, segment: 8, share: SHOWN, laps: 0 }));
+    const { live } = runBoth(stretchView({ values: VALUES, ...PLAN, laps: 0 }));
     const v = at(live.live, TRACK, STRETCH_END_KEY);
     expect(v.value.known).toBe(true);
     expect(num(v)).toBe(SNAPSHOT.share);
@@ -80,34 +81,36 @@ describe('refined:pit-loss.stretch-end (R94)', () => {
   });
 
   it('laps run but no car has left the pit lane: still the snapshot\'s value', () => {
-    const { live } = runBoth(stretchView({ values: VALUES, segment: 8, share: SHOWN, laps: 5 }));
+    const { live } = runBoth(stretchView({ values: VALUES, ...PLAN, laps: 5 }));
     expect(num(at(live.live, TRACK, STRETCH_END_KEY))).toBe(SNAPSHOT.share);
   });
 
   it("a race's stops move it toward what they show", () => {
-    const { live } = runBoth(stretchView({ values: VALUES, segment: 8, share: SHOWN, exits: raceExits }));
+    const { live } = runBoth(stretchView({ values: VALUES, ...PLAN, exits: raceExits }));
     const v = num(at(live.live, TRACK, STRETCH_END_KEY));
     expect(v).toBeGreaterThan(SNAPSHOT.share);
     expect(v).toBeLessThanOrEqual(SHOWN + 1e-9);
   });
 
   it.each(['practice', 'qualifying'] as const)('%s: garage out-laps move it as stops do', (phase) => {
-    const { live } = runBoth(stretchView({ values: VALUES, segment: 8, share: SHOWN, exits: garageExits, phase }));
+    const { live } = runBoth(stretchView({ values: VALUES, ...PLAN, exits: garageExits, phase }));
     const v = num(at(live.live, TRACK, STRETCH_END_KEY));
     expect(v).toBeGreaterThan(SNAPSHOT.share);
     expect(v).toBeLessThanOrEqual(SHOWN + 1e-9);
   });
 
   it("its τ entries and the population's values pass through from the snapshot unchanged", () => {
-    const { live } = runBoth(stretchView({ values: VALUES, segment: 8, share: SHOWN, exits: raceExits }));
+    const { live } = runBoth(stretchView({ values: VALUES, ...PLAN, exits: raceExits }));
     for (const key of [`${STRETCH_END_KEY}.tauRound`, `${STRETCH_END_KEY}.tauSession`]) expect(at(live.live, TRACK, key), key).toEqual(VALUES[TRACK]?.[key]);
     for (const [key, v] of Object.entries(VALUES['track:population'] ?? {})) expect(at(live.live, 'track:population', key), key).toEqual(v);
   });
 
   it('pit-loss-refined holds it: the unit reads refined:pit-loss.stretch-end and joins its live value', () => {
     expect(pitLossRefinedCalculator.reads).toContainEqual({ calculator: refinedId(STRETCH_END) });
-    const view = stretchView({ values: VALUES, segment: 8, share: SHOWN, exits: raceExits });
-    const { live, outputs } = runBoth(view);
+    const view = stretchView({ values: VALUES, ...PLAN, exits: raceExits });
+    const { live } = runBoth(view);
+    // Q2 a: every round and refined calculator of the unit first, in its registered (chain) order, as the scheduler runs them
+    const outputs = PIT_LOSS_LEVEL_CALCULATORS.reduce((acc, c) => new Map([...acc, [c.id, c.compute({ ...view, outputs: acc })]]), view.outputs);
     const out = value<{ byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> }>(
       pitLossRefinedCalculator.compute({ ...view, outputs }) as Known<DeepReadonly<{ byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> }>>,
     );
@@ -115,7 +118,7 @@ describe('refined:pit-loss.stretch-end (R94)', () => {
   });
 
   it('no profiles: unknown, with the reason (C3)', () => {
-    const view = { ...stretchView({ values: VALUES, segment: 8, share: SHOWN, exits: raceExits }), profiles: { known: false, reason: 'notApplicable' } as EngineView['profiles'] };
+    const view = { ...stretchView({ values: VALUES, ...PLAN, exits: raceExits }), profiles: { known: false, reason: 'notApplicable' } as EngineView['profiles'] };
     expect((registered(refinedId(STRETCH_END)).compute(view) as Known<unknown>).known).toBe(false);
   });
 });

@@ -45,6 +45,16 @@ const CLEAN_CARS = [0, 1, 2, 3] as const;
 /** One planted exit: its car slot (5…), its out-lap and where the car comes from. */
 export type PlantedExit = { car: number; lap: number; from: 'stop' | 'garage' };
 
+/**
+ * Lap scatter around a planted `share` (Q1 a: an exit whose clean laps' ratios show no spread gives no observation, as
+ * the noise estimators): on each lap the four clean cars lie at `share` ± `by`/2 and ± 3·`by`/2, mirrored lap to lap, so
+ * every lap's set, and so any union of whole laps, has its median at `share` exactly.
+ */
+export const lapScatter =
+  (share: number, by = 0.002) =>
+  (car: number, lap: number): number =>
+    share + by * (car - 1.5) * (lap % 2 === 0 ? 1 : -1);
+
 /** A session's planted content. */
 export type StretchPlan = {
   /** The boundary segment every exit's first crossing after the pit lane lies at (≥ 1). */
@@ -52,7 +62,9 @@ export type StretchPlan = {
   /** The share of the lap's time before that boundary on every clean lap (unless `lapShare` gives one per lap). */
   share: number;
   lapShare?: (car: number, lap: number) => number;
-  exits?: readonly PlantedExit[];
+  /** Further planted boundaries on the clean laps (each as `segment`, `share`, `lapShare`), for exits that name their own `segment`. */
+  more?: readonly { segment: number; share: number; lapShare?: (car: number, lap: number) => number }[];
+  exits?: readonly (PlantedExit & { segment?: number })[];
   /** The clean cars' laps (default 5). */
   laps?: number;
   /** The track spans after the exits open (a live view's situation) instead of closed. */
@@ -61,10 +73,11 @@ export type StretchPlan = {
 
 const startOf = (car: number, n: number): number => (n - 1) * LAP_MS + car * 10;
 
-/** A lap's crossings, every segment evenly timed from `start`, the boundary `segment` (if given) at `share` of the lap. */
-const lapCrossings = (car: number, n: number, start: number, boundary?: { segment: number; share: number }): MiniSectorCrossing[] =>
+/** A lap's crossings, every segment evenly timed from `start`, each planted boundary's `segment` at its `share` of the lap. */
+const lapCrossings = (car: number, n: number, start: number, boundaries: readonly { segment: number; share: number }[] = []): MiniSectorCrossing[] =>
   Array.from({ length: MINI_SECTORS }, (_, s) => {
-    const at = boundary !== undefined && s === boundary.segment ? start + Math.round(boundary.share * LAP_MS) : start + Math.round(s * SEG_MS);
+    const b = boundaries.find((x) => x.segment === s);
+    const at = b !== undefined ? start + Math.round(b.share * LAP_MS) : start + Math.round(s * SEG_MS);
     return { carId: carId(car), lap: n, segment: s, at, frame: at };
   });
 
@@ -89,7 +102,8 @@ export function stretchProjection(plan: StretchPlan): { projection: DeepReadonly
   for (const car of CLEAN_CARS) {
     for (let n = 1; n <= laps; n++) {
       const start = startOf(car, n);
-      crossings.push(...lapCrossings(car, n, start, { segment: plan.segment, share: plan.lapShare?.(car, n) ?? plan.share }));
+      const boundaries = [{ segment: plan.segment, share: plan.lapShare?.(car, n) ?? plan.share }, ...(plan.more ?? []).map((b) => ({ segment: b.segment, share: b.lapShare?.(car, n) ?? b.share }))];
+      crossings.push(...lapCrossings(car, n, start, boundaries));
       lapRecords.push(lap({ carId: carId(car), lapNumber: n, lapTimeMs: LAP_MS, completedAt: start + LAP_MS, frame: start + LAP_MS }));
     }
     spans.push(location(car, 'track', 0, end, 0));
@@ -97,7 +111,7 @@ export function stretchProjection(plan: StretchPlan): { projection: DeepReadonly
   for (const e of plan.exits ?? []) {
     if ((plan.exits ?? []).filter((o) => o.car === e.car).length > 1) throw new Error(`stretchProjection: one exit per car (slot ${e.car})`);
     const start = startOf(e.car, e.lap);
-    const exitAt = start + Math.round((plan.segment - 0.5) * SEG_MS);
+    const exitAt = start + Math.round(((e.segment ?? plan.segment) - 0.5) * SEG_MS);
     crossings.push(...lapCrossings(e.car, e.lap, start));
     lapRecords.push(lap({ carId: carId(e.car), lapNumber: e.lap, lapTimeMs: LAP_MS, completedAt: start + LAP_MS, frame: start + LAP_MS, outLap: true }));
     if (e.from === 'stop') {

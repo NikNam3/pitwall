@@ -15,7 +15,8 @@ import { PIT_LOSS_ENTRIES } from '../../src/pit-loss/entries.ts';
 import { PIT_LOSS_ESTIMATORS } from '../../src/pit-loss/estimators.ts';
 import { PIT_STOP_ESTIMATORS } from '../../src/pit-stop/estimators.ts';
 import { ALL_ENTRIES, entryOf, ZERO_POINTS } from '../../src/shared/entries/index.ts';
-import { STRETCH_END, STRETCH_END_KEY, stretchPopulation, stretchSlice, type PlantedExit } from './stretch-support.ts';
+import { lapScatter, STRETCH_END, STRETCH_END_KEY, stretchPopulation, stretchSlice, type PlantedExit } from './stretch-support.ts';
+import { pv } from '../../../engine/test/support/profile-values.ts';
 import { estimatorOf, gauss, keysOf } from './support.ts';
 
 const CTX: EstimatorCtx = { config: {}, hyper: LEARN_HYPER_DEFAULTS };
@@ -57,10 +58,22 @@ const exitsOf = (kind: (typeof KINDS)[number]): PlantedExit[] =>
         { car: 7, lap: 4, from: 'garage' },
       ];
 
-/** The track population's values the estimate reads as its parents (the catalogue's; the entry's own population value the world's seed). */
-const VALUES: ProfileValues = { [POP]: stretchPopulation({ value: WORLD.share, spread: 0.08 }) };
+/**
+ * A track whose file lacks the stretch end holds its entry's `otherwise` (0.10 ± 0.08, R94) as its declared default, its
+ * source naming no file (ruling Q4 a): a known value, yet no filed track (R85).
+ */
+const OTHERWISE = pv(0.1, 0.08, 0.08, { source: { kind: 'declared', from: 'research: the research seed' } });
 
-/** Arbitrary statistics as `measure` makes them: a session of any kind on one of the tracks with up to three exits at one planted share. */
+/**
+ * The track population's values the estimate reads as its parents (the catalogue's; the entry's own population value the
+ * world's seed); the unfiled tracks' declared `otherwise` (tracks 5, 6 and the no-data check's new track 9998).
+ */
+const VALUES: ProfileValues = {
+  [POP]: stretchPopulation({ value: WORLD.share, spread: 0.08 }),
+  ...Object.fromEntries(['track:5', 'track:6', 'track:9998'].map((t) => [t, { [STRETCH_END_KEY]: OTHERWISE }])),
+};
+
+/** Arbitrary statistics as `measure` makes them: a session of any kind on one of the tracks with up to three exits at one planted share, its laps scattered around it. */
 const statsOf = (e: Estimator<unknown>): fc.Arbitrary<unknown> =>
   fc
     .record({
@@ -72,7 +85,7 @@ const statsOf = (e: Estimator<unknown>): fc.Arbitrary<unknown> =>
     })
     .map((o) =>
       e.measure(
-        stretchSlice({ uid: `g${o.uid}`, weekend: `gw${o.uid % 7}`, track: o.track, kind: o.kind, segment: segmentOf(o.share), share: o.share, exits: exitsOf(o.kind).slice(0, o.exits) }),
+        stretchSlice({ uid: `g${o.uid}`, weekend: `gw${o.uid % 7}`, track: o.track, kind: o.kind, segment: segmentOf(o.share), share: o.share, lapShare: lapScatter(o.share), exits: exitsOf(o.kind).slice(0, o.exits) }),
         CTX,
       ),
     );
@@ -202,7 +215,7 @@ describe('the estimator pit-loss.stretch-end (R94; C62a, C86)', () => {
       noData: noDataOf(e),
       values: VALUES,
       // R85: tracks 3 and 4 filed at the world's centre, the no-data check's new track 9999 at 0.14 (the log-odds file
-      // path); tracks 5, 6 and the new track 9998 unfiled (the population path)
+      // path); tracks 5, 6 and the new track 9998 unfiled, holding the entry's otherwise (the population path, Q4 a)
       fileValues: { 'track:3': { [STRETCH_END_KEY]: WORLD.share }, 'track:4': { [STRETCH_END_KEY]: WORLD.share }, 'track:9999': { [STRETCH_END_KEY]: 0.14 } },
       newProfiles: { track: ['track:9999', 'track:9998'] },
       entries: ALL_ENTRIES,
@@ -221,14 +234,14 @@ describe("a session's observation: its pit exits' share before the stretch's end
   const observe = (o: Parameters<typeof stretchSlice>[0]) => e().observe(e().measure(stretchSlice(o), CTX), read, CTX);
 
   it('three race stops leaving the pit lane before a boundary at 0.137 of the lap: the observation is 0.137', () => {
-    const o = normalObs(observe({ uid: 's1', track: 'track:3', segment: 7, share: 0.137, exits: exitsOf('race').slice(0, 2) }), r);
+    const o = normalObs(observe({ uid: 's1', track: 'track:3', segment: 7, share: 0.137, lapShare: lapScatter(0.137), exits: exitsOf('race').slice(0, 2) }), r);
     expect(o.value).toBeCloseTo(0.137, 4);
     expect(o.variance).toBeGreaterThan(0);
     expect(Number.isFinite(o.variance)).toBe(true);
   });
 
   it("practice's and qualifying's garage out-laps are measured as a race's stops are: the same observation", () => {
-    const plan = { segment: 6, share: 0.118 } as const;
+    const plan = { segment: 6, share: 0.118, lapShare: lapScatter(0.118) } as const;
     const race = normalObs(observe({ uid: 's2', track: 'track:3', kind: 'race', ...plan, exits: [{ car: 5, lap: 3, from: 'stop' }, { car: 6, lap: 4, from: 'stop' }] }), r);
     for (const kind of ['practice', 'qualifying'] as const) {
       const garage = normalObs(observe({ uid: 's2', track: 'track:3', kind, ...plan, exits: [{ car: 5, lap: 3, from: 'garage' }, { car: 6, lap: 4, from: 'garage' }] }), r);
@@ -240,9 +253,34 @@ describe("a session's observation: its pit exits' share before the stretch's end
     expect(observe({ uid: 's3', track: 'track:3', segment: 5, share: 0.1, exits: [] }).values[r]).toBeUndefined();
   });
 
+  it("exits at different boundaries (Q5 a): the session's value the median of their shares, its variance the mean of their variances", () => {
+    // boundaries at 0.10 (segment 5), 0.16 (segment 8) and 0.25 (segment 12): their median 0.16, their mean 0.17
+    const plan = {
+      track: 'track:3' as ProfileId,
+      kind: 'practice' as const,
+      segment: 5,
+      share: 0.1,
+      lapShare: lapScatter(0.1),
+      more: [
+        { segment: 8, share: 0.16, lapShare: lapScatter(0.16, 0.004) },
+        { segment: 12, share: 0.25, lapShare: lapScatter(0.25, 0.006) },
+      ],
+    };
+    const exits = [
+      { car: 5, lap: 2, from: 'garage', segment: 5 },
+      { car: 6, lap: 3, from: 'garage', segment: 8 },
+      { car: 7, lap: 4, from: 'garage', segment: 12 },
+    ] as const;
+    const all = normalObs(observe({ uid: 's5', ...plan, exits }), r);
+    const one = exits.map((x) => normalObs(observe({ uid: 's5', ...plan, exits: [x] }), r));
+    expect(one.map((o) => o.value)).toEqual([expect.closeTo(0.1, 4), expect.closeTo(0.16, 4), expect.closeTo(0.25, 4)]);
+    expect(all.value).toBeCloseTo(0.16, 4);
+    expect(all.variance / (one.reduce((s, o) => s + o.variance, 0) / one.length)).toBeCloseTo(1, 9);
+  });
+
   it('another planted boundary moves the observation with it', () => {
-    const a = normalObs(observe({ uid: 's4', track: 'track:3', segment: 5, share: 0.1, exits: exitsOf('practice') }), r);
-    const b = normalObs(observe({ uid: 's4', track: 'track:3', segment: 9, share: 0.18, exits: exitsOf('practice') }), r);
+    const a = normalObs(observe({ uid: 's4', track: 'track:3', segment: 5, share: 0.1, lapShare: lapScatter(0.1), exits: exitsOf('practice') }), r);
+    const b = normalObs(observe({ uid: 's4', track: 'track:3', segment: 9, share: 0.18, lapShare: lapScatter(0.18), exits: exitsOf('practice') }), r);
     expect(a.value).toBeCloseTo(0.1, 4);
     expect(b.value).toBeCloseTo(0.18, 4);
   });
