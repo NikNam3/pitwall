@@ -11,7 +11,7 @@ Status: binding. The keys below are the catalogue's (`packages/analysis/src/<uni
   - kind 1: `<key>.tauRound` (the round level's spread, τ_v,W) and `<key>.tauSession` (the session level's, τ_v,S) on **every profile of the entry's type** (scope `each`, populations included), each profile's own, its parent its population's same key (an AI driver's `driver:ai-population`, a person's `driver:defaults`, a track's, car's or compound's its type's population; R61), so each with `<key>.tauRound.tauBetween`, `<key>.tauSession.tauBetween` on the population (the spread of log τ between profiles, in logs). The generator makes no τ the catalogue declares by name: `session-levels.base`'s are `session-levels.base.tauSession` (τ_S) and `.base.tauRound` (τ_W), each track's own toward the global value on `track:population` (scope `each`, R61), with their `.tauBetween` (the spread of log τ between tracks) declared by name too;
   - an entry with a parent other than a root (`between`): `<key>.tauBetween` (how profiles of one kind differ around their parent) on its type's population;
   - a driver entry's population entries are held by `driver:ai-population` and `driver:defaults` (`holders`, both in §1's Holder column; the AI one learned in the AI stage from AI drivers, the defaults one in the human stage from persons, so the cut holds; R61, review K9, N3) when it acts on both kinds of frames, by `driver:ai-population` alone when the game makes it AI-only (`frames: 'ai'`). No `.ai`/`.human` suffix: the holding population says which;
-  - an entry the race-length setting acts on (condition `raceLength`, R68: `tyre-pace.lossPerPct`, `tyre-pace.lossScale` (R80), every `wear-factors.*`, `wear-terms.neutralised.*`, `fuel.base`, `.burnFactor`, `.sc`, `.vsc`, `track-evolution.evolution`, `.fuelEffect`, `race-hazard.sc`, `.vsc`, `incident-rates.retirement`, `.bigMistake`, `driver-pace.raceMode`): `<key>#<rl>` for the six settings (`veryShort`, `short`, `medium`, `mediumLong`, `long`, `full`), each with the pooled key's estimator, kind, unit, teaches and declared default, its parent the pooled key, its spread `<key>.raceLengthBetween` on the population (a neutral weak prior, learned once over every profile of the key; a rate's, unit `perLap` or `count`, in logs on the log-rate (R43): `dimensionless`, [0, 1], 0.25 ± 0.25, and each `<key>#<rl>`'s declared spread widened there, √(spread² + (value · between)²)); for kind 1 also each setting's own `<key>#<rl>.tauRound`, `.tauSession` (with their `.tauBetween`; R74). The pooled key keeps its own τs (R77); a session with an unknown setting reads the pooled value. These per-setting keys are not listed below;
+  - an entry the race-length setting acts on (condition `raceLength`, R68: `tyre-pace.lossScale` (R80), every `wear-factors.*`, `wear-terms.neutralised.*`, `fuel.base`, `.burnFactor`, `.sc`, `.vsc`, `track-evolution.evolution`, `.fuelEffect`, `race-hazard.sc`, `.vsc`, `incident-rates.retirement`, `.bigMistake`, `driver-pace.raceMode`): `<key>#<rl>` for the six settings (`veryShort`, `short`, `medium`, `mediumLong`, `long`, `full`), each with the pooled key's estimator, kind, unit, teaches and declared default, its parent the pooled key, its spread `<key>.raceLengthBetween` on the population (a neutral weak prior, learned once over every profile of the key; a rate's, unit `perLap` or `count`, in logs on the log-rate (R43): `dimensionless`, [0, 1], 0.25 ± 0.25, and each `<key>#<rl>`'s declared spread widened there, √(spread² + (value · between)²)); for kind 1 also each setting's own `<key>#<rl>.tauRound`, `.tauSession` (with their `.tauBetween`; R74). The pooled key keeps its own τs (R77); a session with an unknown setting reads the pooled value. These per-setting keys are not listed below;
   - **the file layer** (run5 revision §3 (R85)): each entry whose declared default comes per track from the track file (`from: file`; today `pit-loss.laneMs.green`, `.vsc`, `.sc` and `pit-loss.inLapShare`) has `<key>.fileCorrection` (kind 3: a learned correction of a committed file's statements; `factor`, parent 1×, declared 1 ± 0.375, neutral; for `pit-loss.inLapShare` `logOdds`, parent 0, declared 0 ± 1.5; catalogue minimum range / 4: supervisor ruling 2026-12-10, confirmed by the user 2026-12-11, Q2 a) and `<key>.fileTauBetween` (the spread of filed tracks around their corrected file value; declared as the entry's `tauBetween` default) on `track:population`; a filed track's own value is pulled toward `file value × fileCorrection ± fileTauBetween`, and records that file value's fingerprint in its provenance (C62a). `<key>.tauBetween` keeps its meaning: the spread of tracks without a file value around the population's value, their parent. The from-neutral check keeps the file value and starts `fileCorrection` at 1× (0);
   - every generated value is declared neutral (ruling F8 Q6): a spread in the entry's unit on [0, half its range], a quarter of that ± itself; in logs on [0, 1], 0.25 ± 0.25; the spread of log τ on [0, 2], 0.5 ± 0.5. Research τs are only expected values (§2). Each generated entry belongs to its entry's estimator. Provisional until P1's generator tests.
 - **Parents** are not catalogue fields: §3 lists the parents each estimator must declare (`Estimator.parents`, contract change 4; math §4.2 row by row), checked by M1's `checkEstimator` (no data → the parent). Every entry with a parent other than a root has a `tauBetween`; an entry whose parents are all roots has none.
@@ -47,7 +47,7 @@ Notes, not zero points: AI pace is at `r_ref`, the rating parent's reference (th
 | β_guess, the AI drivers' rating guess (math §5.2, R60; the per-kind rating slopes and the `rating-slope` unit are dropped) | `driver-pace.ratingGuess` |
 | r_ref, the rating parent's reference (R70) | `ratings.paceRef` |
 | τ_S, τ_W (math §3; Plan 1's `session-levels.tauS`, `session-levels.tauW`) | `session-levels.base.tauSession`, `session-levels.base.tauRound` |
-| `pace.freshOffset`, `loss.perPct` (math §7.1) | `tyre-pace.freshOffset`, `tyre-pace.lossPerPct` |
+| `pace.freshOffset` (math §7.1) | `tyre-pace.freshOffset` |
 | `wear.factor` (math §7.1) | `wear-factors.tyre` |
 | `wear.dryingPerS`, `wear.heatPerC`, `neutralised.wearFactor` (math §7.1) | `wear-terms.dryingPerS`, `wear-terms.heatPerC`, `wear-terms.neutralised.sc`, `wear-terms.neutralised.vsc` |
 | `wet.slope` (design §4, math §7.1) | `wet-pace.slope` |
@@ -69,7 +69,7 @@ Compound qualifiers are the game's actual compound ids, as in `tyre:<id>`: 16 C5
 
 ## Retired
 
-Run5 revision §2.5 (R84, R87) and the simulator switch (`tyre-pace.lossPerPct`, plan Task G), with their generated τ keys (`.tauRound`, `.tauRound.tauBetween`, `.tauSession`, `.tauSession.tauBetween`, `.tauBetween`). A retired key is never declared again with another meaning (C62a). FIXRUN5's catalogue dropped them and their rows in §1–§4 (this list keeps them); a one-time migration (`apps/bridge/src/profiles/migrate/`) drops them and their τs from every profile file on load, keeping a dated `.bak`.
+Run5 revision §2.5 (R84, R87) and the simulator switch (`tyre-pace.lossPerPct`, plan Task G), with their generated τ keys (`.tauRound`, `.tauRound.tauBetween`, `.tauSession`, `.tauSession.tauBetween`, `.tauBetween`). A retired key is never declared again with another meaning (C62a). FIXRUN5's catalogue (and Task G's, for `tyre-pace.lossPerPct`) dropped them and their rows in §1–§4 (this list keeps them); a one-time migration (`apps/bridge/src/profiles/migrate/`) drops them and their τs from every profile file on load, keeping a dated `.bak`.
 
 | Retired key | Replaced by |
 |---|---|
@@ -78,7 +78,7 @@ Run5 revision §2.5 (R84, R87) and the simulator switch (`tyre-pace.lossPerPct`,
 | `fuel.burnFactor.noise` | `fuel.fieldBurnNoise` and `fuel.driverBurnNoiseFactor`, R84 (`fuel.base.noise` stays: a different measure) |
 | `pit-stop.stopMs` | the stop mixture: `pit-stop.levelMs.<i>`, `.levelJitterMs`, `.levelOdds.<i>`, `.driverLevelOdds.<i>`, R87 |
 | `pit-stop.noiseMs` (σ_stop) | the stop mixture's jitter; the lane loss's cutoff and variance: `pit-loss.laneMs.noise`, R87 |
-| `tyre-pace.lossPerPct` (with `.tauBetween`, `.raceLengthBetween` and its `#<rl>` keys) | the wear part `tyre-pace.lossScale × tyre-pace.lossCurve.<knot>` (R80); `tyre-model`'s loss per % = the curve's slope at the wear now, its per-corner rates by R90's corner shares; retired at the simulator switch (Task G: entries, neutral row, migration); its rows in §1–§4 stay until Task G's catalogue drops them |
+| `tyre-pace.lossPerPct` (with `.tauBetween`, `.raceLengthBetween` and its `#<rl>` keys) | the wear part `tyre-pace.lossScale × tyre-pace.lossCurve.<knot>` (R80); `tyre-model`'s loss per % = the curve's slope at the wear now, its per-corner rates by R90's corner shares; retired at the simulator switch (Task G: entries, neutral row, migration; its rows in §1–§4 dropped) |
 
 Readers move to the new keys (run5 revision §2.5): `tyre-pace.lapNoiseMs` (car-pace, driver-pace, track-evolution, tyre-warmup, tyre-pace's loss scale), `wear-factors.lapNoise` (wear-factors, `wear-terms`), `fuel.burnFactor.noise` (the burn-factor estimator), `pit-stop.stopMs`/`.noiseMs` (stop-cost and the closure → the mixture; pit-loss's lane loss → `pit-loss.laneMs.noise`; the pit-stop estimators; the garage widget's fixtures).
 
@@ -432,9 +432,6 @@ Run5 revision §2–§3 (R82–R87). FIXRUN5 declared them in the catalogue; the
 | `track-wetness.drying.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `track-wetness.drying` | `track-wetness` | track | population | `track:population` | – | deferred | `track-wetness.drying` |
 | `tyre-pace.freshOffset` | `pace.freshOffset`, offset_k (math §7.1) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.fresh-offset` |
 | `tyre-pace.freshOffset.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.freshOffset` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.fresh-offset` |
-| `tyre-pace.lossPerPct` | `loss.perPct`, loss_k (math §7.1) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.loss-per-pct` |
-| `tyre-pace.lossPerPct.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.lossPerPct` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-per-pct` |
-| `tyre-pace.lossPerPct.raceLengthBetween` | how a race-length setting's value differs around the pooled `tyre-pace.lossPerPct` (R68) | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-per-pct` |
 | `tyre-pace.lossCurve.3` | the game's stated loss at 3 % wear (R80) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.loss-curve` |
 | `tyre-pace.lossCurve.3.tauBetween` | τ between profiles of one kind (math §4.2–4.3) of `tyre-pace.lossCurve.3` | `tyre-pace` | tyre | population | `tyre:population` | – | 3 | `tyre-pace.loss-curve` |
 | `tyre-pace.lossCurve.6` | the game's stated loss at 6 % wear (R80) | `tyre-pace` | tyre | each | – | – | 3 | `tyre-pace.loss-curve` |
@@ -937,9 +934,6 @@ Declared: the declared default (value ± spread, its `from` kind; the reference 
 | `track-wetness.drying.tauBetween` | msPerLap | [0, 5000] | 1250 ± 1250 (neutral) | 1250 ± 1250 | none known yet |
 | `tyre-pace.freshOffset` | pctLap | [-0.1, 0.2] | 0 ± 0.075 (neutral) | 0 ± 0.075 | 0 ± 0.01 (the slick family about C3; per compound research 22 §5 (the game’s lapDeltaTime between fresh sets), inter +3.7 %, wet +8.5 % (math §7.1, research 19)) |
 | `tyre-pace.freshOffset.tauBetween` | pctLap | [0, 0.15] | 0.0375 ± 0.0375 (neutral) | 0.0375 ± 0.0375 | none known yet |
-| `tyre-pace.lossPerPct` | msPerPct | [0, 200] | 45 ± 40 (research) | 0 ± 50 | 45 ± 25 (research 22 §6 (slick family; per compound C1 17–26 … C4 66–84, inter 10–12 ms/%)) |
-| `tyre-pace.lossPerPct.tauBetween` | msPerPct | [0, 100] | 25 ± 25 (neutral) | 25 ± 25 | none known yet |
-| `tyre-pace.lossPerPct.raceLengthBetween` | msPerPct | [0, 100] | 25 ± 25 (neutral) | 25 ± 25 | none known yet |
 | `tyre-pace.lossCurve.3` | ms | [0, 600] | 135 ± 120 (research) | 0 ± 150 | 135 ± 75 (research 22 §6 slope × 3 %; research 27 §4 curve (about 30 ms/% below 6 %, 70–130 between 6 and 12 %, then 60–70)) |
 | `tyre-pace.lossCurve.3.tauBetween` | ms | [0, 300] | 75 ± 75 (neutral) | 75 ± 75 | none known yet |
 | `tyre-pace.lossCurve.6` | ms | [0, 1200] | 270 ± 240 (research) | 0 ± 300 | 270 ± 150 (research 22 §6 slope × 6 %; research 27 §4 curve (about 30 ms/% below 6 %, 70–130 between 6 and 12 %, then 60–70)) |
@@ -1442,9 +1436,6 @@ Per kind of profile holding the entry (`Estimator.parents`; math §4.2): `<profi
 | `track-wetness.drying.tauBetween` | trackPopulation = null |
 | `tyre-pace.freshOffset` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
 | `tyre-pace.freshOffset.tauBetween` | tyrePopulation = null |
-| `tyre-pace.lossPerPct` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
-| `tyre-pace.lossPerPct.tauBetween` | tyrePopulation = null |
-| `tyre-pace.lossPerPct.raceLengthBetween` | tyrePopulation = null |
 | `tyre-pace.lossCurve.3` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
 | `tyre-pace.lossCurve.3.tauBetween` | tyrePopulation = null |
 | `tyre-pace.lossCurve.6` | slick = tyre:population · same; inter = null; wet = null; tyrePopulation = null |
@@ -1651,7 +1642,6 @@ Per research default: its spread, and the variation it must cover (rule 2 of the
 | `session-levels.difficultySlope` | 0.0004 | – (one global value) | 0.0002 (Suzuka steps −0.072 to −0.090; humans −0.064, research 26 §4) | – (AI frames only) |
 | `track-wetness.wetting` | 5000 | – (one track measured) | 2834 (8 501 against 5 667 ms, research 19) | – |
 | `track-wetness.drying` | 2500 | – (one track measured) | 1074 (3 104 against 2 030 ms, research 19) | – |
-| `tyre-pace.lossPerPct` | 40 | 37 (half the compounds’ range, inter 10 … C4 84 ms/%, research 22 §6) | 15 (about 30 % by track, research 22 §6) | – |
 | `tyre-pace.lossCurve.3` | 120 | the straight slope's spread × 3 % (research 22 §6) | – | – |
 | `tyre-pace.lossCurve.6` | 240 | the straight slope's spread × 6 % (research 22 §6) | – | – |
 | `tyre-pace.lossCurve.9` | 360 | the straight slope's spread × 9 % (research 22 §6) | – | – |

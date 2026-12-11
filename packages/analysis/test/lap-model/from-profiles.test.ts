@@ -17,7 +17,6 @@
 //                condition: entry keys §2 holds no per-setting copy; R80);
 // - lossScale    `tyre-pace.lossScale` of that profile, at the session's setting (R68, R80);
 // - warmupMs     `tyre-warmup.lap1`, `.lap2` of that profile.
-// `tyre-pace.lossPerPct` stays declared until Plan 3 but is never read (R80).
 // A race reads `<key>#<rl>` at its own setting; a live practice or qualifying ('unknown') reads the pooled key (R68,
 // supervisor ruling).
 import { ActualCompound, carId, known, unknown, type Association, type EntryKey, type ProfileId, type ProfileValue, type ProfilesView, type RaceLength } from '@pitwall/domain';
@@ -90,8 +89,8 @@ const REFINED: Record<string, Values> = {
     'driver:defaults': { 'driver-pace.offset': 0.02, 'driver-pace.difficultySlope': 0, 'driver-pace.raceMode': 0.01, 'driver-pace.raceMode#full': 0.015 },
   }),
   [TYRE_PACE_REFINED]: values({
-    'tyre:18': { 'tyre-pace.freshOffset': 0.001, ...curveKeys(C3_CURVE), 'tyre-pace.lossScale': 1.2, 'tyre-pace.lossScale#full': 1.3, 'tyre-pace.lossPerPct': 50, 'tyre-pace.lossPerPct#full': 45 },
-    'tyre:17': { 'tyre-pace.freshOffset': -0.006, ...curveKeys(C4_CURVE), 'tyre-pace.lossScale': 1.1, 'tyre-pace.lossScale#full': 1.25, 'tyre-pace.lossPerPct': 75, 'tyre-pace.lossPerPct#full': 70 },
+    'tyre:18': { 'tyre-pace.freshOffset': 0.001, ...curveKeys(C3_CURVE), 'tyre-pace.lossScale': 1.2, 'tyre-pace.lossScale#full': 1.3 },
+    'tyre:17': { 'tyre-pace.freshOffset': -0.006, ...curveKeys(C4_CURVE), 'tyre-pace.lossScale': 1.1, 'tyre-pace.lossScale#full': 1.25 },
   }),
   [TYRE_WARMUP_REFINED]: values({
     'tyre:18': { 'tyre-warmup.lap1': -1200, 'tyre-warmup.lap2': -51 },
@@ -287,24 +286,6 @@ describe('the wear values: the curve and the race-length setting’s scale (R80)
     const pooledUnknown = (rl: RaceLength | 'unknown'): EngineView => withC3((x) => ({ ...x, 'tyre-pace.lossScale': unknownValue }), rl);
     expect(lapValuesOf(pooledUnknown('unknown'), CAR, 'ai').known).toBe(false);
     expect(known$<LapValues>(lapValuesOf(pooledUnknown('full'), CAR, 'ai')).lossScale).toBeCloseTo(1.3, 12);
-  });
-
-  it('never reads tyre-pace.lossPerPct (R80: declared until Plan 3, the formula reads the curve)', () => {
-    const lap = known$<number>(lapTimeOnProfiles(view(), CAR, 'ai', RACE_LAP));
-    // the key removed (and its #full copy): the values and the lap as before
-    const without = withC3((x) => {
-      const { 'tyre-pace.lossPerPct': _pooled, 'tyre-pace.lossPerPct#full': _full, ...rest } = x;
-      return rest;
-    });
-    expectValues(known$(lapValuesOf(without, CAR, 'ai')), AI_FULL);
-    expect(known$<number>(lapTimeOnProfiles(without, CAR, 'ai', RACE_LAP))).toBeCloseTo(lap, 6);
-    // the key unknown, or another value: the same
-    const unknownLoss = withC3((x) => ({ ...x, 'tyre-pace.lossPerPct': unknownValue, 'tyre-pace.lossPerPct#full': unknownValue }));
-    expectValues(known$(lapValuesOf(unknownLoss, CAR, 'ai')), AI_FULL);
-    const moved = withC3((x) => ({ ...x, 'tyre-pace.lossPerPct': pv(190), 'tyre-pace.lossPerPct#full': pv(190) }));
-    expect(known$<number>(lapTimeOnProfiles(moved, CAR, 'ai', RACE_LAP))).toBeCloseTo(lap, 6);
-    // and LapValues has no loss-per-% field
-    expect(Object.hasOwn(known$<LapValues>(lapValuesOf(view(), CAR, 'ai')), 'lossPerPctMs')).toBe(false);
   });
 });
 
