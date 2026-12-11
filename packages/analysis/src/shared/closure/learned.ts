@@ -1,59 +1,23 @@
 // The closure check's model on learned values (race model Plan 2 Task X1; the `profiles closure` CLI): a stored
-// session's lap values and stop costs from the values `read` gives, through their one owners (C43): C1's `lapValuesOf`
-// and C2's `stopCostCalculator`, each handed a view that holds only what they read — the session's association (and the
-// track population, which holds the start's grid slope) as the profiles view, its race-length setting, the read values
-// as every refined output (each unit reads its own keys), and for C2 the stopping car's driver role as its one open
-// car-driver span; the standing start's values from `race-start-refined` (R82) and the neutralised lap's from
-// `race-hazard-refined` (R83) the same way (FIXRUN5 D14). What `read` gives decides the levels: the bridge's closure
-// reads a held session's levels as of each window's start (D6, R88). A diagnostic: stores and publishes nothing (C47).
-import {
-  carDriverSpans,
-  isPerRaceLength,
-  known,
-  unknown,
-  valueAt,
-  type ActualCompound,
-  type CarId,
-  type EntryKey,
-  type Known,
-  type ProfileId,
-  type ProfileValue,
-  type RaceLength,
-  type StopCost,
-} from '@pitwall/domain';
-import type { DeepReadonly, EngineView, ReadValue, SessionSlice } from '@pitwall/engine/readers';
-import { CAR_PACE_REFINED } from '../../car-pace/refined.ts';
-import { DRIVER_PACE_REFINED } from '../../driver-pace/refined.ts';
-import { lapValuesOf } from '../../lap-model/from-profiles.ts';
-import { PIT_LOSS_REFINED } from '../../pit-loss/refined.ts';
-import { PIT_STOP_REFINED } from '../../pit-stop/refined.ts';
-import { RACE_HAZARD_REFINED } from '../../race-hazard/refined.ts';
-import { RACE_START_REFINED } from '../../race-start/refined.ts';
-import { SESSION_LEVELS_REFINED } from '../../session-levels/refined.ts';
-import { stopCostCalculator } from '../../stop-cost/index.ts';
-import { TRACK_EVOLUTION_REFINED } from '../../track-evolution/refined.ts';
-import { TYRE_PACE_REFINED } from '../../tyre-pace/refined.ts';
-import { TYRE_WARMUP_REFINED } from '../../tyre-warmup/refined.ts';
+// session's lap values and stop costs from the values `read` gives, through their one owners (C43): C1's builder
+// `lapValuesFrom` and C2's `stopCostFrom` over those values as a source (simulator switch Task B), with the session's
+// association (and the track population, which holds the start's grid slope) as the roles, its race-length setting, and
+// the car's driver role as given; the standing start's values (R82) and the neutralised lap's (R83) from the same values
+// (FIXRUN5 D14). What `read` gives decides the levels: the bridge's closure reads a held session's levels as of each
+// window's start (D6, R88). A diagnostic: stores and publishes nothing (C47).
+import { isPerRaceLength, known, unknown, valueAt, type ActualCompound, type CarId, type EntryKey, type Known, type ModelRoles, type ProfileId, type ProfileValue, type RaceLength, type StopCost } from '@pitwall/domain';
+import type { DeepReadonly, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import { lapValuesFrom } from '../../lap-model/from-profiles.ts';
+import { raceStartFrom } from '../../race-start/from-profiles.ts';
+import { stopCostFrom } from '../../stop-cost/index.ts';
 import { entryOf } from '../entries/index.ts';
 import type { RaceStartValues } from '../lap-formula/index.ts';
+import type { ModelValues } from '../model-values/index.ts';
 import type { NeutralisedValues } from '../neutralised-lap/index.ts';
+import { tyreCodeOf, withTyreRole } from '../race-model/roles.ts';
 import type { StopCondition } from '../slices/conditions.ts';
 import type { DriverRole } from '../slices/driven.ts';
 import type { ClosureLapValues } from './index.ts';
-
-/** The refined outputs C1, C2, the start and the neutralised lap read. */
-const REFINED = [
-  SESSION_LEVELS_REFINED,
-  CAR_PACE_REFINED,
-  DRIVER_PACE_REFINED,
-  TYRE_PACE_REFINED,
-  TYRE_WARMUP_REFINED,
-  TRACK_EVOLUTION_REFINED,
-  PIT_LOSS_REFINED,
-  PIT_STOP_REFINED,
-  RACE_START_REFINED,
-  RACE_HAZARD_REFINED,
-];
 
 /** The profile an unassigned human role reads (C62c). */
 const DRIVER_DEFAULTS: ProfileId = 'driver:defaults';
@@ -167,47 +131,38 @@ function modelValuesOf(slice: DeepReadonly<SessionSlice>, read: ReadValue, keys:
 /** The closure's model of `slice` on the values `byProfile` holds (`modelValuesOf`'s, or those with some replaced). */
 function modelOn(slice: DeepReadonly<SessionSlice>, byProfile: Readonly<Record<ProfileId, Readonly<Record<EntryKey, ProfileValue>>>>): ClosureModel {
   const a = slice.association;
-  const refined = known({ byProfile }, 0);
-  const outputs = new Map<string, unknown>(REFINED.map((id) => [id, refined]));
-  const profiles = known({ snapshot: 'closure', association: a, values: byProfile }, 0);
-  const viewOf = (car: CarId, role: DriverRole | null): DeepReadonly<EngineView> =>
-    ({
-      profiles,
-      outputs,
-      live: { session: { settings: slice.settings }, cars: [{ id: car }] },
-      situation: { byMachine: { [carDriverSpans.machine]: role === null ? [] : [{ machine: carDriverSpans.machine, carId: car, kind: role }] } },
-    }) as unknown as DeepReadonly<EngineView>;
   const rl = slice.settings.raceLength;
-  const ownerValues = (id: string): ByProfile => {
-    const out = outputs.get(id) as Known<{ byProfile: ByProfile }>;
-    return out.known ? out.value.byProfile : {};
+  // the values as a source the builders read (`lapValuesFrom`, `stopCostFrom`; C43), each at its setting (R68)
+  const m: ModelValues = { read: (profile, key, at) => numberAt(byProfile, profile, key, at) };
+  // car `car`'s roles with `role` driving (an unassigned human: `driver:defaults`, C62c); no tyre role yet (`withTyreRole`)
+  const rolesFor = (car: CarId, role: DriverRole): ModelRoles => {
+    const carProfile = a.car[car] ?? null;
+    const slot = carProfile === null ? null : { car: carProfile, ai: a.aiDriver[car] ?? null, human: a.humanDriver[car] ?? DRIVER_DEFAULTS, role };
+    return {
+      track: a.track,
+      cars: Array.from({ length: car + 1 }, (_, s) => (s === car ? slot : null)),
+      tyres: { soft: null, medium: null, hard: null, inter: null, wet: null },
+      raceLength: rl,
+    };
   };
-  // the neutralised lap's values: the track's (R83), the same for every car
-  const hazard = ownerValues(RACE_HAZARD_REFINED);
+  // the neutralised lap's values: the track's (R83), the same for every car (its T is the lap's own `baseMs`)
   const neutralised: Known<Omit<NeutralisedValues, 'baseMs'>> = allKnown({
-    scPaceFactor: numberAt(hazard, a.track, 'race-hazard.scPaceFactor', rl),
-    scDeltaFactor: numberAt(hazard, a.track, 'race-hazard.scDeltaFactor', rl),
-    scQueueGapMs: numberAt(hazard, a.track, 'race-hazard.scQueueGapMs', rl),
-    vscPaceFactor: numberAt(hazard, a.track, 'race-hazard.vscPaceFactor', rl),
+    scPaceFactor: m.read(a.track, 'race-hazard.scPaceFactor', rl),
+    scDeltaFactor: m.read(a.track, 'race-hazard.scDeltaFactor', rl),
+    scQueueGapMs: m.read(a.track, 'race-hazard.scQueueGapMs', rl),
+    vscPaceFactor: m.read(a.track, 'race-hazard.vscPaceFactor', rl),
   });
-  // the standing start's values (R82): the track's laps, the population's slope, the driver role's own start
-  const starts = ownerValues(RACE_START_REFINED);
-  const startOf = (car: CarId, role: DriverRole): Known<RaceStartValues> =>
-    allKnown({
-      lap1Ms: numberAt(starts, a.track, 'race-start.lap1Ms', rl),
-      gridSlopeMs: numberAt(starts, TRACK_POPULATION, 'race-start.gridSlopeMs', rl),
-      lap2Ms: numberAt(starts, a.track, 'race-start.lap2Ms', rl),
-      driverMs: numberAt(starts, role === 'ai' ? (a.aiDriver[car] ?? null) : (a.humanDriver[car] ?? DRIVER_DEFAULTS), 'race-start.driverMs', rl),
-    });
+  // the standing start's values (R82), from their one builder for the role given
+  const startOf = (car: CarId, role: DriverRole): Known<RaceStartValues> => raceStartFrom(m, rolesFor(car, role), car);
   return {
     values: (car, role, compound) => {
-      const v = lapValuesOf(viewOf(car, null), car, role, compound);
+      const code = tyreCodeOf(compound);
+      const tyre = code === undefined ? undefined : a.tyre[code];
+      if (code === undefined || tyre === undefined) return unknown('notApplicable');
+      const at = withTyreRole(rolesFor(car, role), code, tyre);
+      const v = lapValuesFrom(m, at.roles, car, role, at.compound);
       return v.known ? known({ ...v.value, start: startOf(car, role), neutralised }, v.at) : v;
     },
-    stop: (car, condition, role) => {
-      const costs = stopCostCalculator.compute(viewOf(car, role) as EngineView);
-      if (!costs.known) return costs;
-      return known(costs.value[car]?.[condition] as StopCost, costs.at);
-    },
+    stop: (car, condition, role) => stopCostFrom(m, rolesFor(car, role), car, condition),
   };
 }

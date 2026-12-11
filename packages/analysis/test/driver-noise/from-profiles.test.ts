@@ -327,8 +327,8 @@ describe('imperfectionFromProfiles: unknown → unknown (C3)', () => {
     expect(isUnknown(r, (c) => c.retireRatePerLap), JSON.stringify(r)).toBe(true);
   });
 
-  it('a car with no driver role now (no open car-driver span) is unknown', () => {
-    expect(of(viewOf(), 3).known).toBe(false);
+  it('a car with no open car-driver span reads the role rolesOf gives (isHumanDriver: AI by default, R55): its AI driver’s values', () => {
+    expect(quantities(of(viewOf(), 3))).toEqual(WRONG);
   });
 
   it('an AI role the association names no profile for is unknown', () => {
