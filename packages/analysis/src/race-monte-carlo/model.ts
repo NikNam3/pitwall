@@ -3,8 +3,19 @@
 // race index `scenario` under base seed `base`), built into a `RaceModel` by the one builder (`raceModelOf` over
 // `drawnModelValues(start.points, …)`, `start.roles`, `start.context`), common to every candidate policy of the
 // scenario; `start.model` with `drawn: false` when `start.profileDraws` is absent or the drawn model is unknown.
-// Type-only stub of the test phase: the implement phase replaces the declaration below with its body.
 import type { RaceModel, StartingPoint } from '@pitwall/domain';
+import { profileRng } from '../race-forecast/draws.ts';
+import { drawnRefs, drawRace } from '../shared/chained-draw/index.ts';
+import { drawnModelValues } from '../shared/model-values/index.ts';
+import { raceModelOf } from '../shared/race-model/index.ts';
 
 /** Scenario `scenario`'s race model under base seed `base`, and whether it is a drawn one (false: the point model). */
-export declare function scenarioModel(start: StartingPoint, base: number, scenario: number): { model: RaceModel; drawn: boolean };
+export function scenarioModel(start: StartingPoint, base: number, scenario: number): { model: RaceModel; drawn: boolean } {
+  const point = start.model;
+  if (point === undefined) throw new Error('scenarioModel: a starting point without a race model');
+  const { profileDraws, points, roles, context } = start;
+  if (profileDraws === undefined || points === undefined || roles === undefined || context === undefined) return { model: point, drawn: false };
+  const draw = drawRace(profileDraws, profileRng(base, scenario));
+  const model = raceModelOf(drawnModelValues(points, drawnRefs(profileDraws), draw), roles, context);
+  return model.known ? { model: model.value, drawn: true } : { model: point, drawn: false };
+}

@@ -6,19 +6,22 @@
 // one point before any at the next, in race order. A follower is held `minGapMs` behind the car ahead; at a braking zone
 // a held, faster car passes by the pass curve on its pace advantage. Interaction is only between neighbours in race
 // order, so a lapped car never holds a faster one (blue flags). Stops, retirements and neutralisations are events at
-// the points; the lap's time comes from `lap-model`.
-import type { ForecastResult, Policy, RaceModel, Scenario, StartingPoint } from '@pitwall/domain';
+// the points; the lap's time comes from the race model (`field.ts`; simulator switch Task C). On laps 1 and 2 of a
+// grid start nothing interacts (run5 revision §2.1: the start term holds the field's spread); from lap 3 the hold and
+// the passes act. A pass's level is the track's `−passDifficulty` plus the follower's racecraft on the session curve's
+// other terms (`context.passCurve`). A stop's in-lap and out-lap are `stop-cost`'s `stopLapsMs` (the one owner, A1, B4).
+import { known, NOISE_COMPOUNDS, type CarModel, type ForecastResult, type ModelContext, type PassCurve, type Policy, type RaceModel, type Scenario, type StartingPoint, type StopCost, type StopValues } from '@pitwall/domain';
 import { defineSimulator, type Rng } from '@pitwall/engine/readers';
-import { passChance, sessionCurve, type PassContext } from '../race-interaction/pass-chance.ts';
-import { DOUBLE_STACK_MS, MEDIAN_PASS_HAZARD, PASS_MARGIN_MS, PLAIN_PASS_MIN_ADVANTAGE_MS } from './constants.ts';
-import { PURPOSE, streamKey, uniform, type ScenarioDraws } from './draws.ts';
-import { createField, endLap, fitStop, lineIndex, NEUTRAL, SLOT, startLap, stopAt, STRIDE, wetOn, type Field } from './field.ts';
+import { passChance, type PassContext } from '../race-interaction/pass-chance.ts';
+import { doubleStackWaitMs, drawStationaryMs, meanStationaryMs, stopLapsMs } from '../stop-cost/index.ts';
+import { MEDIAN_PASS_HAZARD, PASS_MARGIN_MS, PLAIN_PASS_MIN_ADVANTAGE_MS } from './constants.ts';
+import { normalOf, PURPOSE, streamKey, streamOf, uniform, uniformOf, type ScenarioDraws } from './draws.ts';
+import { createField, endLap, fitStop, lineIndex, NEUTRAL, neutralOn, SLOT, startLap, stopAt, STRIDE, wetOn, type Field } from './field.ts';
 import { lapPointsOf, POINT, type LapPoints } from './points.ts';
 import { result } from './result.ts';
-import { inLapCostMs, startLapOf, stopCostMs, yieldedRejoinMs } from './stop.ts';
+import { startLapOf, yieldedRejoinMs } from './stop.ts';
 
 export {
-  inLapCostMs,
   rejoinOnRoad,
   startLapOf,
   stopCostMs,
@@ -43,6 +46,7 @@ const LINE = POINT.line;
 const GREEN = NEUTRAL.none;
 const SC = NEUTRAL.sc;
 const PASS = PURPOSE.pass;
+const STOP = PURPOSE.stop;
 const MEDIAN_HAZARD = MEDIAN_PASS_HAZARD;
 const MARGIN_MS = PASS_MARGIN_MS;
 const passAt = passChance;
@@ -64,12 +68,35 @@ const HELD_BY = SLOT.heldBy;
 const DRS_RANGE = SLOT.drsRange;
 const DRS_PASS = SLOT.drsPass;
 
-/** A follower this close to `minGapMs` (floating error) counts as held. */
+/** A follower this close to `minGapMs` (floating error) counts as held; a car this close to its SC slot has reached it. */
 const HELD_EPS_MS = 1e-6;
 const PIT_LOSS = ['green', 'vsc', 'sc'] as const;
-
+type Condition = (typeof PIT_LOSS)[number];
 
 type Run = { f: Field; pts: LapPoints; order: Int16Array; m: number };
+
+/**
+ * Per car slot its pass curve (run5 revision §2.1): the level `−passDifficulty + racecraft` of the car as follower, the
+ * curve's other terms the session's (`context.passCurve`). Built once per model and context (a model is plain and never
+ * changes; a scenario's drawn model is shared by its forecasts).
+ */
+const curvesBuilt = new WeakMap<RaceModel, { context: ModelContext; curves: PassCurve[] }>();
+
+function curvesOf(model: RaceModel, context: ModelContext): PassCurve[] {
+  const had = curvesBuilt.get(model);
+  if (had !== undefined && had.context === context) return had.curves;
+  const curves = model.cars.map((m): PassCurve => ({ ...context.passCurve, level: -model.passDifficulty + (m?.racecraft ?? 0) }));
+  curvesBuilt.set(model, { context, curves });
+  return curves;
+}
+
+/** The race model a forecast runs on: `opts.model`, else the starting point's; neither, or no build context, is a bug (C3). */
+function modelOf(start: StartingPoint, model: RaceModel | undefined): { model: RaceModel; context: ModelContext } {
+  const m = model ?? start.model;
+  if (m === undefined) throw new Error('race-forecast: a starting point without a race model (forecast-field fills it)');
+  if (start.context === undefined) throw new Error("race-forecast: a starting point without the race model's build context");
+  return { model: m, context: start.context };
+}
 
 /** DRS is enabled from `fromLap` (`start.drs`), off on a neutralised lap and the lap after one. */
 const drsOn = (f: Field, fromLap: number, lap: number): boolean => lap >= fromLap && f.neutralByLap[lap] === GREEN && f.neutralByLap[lap - 1] === GREEN;
@@ -94,16 +121,17 @@ function tAt(r: Run, c: number, g: number): number {
  * The field at the flag (or at `opts.toLap`) under `scenario`, each car following its policy (by car slot).
  * `opts.draws`: the caller's table of the scenario's draws (`scenarioDrawsTable`), so the scenario's forecasts draw
  * each value once; the result is the same with or without it. `opts.model`: the race model the race runs on (one
- * scenario's drawn model, `scenarioModel`), else `start.model` (simulator switch Task C; the test phase declares the
- * option only).
+ * scenario's drawn model, `scenarioModel`), else `start.model`; `result.drawn` says which (review A24). A starting
+ * point without a model is a bug (C3) and throws.
  */
 export function raceForecast(start: StartingPoint, policies: readonly Policy[], scenario: Scenario, rng: Rng, opts?: { trace?: boolean; toLap?: number; draws?: ScenarioDraws; model?: RaceModel }): ForecastResult {
+  const { model, context } = modelOf(start, opts?.model);
   const pts = lapPointsOf(start.track.brakingZones, start.track.drsZones);
   const P = pts.fraction.length;
   const toLap = opts?.toLap;
   const toFlag = toLap === undefined || toLap >= start.lapsTotal;
   const lastLap = toFlag ? start.lapsTotal : toLap;
-  const f = createField(start, policies, scenario, rng.int(0, 2_147_483_647), lastLap, opts?.draws);
+  const f = createField(start, model, context, policies, scenario, rng.int(0, 2_147_483_647), lastLap, opts?.draws);
   const order = f.order;
   let m = 0;
   for (const c of start.order) if (f.running[c] === 1) order[m++] = c;
@@ -117,9 +145,12 @@ export function raceForecast(start: StartingPoint, policies: readonly Policy[], 
   // the one DRS rule, race-interaction's (forecast-field fills it, F7)
   const drsRangeMs = start.drs.rangeMs;
   const drsFromLap = start.drs.fromLap;
-  // the one pass curve, race-interaction's (O13); one context, updated per pass draw (no allocation in the loop)
-  const curve = sessionCurve(it);
-  const pass: PassContext | undefined = curve === undefined ? undefined : { curve, wet: false, drs: false, drsRangeMs: Math.max(0, drsRangeMs) };
+  // the one pass curve, race-interaction's (O13), per follower at its level; one context, updated per pass draw (no
+  // allocation in the loop)
+  const curves = curvesOf(model, context);
+  const pass: PassContext = { curve: curves[0] ?? { ...context.passCurve, level: -model.passDifficulty }, wet: false, drs: false, drsRangeMs: Math.max(0, drsRangeMs) };
+  // laps 1 and 2 of a grid start: no interaction (run5 revision §2.1)
+  const grid = f.grid;
   // a wet lap scales the pass chance (`track-wetness`'s one rule, O3); per lap where the scenario carries a wetness path
   // (SP4.3b spec §7.1)
   const wetPath = f.wetnessByLap !== undefined;
@@ -144,6 +175,7 @@ export function raceForecast(start: StartingPoint, policies: readonly Policy[], 
   let i = gFrom % P;
   let lap = (gFrom - i) / P;
   if (wetPath) wet = wetOn(f, lap);
+  let interact = !(grid && lap <= 2);
   for (let g = gFrom; g <= gEnd; g++) {
     const kind = kinds[i] ?? LINE;
     const at = fractions[i] ?? 1;
@@ -176,23 +208,25 @@ export function raceForecast(start: StartingPoint, policies: readonly Policy[], 
         k--;
         continue;
       }
-      // under SC a follower closes up at its green pace; the queue's front runs the SC's
+      // its lap time spread over the lap (a neutralised lap's is the queue's or the closing car's, `neutralisedLapMs`)
       const nc = car[b + NEUTRAL_AT] ?? GREEN;
-      let t = (car[b + T_LAST] ?? 0) + segment * ((nc === SC && ahead >= 0 ? car[b + GREEN_MS] : car[b + LAP_MS]) ?? 0);
+      let t = (car[b + T_LAST] ?? 0) + segment * (car[b + LAP_MS] ?? 0);
       if (drsEnd && car[b + DRS_RANGE] === 1) t -= drsGainMs;
       let passed = false;
       let passedT = 0;
-      if (ahead >= 0) {
+      if (ahead >= 0 && interact) {
         // the car ahead has mostly just passed this point (always once synced); else its time is back-extrapolated
         const ta = aheadAt ? aheadT : tAt(r, ahead, g);
-        const within = t - ta <= heldWithinMs;        if (!within || car[b + HELD_BY] !== ahead) car[b + HAZARD] = 0;
+        const within = t - ta <= heldWithinMs;
+        if (!within || car[b + HELD_BY] !== ahead) car[b + HAZARD] = 0;
         car[b + HELD_BY] = within ? ahead : -1;
         t = Math.max(t, ta + minGapMs);
         if (kind === BRAKING) {
-          if (within && pass !== undefined && nc === GREEN) {
+          if (within && nc === GREEN) {
             const advantageMs = (car[a + GREEN_MS] ?? 0) - (car[b + GREEN_MS] ?? 0);
             if (advantageMs > 0 && car[a + NEUTRAL_AT] === GREEN && car[b + IN_LAP] === 0) {
               // DRS is decided by the hand-over at the zone's DRS end (`DRS_PASS`), so the held car's gap counts as in range
+              pass.curve = curves[c] ?? pass.curve;
               pass.wet = wet;
               pass.drs = car[b + DRS_PASS] === 1;
               const p = passAt(advantageMs, 0, pass);
@@ -242,9 +276,12 @@ export function raceForecast(start: StartingPoint, policies: readonly Policy[], 
       i = 0;
       lap++;
       if (wetPath) wet = wetOn(f, lap);
+      interact = !(grid && lap <= 2);
     }
   }
-  return result(f, toFlag, opts?.trace === true);
+  const out = result(f, toFlag, opts?.trace === true);
+  out.drawn = opts?.model !== undefined;
+  return out;
 }
 
 /** Every car on its lap at its lap fraction (`startLapOf`), its last point's time back-extrapolated. */
@@ -259,61 +296,114 @@ function place(r: Run): void {
     // at its line with a stop at the end of the lap it just finished: its in-lap is done, it is in the pit lane (F2)
     const pitting = at === 0 && lap >= 1 ? stopAt(f, c, lap - 1) : -1;
     if (pitting !== -1) fitStop(f, c, pitting);
-    lapStart(f, c, lap, at, true);
+    // its queue state on its first lap: the road's gap to the car ahead (R83)
+    const ahead = k === 0 ? -1 : (order[k - 1] ?? -1);
+    lapStart(f, c, lap, at, ahead === -1 ? null : (s.gapMs[c] ?? 0) - (s.gapMs[ahead] ?? 0), false);
     let i = 0;
     while ((pts.fraction[i] ?? 1) <= at) i++;
     const lapMs = f.car[c * W + LAP_MS] ?? 0;
     f.car[c * W + G_NEXT] = lap * P + i;
     f.car[c * W + T_LAST] = -(at - (i === 0 ? 0 : (pts.fraction[i - 1] ?? 0))) * lapMs;
-    // it pays the out-lap part of its stop's loss only
-    if (pitting !== -1) f.car[c * W + T_LAST] = (f.car[c * W + T_LAST] ?? 0) + outLapLossMs(s, c, PIT_LOSS[f.neutralByLap[lap - 1] ?? GREEN] ?? 'green');
+    // it pays the out-lap part of its stop only (no double stack: its box is behind it)
+    if (pitting !== -1) {
+      const parts = stopParts(f, c, lap - 1, pitting);
+      f.car[c * W + T_LAST] = (f.car[c * W + T_LAST] ?? 0) + stopLapsMs(parts.stop, 0, 0, parts.outGreenShare, parts.set, parts.set, parts.stationaryMs, 0, f.context.stretchEndFraction).outLapMs;
+    }
     if (lap >= 1) f.lineT[lineAt(f, c, lap - 1)] = -at * lapMs;
   }
 }
 
-type Condition = (typeof PIT_LOSS)[number];
+/** A stop's values, its new set's lap values, its drawn stationary time and its out-lap's green share. */
+type StopParts = { stop: StopValues; set: NonNullable<CarModel['lap']['medium']>; stationaryMs: number; outGreenShare: number };
 
-/** The in-lap's part of a stop's loss under `condition` (the stop model's, F2). */
-const inLapLossMs = (s: StartingPoint, condition: Condition): number => inLapCostMs(s.track.pitLossMs, condition);
+/**
+ * Car `c`'s stop at the end of lap `lap` onto compound index `k` (math §2.4; R87): its values under the in-lap's
+ * condition, the new set's values, its stationary time (drawn from its mixture by its role's level odds in a drawn
+ * scenario, `drawStationaryMs`; the mixture's mean in a plain one) and the out-lap's green share (no tyre term acts on a
+ * neutralised out-lap, R83).
+ */
+function stopParts(f: Field, c: number, lap: number, k: number): StopParts {
+  const m = f.model.cars[c] as CarModel;
+  const condition: Condition = PIT_LOSS[neutralOn(f, lap)] ?? 'green';
+  const stop = m.stop[condition];
+  const set = m.lap[NOISE_COMPOUNDS[k] ?? 'medium'] as StopParts['set'];
+  let stationaryMs: number;
+  if (f.plain) stationaryMs = meanStationaryMs(stop.stationary);
+  else {
+    const stream = streamOf(streamKey(f.draws, c, lap), STOP);
+    stationaryMs = drawStationaryMs(stop.stationary, uniformOf(stream, 0), normalOf(stream, 1));
+  }
+  return { stop, set, stationaryMs, outGreenShare: neutralOn(f, lap + 1) === GREEN ? 1 : 0 };
+}
 
-/** The rest of car `c`'s stop cost (the stop model's `stopCostMs`), paid after the line. */
-const outLapLossMs = (s: StartingPoint, c: number, condition: Condition): number => stopCostMs(s, c, condition) - inLapLossMs(s, condition);
+/**
+ * A stop's values as `doubleStackWaitMs` takes them (`StopCost`: the stop's known values; the inverse of `stop-cost`'s
+ * `stopValuesOf`).
+ */
+const costOf = (stop: StopValues): StopCost => ({ laneMs: known(stop.laneMs, 0), inLapShare: known(stop.inLapShare, 0), stationary: known(stop.stationary, 0), releaseGapMs: known(stop.releaseGapMs, 0) });
 
-/** Every car crossed the line ending `lap` at point `g`: its line time, its stop (loss, double stack), its next lap. */
+/**
+ * Every car crossed the line ending `lap` at point `g`: its line time, its stop (`stopLapsMs`: the in-lap's lane share
+ * before the line, the rest, the stationary time, the double stack's wait and the new set's remainder after it), then,
+ * in the race order after the stoppers rejoined, its next lap with its queue state from the gaps at this line.
+ */
 function crossLine(r: Run, g: number, lap: number): void {
   const { f, order } = r;
-  const s = f.start;
   const car = f.car;
+  const stretchEnd = f.context.stretchEndFraction;
+  const crossed: number[] = [];
   const stoppers: number[] = [];
-  let boxFreeAt = -Infinity;
+  // our box's last exit (math §2.4, R41): the box arrival is the line (the timing line lies before the box)
+  let boxExitMs: number | null = null;
   for (let k = 0; k < r.m; k++) {
     const c = order[k] ?? 0;
     const b = c * W;
     if (car[b + G_NEXT] !== g + 1) continue;
     // placed just past this line (its line time set by place): it crossed it before the start
     if (!Number.isNaN(f.lineT[lineAt(f, c, lap)] ?? Number.NaN)) continue;
-    const kind = car[b + NEUTRAL_AT] ?? GREEN;
-    const condition = PIT_LOSS[kind] ?? 'green';
-    // a stopping car's in-lap pays its share of the loss before the line (F2)
-    const entry = (car[b + T_LAST] ?? 0) + (car[b + IN_LAP] === 1 ? inLapLossMs(s, condition) : 0);
-    car[b + T_LAST] = entry;
-    f.lineT[lineAt(f, c, lap)] = entry;
-    if (lapEnd(f, c, lap) !== undefined) {
-      stoppers.push(c);
-      let lossMs = outLapLossMs(s, c, condition);
-      if (f.setsUsed.has(c)) {
-        // our cars share one box: a car entering while it is busy waits for it
-        const wait = Math.max(0, boxFreeAt - entry);
-        lossMs += wait;
-        boxFreeAt = entry + wait + DOUBLE_STACK_MS;
-      }
-      car[b + T_LAST] = entry + lossMs;
+    crossed.push(c);
+    const t = car[b + T_LAST] ?? 0;
+    const fitted = car[b + IN_LAP] === 1 ? stopAt(f, c, lap) : -1;
+    lapEnd(f, c, lap);
+    if (fitted === -1) {
+      f.lineT[lineAt(f, c, lap)] = t;
+      continue;
     }
-    if (lap + 1 <= f.endLap) lapStart(f, c, lap + 1, 0, false);
+    stoppers.push(c);
+    const p = stopParts(f, c, lap, fitted);
+    const laps = stopLapsMs(p.stop, 0, 0, p.outGreenShare, p.set, p.set, p.stationaryMs, 0, stretchEnd);
+    // a stopping car's in-lap pays its share of the lane loss before the line (F2)
+    const entry = t + laps.inLapMs;
+    f.lineT[lineAt(f, c, lap)] = entry;
+    let outMs: number = laps.outLapMs;
+    if (f.setsUsed.has(c)) {
+      // our cars share one box: a car arriving while the other is in it waits for its exit and its release gap
+      const w = doubleStackWaitMs(costOf(p.stop), entry, boxExitMs);
+      const wait = w.known ? w.value : 0;
+      if (wait > 0) outMs = stopLapsMs(p.stop, 0, 0, p.outGreenShare, p.set, p.set, p.stationaryMs, wait, stretchEnd).outLapMs;
+      boxExitMs = entry + wait + p.stationaryMs;
+    }
+    car[b + T_LAST] = entry + outMs;  }
+  if (stoppers.length > 0) yieldAtPitExit(r, g, stoppers);
+  // the stoppers rejoin where their time puts them; on a grid start's laps 1 and 2 (no hold) every car does
+  if (stoppers.length > 0 || (f.grid && lap <= 2)) sortByTime(r, g);
+  const next = lap + 1;
+  if (next > f.endLap) return;
+  // a car's queue state on the next lap (R83): its gap to the car one position ahead at this line; in the queue when it
+  // reached its slot on this SC lap
+  const wasSc = neutralOn(f, lap) === SC;
+  const slotMs = f.model.neutralised.scQueueGapMs + HELD_EPS_MS;
+  for (let k = 0; k < r.m; k++) {
+    const c = order[k] ?? 0;
+    if (!crossed.includes(c)) continue;
+    const gapAheadMs = k === 0 ? null : tAt(r, c, g) - tAt(r, order[k - 1] ?? 0, g);
+    lapStart(f, c, next, 0, gapAheadMs, wasSc && gapAheadMs !== null && gapAheadMs <= slotMs);
   }
-  if (stoppers.length === 0) return;
-  yieldAtPitExit(r, g, stoppers);
-  // the stoppers rejoin where their time puts them (stable insertion sort; only stoppers move back)
+}
+
+/** The race order by time at point `g` (stable insertion sort: only cars that fell behind move back). */
+function sortByTime(r: Run, g: number): void {
+  const order = r.order;
   for (let k = 1; k < r.m; k++) {
     const c = order[k] ?? 0;
     const t = tAt(r, c, g);

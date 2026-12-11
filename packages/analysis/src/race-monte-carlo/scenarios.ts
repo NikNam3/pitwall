@@ -2,12 +2,15 @@
 // (our cars' stop lists, SP4.3d spec §5.1, with their SC/VSC reaction, §5.2, `reaction.ts`). Every draw is keyed by (scenario, car, lap, purpose) under the
 // run's base seed (C2, S25), so a scenario is the same for every candidate (common random numbers). On a grid start
 // (SP4.3d spec §7.2) the rivals' start draws are the scenario's too, and every forecast fits the start compounds
-// the policies carry (`start.ts`).
-import type { ForecastResult, NoiseCompound, Policy, Scenario, StartingPoint } from '@pitwall/domain';
+// the policies carry (`start.ts`). Every scenario runs on its one drawn race model (`model.ts`, simulator switch Task C;
+// math §12), handed to every forecast of it and to its start fits (review N10); the point model, not handed, where none
+// is drawn.
+import type { ForecastResult, NoiseCompound, Policy, RaceModel, Scenario, StartingPoint } from '@pitwall/domain';
 import type { Rng } from '@pitwall/engine/readers';
 import { drawsInto, scenarioDrawsTable, streamKey, uniform, type Draws, type ScenarioDraws } from '../race-forecast/draws.ts';
 import { raceForecast } from '../race-forecast/index.ts';
 import { MC_PURPOSE } from './constants.ts';
+import { scenarioModel } from './model.ts';
 import { hasStopAhead, rivalPlan, rivalStops } from './rivals.ts';
 import { reactedPolicy } from './reaction.ts';
 import { drawStarts, fittedStart, freeAtStart } from './start.ts';
@@ -86,10 +89,12 @@ export type Run = {
   fixed: (Policy | null)[];
   /** `race-forecast`'s generator: always its one base seed, so every forecast of a scenario shares its draws. */
   forecastRng: Rng;
-  /** `forecastRng`'s base seed: the scenario's pace and degradation draws are `race-forecast`'s under it. */
+  /** `forecastRng`'s base seed: the scenario's lap draws and its drawn race model are `race-forecast`'s under it. */
   forecastBase: number;
   mcBase: number;
   scenarios: Map<number, ScenarioEntry>;
+  /** Per scenario id: its race model (`scenarioModel` under `forecastBase`), shared by every forecast of it. */
+  models: Map<number, { model: RaceModel; drawn: boolean }>;
   /** Per scenario id: its draws under `forecastBase`, shared by every forecast of it (`ScenarioDraws`, C2). */
   draws: Map<number, ScenarioDraws>;
   /** `raceForecast` calls made: each counts against the cap (spec §7.3). */
@@ -116,6 +121,7 @@ export function createRun(start: StartingPoint, hazard: McInput['hazard'], rules
     forecastBase,
     mcBase,
     scenarios: new Map(),
+    models: new Map(),
     draws: new Map(),
     calls: 0,
     cost: rules.coverRule ? 2 : 1,
@@ -133,7 +139,7 @@ export function scenarioOf(run: Run, id: number): ScenarioEntry {
   const weather = drawWeather(start, draws);
   if (weather !== null) scenario.wetnessByLap = wetnessPath(weather);
   // the rivals' grid starts: a drawn start's compound and stop window (`start.ts`), before their stops are drawn
-  const { start: drawnStart, drawn } = drawStarts(start, run.ours, draws);
+  const { start: drawnStart, drawn } = start.start?.odds === undefined ? drawStarts(start, run.ours, draws) : drawStarts(start, run.ours, draws, modelOf(run, id).model);
   const rivalLaps = new Int16Array(start.cars);
   rivalStops(drawnStart, run.ours, scenario, run.rules, draws, rivalLaps);
   const rivals = Array.from({ length: start.cars }, (_, k) =>
@@ -156,10 +162,25 @@ export function drawnScenario(input: McInput, rng: Rng, id: number): { weather: 
 /** `policy` with the start compound `compound` (`null`: as it is). */
 const withStart = (policy: Policy, compound: NoiseCompound | null): Policy => (compound === null ? policy : { startCompound: compound, stops: policy.stops });
 
-/** One `raceForecast` call, counted; every car whose policy carries a `startCompound` fitted on a new set of it (`start.ts`). */
+/**
+ * One `raceForecast` call, counted, on the scenario's race model (handed as `opts.model` when drawn); every car whose
+ * policy carries a `startCompound` fitted on a new set of it (`start.ts`) by that model.
+ */
 export function forecast(run: Run, policies: readonly Policy[], scenario: Scenario, opts?: { trace?: boolean; toLap?: number }): ForecastResult {
   run.calls++;
-  return raceForecast(fittedStart(run.start, policies), policies, scenario, run.forecastRng, { ...opts, draws: drawsOf(run, scenario.id) });
+  const { model, drawn } = modelOf(run, scenario.id);
+  const draws = drawsOf(run, scenario.id);
+  const start = fittedStart(run.start, policies, model);
+  return raceForecast(start, policies, scenario, run.forecastRng, drawn ? { ...opts, draws, model } : { ...opts, draws });
+}
+
+/** Scenario `id`'s race model of the run (`Run.models`), drawn on its first use. */
+function modelOf(run: Run, id: number): { model: RaceModel; drawn: boolean } {
+  const had = run.models.get(id);
+  if (had !== undefined) return had;
+  const m = scenarioModel(run.start, run.forecastBase, id);
+  run.models.set(id, m);
+  return m;
 }
 
 /** Scenario `id`'s draws table of the run (`Run.draws`), made on its first forecast. */

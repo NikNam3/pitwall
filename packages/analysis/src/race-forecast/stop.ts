@@ -1,13 +1,16 @@
-// `race-forecast`'s one stop-and-rejoin model (SP4.3c Task 17, O8, B8; C43, C50): what a stop costs a car and where
-// it rejoins. The forecast's stops, the DP's stop cost and traffic, and `rejoin`'s positions all read it; no other unit
-// prices a stop from the raw loss. Pure (C2).
+// `race-forecast`'s rejoin model (SP4.3c Task 17, O8, B8; simulator switch Task C, R87, reviews A15, B14; C43, C50):
+// where a stopper rejoins. The forecast's own stops are `stop-cost`'s (`stopLapsMs` over the race model); `rejoin`'s
+// positions and the DP's traffic read the rejoin. Pure (C2).
 //
-// - The cost of a stop under a condition is that condition's whole loss (the in-lap share and the out-lap rest
-//   together), less a human's shorter stationary time.
-// - A stopper's rejoin time T at the line is its time there plus the cost. It rejoins behind every running car crossing
-//   before T, and yields once to the first car that stayed out crossing in [T, T + minGapMs) (the pit-exit yield, SP4.3b
-//   Task 11h): it rejoins `minGapMs` behind that car. A retired car is nobody's neighbour.
+// - A stopper's rejoin time T at pit exit is its time at the line plus its loss to pit exit, `stop-cost`'s
+//   `rejoinLossMs` of its race model's stop under the condition (the lane loss + its stationary mixture's mean; no
+//   out-lap remainder). It rejoins behind every running car crossing before T, and yields once to the first car that
+//   stayed out crossing in [T, T + minGapMs) (the pit-exit yield, SP4.3b Task 11h): it rejoins `minGapMs` behind that
+//   car. A retired car is nobody's neighbour.
+// - The old stop cost (the track's loss less a fixed human saving: `stopCostOfLoss`, `stopCostOf`, `stopCostMs`) stays
+//   only for its last readers (`rejoin`, the DP) until they read `stop-cost` (simulator switch Tasks E and F).
 import type { StartingPoint } from '@pitwall/domain';
+import { rejoinLossMs } from '../stop-cost/index.ts';
 import { HUMAN_STOP_SAVING_MS } from './constants.ts';
 
 /** The condition a stop is made under. */
@@ -24,9 +27,6 @@ export const stopCostOf = (losses: StopLosses, human: boolean, condition: StopCo
 
 /** The whole time a stop costs car `car` of `start` under `condition`. */
 export const stopCostMs = (start: StartingPoint, car: number, condition: StopCondition): number => stopCostOf(start.track.pitLossMs, start.human[car] === 1, condition);
-
-/** The in-lap's part of a stop's loss under `condition`: `inLapShare` of it, paid before the line (F2). */
-export const inLapCostMs = (losses: StopLosses, condition: StopCondition): number => losses.inLapShare * losses[condition];
 
 /**
  * The pit-exit yield of a rejoin time `t`: the first time of `count` others' (`timeOf(k)`, `undefined` for a car that
@@ -69,12 +69,15 @@ export function rejoinOnRoad(road: RoadAtLine, car: number, costMs: number, minG
 
 /**
  * Where car `car` of `start` rejoins when it stops under `condition` at the end of its start lap (`startLapOf`): the
- * starting point's gaps are the road. `atLap`, when given, must be that lap: a later lap needs a projection of the road
- * nobody owns (SP4.3c R52).
+ * starting point's gaps are the road, the loss its race model's `rejoinLossMs` (supervisor ruling Q2 a: as `rejoin`'s,
+ * C43). `atLap`, when given, must be that lap: a later lap needs a projection of the road nobody owns (SP4.3c R52). A
+ * starting point without a model of the car is a bug (C3).
  */
 export function stopperRejoin(start: StartingPoint, car: number, condition: StopCondition, atLap?: number): StopperRejoin {
   if (atLap !== undefined && atLap !== startLapOf(start, car)) throw new Error(`stopperRejoin: car ${car} at lap ${atLap}, not its start lap`);
-  const { position, gapAheadMs, gapBehindMs } = rejoinOnRoad({ timeMs: start.gapMs, retired: start.retired }, car, stopCostMs(start, car, condition), start.interaction.minGapMs);
+  const m = start.model?.cars[car];
+  if (m === null || m === undefined) throw new Error(`stopperRejoin: car ${car} without a race model`);
+  const { position, gapAheadMs, gapBehindMs } = rejoinOnRoad({ timeMs: start.gapMs, retired: start.retired }, car, rejoinLossMs(m.stop[condition]), start.interaction.minGapMs);
   return { position, gapAheadMs, gapBehindMs };
 }
 
