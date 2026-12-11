@@ -24,9 +24,9 @@
 // 2. each profile's data-only value through `perSessionPooled` at its τs (design §6); the between spread
 //    `driver-pace.offset.tauBetween` around the parents; the population's value from its profiles (a root);
 // 3. each profile pulled toward its parent through `tShrink` (Student-t, R65): an AI driver's rating default
-//    `β_guess · (ratings.pace − r_ref)` (R60, R70), a person's driver defaults' value; without data exactly its parent ±
-//    its between spread (C86, R63). An AI driver missing from the ratings file stands at its population's mean, widened by
-//    `ratings.paceSd` × |β_guess| (design §2, math §4; RATSD).
+//    `β · (ratings.pace − r_ref)` at the learned β it reads (`driver-pace.rating-guess`, R89; R70), a person's driver
+//    defaults' value; without data exactly its parent ± its between spread (C86, R63). An AI driver missing from the
+//    ratings file stands at its population's mean, widened by `ratings.paceSd` × |β| (design §2, math §4; RATSD).
 import { aiRatingDefault } from '../shared/rating-default.ts';
 import {
   ActualCompound,
@@ -700,7 +700,7 @@ function estimateStage(
           spread,
         );
 
-  // the rating parent's inputs (R60, R70): β_guess and r_ref on the AI driver population
+  // the rating parent's inputs (R70, R89): the learned β and r_ref on the AI driver population
   const betaV = read(AI_POPULATION, RATING_GUESS);
   const beta = numberOf(betaV);
   const rRef = numberOf(read(AI_POPULATION, PACE_REF));
@@ -709,13 +709,13 @@ function estimateStage(
   // 2. each profile's data-only value; the between spread around the parents; the population's value (a root)
   const own = new Map<ProfileId, { value: number; se: number }>();
   for (const id of withData) own.set(id, ownValue((data.get(id) as ProfileData).groups, taus.byProfile[id] ?? taus.population, nu));
-  // a rated AI driver's rating default: its prior, the declared default bridge's `declaredValue` resolved (R70; learning's
-  // priors are the declared parents), else, for a profile the prior lacks, the shared `aiRatingDefault` over the reads
+  // a rated AI driver's rating default at the β it reads (R89: the learned β, `driver-pace.rating-guess`, earlier in the
+  // chain), through the shared `aiRatingDefault` (one owner, B11FIX, C43)
   const ratingDefault = (id: ProfileId): number | undefined => {
     const r = ratingOf(id);
     if (r === undefined) return undefined;
-    const fromReads = aiRatingDefault(known(beta as number, 0), known(r, 0), known(rRef as number, 0)); // one owner (B11FIX, C43)
-    return numberOf(prior(id, KEY)) ?? (fromReads.known ? fromReads.value : undefined);
+    const d = aiRatingDefault(known(beta as number, 0), known(r, 0), known(rRef as number, 0));
+    return d.known ? d.value : undefined;
   };
   // an AI driver's deviation from its rating default, a person's own value (its parent, driver defaults' value, integrated out)
   const deviations = withData.flatMap((id) => {
@@ -745,7 +745,7 @@ function estimateStage(
     const r = shrink(swy / sw, 1 / Math.sqrt(sw), root.value, root.spread);
     return { value: r.value, sd: r.spread };
   })();
-  // the ratings' spread (`ratings.paceSd`, game-stated, RATSD) × |β_guess|: how far an unrated AI driver may lie from its
+  // the ratings' spread (`ratings.paceSd`, game-stated, RATSD) × |β|: how far an unrated AI driver may lie from its
   // population's mean (design §2, math §4; Q4); none computed from data
   const paceSd = numberOf(read(AI_POPULATION, PACE_SD));
   const ratingsSpread = role === 'ai' && beta !== undefined && paceSd !== undefined ? paceSd * Math.abs(beta) : 0;
@@ -868,8 +868,9 @@ function offsetEstimator(): Estimator<DriverStat> {
       "a driver role's push pace with its own level spreads: its round and session τ (each profile's, toward its population's, R61) and the between spread around its parents are learned from the same profiles' sessions they pull (math §3.2, §4.3)",
     isolatedBy:
       "every driver alike (R60): each driver role's dry clean laps of push sessions (practice, qualifying; R44), outside warm-up windows, against the leave-one-out field (fieldReference: the other car slots' laps in a race-clock window, each against its full learned prediction, the other drivers at their prior, R42, R46, R49), net of its car's learned offset (none in an equal-car session) and of every learned value the lap formula holds (R44), ÷ T (session-levels.base, through subtracts); AI drivers against AI-driven laps only, persons after the whole AI stage with its values fixed (the cut)",
-    reads: [CAR_OFFSET, 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.field-lap-noise', 'tyre-pace.driver-lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'],
-    subtracts: [BASE, RACE_MODE, DIFFICULTY_SLOPE, RATING_GUESS, PACE_REF, PACE_RATING, PACE_SD], // the rating parent's inputs (C62a; B11FIX)
+    // β through its estimator (R89: the AI parent's slope, learned before the offset)
+    reads: [CAR_OFFSET, 'tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.field-lap-noise', 'tyre-pace.driver-lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution', RATING_GUESS_ID],
+    subtracts: [BASE, RACE_MODE, DIFFICULTY_SLOPE, PACE_REF, PACE_RATING, PACE_SD], // the rating parent's game-stated inputs (C62a; B11FIX)
     kind: 'quick',
     version: VERSION,
     parents: {
@@ -1400,5 +1401,298 @@ function modeEstimator(): Estimator<ModeStat> {
   };
 }
 
-/** Every estimator of `driver-pace`, in chain order: the offset, then the difficulty slope and race mode, each after its reads. */
-export const DRIVER_PACE_ESTIMATORS: readonly Estimator<unknown>[] = [offsetEstimator() as Estimator<unknown>, slopeEstimator() as Estimator<unknown>, modeEstimator() as Estimator<unknown>];
+// =====================================================================================================================
+// β, `driver-pace.rating-guess` (simulator switch Task R; R89; math §5.2; entry keys §1–§3; design §2, §8; R44, R58,
+// R61, R70; C31, C62a, C86): an AI driver's push pace per pace-rating point (`driver-pace.ratingGuess`), a population
+// value of the AI driver population (kind 3: no level, `observe` gives nothing), learned within teams, so car pace never
+// enters it (R89).
+//
+// One statistic (quick, raw values only, C31): each push session's AI-driven counted laps by the offset's lap rule
+// (`measureDrivers` at the entry's teaching kinds, practice and qualifying, R44, R58), each with its team (the
+// association's car; a team runs two cars). Per session and team with two AI drivers a < b, both rated: the difference
+// of their laps' mean own residual (the lap formula's prediction without car or driver term, `prepare`) ÷ T,
+// `d = β (r_a − r_b) + (o_a − o_b) + (u_a,w − u_b,w) + (u_a,s − u_b,s) + e`: the car, the session's field and r_ref
+// cancel. Each driver's own deviation from its rating term `o` (τ_b, `driver-pace.offset.tauBetween`) is shared by every
+// observation of that driver, its round level (τ_W) by its pair's observations of one round, its session level (τ_S)
+// and the lap noise each observation's own; the level τs the stage before's (`subtracts`; a driver's own where learned,
+// else its population's, R61), each a Student-t level in the normal approximation (ν / (ν − 2) · τ², the chain's one
+// rule). τ_b on a grid in log τ_b, its prior τ_b's parent (its declared default; the stage before's τ_b was learned from
+// these same laps); at each τ_b β normal–normal from its root parent (the prior's value, else the declared β_guess ± its
+// spread, C86); the estimate the mixture over the grid. Without a pair: exactly the root (C86).
+
+const RATING_GUESS_ID = 'driver-pace.rating-guess';
+/** The entry's teaching kinds: practice and qualifying (R44, R58). */
+const RATING_GUESS_TEACHES: readonly string[] = entryOf(RATING_GUESS)?.teaches ?? [];
+/** The τ_b grid's points (even in log τ_b over its prior ± 8 sds, as `gridPosterior`'s). */
+const BETA_GRID = 201;
+const BETA_GRID_SDS = 8;
+
+/** One counted AI lap with its team (the car is left out: it cancels within the team, and `prepare` reads none). */
+type BetaLap = DriverLap & { team: ProfileId };
+type BetaSession = Omit<DriverSession, 'laps'> & { laps: readonly BetaLap[] };
+type BetaStat = readonly BetaSession[];
+
+function measureBeta(slice: DeepReadonly<SessionSlice>): BetaStat {
+  const s = measureDrivers(slice, RATING_GUESS_TEACHES)[0] as DriverSession;
+  const laps: BetaLap[] = [];
+  for (const l of s.laps) {
+    const team = l.role === 'ai' ? (slice.association.car[l.slot] ?? null) : null;
+    if (team !== null) laps.push({ ...l, car: null, team });
+  }
+  return [{ ...s, named: { ai: [], human: [] }, laps }];
+}
+
+/** One session's within-team difference of one pair: `d ± √v` (lap noise) at `x` = r_a − r_b, its round and age weight, `d`'s derivatives in the values read. */
+type PairObs = { a: ProfileId; b: ProfileId; x: number; d: number; v: number; w: number; round: string; dy: Record<ValueRef, number>; ref: SessionRef };
+
+/** Each session's pairs (the header): per team two AI drivers with counted laps and a known rating each. */
+function pairObservations(s: BetaStat, read: ReadValue): PairObs[] {
+  const out: PairObs[] = [];
+  for (const session of s) {
+    if (!(session.weight > 0)) continue;
+    const prep = prepare(session as DriverSession, read);
+    if (prep === null) continue;
+    const nr = prep.refs.length;
+    const T = prep.baseMs;
+    type Acc = { n: number; sum: number; noise: number; dsum: Float64Array };
+    const byTeam = new Map<ProfileId, Map<ProfileId, Acc>>();
+    prep.laps.forEach((l, k) => {
+      const { team, driver } = l as BetaLap;
+      let drivers = byTeam.get(team);
+      if (drivers === undefined) {
+        drivers = new Map();
+        byTeam.set(team, drivers);
+      }
+      let a = drivers.get(driver);
+      if (a === undefined) {
+        a = { n: 0, sum: 0, noise: 0, dsum: new Float64Array(nr) };
+        drivers.set(driver, a);
+      }
+      const sigma = prep.sigma[k] as number;
+      a.n += 1;
+      a.sum += l.ms - (prep.predMs[k] as number);
+      a.noise += sigma * sigma;
+      for (let j = 0; j < nr; j++) a.dsum[j] = (a.dsum[j] as number) + (prep.D[k * nr + j] as number);
+    });
+    for (const drivers of [...byTeam.values()]) {
+      if (drivers.size !== 2) continue;
+      const [[a, A], [b, B]] = [...drivers].sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0)) as [[ProfileId, Acc], [ProfileId, Acc]];
+      const ra = numberOf(read(a, PACE_RATING));
+      const rb = numberOf(read(b, PACE_RATING));
+      if (ra === undefined || rb === undefined) continue;
+      const d = (A.sum / A.n - B.sum / B.n) / T;
+      // ∂d/∂r: each driver's mean ∂(−prediction) ÷ T, and for T itself less d / T
+      const dy: Record<ValueRef, number> = {};
+      for (let j = 0; j < nr; j++) {
+        const x = (-(A.dsum[j] as number) / A.n + (B.dsum[j] as number) / B.n) / T - (j === 0 ? d / T : 0);
+        if (x !== 0) dy[prep.refs[j] as ValueRef] = x;
+      }
+      out.push({ a, b, x: ra - rb, d, v: (A.noise / (A.n * A.n) + B.noise / (B.n * B.n)) / (T * T), w: session.weight, round: session.round, dy, ref: session.ref });
+    }
+  }
+  return out;
+}
+
+/** `M = L Lᵀ` in place (lower triangle); its log determinant. M symmetric positive definite (I/τ_b² + a graph Laplacian). */
+function cholesky(m: Float64Array, n: number): number {
+  let logDet = 0;
+  for (let j = 0; j < n; j++) {
+    let s = m[j * n + j] as number;
+    for (let k = 0; k < j; k++) s -= (m[j * n + k] as number) ** 2;
+    const l = Math.sqrt(s);
+    m[j * n + j] = l;
+    logDet += 2 * Math.log(l);
+    for (let i = j + 1; i < n; i++) {
+      let t = m[i * n + j] as number;
+      for (let k = 0; k < j; k++) t -= (m[i * n + k] as number) * (m[j * n + k] as number);
+      m[i * n + j] = t / l;
+    }
+  }
+  return logDet;
+}
+
+/** `M⁻¹ u` from `cholesky`'s factor. */
+function cholSolve(l: Float64Array, n: number, u: Float64Array): Float64Array {
+  const y = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = u[i] as number;
+    for (let k = 0; k < i; k++) s -= (l[i * n + k] as number) * (y[k] as number);
+    y[i] = s / (l[i * n + i] as number);
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    let s = y[i] as number;
+    for (let k = i + 1; k < n; k++) s -= (l[k * n + i] as number) * (y[k] as number);
+    y[i] = s / (l[i * n + i] as number);
+  }
+  return y;
+}
+
+/**
+ * β's posterior over the pairs (the header): `V = B + τ_b'² Z Zᵀ` (B block-diagonal per pair and round: each
+ * observation's lap noise and session levels, ÷ its age weight, plus the round levels, ÷ the block's mean age weight; Z
+ * each observation's +1 for a, −1 for b; τ_b'² = ν / (ν − 2) · τ_b²), by Woodbury over the drivers. At each τ_b of the
+ * grid the marginal of the differences with β ~ N(m0, s0²) and β's normal posterior; their mixture's mean and variance,
+ * and `c`, the mean's derivative in each observation's d (the grid's weights held).
+ */
+function betaPosterior(obs: readonly PairObs[], read: ReadValue, prior: { mean: number; sd: number }, tbPrior: TauPrior, nu: number): { mean: number; variance: number; c: Float64Array } {
+  const f = predictiveFactor(nu);
+  const n = obs.length;
+  const drivers = [...new Set(obs.flatMap((o) => [o.a, o.b]))].sort();
+  const index = new Map(drivers.map((d, i) => [d, i]));
+  const m = drivers.length;
+  // each observation's own variance (lap noise and both session levels) ÷ its age weight; each block's round levels
+  const tauOf = (d: ProfileId, key: EntryKey): number => offsetTau(read, d, AI_POPULATION, key);
+  const c0 = Float64Array.from(obs, (o) => (o.v + f * (tauOf(o.a, TAU_SESSION) ** 2 + tauOf(o.b, TAU_SESSION) ** 2)) / o.w);
+  const blockKey = (o: PairObs): string => `${o.a}|${o.b}|${o.round}`;
+  const blocks = new Map<string, number[]>();
+  obs.forEach((o, k) => blocks.set(blockKey(o), [...(blocks.get(blockKey(o)) ?? []), k]));
+  const groups = [...blocks.values()].map((ks) => {
+    const o = obs[ks[0] as number] as PairObs;
+    const meanA = ks.reduce((s, k) => s + (obs[k] as PairObs).w, 0) / ks.length;
+    const w = (f * (tauOf(o.a, TAU_ROUND) ** 2 + tauOf(o.b, TAU_ROUND) ** 2)) / meanA;
+    let s1 = 0;
+    let logC = 0;
+    for (const k of ks) {
+      s1 += 1 / (c0[k] as number);
+      logC += Math.log(c0[k] as number);
+    }
+    return { ks, w, s1, kg: 1 + w * s1, logC, ia: index.get(o.a) as number, ib: index.get(o.b) as number };
+  });
+  const x = Float64Array.from(obs, (o) => o.x);
+  const r = Float64Array.from(obs, (o) => o.d - prior.mean * o.x);
+  // per block: S(p) = Σ p/c, and pᵀB⁻¹q, Zᵀ B⁻¹ p (B's part, independent of τ_b)
+  const sOf = (p: Float64Array) => groups.map((g) => g.ks.reduce((s, k) => s + (p[k] as number) / (c0[k] as number), 0));
+  const sx = sOf(x);
+  const sr = sOf(r);
+  const bForm = (p: Float64Array, q: Float64Array, sp: number[], sq: number[]): number => {
+    let s = 0;
+    groups.forEach((g, i) => {
+      for (const k of g.ks) s += ((p[k] as number) * (q[k] as number)) / (c0[k] as number);
+      s -= (g.w * (sp[i] as number) * (sq[i] as number)) / g.kg;
+    });
+    return s;
+  };
+  const zt = (sp: number[]): Float64Array => {
+    const u = new Float64Array(m);
+    groups.forEach((g, i) => {
+      const t = (sp[i] as number) / g.kg;
+      u[g.ia] = (u[g.ia] as number) + t;
+      u[g.ib] = (u[g.ib] as number) - t;
+    });
+    return u;
+  };
+  const bxx = bForm(x, x, sx, sx);
+  const bxr = bForm(x, r, sx, sr);
+  const brr = bForm(r, r, sr, sr);
+  const ux = zt(sx);
+  const ur = zt(sr);
+  const logDetB = groups.reduce((s, g) => s + g.logC + Math.log(g.kg), 0);
+  // the Laplacian Zᵀ B⁻¹ Z: each block adds S(1)/k_g · (e_a − e_b)(e_a − e_b)ᵀ
+  const lap = new Float64Array(m * m);
+  for (const g of groups) {
+    const t = g.s1 / g.kg;
+    lap[g.ia * m + g.ia] = (lap[g.ia * m + g.ia] as number) + t;
+    lap[g.ib * m + g.ib] = (lap[g.ib * m + g.ib] as number) + t;
+    lap[g.ia * m + g.ib] = (lap[g.ia * m + g.ib] as number) - t;
+    lap[g.ib * m + g.ia] = (lap[g.ib * m + g.ia] as number) - t;
+  }
+  const s02 = prior.sd * prior.sd;
+  const dot = (p: Float64Array, q: Float64Array): number => p.reduce((s, v, i) => s + v * (q[i] as number), 0);
+  const from = tbPrior.logMean - BETA_GRID_SDS * tbPrior.logSd;
+  const step = (2 * BETA_GRID_SDS * tbPrior.logSd) / (BETA_GRID - 1);
+  const points: { logW: number; mean: number; variance: number; zx: Float64Array; prec: number }[] = [];
+  for (let i = 0; i < BETA_GRID; i++) {
+    const lt = from + i * step;
+    const t2 = f * Math.exp(2 * lt);
+    const M = lap.slice();
+    for (let j = 0; j < m; j++) M[j * m + j] = (M[j * m + j] as number) + 1 / t2;
+    const logDetM = cholesky(M, m);
+    const zx = cholSolve(M, m, ux);
+    const zr = cholSolve(M, m, ur);
+    const qxx = bxx - dot(ux, zx);
+    const qxr = bxr - dot(ux, zr);
+    const qrr = brr - dot(ur, zr);
+    const logDetV = logDetB + logDetM + m * Math.log(t2);
+    const z = (lt - tbPrior.logMean) / tbPrior.logSd;
+    const logLik = -0.5 * (logDetV + Math.log1p(s02 * qxx) + qrr - (s02 * qxr * qxr) / (1 + s02 * qxx));
+    const prec = qxx + 1 / s02;
+    points.push({ logW: logLik - 0.5 * z * z, mean: prior.mean + qxr / prec, variance: 1 / prec, zx, prec });
+  }
+  const max = Math.max(...points.map((p) => p.logW));
+  const weights = points.map((p) => Math.exp(p.logW - max));
+  const total = weights.reduce((a, b) => a + b, 0);
+  let mean = 0;
+  let second = 0;
+  // the mean's derivative in each d: Σ_i W_i (V_i⁻¹ x)_k / prec_i, (V⁻¹x)_k = (x_k − w_g S_g(x)/k_g − (z_a − z_b)/k_g) / c_k
+  const c = new Float64Array(n);
+  points.forEach((p, i) => {
+    const wi = (weights[i] as number) / total;
+    if (wi === 0) return;
+    mean += wi * p.mean;
+    second += wi * (p.variance + p.mean * p.mean);
+    groups.forEach((g, gi) => {
+      const shift = (g.w * (sx[gi] as number)) / g.kg + ((p.zx[g.ia] as number) - (p.zx[g.ib] as number)) / g.kg;
+      for (const k of g.ks) c[k] = (c[k] as number) + (wi * ((x[k] as number) - shift)) / (c0[k] as number) / p.prec;
+    });
+  });
+  return { mean, variance: Math.max(0, second - mean * mean), c };
+}
+
+function estimateBeta(s: BetaStat, prior: ReadValue, read: ReadValue, ctx: EstimatorCtx): ProfileValues {
+  const root = rootValue(prior, AI_POPULATION, RATING_GUESS, ctx);
+  const obs = pairObservations(s, read).filter((o) => o.v > 0 && Number.isFinite(o.v));
+  const rootSd = root.total;
+  // without a pair (or with a root of no spread, which no data moves): exactly the root (C86)
+  if (obs.length === 0 || !(rootSd > 0)) return { [AI_POPULATION]: { [RATING_GUESS]: root } };
+  // τ_b's parent (a root: its declared default), never the stage before's τ_b, learned from these same laps (counted twice)
+  const tbPrior = logPrior(undefined, declaredOf(TAU_BETWEEN));
+  const p = betaPosterior(obs, read, { mean: numberOf(root) as number, sd: rootSd }, tbPrior, ctx.hyper.nu);
+  // the read values' part (math §8.1): the mean's derivative in each through the differences
+  const summed = new Map<ValueRef, number>();
+  obs.forEach((o, k) => {
+    for (const [ref, x] of Object.entries(o.dy) as [ValueRef, number][]) summed.set(ref, (summed.get(ref) ?? 0) + (p.c[k] as number) * x);
+  });
+  const sensitivities: Record<ValueRef, number> = {};
+  let variance = p.variance;
+  for (const [ref, sens] of [...summed].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (sens === 0) continue;
+    sensitivities[ref] = sens;
+    const rv = read(...splitRef(ref));
+    if (rv !== undefined) variance += (sens * rv.total) ** 2;
+  }
+  const sessions = [...new Map(obs.map((o) => [`${o.ref.sessionUid}|${o.ref.weekendId}`, o.ref])).values()];
+  return { [AI_POPULATION]: { [RATING_GUESS]: value(p.mean, Math.sqrt(variance), Math.sqrt(p.variance), { ctx, sensitivities, sessions, df: sessions.length }) } };
+}
+
+function ratingGuessEstimator(): Estimator<BetaStat> {
+  return {
+    id: RATING_GUESS_ID,
+    unit: UNIT,
+    entries: entriesOfEstimator(RATING_GUESS_ID),
+    isolatedBy:
+      "within teams (R89): per push session (practice, qualifying; R44, R58) and team, its two AI drivers' dry clean laps outside warm-up windows, each net of every learned value the lap formula holds but the car and driver terms (R44), their mean difference ÷ T against their pace-rating difference: the car, the session's field and r_ref cancel; the drivers' own deviations (driver-pace.offset.tauBetween), round and session levels as the stage before holds them",
+    reads: ['tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.field-lap-noise', 'tyre-pace.driver-lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'],
+    // the pace ratings (game-stated), T, the difficulty term, and the offset's level spreads the differences scatter by
+    subtracts: [BASE, DIFFICULTY_SLOPE, PACE_RATING, TAU_ROUND, TAU_SESSION],
+    kind: 'quick',
+    version: VERSION,
+    parents: { [RATING_GUESS]: { aiPopulation: null } },
+    measure: (slice) => measureBeta(slice),
+    empty: [],
+    combine: (a, b) => (b.length === 0 ? a : a.length === 0 ? b : [...a, ...b]),
+    subtract: (a, b) => subtractSessions(a, b),
+    discount: (s, factor) => (factor === 1 ? s : s.map((x) => ({ ...x, weight: x.weight * factor }))),
+    estimate: (s, prior, read, ctx) => estimateBeta(s, prior, read, ctx),
+    fromValue: () => [],
+    // kind 3: no level, so no session value (math §3.2)
+    observe: () => ({ values: {}, blocks: [] }),
+  };
+}
+
+/** Every estimator of `driver-pace`, in chain order: β (R89), the offset, then the difficulty slope and race mode, each after its reads. */
+export const DRIVER_PACE_ESTIMATORS: readonly Estimator<unknown>[] = [
+  ratingGuessEstimator() as Estimator<unknown>,
+  offsetEstimator() as Estimator<unknown>,
+  slopeEstimator() as Estimator<unknown>,
+  modeEstimator() as Estimator<unknown>,
+];

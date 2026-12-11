@@ -1,7 +1,8 @@
 // The whole term's start spread (race model Plan 2 M8; math §3.2 "The term's spread"; R35, R45, R60, R68; review C8,
 // F7, L7): `termMembers` lists the kind-1 value and every kind-2 value inside it for this car and session (the car driven
 // now, race mode only in a race, the difficulty term on AI frames at this lobby, no rating term), coefficients from the
-// lap formula linearised at the lap's state, and the whole read closure of their estimators; `termVariance` sums them.
+// lap formula linearised at the lap's state, and the whole read closure of their estimators (an AI driver's: the learned
+// β, R89); `termVariance` sums them.
 import { describe, expect, it } from 'vitest';
 import type { Estimator, ReadValue } from '@pitwall/engine/readers';
 import { ALL_ENTRIES } from '../../../src/shared/entries/index.ts';
@@ -14,8 +15,10 @@ const ESTIMATORS = [
   toyLevel({ id: 'fuel.base', key: 'fuel.base', type: 'track' }),
   toyLevel({ id: 'fuel.burn-factor', key: 'fuel.burnFactor', type: 'driver', reads: ['fuel.base'] }),
   toyLevel({ id: 'track-evolution.fuel-evolution', key: 'track-evolution.evolution', type: 'track', extra: ['track-evolution.fuelEffect'], reads: ['fuel.burn-factor'] }),
-  toyLevel({ id: 'car-pace.offset', key: 'car-pace.offset', type: 'car' }),
-  toyLevel({ id: 'driver-pace.offset', key: 'driver-pace.offset', type: 'driver' }),
+  // R89: β is learned before car-pace and the offset, both read it
+  toyLevel({ id: 'driver-pace.rating-guess', key: 'driver-pace.ratingGuess', type: 'driver' }),
+  toyLevel({ id: 'car-pace.offset', key: 'car-pace.offset', type: 'car', reads: ['driver-pace.rating-guess'] }),
+  toyLevel({ id: 'driver-pace.offset', key: 'driver-pace.offset', type: 'driver', reads: ['driver-pace.rating-guess'] }),
   toyLevel({ id: 'driver-pace.difficulty-slope', key: 'driver-pace.difficultySlope', type: 'driver', reads: ['driver-pace.offset'] }),
   toyLevel({ id: 'driver-pace.race-mode', key: 'driver-pace.raceMode', type: 'driver', reads: ['driver-pace.offset'] }),
 ] as unknown as readonly Estimator<unknown>[];
@@ -43,7 +46,7 @@ const VALUES: Record<string, ReturnType<typeof learned>> = {
 const read: ReadValue = (profile, key) => VALUES[`${profile}|${key}`];
 
 describe('termMembers: the driver role\'s pace term (R45)', () => {
-  it('holds the car driven now and race mode in a race, each with the offset\'s coefficient; no rating term (R60)', () => {
+  it('holds the car driven now and race mode in a race, each with the offset\'s coefficient; no rating term (R60): a person\'s term names no β', () => {
     const m = termMembers(ALL_ENTRIES, ESTIMATORS, 'driver-pace.offset', SAM, RACE, STATE);
     expect(refsOf(m)).toEqual(expect.arrayContaining(['driver:person:sam|driver-pace.offset', 'car:104|car-pace.offset', 'driver:person:sam|driver-pace.raceMode']));
     const own = coefOf(m, 'driver-pace.offset');
@@ -53,6 +56,12 @@ describe('termMembers: the driver role\'s pace term (R45)', () => {
     expect(coefOf(m, 'driver-pace.raceMode')).toBe(own);
     expect(refsOf(m).some((r) => r.endsWith('|driver-pace.ratingGuess'))).toBe(false);
     expect(refsOf(m).some((r) => r.startsWith('car:0|'))).toBe(false);
+  });
+
+  it('an AI driver\'s term holds the learned β only through its read closure (R89): coefficient 0, no rating term in the lap formula (R60)', () => {
+    const m = termMembers(ALL_ENTRIES, ESTIMATORS, 'driver-pace.offset', AI5, RACE, { ...STATE, difficulty: 90 });
+    expect(refsOf(m)).toContain('driver:ai-population|driver-pace.ratingGuess');
+    expect(coefOf(m, 'driver-pace.ratingGuess')).toBe(0);
   });
 
   it("race mode's spread enters the start in a race only", () => {
