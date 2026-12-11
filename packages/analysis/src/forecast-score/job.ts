@@ -23,6 +23,7 @@ import {
   situationAt,
   runAsOf,
   type AsOfView,
+  type CalculatorId,
   type DeepReadonly,
   type EngineView,
   type Projection,
@@ -61,6 +62,19 @@ export type ScoreInput = {
   fixed: AsOfView['fixed'];
   names: string[];
 };
+
+/** What the job rebuilds as of one case frame (simulator switch S1): the as-of view there and every output as of it. */
+export type CaseFrame = { view: AsOfView; outputs: ReadonlyMap<CalculatorId, unknown> };
+
+/**
+ * The job's as-of rebuild over one input (simulator switch S1; user B1 a; reviews N3, N4; C39, C51): `ROUND_AS_OF`'s
+ * outputs computed once (on the input's run snapshot and basis, the ones in force now), and per case frame the rest of
+ * `REFINED_AS_OF` and `FORECAST_UNITS` through `runAsOf`, seeded with them; nothing carried from one frame to another.
+ */
+export type CaseFrames = { rounds: ReadonlyMap<CalculatorId, unknown>; at(frame: FrameNumber, time: SessionTime): CaseFrame };
+
+/** Type-only stub of the test phase (simulator switch S1): the implement phase defines it. */
+export declare function caseFrames(input: ScoreInput): CaseFrames;
 
 /** The sub-machines whose spans the job reads (its declared `spans:<machine>` reads, C41). */
 export const SCORE_MACHINES: readonly MachineId[] = ['car-driver', 'session-phase-race', 'weekend-phase', 'car-status', 'compound-rule'];
