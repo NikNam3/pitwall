@@ -12,7 +12,7 @@ import { WEAR_FACTORS_ESTIMATORS, WEAR_FACTORS_REFINED, WEAR_FACTORS_REFINED_SPE
 import { WEAR_FACTORS_LIVE_ID, wearFactorsLiveCalculator } from '../../src/wear-factors/live.ts';
 import { history } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
-import { learned, refineView } from '../shared/refine/support.ts';
+import { fromScratch, learned, refineView } from '../shared/refine/support.ts';
 import { aiCars, associationOf, DRIVER_TAU, FIELD_TAU, K, merged, NOISE, NOISE_TAU, noiseValues, num, populationValues, projectionOf, SLICKS, tausOf, type SessionCar } from './support.ts';
 
 /** The tyre factor per compound of the snapshot. */
@@ -57,7 +57,7 @@ const runLevels = (view: EngineView, liveView: EngineView = view): Map<string, u
   for (const e of chainOrder(WEAR_FACTORS_ESTIMATORS)) {
     outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
     outputs = new Map(outputs);
-    outputs.set(refinedId(e.id), refinedCalculator(e, WEAR_FACTORS_REFINED_SPEC).compute({ ...view, outputs }));
+    outputs.set(refinedId(e.id), fromScratch(refinedCalculator(e, WEAR_FACTORS_REFINED_SPEC), { ...view, outputs }));
   }
   return outputs;
 };
@@ -173,7 +173,7 @@ describe('each refined calculator reads only what it declares (C41; batch 5 less
       const calc = refinedCalculator(e, WEAR_FACTORS_REFINED_SPEC);
       expect(calc.reads).toContainEqual({ calculator: WEAR_FACTORS_LIVE_ID });
       const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
-      expect(calc.compute(guarded).known).toBe(true);
+      expect(fromScratch(calc, guarded).known).toBe(true);
     });
   }
 });

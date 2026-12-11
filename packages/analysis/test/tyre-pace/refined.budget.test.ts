@@ -8,6 +8,7 @@ import { chainOrder, type EngineView, type Estimator, type StoredSession } from 
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId, TYRE_PACE_ESTIMATORS } from '../../src/index.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
 import { basisOf, learned, openDriverSpan, seatOf } from '../shared/refine/support.ts';
 import { CODE, CURVE_KEYS, curveOf, driverDeclared, FRESH_OFFSET, fuelValues, DRIVER_LAP_NOISE, FIELD_LAP_NOISE, LIVE, LOSS_SCALE, merged, OFFSET, RACE_LENGTHS, SCALE_TRACK, SLICKS, tyreOf, tyreValues } from './support.ts';
 
@@ -97,10 +98,7 @@ describe('tyre-pace refinement budgets', () => {
       const views = frames.map((f) => viewAt(f, outputs));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(e, { live: LIVE });
-      const ms =
-        best(() => {
-          for (const v of views) calc.compute(v);
-        }) / views.length;
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, outputs), views, PASSES) / views.length;
       console.info(`[tyre-pace budget] refined:${e.id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);

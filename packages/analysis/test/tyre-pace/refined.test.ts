@@ -11,7 +11,7 @@ import { chainOrder, createRng, type DeepReadonly, type EngineView, type Estimat
 import { refinedCalculator, refinedId, roundCalculator, roundId, TYRE_PACE_ESTIMATORS, TYRE_PACE_LEVEL_CALCULATORS, TYRE_PACE_LIVE, TYRE_PACE_REFINED, tyrePaceRefinedCalculator, type TyrePaceRefined } from '../../src/index.ts';
 import { engineView } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
-import { learned, NU_NORMAL } from '../shared/refine/support.ts';
+import { fromScratch, learned, NU_NORMAL } from '../shared/refine/support.ts';
 import {
   AI_DRIVERS,
   C3,
@@ -110,7 +110,7 @@ const runUnit = (view: EngineView): DeepReadonly<TyrePaceRefined> => {
   const outputs = new Map<string, unknown>(view.outputs);
   for (const e of ESTIMATORS()) {
     outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
-    outputs.set(refinedId(e.id), refinedCalculator(e, { live: TYRE_PACE_LIVE }).compute({ ...view, outputs }));
+    outputs.set(refinedId(e.id), fromScratch(refinedCalculator(e, { live: TYRE_PACE_LIVE }), { ...view, outputs }));
   }
   const out = tyrePaceRefinedCalculator.compute({ ...view, outputs });
   if (!out.known) throw new Error(`tyre-pace-refined unknown: ${out.reason}`);
@@ -241,7 +241,7 @@ describe('tyre-pace-refined (M8: unitRefinedCalculator over the four estimators)
     expect(refined.length).toBe(ESTIMATORS().length);
     for (const calc of TYRE_PACE_LEVEL_CALCULATORS) {
       const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
-      const out = calc.compute(guarded) as { known: boolean };
+      const out = fromScratch(calc, guarded) as { known: boolean };
       if (calc.id.startsWith('refined:')) expect(out.known, calc.id).toBe(true);
       outputs = new Map([...outputs, [calc.id, out]]);
     }

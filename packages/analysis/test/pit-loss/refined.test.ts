@@ -9,7 +9,7 @@ import { pv } from '../../../engine/test/support/profile-values.ts';
 import { PIT_LOSS_REFINED, pitLossRefinedCalculator } from '../../src/pit-loss/refined.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId, type LiveOutput, type RoundOutput } from '../../src/shared/refine/index.ts';
 // learned values and τs carry ν 1000 (NU_NORMAL, R25a) unless given: the Student-t is the normal to 0.1 %
-import { learned, num } from '../shared/refine/support.ts';
+import { fromScratch, learned, num } from '../shared/refine/support.ts';
 import {
   CONDITIONS,
   laneNoiseValues,
@@ -43,7 +43,7 @@ const value = <T>(k: Known<DeepReadonly<T>>): DeepReadonly<T> => {
 const runBoth = (e: Estimator<unknown>, view: EngineView) => {
   const roundOut = roundCalculator(e).compute(view);
   const withRound = { ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) };
-  const liveOut = refinedCalculator(e, { live: [...LIVE] }).compute(withRound);
+  const liveOut = fromScratch(refinedCalculator(e, { live: [...LIVE] }), withRound);
   return { round: value<RoundOutput>(roundOut), live: value<LiveOutput>(liveOut), outputs: new Map([...withRound.outputs, [refinedId(e.id), liveOut]]) };
 };
 
@@ -178,7 +178,7 @@ describe("the unit's refined output and rewinds (C31, C41, C43)", () => {
 
   it('no profiles: the unknown passes through (C3)', () => {
     const view = { ...raceView({ values: VALUES }), profiles: { known: false, reason: 'notApplicable' } as EngineView['profiles'] };
-    for (const id of IDS) expect(refinedCalculator(estimatorOf(id), { live: [...LIVE] }).compute(view).known).toBe(false);
+    for (const id of IDS) expect(fromScratch(refinedCalculator(estimatorOf(id), { live: [...LIVE] }), view).known).toBe(false);
     expect(pitLossRefinedCalculator.compute(view).known).toBe(false);
   });
 });

@@ -29,7 +29,7 @@ const REFINED_CALCULATORS = {
   raceHazardScDurationNoiseRefined,
   raceHazardVscDurationNoiseRefined,
 };
-import { learned, merged, refineView } from '../shared/refine/support.ts';
+import { fromScratch, learned, merged, refineView } from '../shared/refine/support.ts';
 import { IDS, SC, SC_LAPS, SC_NOISE, VSC, VSC_LAPS, VSC_NOISE, declaredValues, framesOf, lapsWith, periodSpan } from './estimator-support.ts';
 import { levelsOutputs } from './pace-support.ts';
 
@@ -73,7 +73,7 @@ const refined = (view: EngineView): DeepReadonly<RaceHazardRefined> => {
   for (const e of RACE_HAZARD_ESTIMATORS ?? []) {
     const round = roundCalculator(e).compute({ ...view, outputs });
     outputs = new Map([...outputs, [roundId(e.id), round]]);
-    const live = refinedCalculator(e, { live: ['laps'] }).compute({ ...view, outputs });
+    const live = fromScratch(refinedCalculator(e, { live: ['laps'] }), { ...view, outputs });
     outputs = new Map([...outputs, [refinedId(e.id), live]]);
   }
   const out = raceHazardRefinedCalculator.compute({ ...view, outputs }) as Known<DeepReadonly<RaceHazardRefined>>;
@@ -154,7 +154,7 @@ describe('race-hazard-refined (M8 unitRefinedCalculator over the four estimators
       if (e === undefined) throw new Error(`no estimator of ${calc.id}`);
       const roundOut = roundCalculator(e).compute(view);
       const guarded = guardedView({ ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) }, calc.reads, { unit: calc.id });
-      expect(calc.compute(guarded).known).toBe(true);
+      expect(fromScratch(calc, guarded).known).toBe(true);
     });
   }
 

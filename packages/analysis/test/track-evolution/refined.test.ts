@@ -21,7 +21,7 @@ import {
 } from '../../src/index.ts';
 import { engineView } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
-import { learned, NU_NORMAL } from '../shared/refine/support.ts';
+import { fromScratch, learned, NU_NORMAL } from '../shared/refine/support.ts';
 import { evoSession, EVOLUTION, FUEL_EFFECT, LIVE, LIVE_T_MS, LIVE_TRACK, merged, num, perSetting, RACE_LENGTHS, valuesFor } from './support.ts';
 
 type AnyEstimator = Estimator<unknown>;
@@ -66,7 +66,7 @@ const runUnit = (view: EngineView): DeepReadonly<TrackEvolutionRefined> => {
   const outputs = new Map<string, unknown>(view.outputs);
   for (const e of ESTIMATORS()) {
     outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
-    outputs.set(refinedId(e.id), refinedCalculator(e, { live: TRACK_EVOLUTION_LIVE }).compute({ ...view, outputs }));
+    outputs.set(refinedId(e.id), fromScratch(refinedCalculator(e, { live: TRACK_EVOLUTION_LIVE }), { ...view, outputs }));
   }
   const out = trackEvolutionRefinedCalculator.compute({ ...view, outputs });
   if (!out.known) throw new Error(`track-evolution-refined unknown: ${out.reason}`);
@@ -154,7 +154,7 @@ describe('track-evolution-refined (M8: unitRefinedCalculator over fuel-evolution
     expect(calcs.filter((c) => c.id.startsWith('refined:')).length).toBe(1);
     for (const calc of calcs) {
       const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
-      const out = calc.compute(guarded) as { known: boolean };
+      const out = fromScratch(calc, guarded) as { known: boolean };
       if (calc.id.startsWith('refined:')) expect(out.known, calc.id).toBe(true);
       outputs = new Map([...outputs, [calc.id, out]]);
     }

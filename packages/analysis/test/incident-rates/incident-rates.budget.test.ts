@@ -10,6 +10,7 @@ import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { INCIDENT_RATES_ESTIMATORS, INCIDENT_RATES_LIVE } from '../../src/incident-rates/estimators.ts';
 import { mistakesCalculator } from '../../src/mistakes/calculator.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
 import { learned } from '../shared/refine/support.ts';
 import { BIG_MISTAKE, BIG_MISTAKE_KEY, BIG_MISTAKE_SIZE, estimatorOf, RETIREMENT, RETIREMENT_KEY, SIGMA_KEY, SIZE_KEY, SIZE_SPREAD } from './support.ts';
 
@@ -106,10 +107,7 @@ describe('incident-rates budgets', () => {
       });
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(e, spec);
-      const ms =
-        best(() => {
-          for (const v of views) calc.compute(v);
-        }) / views.length;
+      const ms = bestPasses(calc, viewAt((frames[0] as number) - 1, new Map([[roundId(id), roundOut]])), views, PASSES) / views.length;
       console.info(`[incident-rates budget] refined:${id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 300_000);
