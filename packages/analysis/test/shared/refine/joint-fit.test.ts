@@ -1,8 +1,12 @@
 // R87's joint odds fit against a brute-force reference (simulator switch Task O; run5 revision §2.4; math §3, §8.1, §8.2;
 // `categorical.ts`'s definition): on planted joints (a wide and a narrow posterior, a level near its range's edge), the
 // refined odds' value, total and own spreads (round level, this session, the next session) equal the posterior moments
-// a fine grid gives, and each read value's sensitivity (the derivative of the refined mean in it, which widens the
-// spread by that value's spread) equals the reference's derivative. Tolerances are shares of the reference spread.
+// a fine grid gives, and each read value's sensitivity (the secant of the refined mean in it, which widens the spread by
+// that value's spread) equals the reference's secant. Tolerances are shares of the reference spread.
+//
+// The secant (math §8.1, mixture row; supervisor ruling Task O Q2 b): central with a step of the read's own spread;
+// one-sided with the same step where one side would leave the read's declared range; where both would, one-sided with
+// the step shrunk to the larger in-range distance. The read's part of the spread: the secant × the read's total spread.
 //
 // The model as `categorical.ts` states it: per odds j the round level ρ_j ~ Student-t(v_j, √(termVar + τ_round²), ν)
 // (termVar 0 here: the odds' learned spread is 0); a session's likelihood with its session level u ~ N(0, τ_session²)
@@ -14,10 +18,12 @@
 //
 // A toy estimator over the real catalogue keys `pit-stop.levelOdds.1`, `.2` (as `categorical.test.ts`): each lap of a
 // session is one stop event, its lap time coding the level it names and its observation's variant (posterior row,
-// offsets, sensitivities to `pit-stop.levelMs.1` and `pit-stop.levelJitterMs`). The planted numbers are this file's own.
+// offsets, sensitivities to `pit-stop.levelMs.1`, `.levelMs.3` and `.levelJitterMs`). The planted numbers are this
+// file's own; the reads' ranges are the catalogue's.
 import { describe, expect, it } from 'vitest';
 import type { Known, LapRecord, ProfileId, ProfileValue, ValueRef } from '@pitwall/domain';
 import type { CategoricalObservation, DeepReadonly, EngineView, Estimator, ProfileValues } from '@pitwall/engine/readers';
+import { entryOf } from '../../../src/shared/entries/index.ts';
 import { refinedCalculator, roundCalculator, roundId, type LiveOutput, type RoundOutput } from '../../../src/shared/refine/index.ts';
 import { fromScratch, laps as lapsOf, learned, ref, refineView, stored, association } from './support.ts';
 
@@ -25,12 +31,32 @@ const TRACK: ProfileId = 'track:3';
 const ODDS = ['pit-stop.levelOdds.1', 'pit-stop.levelOdds.2'] as const;
 const JOINT: ValueRef[] = ODDS.map((k) => ref(TRACK, k));
 const LEVEL_1: ValueRef = ref(TRACK, 'pit-stop.levelMs.1');
+const LEVEL_3: ValueRef = ref(TRACK, 'pit-stop.levelMs.3');
 const JITTER: ValueRef = ref(TRACK, 'pit-stop.levelJitterMs');
-/** The values the posteriors read, with the snapshot's number of each. */
-const READS = [
-  { ref: LEVEL_1, key: 'pit-stop.levelMs.1', value: 2600 },
-  { ref: JITTER, key: 'pit-stop.levelJitterMs', value: 20 },
-] as const;
+
+/** A value the posteriors read: the snapshot's number of it and its own spread (the secant's step). */
+type Read = { ref: ValueRef; key: string; value: number; own: number };
+const READS: readonly Read[] = [
+  // its step stays inside its range both ways: a central secant
+  { ref: LEVEL_1, key: 'pit-stop.levelMs.1', value: 2600, own: 400 },
+  // its step below would leave its range (a spread larger than its value): one-sided upward
+  { ref: JITTER, key: 'pit-stop.levelJitterMs', value: 20, own: 50 },
+  // its step would leave its range both ways: shrunk to the larger in-range distance
+  { ref: LEVEL_3, key: 'pit-stop.levelMs.3', value: 5000, own: 4000 },
+];
+
+/** A read's secant (math §8.1): its two points as shifts from its value, inside its declared range. */
+const secantOf = (r: Read): [from: number, to: number] => {
+  const entry = entryOf(r.key);
+  if (entry === undefined) throw new Error(`no declared entry ${r.key}`);
+  const [lo, hi] = entry.range;
+  const down = r.value - r.own >= lo;
+  const up = r.value + r.own <= hi;
+  if (down && up) return [-r.own, r.own];
+  if (up) return [0, r.own];
+  if (down) return [-r.own, 0];
+  return hi - r.value >= r.value - lo ? [0, hi - r.value] : [lo - r.value, 0];
+};
 
 /** Value and spreads within this share of the reference's spread; each read's part of the spread within `SENSITIVITY` of the reference's total spread. */
 const TOL = { value: 0.02, spread: 0.02, sensitivity: 0.03 };
@@ -49,9 +75,9 @@ const row = (level: number, at: number, near: number, rest: number): [number, nu
 };
 
 const VARIANTS: readonly Variant[] = [
-  { w: (l) => row(l, 0.92, 0.04, 0.04), o: [0, 0], d: { [LEVEL_1]: [2e-4, -1e-4, -1e-4], [JITTER]: [-1e-3, 2e-3, -1e-3] } },
-  { w: (l) => row(l, 0.6, 0.34, 0.06), o: [0.4, -0.3], d: { [LEVEL_1]: [-1e-4, 3e-4, -2e-4], [JITTER]: [2e-3, -1e-3, 5e-4] } },
-  { w: (l) => row(l, 0.85, 0.1, 0.05), o: [-0.7, 0.5], d: { [LEVEL_1]: [1e-4, 1e-4, -3e-4], [JITTER]: [0, 1e-3, -2e-3] } },
+  { w: (l) => row(l, 0.92, 0.04, 0.04), o: [0, 0], d: { [LEVEL_1]: [2e-4, -1e-4, -1e-4], [JITTER]: [-1e-3, 2e-3, -1e-3], [LEVEL_3]: [1e-5, -2e-5, 1e-5] } },
+  { w: (l) => row(l, 0.6, 0.34, 0.06), o: [0.4, -0.3], d: { [LEVEL_1]: [-1e-4, 3e-4, -2e-4], [JITTER]: [2e-3, -1e-3, 5e-4], [LEVEL_3]: [-2e-5, 1e-5, 1e-5] } },
+  { w: (l) => row(l, 0.85, 0.1, 0.05), o: [-0.7, 0.5], d: { [LEVEL_1]: [1e-4, 1e-4, -3e-4], [JITTER]: [0, 1e-3, -2e-3], [LEVEL_3]: [1e-5, 1e-5, -2e-5] } },
 ];
 
 /** One stop event: the level it names (1–3) and its observation's variant. */
@@ -126,8 +152,8 @@ type Planted = { name: string; v: [number, number]; tauRound: number; tauSession
 /** A session's laps: one per event, car 0, the event's code its lap time. */
 const lapsFor = (events: readonly Event[]): LapRecord[] => events.map((e, k) => ({ ...(lapsOf(0, 1, codeOf(e), 10 + k)[0] as LapRecord), lapNumber: k + 1 }));
 
-/** The view of a planted joint, each read value with the spread `spreads` gives it (none: 0). */
-const viewOf = (p: Planted, spreads: Readonly<Partial<Record<ValueRef, number>>> = {}): EngineView => {
+/** The view of a planted joint, each read value with the own and total spread `spreads` gives it (none: 0). */
+const viewOf = (p: Planted, spreads: Readonly<Partial<Record<ValueRef, { own: number; total: number }>>> = {}): EngineView => {
   const at = { nu: p.nu };
   const values: ProfileValues = {
     [TRACK]: {
@@ -138,7 +164,7 @@ const viewOf = (p: Planted, spreads: Readonly<Partial<Record<ValueRef, number>>>
           [`${k}.tauSession`, learned(p.tauSession, 0, at)],
         ]),
       ),
-      ...Object.fromEntries(READS.map((r) => [r.key, learned(r.value, spreads[r.ref] ?? 0, at)])),
+      ...Object.fromEntries(READS.map((r) => [r.key, learned(r.value, spreads[r.ref]?.total ?? 0, { ...at, own: spreads[r.ref]?.own ?? 0 })])),
     },
     'track:population': Object.fromEntries(ODDS.map((k, j) => [k, learned(p.v[j] as number, 1, at)])),
   };
@@ -398,13 +424,14 @@ const widened = (p: Planted, r: Moments): Moments => {
   };
 };
 
-/** The reference's figures of one odds: posterior mean and variance, and the derivative of the mean in each read value. */
+/** The reference's figures of one odds: posterior mean and variance, and the secant of the mean in each read value. */
 type RefFit = { mean: number; variance: number; d: Record<ValueRef, number> };
 type RefFits = { round: RefFit[] | null; live: RefFit[]; next: RefFit[] };
 
 /**
  * The reference of a planted joint: each figure's moments on its grid (fixed by the unshifted sessions), and each read's
- * derivative of the means by a central difference of the same grid sums (the grids stay put, so the difference is smooth).
+ * secant of the means (math §8.1, `secantOf`): the posterior means at its two points, each a full fine-grid integral of
+ * the sessions shifted by that point × their sensitivities, on the same grids.
  */
 const referenceOf = (p: Planted): RefFits => {
   const liveRows = rowsOf(p.live);
@@ -429,11 +456,11 @@ const referenceOf = (p: Planted): RefFits => {
   };
   const base = figures((r) => r);
   const derivatives = READS.map((r) => {
-    const maxD = Math.max(...VARIANTS.flatMap((v) => (v.d[r.ref] as number[]).map(Math.abs)));
-    const h = 1e-5 / maxD;
-    const up = figures((rows) => shiftedRows(rows, r.ref, h));
-    const down = figures((rows) => shiftedRows(rows, r.ref, -h));
-    const of = (m: (f: typeof base) => Moments | null): number[] => [0, 1].map((j) => (((m(up) as Moments).mean[j] as number) - ((m(down) as Moments).mean[j] as number)) / (2 * h));
+    const [from, to] = secantOf(r);
+    const at = (by: number): typeof base => (by === 0 ? base : figures((rows) => shiftedRows(rows, r.ref, by)));
+    const up = at(to);
+    const down = at(from);
+    const of = (m: (f: typeof base) => Moments | null): number[] => [0, 1].map((j) => (((m(up) as Moments).mean[j] as number) - ((m(down) as Moments).mean[j] as number)) / (to - from));
     return { ref: r.ref, round: base.round === null ? null : of((f) => f.round), live: of((f) => f.live), next: of((f) => f.next) };
   });
   const fits = (m: Moments, which: 'round' | 'live' | 'next'): RefFit[] =>
@@ -480,13 +507,20 @@ describe("the joint odds fit equals a fine-grid reference (R87; simulator switch
       }
     }, 120_000);
 
-    it(`${p.name}: each read value's sensitivity widens each odds' spread by the reference's derivative times that value's spread`, () => {
+    it(`${p.name}: each read value's sensitivity (its secant, math §8.1) widens each odds' spread by the reference's secant times that value's total spread`, () => {
       const { ref: r, base } = once();
+      // the reads' secants as planted: central, one-sided at its range's edge, shrunk where both sides leave the range
+      const kinds = READS.map((read) => {
+        const [from, to] = secantOf(read);
+        return from < 0 && to > 0 ? 'central' : to - from === read.own ? 'one-sided' : 'shrunk';
+      });
+      expect(kinds).toEqual(['central', 'one-sided', 'shrunk']);
       for (const read of READS) {
-        // the read's spread: its part of this session's spread of the odds it moves most as large as that spread itself
-        const spread = Math.min(...r.live.map((f) => Math.sqrt(f.variance) / Math.abs(f.d[read.ref] as number)));
-        expect(Number.isFinite(spread), `${read.ref}: the planted sensitivity moves the posterior`).toBe(true);
-        const fits = fitsOn(viewOf(p, { [read.ref]: spread }));
+        // the read's total spread: at least its own; its part of this session's spread of the odds it moves most at least that spread
+        const reach = Math.min(...r.live.map((f) => Math.sqrt(f.variance) / Math.abs(f.d[read.ref] as number)));
+        expect(Number.isFinite(reach), `${read.ref}: the planted sensitivity moves the posterior`).toBe(true);
+        const spread = Math.max(read.own, reach);
+        const fits = fitsOn(viewOf(p, { [read.ref]: { own: read.own, total: spread } }));
         for (const [which, got] of outputs(fits)) {
           const refs = r[which];
           const without = base[which];
