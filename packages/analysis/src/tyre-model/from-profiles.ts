@@ -167,6 +167,27 @@ export function usableLifeOf(view: DeepReadonly<AsOfView>, car: CarId, compound:
   return lifeOfSets(view, car, (s) => noiseOf(s) === compound);
 }
 
+/**
+ * The game's usable life of `compound` for the race, as the race model's build context reads it (simulator switch GX3;
+ * C43): the first of the `slots` car slots with a set of it (`usableLifeOf`, used sets included); else as the
+ * projection's newest lap with a set of it recorded it (a compound no set in view shows, ruling B a); else
+ * `unknown('notReceived')`, never 0 (C3).
+ */
+export function raceUsableLifeOf(view: DeepReadonly<AsOfView>, compound: NoiseCompound, slots: number): Known<number> {
+  for (let k = 0; k < slots; k++) {
+    const life = usableLifeOf(view, k as CarId, compound);
+    if (life.known) return life;
+  }
+  const laps = view.history.laps;
+  for (let i = laps.length - 1; i >= 0; i--) {
+    const sets = laps[i]?.tyreSets;
+    if (sets?.known !== true) continue;
+    const set = sets.value.find((s) => noiseOf(s) === compound && s.usableLifeLaps > 0);
+    if (set !== undefined) return known(set.usableLifeLaps, sets.at);
+  }
+  return unknown('notReceived');
+}
+
 const CORNERS = ['fl', 'fr', 'rl', 'rr'] as const;
 const EVEN: Corners<number> = { fl: 1, fr: 1, rl: 1, rr: 1 };
 

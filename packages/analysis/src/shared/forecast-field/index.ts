@@ -56,7 +56,7 @@ import { tyreLifeCalculator } from '../../tyre-life/calculator.ts';
 import { TYRE_LIFE, tyreLifeAsOf } from '../../tyre-life/index.ts';
 import { tyreModelAsOf, tyreModelCalculator } from '../../tyre-model/calculator.ts';
 import { TYRE_MODEL_CONFIG } from '../../tyre-model/config.ts';
-import { cornerShareOf, usableLifeOf } from '../../tyre-model/from-profiles.ts';
+import { cornerShareOf, raceUsableLifeOf } from '../../tyre-model/from-profiles.ts';
 import { TYRE_MODEL } from '../../tyre-model/id.ts';
 import { worstWearRate } from '../../tyre-model/index.ts';
 import { WEEKEND_PACE, weekendPaceAsOf, weekendPaceCalculator } from '../../weekend-pace/index.ts';
@@ -144,31 +144,20 @@ type ModelParts = Required<Pick<StartingPoint, 'model' | 'points' | 'roles' | 'c
 const FUTURE_STRETCH_END_FRACTION = 0;
 
 /**
- * The build context (plain, fixed for the race; P1): the game's usable life per compound (`tyre-model`'s `usableLifeOf`,
- * from the first car slot with a set of it, used sets included; else as the projection's newest lap with a set of it
- * recorded it; `null` where neither shows one), the track file's hazard,
+ * The build context (plain, fixed for the race; P1): the game's usable life per compound (`tyre-model`'s
+ * `raceUsableLifeOf`, C43; `null` where it is unknown), the track file's hazard,
  * the race's laps, the pass curve's slope, cap and factors (race-interaction's config, C47), per car slot its corner
  * shares (`tyre-model`'s `cornerShareOf`, R90) and grid slot (`gridSlotsOf`, R92, B6: `grid` the order before lights
  * out), the AI difficulty and the lobby's safety-car setting, the wet values (`wetParamsOf`, R92) and the wear limit
  * (`tyre-model`'s `limitPct`, B8).
  */
 function modelContextOf(view: AsOfView, lapsTotal: number, slots: number, grid: readonly CarId[] | null): ModelContext {
-  const usableLifeLaps = Object.fromEntries(NOISE_COMPOUNDS.map((c) => [c, null])) as Record<NoiseCompound, number | null>;
-  for (const c of NOISE_COMPOUNDS) {
-    for (let k = 0; k < slots && usableLifeLaps[c] === null; k++) {
-      const life = usableLifeOf(view, k as CarId, c);
-      if (life.known) usableLifeLaps[c] = life.value;
-    }
-  }
-  // a compound no set in view shows (ruling B a, as its tyre role): the game's usable life as the newest lap's sets gave it
-  const laps = view.history.laps;
-  for (let i = laps.length - 1; i >= 0 && NOISE_COMPOUNDS.some((c) => usableLifeLaps[c] === null); i--) {
-    const sets = laps[i]?.tyreSets;
-    if (sets?.known !== true) continue;
-    for (const s of sets.value) {
-      if (isNoiseCompound(s.visualCompound) && usableLifeLaps[s.visualCompound] === null && s.usableLifeLaps > 0) usableLifeLaps[s.visualCompound] = s.usableLifeLaps;
-    }
-  }
+  const usableLifeLaps = Object.fromEntries(
+    NOISE_COMPOUNDS.map((c) => {
+      const life = raceUsableLifeOf(view, c, slots);
+      return [c, life.known ? life.value : null];
+    }),
+  ) as Record<NoiseCompound, number | null>;
   const track = view.track.known ? view.track.value : undefined;
   const hazard = track?.defaults.hazard;
   const { level: _level, ...passCurve } = defaultCurve(interactionConfigOf(view.config));
