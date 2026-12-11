@@ -17,7 +17,8 @@ import { rejoinCalculator } from '../../src/rejoin/calculator.ts';
 import { REJOIN, REJOIN_CONFIG, type Rejoin, type RejoinAt, type RejoinOutput } from '../../src/rejoin/index.ts';
 import { guardedQuick } from '../situated.ts';
 import { loadUnitFolders } from '../units.ts';
-import { FIELD, INSUFFICIENT, NOT_APPLICABLE, NOW, rejoinCase, SOURCES, US, type Field, type RejoinCase } from './field.ts';
+import { STOP_COST } from '../../src/stop-cost/index.ts';
+import { FIELD, INSUFFICIENT, LANE_RESOLUTIONS, NOT_APPLICABLE, NOW, rejoinCase, US, type Field, type RejoinCase } from './field.ts';
 
 const calc = guardedQuick(rejoinCalculator);
 
@@ -68,13 +69,15 @@ const ghostOf = (rows: readonly CrossingRow[]): CrossingRow => {
 };
 
 describe('rejoin calculator', () => {
-  it('is the quick analysis `rejoin` on every frame (SP4.3d1 Task 7), over gaps, pit-loss, the weekend phase, car activity and car status', () => {
+  it('is the quick analysis `rejoin` on every frame (SP4.3d1 Task 7), over gaps, stop-cost, the weekend phase, car activity and car status', () => {
     expect(rejoinCalculator.id).toBe(REJOIN);
     expect(rejoinCalculator.kind).toBe('quick');
     expect(rejoinCalculator.cadence).toBe('frame');
     expect(rejoinCalculator.reads).toEqual(
-      expect.arrayContaining([{ calculator: GAPS }, { calculator: PIT_LOSS }, 'spans:weekend-phase', 'spans:car-activity-race', 'spans:car-status']),
+      expect.arrayContaining([{ calculator: GAPS }, { calculator: STOP_COST }, 'spans:weekend-phase', 'spans:car-activity-race', 'spans:car-status']),
     );
+    // the loss is stop-cost's (C43, simulator switch Task F): pit-loss's blend is no longer read
+    expect(rejoinCalculator.reads).not.toContainEqual({ calculator: PIT_LOSS });
   });
 
   it("the ghost lines' input: the gaps output, each condition's loss, our cars and `ghostLaps`", () => {
@@ -144,7 +147,7 @@ describe('rejoin calculator', () => {
   });
 
   // 3
-  it("SC 9 800 and VSC 13 100 from pit-loss: rejoin P7 and P8, each condition with pit-loss's loss and source", () => {
+  it("SC 9 800 and VSC 13 100 from stop-cost: rejoin P7 and P8, each condition with its loss and the lane value's source", () => {
     const r = rejoinOf(outputOf());
     expect(r.conditions.vsc.rejoinPosition).toMatchObject({ known: true, value: 8 });
     expect(r.conditions.sc.rejoinPosition).toMatchObject({ known: true, value: 7 });
@@ -152,7 +155,7 @@ describe('rejoin calculator', () => {
     expect(r.conditions.sc.lossMs).toMatchObject({ known: true, value: 9_800 });
     for (const c of CONDITIONS) {
       expect(r.conditions[c].condition).toBe(c);
-      expect(r.conditions[c].lossSource).toEqual(SOURCES[c]);
+      expect(r.conditions[c].lossSource).toMatchObject({ kind: 'profile', value: LANE_RESOLUTIONS[c] });
     }
     // SC: t of car 6 −6 700, car 7 +2 200: the ghost right behind car 6
     expect(ids(valueOf(r.conditions.sc.order))).toEqual([4, 5, 6, 'ghost', 7, 8, 9]);

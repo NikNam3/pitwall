@@ -1,6 +1,7 @@
 // The `pit-loss` feature (race model Plan 2 Task E2; C42, C62a, C63; M1, M8): its estimators, per estimator M8's round
-// and refined calculators with the row's live tags, the unit's `pit-loss-refined`, and today's calculator, entries,
-// config and priors; no topic. Checked against the unit's declared estimators, no pinned list.
+// and refined calculators with the row's live tags, the unit's `pit-loss-refined`, and today's calculator (its stops'
+// observations), entries and config; no topic, no priors (simulator switch Task F: the blend and its `definePriors` go,
+// `stop-cost` owns the loss, C43). Checked against the unit's declared estimators, no pinned list.
 import { PIT_LOSS_ENTRIES, PIT_LOSS_ESTIMATORS, PIT_LOSS_REFINED, refinedId, roundId } from '@pitwall/analysis';
 import { describe, expect, it } from 'vitest';
 import pitLoss from '../../../src/features/pit-loss/register.ts';
@@ -19,6 +20,10 @@ describe('pit-loss feature', () => {
     expect(ids).toEqual(expect.arrayContaining([PIT_LOSS_REFINED, 'pit-loss']));
     expect(pitLoss.topics).toEqual([]);
     expect(pitLoss.entries).toBe(PIT_LOSS_ENTRIES);
+  });
+
+  it('registers no priors: the loss blend is gone, stop-cost owns the loss', () => {
+    expect(pitLoss.priors ?? []).toEqual([]);
   });
 
   it("each refined:<id> runs on the row's live tags, pitStops and miniSectors, and on profiles", () => {
