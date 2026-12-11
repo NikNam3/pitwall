@@ -115,7 +115,7 @@ const PAIRS: readonly Pair[] = [
     cases: [
       {
         what: 'the race from lap 1',
-        wrapper: () => k(raceHazardFromProfiles(asOfNow(VIEW)), (h) => ({ byLap: h.byLap, durationLaps: h.durationLaps })),
+        wrapper: () => k(raceHazardFromProfiles(asOfNow(VIEW), 'live'), (h) => ({ byLap: h.byLap, durationLaps: h.durationLaps })),
         from: () => k(hazardTableFrom(M, ROLES, contextFor(carId(0))), (h) => ({ byLap: h.byLap, durationLaps: h.durationLaps })),
       },
     ],
