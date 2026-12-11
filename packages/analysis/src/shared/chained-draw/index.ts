@@ -3,8 +3,23 @@
 // session deviation from R35's posterior, its kind-1 level that deviation minus the term's drawn members (math §12 as
 // amended, R81). `chainedInput` builds what a race draws from the view; `drawRace` draws one race from its injected
 // generator (C2). Its moments are `chainCovariance`'s (M2b) over both layers.
-import { isPerRaceLength, known, type Association, type ChainedValue, type EntryKey, type Known, type LevelDraw, type ProfileId, type ProfileValue, type RaceLength, type ValueRef } from '@pitwall/domain';
-import type { AsOfView, DeepReadonly, Dependency, EngineView, Estimator, Rng } from '@pitwall/engine/readers';
+import {
+  isDeferred,
+  isPerRaceLength,
+  known,
+  type Association,
+  type ChainedValue,
+  type DrawScale,
+  type EntryDeclaration,
+  type EntryKey,
+  type Known,
+  type LevelDraw,
+  type ProfileId,
+  type ProfileValue,
+  type RaceLength,
+  type ValueRef,
+} from '@pitwall/domain';
+import type { AsOfView, DeepReadonly, Dependency, Estimator, Rng } from '@pitwall/engine/readers';
 import { entryOf } from '../entries/index.ts';
 import { levelPosterior, termMembersOf } from '../estimation/chain.ts';
 import { rateLevel } from '../estimation/index.ts';
@@ -12,10 +27,9 @@ import { refinedId, type LiveOutput } from '../refine/index.ts';
 
 /**
  * The scale a value and its levels are drawn on (R93, math §12): `log` a positive quantity (range from 0, learned value
- * above 0), `logit` a share, `linear` every other. Type-only stub of the test phase: `ChainedValue` and `LevelDraw`
- * gain it (supervisor-owned, `packages/domain/src/forecast.ts`).
+ * above 0), `logit` a share, `linear` every other. The domain's type (`ChainedValue.scale`, `LevelDraw.scale`).
  */
-export type DrawScale = 'log' | 'logit' | 'linear';
+export type { DrawScale } from '@pitwall/domain';
 
 /** What one race's draw reads: the learned values in chain order, then the levels (math §12). */
 export type ChainedInput = { values: ChainedValue[]; levels: LevelDraw[] };
@@ -67,7 +81,27 @@ const roleProfiles = (a: DeepReadonly<Association>): ProfileId[] => {
   return [...out];
 };
 
-/** A held known value as the draw reads it; undefined where the snapshot holds none. */
+/**
+ * Whether a ref is deferred (R31, R57; R92): an inter or wet value, or a deferred key, read as a point at its declared
+ * default and never drawn (review N6). A key no unit declares is not.
+ */
+const isDeferredRef = (ref: ValueRef): boolean => {
+  const [profile, key] = splitRef(ref);
+  const e = entryOf(rootOf(key));
+  return e !== undefined && isDeferred(e, profile, key);
+};
+
+/**
+ * The scale a value is drawn on (R93, math §12): a share (unit `share`) with v̂ in (0, 1) on the logit, a positive
+ * quantity (its range from 0 or above) with v̂ > 0 on the log, every other linear.
+ */
+const scaleOf = (e: EntryDeclaration | undefined, v: number): DrawScale => {
+  if (e === undefined) return 'linear';
+  if (e.unit === 'share') return v > 0 && v < 1 ? 'logit' : 'linear';
+  return e.range[0] >= 0 && v > 0 ? 'log' : 'linear';
+};
+
+/** A held known value as the draw reads it, with its scale and linear total spread (R93); undefined where the snapshot holds none. */
 const chainedOf = (values: Values, ref: ValueRef): ChainedValue | undefined => {
   const [profile, key] = splitRef(ref);
   const byKey = Object.hasOwn(values, profile) ? values[profile] : undefined;
@@ -80,6 +114,8 @@ const chainedOf = (values: Values, ref: ValueRef): ChainedValue | undefined => {
     df: v.df,
     sensitivities: { ...v.sensitivities },
     ...(v.block !== undefined && { block: { id: v.block.id, covariance: { ...v.block.covariance } } }),
+    scale: scaleOf(entryOf(rootOf(key)), v.value.value),
+    total: v.total,
   };
 };
 
@@ -134,14 +170,15 @@ export const chainedReads = (estimators: readonly Estimator<unknown>[]): Depende
  * `termMembers`) are values of these profiles, so all of them are drawn. The levels: each estimator's refined output
  * (`refined:<id>`), `levels` for this session (`'live'`), `nextLevels` for the next one (`'next'`, the planning pass;
  * review P3), their observations' reads at the race's setting. A unit calling it declares `chainedReads(estimators)`.
+ *
+ * The as-of form (review A17): the setting is `view.fixed`'s (a planning round's assumed race-length setting in
+ * `asOfEnded`). Each value carries its scale and its linear total spread (R93). Deferred refs (R31, R57; R92) are left
+ * out: a drawn value reading one reads it as its fixed input (review N6).
  */
-// The test phase's type-only widening (simulator switch Task A, review A17): the implement phase takes the as-of view
-// only, its setting from `view.fixed`.
-export function chainedInput(asOf: DeepReadonly<AsOfView> | DeepReadonly<EngineView>, estimators: readonly Estimator<unknown>[], target: 'live' | 'next' = 'live'): Known<ChainedInput> {
-  const view = asOf as DeepReadonly<EngineView>;
+export function chainedInput(view: DeepReadonly<AsOfView>, estimators: readonly Estimator<unknown>[], target: 'live' | 'next' = 'live'): Known<ChainedInput> {
   if (!view.profiles.known) return view.profiles;
   const values = view.profiles.value.values as Values;
-  const rl = view.live.session.settings.raceLength;
+  const rl = view.fixed.raceLength;
   const levels: LevelDraw[] = [];
   const levelRefs = new Set<ValueRef>();
   for (const e of estimators) {
@@ -170,7 +207,7 @@ export function chainedInput(asOf: DeepReadonly<AsOfView> | DeepReadonly<EngineV
   for (let i = 0; i < queue.length; i++) {
     const ref = queue[i] as ValueRef;
     if (found.has(ref) || missing.has(ref)) continue;
-    const c = chainedOf(values, ref);
+    const c = isDeferredRef(ref) ? undefined : chainedOf(values, ref);
     if (c === undefined) {
       missing.add(ref);
       continue;
@@ -179,7 +216,9 @@ export function chainedInput(asOf: DeepReadonly<AsOfView> | DeepReadonly<EngineV
     queue.push(...(Object.keys(c.sensitivities) as ValueRef[]));
     if (c.block !== undefined) queue.push(...(Object.keys(c.block.covariance) as ValueRef[]));
   }
-  return known({ values: chainOrder([...found.values()]), levels }, 0);
+  // each level moves its value on that value's scale (R93); a level naming no drawn value is linear
+  const scaled = levels.map((l) => ({ ...l, scale: found.get(l.ref)?.scale ?? 'linear' }));
+  return known({ values: chainOrder([...found.values()]), levels: scaled }, 0);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -213,9 +252,47 @@ type Plan = {
   inBlock: Int32Array;
   blocks: { members: Int32Array; chol: Float64Array; df: number }[];
   levels: (NormalLevel | RateLevel)[];
+  /** Per value its scale (R93): `LINEAR`, `LOG` or `LOGIT`; per log or logit value `k = σ_w / σ_lin`, ½ σ_w² (log) and logit(v̂) (logit). */
+  scale: Int8Array;
+  k: Float64Array;
+  half: Float64Array;
+  centre: Float64Array;
+  /** Per level the scale of the value it moves (its own `scale`, else its value's). */
+  levelScale: Int8Array;
   /** Per output ref: its value's index (−1: none), its level's index (−1: none), whether its level is a count level. */
   outValue: Int32Array;
   outLevel: Int32Array;
+};
+
+const LINEAR = 0;
+const LOG = 1;
+const LOGIT = 2;
+
+const scaleCode = (s: DrawScale | undefined): number => (s === 'log' ? LOG : s === 'logit' ? LOGIT : LINEAR);
+
+/** The logistic function, without overflow for large |x|. */
+const logistic = (x: number): number => {
+  if (x >= 0) return 1 / (1 + Math.exp(-x));
+  const e = Math.exp(x);
+  return e / (1 + e);
+};
+
+const logit = (p: number): number => Math.log(p / (1 - p));
+
+/**
+ * A log or logit value's constants (R93, math §12). Log: `σ_w² = log(1 + (σ_lin / v̂)²)`, `k = σ_w / σ_lin` (its limit
+ * 1 / v̂ at σ_lin = 0), the draw `v̂ · exp(k · x − ½ σ_w²)`. Logit: the same rule on the logit, `k` the logit's slope at
+ * v̂, `1 / (v̂ (1 − v̂))`, the draw `logistic(logit v̂ + k · x)`. A value whose v̂ lies outside its scale's domain is
+ * drawn linear.
+ */
+const scaleConstants = (scale: number, vHat: number, sigmaLin: number): { scale: number; k: number; half: number; centre: number } => {
+  if (scale === LOG && vHat > 0) {
+    if (!(sigmaLin > 0)) return { scale, k: 1 / vHat, half: 0, centre: 0 };
+    const sw2 = Math.log1p((sigmaLin / vHat) ** 2);
+    return { scale, k: Math.sqrt(sw2) / sigmaLin, half: sw2 / 2, centre: 0 };
+  }
+  if (scale === LOGIT && vHat > 0 && vHat < 1) return { scale, k: 1 / (vHat * (1 - vHat)), half: 0, centre: logit(vHat) };
+  return { scale: LINEAR, k: 1, half: 0, centre: 0 };
 };
 
 const plans = new WeakMap<ChainedInput, Plan>();
@@ -301,6 +378,17 @@ const compile = (input: ChainedInput): Plan => {
   const own = new Float64Array(nv);
   const df = new Float64Array(nv);
   const mean = new Float64Array(nv);
+  const scale = new Int8Array(nv);
+  const k = new Float64Array(nv);
+  const half = new Float64Array(nv);
+  const centre = new Float64Array(nv);
+  input.values.forEach((v, i) => {
+    const c = scaleConstants(scaleCode(v.scale), v.value, v.total ?? v.own);
+    scale[i] = c.scale;
+    k[i] = c.k;
+    half[i] = c.half;
+    centre[i] = c.centre;
+  });
   input.values.forEach((v, i) => {
     const idx: number[] = [];
     const s: number[] = [];
@@ -398,6 +486,13 @@ const compile = (input: ChainedInput): Plan => {
     return { rate: false, c, vIdx: Int32Array.from(v.keys()), vA: Float64Array.from(v.values()), lIdx: Int32Array.from(lv.keys()), lA: Float64Array.from(lv.values()), sd: Math.sqrt(variance), nu: l.nu };
   });
   const refs = [...input.values.map((v) => v.ref), ...input.levels.filter((l) => !valueIndex.has(l.ref)).map((l) => l.ref)];
+  const levelScale = Int8Array.from(
+    input.levels.map((l) => {
+      const vi = valueIndex.get(l.ref);
+      // a log or logit level only where its value is drawn on that scale (its constants hold v̂'s domain)
+      return vi === undefined ? LINEAR : l.scale === undefined ? (scale[vi] as number) : scaleCode(l.scale) === scale[vi] ? (scale[vi] as number) : LINEAR;
+    }),
+  );
   return {
     refs,
     nv,
@@ -410,6 +505,11 @@ const compile = (input: ChainedInput): Plan => {
     inBlock,
     blocks,
     levels,
+    scale,
+    k,
+    half,
+    centre,
+    levelScale,
     outValue: Int32Array.from(refs.map((r) => valueIndex.get(r) ?? -1)),
     outLevel: Int32Array.from(refs.map((r) => levelIndex.get(r) ?? -1)),
   };
@@ -462,6 +562,10 @@ const sampler = (rng: Rng) => {
  * only by earlier levels' draws, ruling Q1), drawn as the posterior mean plus its posterior sd times a Student-t (its
  * ν) of unit variance; the level `D − Σ c δ_m`, so the term's value is R35's draw whatever layer 1 drew and the moments
  * are `chainCovariance`'s. A count level on the log-rate through `rateLevel`, given the drawn reads.
+ *
+ * Scales (R93, math §12): a log-scale value is drawn `v̂ · exp(w − ½ σ_w²)`, `w = (σ_w / σ_lin) · (Σ s·δ + σ_own · z)`,
+ * `z` normal (log-normal, moment-matched, mean v̂); a share by the same rule on the logit; the deviation `δ` handed on to
+ * later values and level members is `draw − v̂`, in the entry's unit; their levels combine on their scale (`withLevel`).
  */
 export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
   const p = planOf(input);
@@ -477,14 +581,17 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
     for (let i = 0; i < m; i++) {
       let s = 0;
       for (let k = 0; k <= i; k++) s += (b.chol[i * m + k] as number) * (z[k] as number);
-      eps[b.members[i] as number] = s * t;
+      const member = b.members[i] as number;
+      // a log or logit member's z is normal (R93); the block's t mixing factor acts on its linear members
+      eps[member] = p.scale[member] === LINEAR ? s * t : s;
     }
   }
   for (let i = 0; i < nv; i++) {
     if (p.inBlock[i] !== -1) continue;
     const own = p.own[i] as number;
-    eps[i] = own === 0 ? 0 : own * normal() * tScale(p.df[i] as number);
+    eps[i] = own === 0 ? 0 : p.scale[i] === LINEAR ? own * normal() * tScale(p.df[i] as number) : own * normal();
   }
+  // each value's deviation from v̂ in its entry's unit (R93: a log or logit value's draw − v̂), in chain order
   const delta = new Float64Array(nv);
   for (let o = 0; o < nv; o++) {
     const i = p.order[o] as number;
@@ -492,7 +599,13 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
     const idx = p.sIdx[i] as Int32Array;
     const s = p.sVal[i] as Float64Array;
     for (let k = 0; k < idx.length; k++) d += (s[k] as number) * (delta[idx[k] as number] as number);
-    delta[i] = d;
+    const sc = p.scale[i] as number;
+    if (sc === LINEAR) delta[i] = d;
+    else {
+      const vHat = p.mean[i] as number;
+      const w = (p.k[i] as number) * d;
+      delta[i] = (sc === LOG ? vHat * Math.exp(w - (p.half[i] as number)) : logistic((p.centre[i] as number) + w)) - vHat;
+    }
   }
   // layer 2
   const nl = p.levels.length;
@@ -520,10 +633,23 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
     const v = vi === -1 ? 0 : (p.mean[vi] as number) + (delta[vi] as number);
     if (li === -1) out[r] = v;
     else if (vi === -1) out[r] = level[li] as number;
-    else out[r] = (p.levels[li] as NormalLevel | RateLevel).rate ? v * Math.exp(level[li] as number) : v + (level[li] as number);
+    else out[r] = withLevel(p, vi, li, v, level[li] as number);
   }
   return out;
 }
+
+/**
+ * A drawn value `v` with its level `x` (R43, R93): a count level multiplies, `v · exp(x)`; a log-scale value's level
+ * `v · exp(x / v̂)`; a share's on the logit, `logistic(logit v + x / (v̂ (1 − v̂)))`; every other adds.
+ */
+const withLevel = (p: Plan, vi: number, li: number, v: number, x: number): number => {
+  if ((p.levels[li] as NormalLevel | RateLevel).rate) return v * Math.exp(x);
+  const sc = p.levelScale[li] as number;
+  if (sc === LINEAR) return v + x;
+  const vHat = p.mean[vi] as number;
+  if (sc === LOG) return v * Math.exp(x / vHat);
+  return logistic(logit(v) + x / (vHat * (1 - vHat)));
+};
 
 /**
  * A count level's draw on the log-rate (R43; R35 linearised as `rateSessionValue`, ruling C): each session's events over

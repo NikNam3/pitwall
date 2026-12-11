@@ -1,29 +1,272 @@
-// The race model's one source of values (simulator switch Task A; math §12; R92, R93; C39, C43, C50, C51): per role
-// profile and entry key the value at the race's setting, over plain data. Type-only stub of the test phase: the
-// implement phase replaces every declaration below with its body.
-import type { EntryKey, Known, ModelRoles, PointValues, ProfileId, RaceLength, ValueRef } from '@pitwall/domain';
-import type { AsOfView, CalculatorId, DeepReadonly, Dependency, Estimator } from '@pitwall/engine/readers';
+// The race model's one source of values (simulator switch Task A; math §12; R92, R93; C3, C39, C43, C50, C51, C62c):
+// `pointValuesOf` takes every value the builder reads from the per-estimator refined outputs (`refined:<id>`: `live` in
+// a race, `next` in planning, review A5), at the race's setting, as plain data a job's worker rebuilds its source from;
+// `modelValuesOf` reads them back (`valueAt` over plain data); `drawnModelValues` lays one race's chained draw over
+// them; `rolesOf` names the profile of every role per car slot. Every refined value already carries its levels: no
+// reader adds a level term (Plan 2 consumer rule).
+import {
+  ActualCompound,
+  actualCompoundFromCode,
+  carId,
+  isPerRaceLength,
+  known,
+  profileKindOf,
+  unknown,
+  type EntryKey,
+  type Known,
+  type ModelRoles,
+  type NoiseCompound,
+  type PointValues,
+  type ProfileId,
+  type ProfileKind,
+  type ProfilesView,
+  type RaceLength,
+  type ValueRef,
+} from '@pitwall/domain';
+import { chainOrder, driverRoleNow, profileFor, type AsOfView, type CalculatorId, type DeepReadonly, type Dependency, type Estimator } from '@pitwall/engine/readers';
+import { CAR_PACE_ESTIMATORS } from '../../car-pace/estimators.ts';
+import { CAR_PACE_REFINED } from '../../car-pace/refined.ts';
+import { DRIVER_PACE_ESTIMATORS } from '../../driver-pace/estimators.ts';
+import { DRIVER_PACE_REFINED } from '../../driver-pace/refined.ts';
+import { FUEL_ESTIMATORS } from '../../fuel/estimators.ts';
+import { FUEL_REFINED } from '../../fuel/refined.ts';
+import { IMPERFECTION_ESTIMATORS } from '../../imperfection/estimators.ts';
+import { IMPERFECTION_REFINED } from '../../imperfection/refined.ts';
+import { INCIDENT_RATES_ESTIMATORS } from '../../incident-rates/estimators.ts';
+import { INCIDENT_RATES_REFINED } from '../../incident-rates/refined.ts';
+import { PIT_LOSS_ESTIMATORS } from '../../pit-loss/estimators.ts';
+import { PIT_LOSS_REFINED } from '../../pit-loss/refined.ts';
+import { PIT_STOP_ESTIMATORS } from '../../pit-stop/estimators.ts';
+import { PIT_STOP_REFINED } from '../../pit-stop/refined.ts';
+import { RACE_HAZARD_ESTIMATORS } from '../../race-hazard/estimators.ts';
+import { RACE_HAZARD_REFINED } from '../../race-hazard/refined.ts';
+import { RACE_INTERACTION_ESTIMATORS } from '../../race-interaction/estimators.ts';
+import { RACE_INTERACTION_REFINED } from '../../race-interaction/refined.ts';
+import { RACE_START_ESTIMATORS } from '../../race-start/estimators.ts';
+import { RACE_START_REFINED } from '../../race-start/refined.ts';
+import { SESSION_LEVELS_ESTIMATORS } from '../../session-levels/estimators.ts';
+import { SESSION_LEVELS_REFINED } from '../../session-levels/refined.ts';
+import { TRACK_EVOLUTION_ESTIMATORS } from '../../track-evolution/estimators.ts';
+import { TRACK_EVOLUTION_REFINED } from '../../track-evolution/refined.ts';
+import { TYRE_PACE_ESTIMATORS } from '../../tyre-pace/estimators.ts';
+import { TYRE_PACE_REFINED } from '../../tyre-pace/refined.ts';
+import { TYRE_WARMUP_ESTIMATORS } from '../../tyre-warmup/estimators.ts';
+import { TYRE_WARMUP_REFINED } from '../../tyre-warmup/refined.ts';
+import { WEAR_FACTORS_ESTIMATORS } from '../../wear-factors/estimators.ts';
+import { WEAR_FACTORS_REFINED } from '../../wear-factors/refined.ts';
+import { WEAR_TERMS_ESTIMATORS } from '../../wear-terms/estimators.ts';
+import { WEAR_TERMS_REFINED } from '../../wear-terms/refined.ts';
+import { entryOf } from '../entries/index.ts';
+import { FORECAST_FIELD_CONFIG } from '../forecast-field/config.ts';
+import { isHumanDriver } from '../human-driver.ts';
+import { refinedId, type LiveOutput } from '../refine/index.ts';
 
 /** A source of values: profile `profile`'s value of `key` at setting `rl` (`<key>#<rl>` for a per-setting entry, else the pooled key). */
 export type ModelValues = { read(profile: ProfileId, key: EntryKey, rl: RaceLength | 'unknown'): Known<number> };
 
-/** The `*-refined` aggregates the race model reads. */
-export declare const MODEL_REFINED: readonly CalculatorId[];
+/** The `*-refined` aggregates the race model reads (wet-pace never: `wetParamsOf` holds its place, R92). */
+export const MODEL_REFINED: readonly CalculatorId[] = [
+  SESSION_LEVELS_REFINED,
+  TRACK_EVOLUTION_REFINED,
+  CAR_PACE_REFINED,
+  DRIVER_PACE_REFINED,
+  TYRE_PACE_REFINED,
+  TYRE_WARMUP_REFINED,
+  WEAR_FACTORS_REFINED,
+  WEAR_TERMS_REFINED,
+  FUEL_REFINED,
+  RACE_START_REFINED,
+  IMPERFECTION_REFINED,
+  INCIDENT_RATES_REFINED,
+  RACE_INTERACTION_REFINED,
+  PIT_LOSS_REFINED,
+  PIT_STOP_REFINED,
+  RACE_HAZARD_REFINED,
+];
 
-/** The units' estimator lists, concatenated: `chainedInput`'s argument. */
-export declare const MODEL_ESTIMATORS: readonly Estimator<unknown>[];
+/** The estimators of `MODEL_REFINED`'s units, concatenated in chain order (`chainOrder`): `chainedInput`'s argument. */
+export const MODEL_ESTIMATORS: readonly Estimator<unknown>[] = chainOrder([
+  ...SESSION_LEVELS_ESTIMATORS,
+  ...TRACK_EVOLUTION_ESTIMATORS,
+  ...CAR_PACE_ESTIMATORS,
+  ...DRIVER_PACE_ESTIMATORS,
+  ...TYRE_PACE_ESTIMATORS,
+  ...TYRE_WARMUP_ESTIMATORS,
+  ...WEAR_FACTORS_ESTIMATORS,
+  ...WEAR_TERMS_ESTIMATORS,
+  ...FUEL_ESTIMATORS,
+  ...RACE_START_ESTIMATORS,
+  ...IMPERFECTION_ESTIMATORS,
+  ...INCIDENT_RATES_ESTIMATORS,
+  ...RACE_INTERACTION_ESTIMATORS,
+  ...PIT_LOSS_ESTIMATORS,
+  ...PIT_STOP_ESTIMATORS,
+  ...RACE_HAZARD_ESTIMATORS,
+]);
 
-/** Every ref the builder reads, from the per-estimator `refined:<id>` outputs' `live` or `next`. */
-export declare function pointValuesOf(view: DeepReadonly<AsOfView>, roles: ModelRoles, target: 'live' | 'next'): Known<PointValues>;
+/** What a caller of `pointValuesOf` and `rolesOf` declares (C41): every model estimator's refined output, the decisions (profiles), the session (its setting, its sets), the car-driver spans. */
+export const modelReads: Dependency[] = [...MODEL_ESTIMATORS.map((e) => ({ calculator: refinedId(e.id) })), 'decisions', 'session', 'spans:car-driver'];
 
-/** `valueAt` over plain data. */
-export declare function modelValuesOf(points: PointValues): ModelValues;
+// ---------------------------------------------------------------------------------------------------------------------
+// The point values
 
-/** One race's drawn values over the points: a drawn ref wins, every other reads its point. */
-export declare function drawnModelValues(points: PointValues, refs: readonly ValueRef[], draw: Float64Array): ModelValues;
+/** The population profiles: every run reads them (C62c), whatever the roles. */
+const POPULATION_KINDS: ReadonlySet<ProfileKind> = new Set(['trackPopulation', 'carPopulation', 'tyrePopulation', 'aiPopulation', 'driverDefaults']);
 
-/** The profile each role names per car slot (`profileFor`; a car without an open car-driver span by `isHumanDriver`, R55). */
-export declare function rolesOf(view: DeepReadonly<AsOfView>): Known<ModelRoles>;
+/** The entry a held key belongs to: its key without `#<rl>`. */
+const rootOf = (key: EntryKey): EntryKey => {
+  const hash = key.indexOf('#');
+  return hash < 0 ? key : key.slice(0, hash);
+};
 
-/** What a caller of `pointValuesOf` and `rolesOf` declares (C41). */
-export declare const modelReads: Dependency[];
+/**
+ * Whether a session at setting `rl` reads held key `key` (R68): a key without a setting, or a copy at `rl` (`<key>#<rl>`
+ * and its generated spreads, `<key>#<rl>.<suffix>`); never another setting's copy.
+ */
+const atSetting = (key: EntryKey, rl: RaceLength | 'unknown'): boolean => {
+  const hash = key.indexOf('#');
+  if (hash < 0) return true;
+  const rest = key.slice(hash + 1);
+  const dot = rest.indexOf('.');
+  return (dot < 0 ? rest : rest.slice(0, dot)) === rl;
+};
+
+/** The profiles the roles name (C62c): the track, each car, AI driver, human role and tyre. */
+const roleProfiles = (roles: DeepReadonly<ModelRoles>): Set<ProfileId> => {
+  const out = new Set<ProfileId>([roles.track]);
+  for (const c of roles.cars) {
+    if (c === null) continue;
+    out.add(c.car);
+    out.add(c.human);
+    if (c.ai !== null) out.add(c.ai);
+  }
+  for (const t of Object.values(roles.tyres)) if (t !== null) out.add(t);
+  return out;
+};
+
+/**
+ * Every value the builder reads (math §12; R68, R92; review A5, A7, A8): per model estimator its refined output's `live`
+ * (`target` `'live'`, a race) or `next` (`'next'`, planning), of the profiles the roles name and of every population
+ * profile, each key without a setting and each copy at the roles' setting (`<key>#<rl>`). An estimator whose refined
+ * output is absent or unknown leaves its refs out, so they read unknown (C3; ruling Q3 a); an unknown value likewise.
+ * Plain (C50, C51). Unknown only without profiles (C3).
+ */
+export function pointValuesOf(view: DeepReadonly<AsOfView>, roles: DeepReadonly<ModelRoles>, target: 'live' | 'next'): Known<PointValues> {
+  if (!view.profiles.known) return view.profiles;
+  const named = roleProfiles(roles);
+  const wanted = (profile: ProfileId): boolean => named.has(profile) || POPULATION_KINDS.has(profileKindOf(profile));
+  const points: PointValues = {};
+  for (const e of MODEL_ESTIMATORS) {
+    const out = view.outputs.get(refinedId(e.id)) as Known<DeepReadonly<LiveOutput>> | undefined;
+    if (out === undefined || !out.known) continue;
+    const own = new Set(e.entries);
+    for (const [profile, byKey] of Object.entries(target === 'live' ? out.value.live : out.value.next)) {
+      if (!wanted(profile)) continue;
+      for (const [key, v] of Object.entries(byKey)) {
+        if (!own.has(rootOf(key)) || !atSetting(key, roles.raceLength) || !v.value.known) continue;
+        points[`${profile}|${key}`] = v.value.value;
+      }
+    }
+  }
+  return known(points, 0);
+}
+
+/** The ref a read of `key` at setting `rl` resolves to (R68): `<key>#<rl>` for a per-setting entry at a known setting, else the pooled key. */
+const refAt = (profile: ProfileId, key: EntryKey, rl: RaceLength | 'unknown'): ValueRef => {
+  if (rl === 'unknown' || key.includes('#')) return `${profile}|${key}`;
+  const e = entryOf(key);
+  return e !== undefined && isPerRaceLength(e) ? `${profile}|${key}#${rl}` : `${profile}|${key}`;
+};
+
+const NONE = unknown('notApplicable');
+
+/** `valueAt` over plain data: the point of `<key>#<rl>` for a per-setting entry, else of the pooled key; a ref no point holds unknown (C3). */
+export function modelValuesOf(points: DeepReadonly<PointValues>): ModelValues {
+  return {
+    read: (profile, key, rl) => {
+      const ref = refAt(profile, key, rl);
+      return Object.hasOwn(points, ref) ? known(points[ref] as number, 0) : NONE;
+    },
+  };
+}
+
+/** One race's values (math §12): a ref `drawRace` drew (`refs[i]` → `draw[i]`, `drawnRefs`' order) reads its draw, every other its point. */
+export function drawnModelValues(points: DeepReadonly<PointValues>, refs: readonly ValueRef[], draw: Float64Array): ModelValues {
+  const drawn = new Map<ValueRef, number>();
+  refs.forEach((r, i) => drawn.set(r, draw[i] as number));
+  const base = modelValuesOf(points);
+  return {
+    read: (profile, key, rl) => {
+      const d = drawn.get(refAt(profile, key, rl));
+      return d === undefined ? base.read(profile, key, rl) : known(d, 0);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The roles
+
+/** The game's code of each actual compound (`actualCompoundFromCode` inverted): the tyre role's key (C62c). */
+const CODE_OF: ReadonlyMap<ActualCompound, number> = new Map(
+  Array.from({ length: 32 }, (_, code) => [actualCompoundFromCode(code), code] as const).filter(([compound]) => compound !== ActualCompound.unknown),
+);
+
+/** A slick's visual compound. */
+type Slick = 'soft' | 'medium' | 'hard';
+
+/**
+ * The actual compound each slick (soft, medium, hard) is this session (ruling Q2 a): from the as-of view's sets
+ * (`fixed.setsNow`, in planning the qualifying's at its end, R92), the first set of that visual compound any car holds;
+ * none where no car holds one.
+ */
+const slickCompounds = (view: DeepReadonly<AsOfView>): Partial<Record<Slick, ActualCompound>> => {
+  const out: Partial<Record<Slick, ActualCompound>> = {};
+  for (const sets of view.fixed.setsNow ?? []) {
+    if (!sets.known) continue;
+    for (const s of sets.value.sets) {
+      const visual = s.visualCompound;
+      if ((visual === 'soft' || visual === 'medium' || visual === 'hard') && out[visual] === undefined && s.actualCompound !== ActualCompound.unknown) out[visual] = s.actualCompound;
+    }
+  }
+  return out;
+};
+
+/**
+ * The profile each role names per car slot (C62c, R55; review A18): the track; per slot its car (`null`: no car role),
+ * AI driver, human role (unassigned: `driver:defaults`) and the role driving now (its open car-driver span, else
+ * `isHumanDriver` by forecast-field's `unknownDriverIsHuman`); per compound its tyre profile (soft, medium, hard by the
+ * session's sets, the inter by compound 7, the wet by 8; `null` where none); the as-of view's setting. Plain (C50,
+ * C51). Unknown without profiles (C3).
+ */
+export function rolesOf(view: DeepReadonly<AsOfView>): Known<ModelRoles> {
+  if (!view.profiles.known) return view.profiles;
+  const profiles = view.profiles.value as DeepReadonly<ProfilesView>;
+  const a = profiles.association;
+  const { unknownDriverIsHuman } = FORECAST_FIELD_CONFIG.read(view);
+  const slots = Math.max(a.car.length, a.aiDriver.length, a.humanDriver.length);
+  const cars: ModelRoles['cars'] = Array.from({ length: slots }, (_, slot) => {
+    const car = carId(slot);
+    const carProfile = profileFor(profiles, { kind: 'car', car });
+    if (carProfile === null) return null;
+    const now = driverRoleNow(view as Parameters<typeof driverRoleNow>[0], car);
+    return {
+      car: carProfile,
+      ai: profileFor(profiles, { kind: 'aiDriver', car }),
+      human: profileFor(profiles, { kind: 'humanDriver', car }) ?? 'driver:defaults',
+      role: isHumanDriver(now ?? undefined, unknownDriverIsHuman) ? 'human' : 'ai',
+    };
+  });
+  const tyreOf = (compound: ActualCompound | undefined): ProfileId | null => {
+    const code = compound === undefined ? undefined : CODE_OF.get(compound);
+    return code === undefined ? null : profileFor(profiles, { kind: 'tyre', compound: code });
+  };
+  const slick = slickCompounds(view);
+  const tyres: Record<NoiseCompound, ProfileId | null> = {
+    soft: tyreOf(slick.soft),
+    medium: tyreOf(slick.medium),
+    hard: tyreOf(slick.hard),
+    inter: tyreOf(ActualCompound.inter),
+    wet: tyreOf(ActualCompound.wet),
+  };
+  return known({ track: profileFor(profiles, { kind: 'track' }) as ProfileId, cars, tyres, raceLength: view.fixed.raceLength }, 0);
+}

@@ -144,9 +144,20 @@ export function startedFromPitLane(source: ExclusionSource, carId: CarId, frame:
 /**
  * Each car's grid slot (R82, R92; review B6; C43, the one owner): after lights out the race's `grid` facts, a car in
  * the pit lane at the frame its fact describes (`startedFromPitLane`) a pit-lane starter (`null`); before them the
- * place of each car in `grid`, the order the caller gives (from 1). Type-only stub of the test phase.
+ * place of each car in `grid`, the order the caller gives (from 1; `gridOf` in planning, the race's order on the grid
+ * live); with neither, no slot. Reads the projection's grid facts and car-location spans, and the open ones where the
+ * view holds a situation.
  */
-export declare function gridSlotsOf(view: DeepReadonly<AsOfView>, grid: readonly CarId[] | null): Map<CarId, number | null>;
+export function gridSlotsOf(view: DeepReadonly<Pick<AsOfView, 'history'> & Partial<Pick<AsOfView, 'situation'>>>, grid: readonly CarId[] | null): Map<CarId, number | null> {
+  const out = new Map<CarId, number | null>();
+  const facts = view.history.grid;
+  if (facts.length > 0) {
+    for (const g of facts) out.set(g.carId, startedFromPitLane(view, g.carId, g.frame) ? null : g.slot);
+    return out;
+  }
+  (grid ?? []).forEach((car, i) => out.set(car, i + 1));
+  return out;
+}
 
 /**
  * What `timeLossExcludedOf` reads in a race (C41): the race's session-phase spans and car-location. In another weekend
