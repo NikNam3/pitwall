@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-11T02:53+01:00",
+ "updated": "2026-12-11T04:03+01:00",
  "branch": "race-model/switch",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -454,30 +454,32 @@
     {
      "id": "SW-A",
      "name": "Wet term, ModelValues, grid slots",
-     "state": "implement",
-     "updated": "2026-12-11T02:53+01:00"
+     "state": "merged",
+     "updated": "2026-12-11T04:03+01:00"
     },
     {
      "id": "SW-Q",
      "name": "Refined values as of a frame",
-     "state": "implement",
-     "updated": "2026-12-11T02:28+01:00"
+     "state": "merged",
+     "updated": "2026-12-11T03:42+01:00"
     },
     {
      "id": "SW-R",
      "name": "ratingGuess learned",
-     "state": "implement",
-     "updated": "2026-12-11T02:29+01:00"
+     "state": "test",
+     "updated": "2026-12-11T04:03+01:00"
     },
     {
      "id": "SW-K",
      "name": "No throw on unknown reads (C3)",
-     "state": "test"
+     "state": "implement",
+     "updated": "2026-12-11T02:53+01:00"
     },
     {
      "id": "SW-B",
      "name": "Builders, raceModelOf, stop laps",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T04:03+01:00"
     },
     {
      "id": "SW-C",
@@ -571,5 +573,5 @@
    ]
   }
  ],
- "eta": "Simulator switch running overnight (approved rev 4). Branch race-model/switch stays off main until the Euler run. Done: P0, P1, test phases of A, Q, R. Now: A, Q, R implement; K (an added fix: estimators that threw on tracks without a file lane loss) test."
+ "eta": "Simulator switch running overnight (approved rev 4). Branch race-model/switch stays off main until the Euler run. Merged into the branch: P0, P1, A, Q. Now: B tests, K implement, R test fix round. Next: wave 3 (C, D+T, F, G, W) once B merges."
 }
