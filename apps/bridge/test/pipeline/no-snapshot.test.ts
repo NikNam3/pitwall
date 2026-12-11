@@ -3,9 +3,13 @@
 // replay enters the empty snapshot at the record where its slots become known (every key its declared default, the start
 // association from its slots), built in memory, so the race model has values and the forecasts publish.
 //
-//  - the forecasts: the committed segment `race-zandvoort-lap10` (no sidecar beside it; 5 s of a 20-car race, car 1 the
-//    player completes its lap 9 in it) replayed as `pitwall reprocess` and `pitwall strategy` build it
-//    (`recordingPipeline`: the recording's sidecars, none here), every shipped feature, with `strategy.plans`,
+//  - the forecasts: the committed segment `race-zandvoort-full-lap` (no sidecar beside it; 79 s of a 20-car race in its
+//    lap 10, C84's full-lap segment) replayed as `pitwall reprocess` and `pitwall strategy` build it. Car 1, the player,
+//    crosses the line twice in it (1.4 s in, then after its whole lap 10, a trigger of both jobs each time); every other
+//    running car completes a lap in it before the second, so at the second trigger every running car has laps in its
+//    history, as in a live or restarted run, which replays the session's history (a segment that starts with no laps is
+//    a fixture artifact). Built so (`recordingPipeline`: the recording's sidecars, none here), every shipped feature, with
+//    `strategy.plans`,
 //    `strategy.car` (the plan board's race data) and `scCall.car` (the SC card) subscribed for the player car. The
 //    recording is held back while a job's run is under way, so the session's end never cancels it (as `pitwall strategy`
 //    holds it, `cli/job-gate.ts`). The newest result of each is a forecast: ranked rows, known expected positions.
@@ -35,8 +39,8 @@ import { segmentPath } from '../fixtures/replay.ts';
 
 const log = createLogger({ level: 'silent' });
 
-/** Car 1 (the player) completes its lap 9 in it, the segment's only crossing of car 1: a trigger of both jobs. */
-const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
+/** Car 1 (the player) crosses the line twice in it; at the second every running car has laps in its history. */
+const FULL_LAP = segmentPath('race-zandvoort-full-lap.pwrec.gz');
 const PLAYER = carId(1);
 /** No context packets in front: the first frames run before Participants names the slots. */
 const START = segmentPath('race-zandvoort-uid-reuse-start.pwrec.gz');
@@ -200,9 +204,9 @@ async function replayProbed(path: string): Promise<Seen[]> {
 
 describe('a recording without a snapshot sidecar (R92; C62a, C62c)', { timeout: 300_000 }, () => {
   it('a fixture segment without a snapshot sidecar: strategy, SC card and plan board publish forecasts', async () => {
-    expect(recordingSnapshot(LAP10, log)).toBeNull();
+    expect(recordingSnapshot(FULL_LAP, log)).toBeNull();
     const car = { carId: PLAYER };
-    const values = await replayWatching(LAP10, [
+    const values = await replayWatching(FULL_LAP, [
       { topic: 'strategy.plans', params: {}, job: 'strategy' },
       { topic: 'strategy.car', params: car },
       { topic: 'scCall.car', params: car, job: 'sc-call' },
