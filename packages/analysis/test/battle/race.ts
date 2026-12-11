@@ -3,6 +3,11 @@
 // lap L; segment s of lap L runs from (L, s) to (L, s + 1), or to (L + 1, 0) for s = 49. Each crossing describes the frame
 // numbered as its time (`frame = at`), and so does every span (`startFrame = start`), so frames and times keep one order
 // (C26). Every test runs the calculator through its guarded view (C41).
+//
+// The pass curve is the simulator's (simulator switch Task H; `passCurveFromProfiles`, math §2.8): each scene runs on
+// the empty run snapshot (`withDeclaredProfiles`, R92) with every model estimator's refined output over it
+// (`withRefinedOutputs`), the track's pass difficulty and each car's AI racecraft planted there (`passDifficulty`,
+// `racecraft`), every car AI-driven (its open car-driver span).
 import {
   carId,
   known,
@@ -10,21 +15,23 @@ import {
   type CarId,
   type CarState,
   type DrsOffReason,
+  type EntryKey,
   type Interval,
   type Known,
   type MachineId,
   type MiniSectorCrossing,
   type Ms,
   type OpenSpan,
-  type PassCurve,
-  type RaceInteraction,
+  type ProfileId,
+  type ProfileValue,
   type Span,
   type TrackWetness,
 } from '@pitwall/domain';
-import { RACE_INTERACTION_CONFIG } from '../../src/race-interaction/config.ts';
 import { projectionLengths, type EngineView, type HistoryDelta } from '@pitwall/engine';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
 import { carState, engineView, neutralisation, openNeutralisation, RACE_PHASES, realismHidden, type DeepPartial } from '../../../../test-support/builders/index.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
+import { openDriverSpan, TRACK_ID, withRefinedOutputs } from '../shared/race-model/support.ts';
 import { battleCalculator } from '../../src/battle/calculator.ts';
 import { BATTLE, type BattleOutput } from '../../src/battle/index.ts';
 import type { GapsOutput } from '../../src/gaps/index.ts';
@@ -107,33 +114,44 @@ export type Scene = {
   config?: EngineView['config'];
   /** No `gaps` output at all. */
   noGaps?: boolean;
-  /** `race-interaction`'s output (SP4.3c Task 15, O13): one band with the config's default curve unless given; `none`: no output. */
-  interaction?: RaceInteraction | 'none';
+  /** The track's refined pass difficulty (`race-interaction.passDifficulty`); `PASS_DIFFICULTY` unless given. */
+  passDifficulty?: number;
+  /** Per car its AI driver's refined racecraft (`race-interaction.racecraft`); `RACECRAFT`'s unless given. */
+  racecraft?: Record<number, number>;
+  /** `none`: no refined output at all (the scheduler has not run the refined calculators). */
+  refined?: 'none';
   /** `track-wetness`'s one wet rule (O3): `known(false)` unless given; `none`: no output. */
   wet?: Known<boolean> | 'none';
 };
 
-/** The config's default pass curve (`race-interaction`'s config, SP4.3c Task 15): the curve a default scene passes by. */
-export const DEFAULT_CURVE: PassCurve = {
-  level: RACE_INTERACTION_CONFIG.defaults.passLevel,
-  slopePerMs: RACE_INTERACTION_CONFIG.defaults.passSlopePerMs,
-  cap: RACE_INTERACTION_CONFIG.defaults.passCap,
-  wetFactor: RACE_INTERACTION_CONFIG.defaults.wetFactor,
-  drsFactor: RACE_INTERACTION_CONFIG.defaults.drsPassFactor,
-};
+/** The track's planted pass difficulty: not the config's default level, so a curve that ignores the profiles shows. */
+export const PASS_DIFFICULTY = 2.2;
+/** Each car's planted racecraft: ours (0) +0.3, the car ahead (1) +0.9, the car behind (3) −0.4, the others 0.1. */
+export const RACECRAFT: Readonly<Record<number, number>> = { 0: 0.3, 1: 0.9, 2: 0.1, 3: -0.4, 4: 0.1 };
 
-/** A `race-interaction` output with one band per curve, the session in band `band`. */
-export function interactionOf(curves: readonly PassCurve[] = [DEFAULT_CURVE], band: Known<number> = known(0, 0)): RaceInteraction {
-  return {
-    bands: curves.map((curve) => ({ fromDifficulty: 0, toDifficulty: 110, curve, source: { kind: 'default', note: 'test', sessionShare: 0, parts: '' }, episodes: 0, passes: 0 })),
-    band,
-    drsPassFactor: RACE_INTERACTION_CONFIG.defaults.drsPassFactor,
-    drsStraightGainMs: RACE_INTERACTION_CONFIG.defaults.drsStraightGainMs,
-    minGapMs: RACE_INTERACTION_CONFIG.defaults.minGapMs,
-    heldLossMsPerLap: known(0, 0),
-    rejoinPushBackMs: known(0, 0),
-    dirtyAirMsPerLap: 0,
-  };
+const PASS_DIFFICULTY_KEY: EntryKey = 'race-interaction.passDifficulty';
+const RACECRAFT_KEY: EntryKey = 'race-interaction.racecraft';
+
+/** `v` holding `value` instead. */
+const holding = (v: ProfileValue, value: number): ProfileValue => ({ ...v, value: known(value, 0) });
+
+/** The scene's view with its refined outputs: the planted pass difficulty on the track role's profile, each car's racecraft on its AI driver's. */
+function withPassValues(view: EngineView, s: Scene): EngineView {
+  if (!view.profiles.known) throw new Error('battle scene: no profiles');
+  const { association } = view.profiles.value;
+  const racecraft: Record<number, number> = { ...RACECRAFT, ...s.racecraft };
+  const byDriver = new Map<ProfileId, number>();
+  association.aiDriver.forEach((profile, slot) => {
+    const planted = racecraft[slot];
+    if (profile !== null && planted !== undefined) byDriver.set(profile, planted);
+  });
+  return withRefinedOutputs(view, (profile, key, v) => {
+    const root = key.split('#')[0];
+    if (root === PASS_DIFFICULTY_KEY && profile === association.track) return holding(v, s.passDifficulty ?? PASS_DIFFICULTY);
+    const planted = byDriver.get(profile);
+    if (root === RACECRAFT_KEY && planted !== undefined) return holding(v, planted);
+    return v;
+  });
 }
 
 const RC: MachineId = 'race-control-race';
@@ -233,6 +251,8 @@ export function viewOf(s: Scene): EngineView {
     ...(race !== undefined && { [RACE_PHASES]: [race.open] }),
     ...(phase !== 'race' && phase !== 'none' && { [`session-phase-${phase}`]: [open(`session-phase-${phase}`, 0, 'running')] }),
     ...(drs === 'none' ? {} : { [RC]: [drs === 'drsOn' ? open(RC, s.closedDrs?.length ?? 0, 'drsOn') : open(RC, s.closedDrs?.length ?? 0, 'drsOff', 0, { detail: { reason: drs.off } })] }),
+    // every car AI-driven: a follower's racecraft is its AI driver's (C17, C62c)
+    'car-driver': s.order.map((n) => openDriverSpan(id(n), 'ai') as OpenSpan),
   };
   const interval = (n: number): Interval => ({
     carId: id(n),
@@ -256,15 +276,17 @@ export function viewOf(s: Scene): EngineView {
     sessionTime: s.now,
     history: { crossings, spans },
     situation: { weekendPhase: weekendPhaseOf(phase), byMachine },
+    session: { trackId: TRACK_ID },
     outputs: new Map<string, unknown>([
       ...(s.noGaps ? [] : [['gaps', gaps] as const]),
-      ...(s.interaction === 'none' ? [] : [['race-interaction', s.interaction ?? interactionOf()] as const]),
       // the fields battle may read of track-wetness: its one wet rule
       ...(s.wet === 'none' ? [] : [['track-wetness', { wet: s.wet ?? known(false, 0) } satisfies Pick<TrackWetness, 'wet'>] as const]),
     ]),
     ...(s.config && { config: s.config }),
   });
-  return s.teammate === undefined ? view : { ...view, live: { ...view.live, teammateCar: id(s.teammate) } };
+  const declared = withDeclaredProfiles(view);
+  const withPass = s.refined === 'none' ? declared : withPassValues(declared, s);
+  return s.teammate === undefined ? withPass : { ...withPass, live: { ...withPass.live, teammateCar: id(s.teammate) } };
 }
 
 /** The view as the scheduler hands it to `battle`: through its guarded view, so a read it does not declare throws (C41). */

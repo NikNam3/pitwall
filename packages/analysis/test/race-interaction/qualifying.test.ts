@@ -1,29 +1,28 @@
 // `race-interaction`'s qualifying row (SP4.3d2 Task 6, SP4.3d spec §7.2; contract C3, C14, C44, C62d): the planning job
 // runs the race's starting point on the ended qualifying session's as-of view, its `fixed.totalLaps` the race's entered
-// laps (C62d). On it the unit gives its priors and defaults: the session's band from its AI difficulty, each band's curve
-// its prior (the calibration's entries, else the config's default), the O14 values the config's. No qualifying lap holds
-// a following episode, so no band is refined by the session. Practice and `none` stay `notApplicable`.
+// laps (C62d). On it the unit gives its defaults: the session's band from its AI difficulty, each band's curve the
+// config's default (the pass curve is the profiles', simulator switch Task H), the O14 values the config's. No
+// qualifying lap holds a following episode, so no band counts one. Practice and `none` stay `notApplicable`.
 import { known, unknown, type PassCurve, type PriorsSnapshot } from '@pitwall/domain';
 import { asOfNow, type AsOfView, type EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { raceInteractionCalculator } from '../../src/race-interaction/calculator.ts';
 import { RACE_INTERACTION_BEHAVIOUR } from '../../src/race-interaction/behaviour.ts';
-import { passLevelKey, passSlopeKey, RACE_INTERACTION_CONFIG, raceInteractionAsOf } from '../../src/race-interaction/index.ts';
+import { RACE_INTERACTION_CONFIG, raceInteractionAsOf } from '../../src/race-interaction/index.ts';
 import { guardedQuick, NONE, openSpan, PRACTICE, QUALIFYING } from '../situated.ts';
 import { laps, raceView, scene, type Scene } from './scene.ts';
 
 const calc = guardedQuick(raceInteractionCalculator);
 const CONFIG = RACE_INTERACTION_CONFIG.defaults;
 const DEFAULT_CURVE: PassCurve = { level: CONFIG.passLevel, slopePerMs: CONFIG.passSlopePerMs, cap: CONFIG.passCap, wetFactor: CONFIG.wetFactor, drsFactor: CONFIG.drsPassFactor };
-const CALIBRATED_CURVE: PassCurve = { ...DEFAULT_CURVE, level: -1.5, slopePerMs: 0.006 };
 
-/** A calibration set holding band 0's pass curve only. */
+/** A calibration set holding a pass curve under the old priors keys: nothing reads it any more. */
 const LEAGUE: PriorsSnapshot = {
   fingerprint: 'fp-league',
   setId: 'league',
   setName: 'league',
   sources: 3,
-  entries: { [passLevelKey(0)]: known(CALIBRATED_CURVE.level, 0), [passSlopeKey(0)]: known(CALIBRATED_CURVE.slopePerMs, 0) },
+  entries: { 'raceInteraction.passLevel.b0': known(-1.5, 0), 'raceInteraction.passSlope.b0': known(0.006, 0) },
 };
 
 /** Car 1 starts 0.4 s behind car 0 and gains 0.1 s a lap: in a race it is held, then passes (episodes, `race-interaction.test.ts`). */
@@ -65,17 +64,15 @@ describe("race-interaction's qualifying row (SP4.3d2 Task 6)", () => {
     expect(raceInteractionAsOf(planningView(qualifyingView({ aiDifficulty: 90 }))).band).toEqual(expect.objectContaining({ known: true, value: 1 }));
   });
 
-  it("each band's curve is its prior: the calibration's entries, else the config's default", () => {
-    const out = raceInteractionAsOf(planningView(qualifyingView({ priors: LEAGUE })));
-    expect(out.bands[0]!.curve).toEqual(CALIBRATED_CURVE);
-    expect(out.bands[0]!.source.kind).toBe('calibration');
-    expect(out.bands[1]!.curve).toEqual(DEFAULT_CURVE);
-    expect(out.bands[1]!.source.kind).toBe('default');
-    const plain = raceInteractionAsOf(planningView(qualifyingView()));
-    expect(plain.bands.map((b) => b.curve)).toEqual([DEFAULT_CURVE, DEFAULT_CURVE]);
+  it("each band's curve is the config's default, its source the default; a calibration set changes nothing", () => {
+    for (const priors of [undefined, LEAGUE]) {
+      const out = raceInteractionAsOf(planningView(qualifyingView(priors === undefined ? {} : { priors })));
+      expect(out.bands.map((b) => b.curve)).toEqual([DEFAULT_CURVE, DEFAULT_CURVE]);
+      expect(out.bands.map((b) => b.source.kind)).toEqual(['default', 'default']);
+    }
   });
 
-  it('no qualifying lap holds a following episode: no band is refined by the session', () => {
+  it('no qualifying lap holds a following episode: no band counts one', () => {
     // the same laps in a race hold episodes in the session's band
     expect(calc.compute(raceView(FOLLOW)).bands[0]!.episodes).toBeGreaterThan(0);
     for (const out of [raceInteractionAsOf(planningView(qualifyingView({ priors: LEAGUE }))), calc.compute(qualifyingView({ priors: LEAGUE }))]) {

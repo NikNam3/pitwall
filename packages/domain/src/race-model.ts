@@ -107,6 +107,12 @@ export type ModelContext = {
   limitPct: number;
   /** The lobby's safety-car setting (`AsOfFixed.safetyCar`), absent or `null` when not received: the hazard table's lobby factor reads it (Task B ruling Q5 a). */
   safetyCar?: GameSettings['safetyCar'] | null;
+  /**
+   * The lobby's safety-car factor on the hazard's rates (0 off, the config's reduced and increased factors, 1 standard),
+   * from `race-hazard`'s one owner over the view (its config, C47; the received setting, C3): `null` when the setting was
+   * not received, and then the hazard table is unknown (simulator switch B rulings Q1 b, Q2 a; replaces `safetyCar` at Task H's merge).
+   */
+  lobbyFactor?: number | null;
 };
 
 /** A stop's values as the simulators read them: plain (the closure unwraps `StopCost`'s `Known`s). */

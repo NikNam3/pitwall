@@ -35,6 +35,7 @@ import {
 import { asOfNow, type AsOfView, type EngineView, type Estimator } from '@pitwall/engine/readers';
 import { carState, engineView } from '../../../../../test-support/builders/index.ts';
 import { withDeclaredProfiles } from '../../../../../test-support/builders/declared-profiles.ts';
+import { lobbyFactorAt } from '../../../src/race-hazard/lobby.ts';
 import { configOf, defaultCurve } from '../../../src/race-interaction/bands.ts';
 import { entryOf } from '../../../src/shared/entries/index.ts';
 import { wetParamsOf } from '../../../src/shared/forecast-field/wet-params.ts';
@@ -257,6 +258,8 @@ export function contextOf(view: EngineView, over: Partial<ModelContext> = {}): M
     slots: Array.from({ length: CARS }, (_, slot) => slot + 1),
     difficulty: 95,
     stretchEndFraction: 0.9,
+    // the lobby's SC setting as its one owner maps it (Task H round 2, C43)
+    lobbyFactor: known$(lobbyFactorAt(view), 'lobby'),
     wet: wetParamsOf(view),
     limitPct: 70,
     ...over,

@@ -1,8 +1,9 @@
 // `battle` (timing spec 6.3, live polish spec 3.1): each of our cars against the car ahead and the car behind. The gap
 // now is from `gaps.intervals`; PACE Δ from the mini-sector crossings (`battle.ts`), and from it the laps to DRS and
-// the pass chance (`race-interaction`'s one curve at the gap, O13); the DRS status from race control's spans.
-// Incremental (C31): the accumulator folds the projection alone (C31.2); `output` adds `gaps`, `race-interaction`,
-// `track-wetness`, the open spans and the live state. Every number is positive when it is good for our car.
+// the pass chance (the simulator's curve for the pair at the gap, `passCurvesOf`, O13; simulator switch Task H); the DRS
+// status from race control's spans. Incremental (C31): the accumulator folds the projection alone (C31.2); `output`
+// adds `gaps`, the pass curve's refined outputs and profiles, `track-wetness`, the open spans and the live state. Every
+// number is positive when it is good for our car.
 import {
   known,
   ourCars,
@@ -15,13 +16,13 @@ import {
   type DrsStatus,
   type Known,
   type Ms,
-  type RaceInteraction,
+  type PassCurve,
   type TrackWetness,
 } from '@pitwall/domain';
-import { openSpansOf, type DeepReadonly, type EngineView, type IncrementalCalculator } from '@pitwall/engine/readers';
+import { openSpansOf, type DeepReadonly, type Dependency, type EngineView, type IncrementalCalculator } from '@pitwall/engine/readers';
 import type { GapsOutput } from '../gaps/index.ts';
-import { RACE_INTERACTION } from '../race-interaction/index.ts';
-import { passChance, sessionCurve } from '../race-interaction/pass-chance.ts';
+import { PASS_CURVE_READS, passCurvesOf, type PassPair } from '../race-interaction/from-profiles.ts';
+import { passChance } from '../race-interaction/pass-chance.ts';
 import { TRACK_WETNESS } from '../track-wetness/index.ts';
 import { behaviourFor } from '../shared/behaviour.ts';
 import { NEUTRALISATION_READS } from '../shared/neutralised.ts';
@@ -51,21 +52,21 @@ function lapsToDrs(drs: DrsStatus, gapMs: Known<Ms>, pace: Known<Ms>, edge: numb
 }
 
 /**
- * The pass chance on one side (O13): `race-interaction`'s one curve at the side's gap for the closing car's edge (`edge`,
- * ours ahead, theirs behind), DRS as race control has it, wet by `track-wetness`'s rule. No race-interaction output:
- * `notReceived`; no band: `insufficientData`; the gap or PACE Δ unknown: its reason.
+ * The pass chance on one side (O13; simulator switch Task H): the one pass chance (`passChance`, the simulator's too) on
+ * the simulator's curve for the pair (`passCurvesOf`: the follower attacks the car ahead of it), at the side's gap for
+ * the closing car's edge (`edge`, ours ahead, theirs behind), DRS as race control has it, wet by `track-wetness`'s rule.
+ * The curve unknown (no refined values, a role without one): its reason; the gap or PACE Δ unknown: its reason (C3).
  */
-function sidePassChance(pass: PassInputs, drs: DrsStatus, gapMs: Known<Ms>, pace: Known<Ms>, edge: number, drsRangeMs: number): Known<number> {
-  if (pass.interaction === undefined) return unknown('notReceived');
-  const curve = sessionCurve(pass.interaction);
-  if (curve === undefined) return unknown('insufficientData');
+function sidePassChance(pass: PassInputs, pair: PassPair, drs: DrsStatus, gapMs: Known<Ms>, pace: Known<Ms>, edge: number, drsRangeMs: number): Known<number> {
+  const curve = pass.curves(pair);
+  if (!curve.known) return curve;
   if (!gapMs.known) return gapMs;
   if (!pace.known) return pace;
-  return known(passChance(edge, gapMs.value, { curve, wet: pass.wet, drs: drs.enabled, drsRangeMs }), Math.max(gapMs.at, pace.at));
+  return known(passChance(edge, gapMs.value, { curve: curve.value, wet: pass.wet, drs: drs.enabled, drsRangeMs }), Math.max(gapMs.at, pace.at));
 }
 
-/** What the pass chance reads of other units: race-interaction's output and track-wetness's one wet rule (unknown: dry). */
-type PassInputs = { interaction: RaceInteraction | undefined; wet: boolean };
+/** What the pass chance reads of other units: the pair's curve on the profiles and track-wetness's one wet rule (unknown: dry). */
+type PassInputs = { curves: (pair: PassPair) => Known<PassCurve>; wet: boolean };
 
 /** What one side needs besides the cars: the fold, the gaps, DRS, the pass inputs and the config. */
 type Context = { acc: BattleAcc; view: EngineView; gaps: GapsOutput; drs: DrsStatus; pass: PassInputs; config: Config };
@@ -90,7 +91,7 @@ function side(ctx: Context, ourId: CarId, theirId: CarId, isAhead: boolean): Kno
       gapMs,
       lapsToDrs: lapsToDrs(drs, gapMs, pace, edge, drsRangeMs),
       paceDeltaMs: pace,
-      passChance: sidePassChance(pass, drs, gapMs, pace, edge, drsRangeMs),
+      passChance: sidePassChance(pass, isAhead ? { follower: ourId, leader: theirId } : { follower: theirId, leader: ourId }, drs, gapMs, pace, edge, drsRangeMs),
       ours: tyre(ours),
       theirs: tyre(theirs),
       theirErsStoreJ: ers.known ? known(ers.value.storeJ, ers.at) : ers,
@@ -136,7 +137,8 @@ function output(acc: BattleAcc, view: EngineView): BattleOutput {
   const drs = drsOf(view, phase?.cards !== 'notApplicable');
   const wetness = view.outputs.get(TRACK_WETNESS) as Pick<TrackWetness, 'wet'> | undefined;
   const pass: PassInputs = {
-    interaction: view.outputs.get(RACE_INTERACTION) as RaceInteraction | undefined,
+    // the roles and point values read once per output, only when a card is computed
+    curves: computed && gaps !== undefined ? passCurvesOf(view) : () => NOT_APPLICABLE,
     wet: wetness !== undefined && wetness.wet.known && wetness.wet.value,
   };
   const ctx = { acc, view, gaps, drs, pass, config: { ...BATTLE_CONFIG.read(view), drsRangeMs: RACE_INTERACTION_CONFIG.read(view).drsRangeMs } };
@@ -145,23 +147,27 @@ function output(acc: BattleAcc, view: EngineView): BattleOutput {
   return out;
 }
 
+const OWN: Dependency[] = [
+  { calculator: 'gaps' },
+  { calculator: TRACK_WETNESS },
+  'miniSectors',
+  'spans:car-location',
+  ...NEUTRALISATION_READS,
+  'tyres',
+  'energy',
+  'identity',
+  'spans:race-control-race',
+  'spans:weekend-phase',
+];
+
+/** Battle's own reads and the pass curve's (its refined outputs, the profiles' `decisions`, the setting, the roles' inputs), each once. */
+const READS: Dependency[] = [...OWN, ...PASS_CURVE_READS.filter((d) => typeof d === 'object' || !OWN.includes(d))];
+
 /** The player's car and the teammate's against the cars next to them, with race control's DRS status; race only. */
 export const battleCalculator: IncrementalCalculator<BattleAcc, BattleOutput> = {
   id: BATTLE,
   kind: 'incremental',
-  reads: [
-    { calculator: 'gaps' },
-    { calculator: RACE_INTERACTION },
-    { calculator: TRACK_WETNESS },
-    'miniSectors',
-    'spans:car-location',
-    ...NEUTRALISATION_READS,
-    'tyres',
-    'energy',
-    'identity',
-    'spans:race-control-race',
-    'spans:weekend-phase',
-  ],
+  reads: READS,
   cadence: 'frame',
   init: (view) => foldBattle(emptyBattleAcc(), view),
   // a flashback starts the fold over (C30, C31.5)

@@ -14,19 +14,26 @@ import { describe, expect, it } from 'vitest';
 import { engineView, lap, neutralisation, openNeutralisation, phaseSpans, RACE_PHASES, RACING } from '../../../../test-support/builders/index.ts';
 import { generateRace, GENERATOR_DEFAULTS, type GeneratorCar } from '../../../../test-support/race-generator/index.ts';
 import { guarded } from '../../../engine/test/support/scheduler.ts';
-import { RACE_HAZARD, RACE_HAZARD_CONFIG, raceHazardAsOf, type RaceHazardOutput } from '../../src/race-hazard/index.ts';
+import { RACE_HAZARD, RACE_HAZARD_CONFIG, type RaceHazardOutput } from '../../src/race-hazard/index.ts';
 import {
   chanceOn,
   conditioned,
+  expectDurations,
   expectPmf,
+  fileRefined,
   HAZARD,
+  hazardAsOf,
   hazardOf,
   inputOfView,
+  meanLaps,
   raceHazardCalculator,
   READS,
+  refinedStandIns,
   TRACK,
   trackWith,
+  withHazardProfiles,
   withLobby,
+  type Refined,
 } from './support.ts';
 import { GAPS, type GapsOutput } from '../../src/gaps/index.ts';
 import { gapsCalculator } from '../../src/gaps/calculator.ts';
@@ -131,6 +138,14 @@ function expectTable(out: RaceHazardOutput, from: number, total: number, factor 
   }
 }
 
+/** The output's entry for lap `lap` holds `chances` (within 1e-12). */
+function expectEntry(out: RaceHazardOutput, lap: number, chances: { sc: number; vsc: number }): void {
+  const e = entry(out, lap);
+  expect(e?.lap, `lap ${lap}`).toBe(lap);
+  expect(e!.sc, `sc on lap ${lap}`).toBeCloseTo(chances.sc, 12);
+  expect(e!.vsc, `vsc on lap ${lap}`).toBeCloseTo(chances.vsc, 12);
+}
+
 /** The SC neutralisation detail with these stages. */
 const scDetail = (...stages: Array<'deployed' | 'returning'>) => ({ car: 'SC' as const, stages: stages.map((stage, i) => ({ stage, at: 495_000 + i * 1_000 })) });
 
@@ -140,13 +155,13 @@ describe('race-hazard', () => {
     const start = hazardOf(view());
     expect(valueOf(start).byLap.map((e) => e.lap)).toEqual(Array.from({ length: 44 }, (_, i) => i + 1));
     expect(valueOf(start).lobbyFactor).toBe(1);
-    expect(entry(start, 1)).toEqual({ lap: 1, sc: HAZARD.lapOne.sc, vsc: HAZARD.lapOne.vsc });
+    expectEntry(start, 1, HAZARD.lapOne);
     expectTable(start, 1, 44, 1, 'at the start');
     // the bin edge: lap 11 is at 10.5 / 44 = 0.239 (the first bin), lap 12 at 11.5 / 44 = 0.261 (the second)
-    expect(entry(start, 11)).toEqual({ lap: 11, sc: HAZARD.byFraction[0]!.sc, vsc: HAZARD.byFraction[0]!.vsc });
-    expect(entry(start, 12)).toEqual({ lap: 12, sc: HAZARD.byFraction[1]!.sc, vsc: HAZARD.byFraction[1]!.vsc });
+    expectEntry(start, 11, HAZARD.byFraction[0]!);
+    expectEntry(start, 12, HAZARD.byFraction[1]!);
     // the durations are the table's
-    expect(valueOf(start).durationLaps).toEqual(HAZARD.durationLaps);
+    expectDurations(valueOf(start).durationLaps, HAZARD.durationLaps);
     expect(valueOf(start).active).toBeNull();
 
     // the leader has completed 10 laps: the remaining laps are 11 to 44, by the leader's laps (not car 1's)
@@ -160,6 +175,36 @@ describe('race-hazard', () => {
       expect(valueOf(before).byLap.map((e) => e.lap), kind).toEqual(Array.from({ length: 44 }, (_, i) => i + 1));
       expectTable(before, 1, 44, 1, kind);
     }
+  });
+
+  // Simulator switch Task H (port of Plan 2 C4's `raceHazardFromProfiles` tests to the calculator): the unit publishes
+  // the refined rates of the track role's profile over the file's lap-1 and by-fraction shape (their mean over laps
+  // 1..totalLaps the refined rate), and duration pmfs whose means are the refined `scLaps` / `vscLaps`.
+  it("the hazard's rates are the refined rates over the file's shape; the durations' means the refined ones", () => {
+    const planted: Refined = { sc: 0.03, vsc: 0.004, scLaps: 3.1, vscLaps: 1.7 };
+    const own = fileRefined(HAZARD, 44);
+    const k = { sc: planted.sc / own.sc, vsc: planted.vsc / own.vsc };
+    const start = valueOf(hazardOf(view(), planted));
+    expect(start.byLap).toHaveLength(44);
+    for (const e of start.byLap) {
+      expect(e.sc, `sc on lap ${e.lap}`).toBeCloseTo(k.sc * chanceOn(HAZARD, e.lap, 44, 'sc'), 12);
+      expect(e.vsc, `vsc on lap ${e.lap}`).toBeCloseTo(k.vsc * chanceOn(HAZARD, e.lap, 44, 'vsc'), 12);
+    }
+    const mean = (kind: 'sc' | 'vsc') => start.byLap.reduce((s, e) => s + e[kind], 0) / 44;
+    expect(mean('sc')).toBeCloseTo(planted.sc, 12);
+    expect(mean('vsc')).toBeCloseTo(planted.vsc, 12);
+    expect(meanLaps(start.durationLaps.sc)).toBeCloseTo(planted.scLaps, 9);
+    expect(meanLaps(start.durationLaps.vsc)).toBeCloseTo(planted.vscLaps, 9);
+    // later in the race the remaining laps keep the same scale (the rate's exposure is every lap of the race)
+    const later = hazardOf(view({ done: 10 }), planted);
+    for (let lap = 11; lap <= 44; lap++) expectEntry(later, lap, { sc: k.sc * chanceOn(HAZARD, lap, 44, 'sc'), vsc: k.vsc * chanceOn(HAZARD, lap, 44, 'vsc') });
+    // the file's absolute numbers do not matter: the file's chances × 3 give the same output
+    const tripled = { ...HAZARD, lapOne: { sc: 3 * HAZARD.lapOne.sc, vsc: 3 * HAZARD.lapOne.vsc }, byFraction: HAZARD.byFraction.map((b) => ({ upTo: b.upTo, sc: 3 * b.sc, vsc: 3 * b.vsc })) };
+    const onTripled = valueOf(hazardOf(view({ track: trackWith(known({ value: tripled, source: 'test' }, 0)) }), planted));
+    onTripled.byLap.forEach((e, i) => {
+      expect(e.sc, `sc on lap ${e.lap}`).toBeCloseTo(start.byLap[i]!.sc, 12);
+      expect(e.vsc, `vsc on lap ${e.lap}`).toBeCloseTo(start.byLap[i]!.vsc, 12);
+    });
   });
 
   // SP4.3c Task 6 (O10, C43, C25): the leader's lap now is `gaps`' `leaderProgress`, never the unit's own reading of
@@ -213,7 +258,7 @@ describe('race-hazard', () => {
     expect(returning?.condition).toBe('sc');
     expectPmf(returning?.remainingLaps, [1], 'returning');
     // the durations stay the table's
-    expect(valueOf(hazardOf(view({ done: 7, open: sc() }))).durationLaps).toEqual(HAZARD.durationLaps);
+    expectDurations(valueOf(hazardOf(view({ done: 7, open: sc() }))).durationLaps, HAZARD.durationLaps);
   });
 
   it('no start on the laps while one is out and the lap after', () => {
@@ -308,7 +353,7 @@ describe('race-hazard', () => {
     expect(valueOf(off).byLap).toHaveLength(44);
     expect(valueOf(off).byLap.every((e) => e.sc === 0 && e.vsc === 0)).toBe(true);
     // the durations do not scale
-    for (const out of [reduced, increased, off]) expect(valueOf(out).durationLaps).toEqual(HAZARD.durationLaps);
+    for (const out of [reduced, increased, off]) expectDurations(valueOf(out).durationLaps, HAZARD.durationLaps);
     // the factors are config (C47): an override is read through view.config
     const overridden = hazardOf(view({ level: 'reduced', config: { [RACE_HAZARD_CONFIG.key]: { reducedFactor: 0.25 } } }));
     expect(valueOf(overridden).lobbyFactor).toBe(0.25);
@@ -321,8 +366,8 @@ describe('race-hazard', () => {
     // totalLaps not yet received (0 in the live state, C3: never a 0-lap race)
     expect(hazardOf(view({ total: 0 }))).toEqual(unknown('insufficientData'));
     // the as-of form with the session's totalLaps unknown (a stored session without it)
-    const now = asOfNow(view());
-    expect(raceHazardAsOf({ ...now, fixed: { ...now.fixed, totalLaps: unknown('notReceived') } })).toEqual(unknown('insufficientData'));
+    const now = asOfNow(withHazardProfiles(view()));
+    expect(hazardAsOf({ ...now, fixed: { ...now.fixed, totalLaps: unknown('notReceived') } })).toEqual(unknown('insufficientData'));
   });
 
   it('outside the race phase → notApplicable (C14)', () => {
@@ -339,15 +384,19 @@ describe('race-hazard', () => {
     }
   });
 
-  it('runs only on its changes: a frame without a new leader lap, span change or settings change does not run it', () => {
+  it('runs only on its changes: a frame without a new leader lap, span change, settings change or new run snapshot does not run it', () => {
     const calc = raceHazardCalculator();
-    expect([...calc.reads].sort()).toEqual([...READS].sort());
-    // `gaps` runs before it (its reads, SP4.3c Task 6); its own frames never make `race-hazard` run (C41)
-    const scheduler = new Scheduler(CalculatorRegistry.build([guarded(gapsCalculator), guarded(calc)]), { freezeOutputs: true });
+    expect(calc.reads).toEqual(expect.arrayContaining([...READS]));
+    // `gaps` runs before it (its reads, SP4.3c Task 6), and the refined calculators it reads (stand-ins here, Task H);
+    // their own frames never make `race-hazard` run (C41)
+    const refined = fileRefined(HAZARD, 44);
+    const scheduler = new Scheduler(CalculatorRegistry.build([...refinedStandIns(refined), gapsCalculator, calc].map((c) => guarded(c))), { freezeOutputs: true });
     scheduler.setNeeded([RACE_HAZARD]);
+    /** Another run snapshot in force (a snapshot-chosen decision): other values, so the hazard must run again. */
+    const other: Refined = { ...refined, sc: 2 * refined.sc };
 
     // the frames: each the view of a race moment, with the change tags and the delta of that frame
-    type Step = { label: string; view: EngineView; changed: ChangeTag[]; laps: [before: number, after: number]; runs: boolean };
+    type Step = { label: string; view: EngineView; changed: ChangeTag[]; laps: [before: number, after: number]; runs: boolean; snapshot?: Refined };
     const at = (v: EngineView, t: number): EngineView => ({ ...v, live: { ...v.live, sessionTime: t } });
     /**
      * The race at one of its moments: `first` the leader has completed 5 laps and car 1 4 (9 laps); `car1` car 1's lap 5
@@ -370,11 +419,15 @@ describe('race-hazard', () => {
       { label: 'an SC span opened', view: racing('leader', { open: sc }), changed: ['spans:session-phase-race'], laps: [11, 11], runs: true },
       { label: 'the lobby setting changed', view: racing('leader', { open: sc, level: 'reduced' }), changed: ['session'], laps: [11, 11], runs: true },
       { label: 'a timing-only frame under the SC', view: racing('leader', { open: sc, level: 'reduced' }), changed: ['timing'], laps: [11, 11], runs: false },
+      { label: 'another run snapshot in force', view: racing('leader', { open: sc, level: 'reduced' }), changed: ['decisions'], laps: [11, 11], runs: true, snapshot: other },
+      { label: 'a timing-only frame on it', view: racing('leader', { open: sc, level: 'reduced' }), changed: ['timing'], laps: [11, 11], runs: false, snapshot: other },
     ];
     steps.forEach((step, i) => {
       const delta: HistoryDelta = { before: { ...step.view.delta.after, laps: step.laps[0] }, after: { ...step.view.delta.after, laps: step.laps[1] } };
       const v = at({ ...step.view, delta, changed: new Set(step.changed) }, 1_000_000 + 100 * i);
-      const result = scheduler.run(inputOfView(v));
+      const input = inputOfView(v, step.snapshot ?? refined);
+      const snapshot = step.snapshot === undefined ? input : { ...input, profiles: { ...input.profiles!, start: 'other', snapshots: { other: { ...input.profiles!.snapshots['H']!, fingerprint: 'other' } } } };
+      const result = scheduler.run(snapshot);
       expect(result.errors, step.label).toEqual([]);
       expect(result.ran.includes(RACE_HAZARD), step.label).toBe(step.runs);
     });
@@ -389,8 +442,9 @@ describe('race-hazard', () => {
     const viewAt = (frame: number, from?: number) => withLobby(race.viewAt(frame, from === undefined ? {} : { from }), 'standard', track);
     const target = race.framesOfLap(6)[2]!;
     const undone = race.framesOfLap(9)[1]!;
+    const refined = fileRefined(hazard, 12);
     const make = () => {
-      const s = new Scheduler(CalculatorRegistry.build([guarded(gapsCalculator), guarded(raceHazardCalculator())]), { freezeOutputs: true });
+      const s = new Scheduler(CalculatorRegistry.build([...refinedStandIns(refined), gapsCalculator, raceHazardCalculator()].map((c) => guarded(c))), { freezeOutputs: true });
       s.setNeeded([RACE_HAZARD]);
       return s;
     };

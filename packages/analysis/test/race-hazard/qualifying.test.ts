@@ -2,15 +2,18 @@
 // the race's starting point on the ended qualifying session's as-of view, whose `fixed.totalLaps` is the race's laps as
 // the user entered them (C62d). On it the qualifying row is `fromLapOne`: the track file's chances from lap 1 to
 // `fixed.totalLaps`, whatever laps the qualifying session ran. Practice and `none` stay `notApplicable`.
+// Simulator switch Task H: the unit's as-of form is `raceHazardFromProfiles`; each view carries a run snapshot and the
+// refined rates, the file's own over the race's laps (`withHazardProfiles`), so the table is the file's.
 import { carId, known, unknown, type LapRecord, type OpenSpan, type WeekendPhase } from '@pitwall/domain';
 import { asOfNow, type AsOfView, type EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { engineView, lap, neutralisation } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
-import { RACE_HAZARD, raceHazardAsOf, type RaceHazardOutput } from '../../src/race-hazard/index.ts';
+import { RACE_HAZARD, type RaceHazardOutput } from '../../src/race-hazard/index.ts';
 import { RACE_HAZARD_BEHAVIOUR } from '../../src/race-hazard/behaviour.ts';
 import { NONE, openSpan, PRACTICE, QUALIFYING } from '../situated.ts';
-import { chanceOn, HAZARD, READS, TRACK } from './support.ts';
+import { chanceOn, expectDurations, HAZARD, hazardAsOf, raceHazardCalculator, TRACK, withHazardProfiles } from './support.ts';
+
 
 /** The race's laps as the user entered them in the planning round. */
 const RACE_LAPS = 44;
@@ -49,7 +52,7 @@ function endedSession(o: { phase?: WeekendPhase; done?: number; track?: EngineVi
 
 /** The planning view (C62d): the session's as-of view with `fixed.totalLaps` the race's entered laps. */
 function planningView(view: EngineView, totalLaps: number = RACE_LAPS): AsOfView {
-  const now = asOfNow(view);
+  const now = asOfNow(withHazardProfiles(view, undefined, totalLaps));
   return { ...now, fixed: { ...now.fixed, totalLaps: known(totalLaps, 0) } };
 }
 
@@ -64,12 +67,12 @@ describe("race-hazard's qualifying row (SP4.3d2 Task 6)", () => {
   });
 
   it("a qualifying session's as-of view with the race's laps gives known values (not notApplicable)", () => {
-    const out = raceHazardAsOf(planningView(endedSession()));
+    const out = hazardAsOf(planningView(endedSession()));
     expect(out.known).toBe(true);
     const value = valueOf(out);
     expect(value.active).toBeNull();
     expect(value.lobbyFactor).toBe(1);
-    expect(value.durationLaps).toEqual(HAZARD.durationLaps);
+    expectDurations(value.durationLaps, HAZARD.durationLaps);
   });
 
   it("its table covers laps 1 … fixed.totalLaps, each the track file's chance from lap 1, whatever laps qualifying ran", () => {
@@ -78,7 +81,7 @@ describe("race-hazard's qualifying row (SP4.3d2 Task 6)", () => {
       [30, RACE_LAPS],
       [12, 30],
     ] as const) {
-      const byLap = valueOf(raceHazardAsOf(planningView(endedSession({ done }), total))).byLap;
+      const byLap = valueOf(hazardAsOf(planningView(endedSession({ done }), total))).byLap;
       expect(byLap.map((e) => e.lap), `${done} qualifying laps, ${total}-lap race`).toEqual(Array.from({ length: total }, (_, i) => i + 1));
       for (const e of byLap) {
         expect(e.sc, `sc on lap ${e.lap}`).toBeCloseTo(chanceOn(HAZARD, e.lap, total, 'sc'), 12);
@@ -88,9 +91,9 @@ describe("race-hazard's qualifying row (SP4.3d2 Task 6)", () => {
   });
 
   it('without a track file it stays notApplicable; without the race laps insufficientData (C3)', () => {
-    expect(raceHazardAsOf(planningView(endedSession({ track: unknown('notApplicable') })))).toEqual(unknown('notApplicable'));
-    const now = asOfNow(endedSession());
-    expect(raceHazardAsOf({ ...now, fixed: { ...now.fixed, totalLaps: unknown('notReceived') } })).toEqual(unknown('insufficientData'));
+    expect(hazardAsOf(planningView(endedSession({ track: unknown('notApplicable') })))).toEqual(unknown('notApplicable'));
+    const now = asOfNow(withHazardProfiles(endedSession(), undefined, RACE_LAPS));
+    expect(hazardAsOf({ ...now, fixed: { ...now.fixed, totalLaps: unknown('notReceived') } })).toEqual(unknown('insufficientData'));
   });
 
   it("the qualifying row reads no session phase: a guarded view (C41) with a qualifying red flag gives lastNeutralised null (F1)", () => {
@@ -103,7 +106,7 @@ describe("race-hazard's qualifying row (SP4.3d2 Task 6)", () => {
       live: { ...base.live, session: { ...base.live.session, totalLaps: RACE_LAPS } },
       history: { ...base.history, spans: { ...base.history.spans, 'session-phase-qualifying': [red] } },
     };
-    const value = valueOf(raceHazardAsOf(asOfNow(guardedView(view, READS, { unit: RACE_HAZARD }))));
+    const value = valueOf(hazardAsOf(asOfNow(guardedView(withHazardProfiles(view), raceHazardCalculator().reads, { unit: RACE_HAZARD }))));
     // lastNeutralised null: no lap blocked, every lap the track file's chance from lap 1
     expect(value.active).toBeNull();
     expect(value.byLap.map((e) => e.lap)).toEqual(Array.from({ length: RACE_LAPS }, (_, i) => i + 1));
@@ -114,6 +117,6 @@ describe("race-hazard's qualifying row (SP4.3d2 Task 6)", () => {
   });
 
   it('practice rows unchanged: a practice or none session stays notApplicable, also with the race laps set', () => {
-    for (const phase of [PRACTICE, NONE]) expect(raceHazardAsOf(planningView(endedSession({ phase }))), phase.kind).toEqual(unknown('notApplicable'));
+    for (const phase of [PRACTICE, NONE]) expect(hazardAsOf(planningView(endedSession({ phase }))), phase.kind).toEqual(unknown('notApplicable'));
   });
 });

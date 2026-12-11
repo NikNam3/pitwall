@@ -4,8 +4,9 @@ import type { RaceHazard } from '@pitwall/domain';
 
 export * from './config.ts';
 export { RACE_HAZARD_BEHAVIOUR, type RaceHazardEffect } from './behaviour.ts';
-export { raceHazardAsOf } from './asof.ts';
 export { raceHazardCalculator } from './calculator.ts';
+export { hazardTableFrom, raceHazardFromProfiles } from './from-profiles.ts';
+export { lobbyFactorAt } from './lobby.ts';
 export { RACE_HAZARD } from './id.ts';
 
 /** The output: the hazard tables. */
