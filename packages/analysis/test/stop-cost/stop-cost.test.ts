@@ -294,7 +294,8 @@ describe('unknown → unknown (C3)', () => {
   });
 
   it('a car without a car-driver span reads the role rolesOf gives (AI by default): its AI driver, never learned here, so stationary and release gap unknown, the track’s terms known', () => {
-    expect(rolesOf(asOfNow(view())).value.cars[NO_ROLE]).toMatchObject({ role: 'ai', ai: 'driver:ai:15' });
+    const roles = rolesOf(asOfNow(view()));
+    expect(roles.known && roles.value.cars[NO_ROLE]).toMatchObject({ role: 'ai', ai: 'driver:ai:15' });
     const c = costOf(NO_ROLE);
     expect(c.stationary.known).toBe(false);
     expect(c.releaseGapMs.known).toBe(false);
