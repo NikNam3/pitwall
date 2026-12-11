@@ -218,6 +218,61 @@ describe('strategy-dp: the stint limit on the worst corner (R90, review B8: laps
   });
 });
 
+describe('strategy-dp: a grid start\'s laps 1 and 2 carry the standing start (R82; supervisor ruling Q2 a)', () => {
+  const START = { lap1Ms: 3_000, gridSlopeMs: 250, lap2Ms: 800, driverMs: -150 };
+  const SLOT = 7;
+  const spec = (grid: boolean): DpSpec => ({
+    grid,
+    // on the grid a free start; off it the same car on the same new set, its compound given
+    startCompound: grid ? null : 'medium',
+    fromLap: 1,
+    totalLaps: 6,
+    lap: { ...LAP, fuelMsPerKg: 30, coldTyreMs: [900, 300] },
+    car: { compound: 'medium', fuelKg: 12, fuelBurnKgPerLap: 1.5, degMsPerLap: 20, wearRatePct: { medium: 2 }, start: START, slot: SLOT },
+    sets: grid ? { medium: 1 } : NO_SETS,
+  });
+
+  /** The car's lap `lap` (on its new medium from lap 1) by the one lap formula, with `raceStart` where given (as the simulator adds it). */
+  const lapMs = (input: DpInput, lap: number, raceStart: LapState['raceStart']): number => {
+    const m = carOf(input);
+    const state: LapState = {
+      progressLaps: lap - 1,
+      fuelKg: 12 - 1.5 * (lap - 1),
+      setAgeLaps: lap - 1,
+      wearPct: 2 * (lap - 1),
+      difficulty: m.role === 'ai' ? input.model.difficulty : null,
+      race: true,
+      wetnessMs: 0,
+      tyreType: 'slick',
+      ...(raceStart !== undefined && { raceStart }),
+    };
+    return lapFormulaMs(lapValuesOf(input, 'medium'), state, m.start, input.model.wet);
+  };
+
+  it('on the grid laps 1 and 2 are lapFormulaMs with raceStart at the car\'s slot (no warm-up on them), laps 3 on without it', () => {
+    const input = dpInput(spec(true));
+    expect(input.grid).toBe(true);
+    let expected = 0;
+    for (let lap = 1; lap <= 6; lap++) expected += lapMs(input, lap, lap <= 2 ? { lap: lap === 1 ? 1 : 2, slot: SLOT } : undefined);
+    const r = solveDp(input);
+    expect(r.plans.map((p) => [p.startCompound, sequenceOf(p.stops)])).toEqual([['medium', '']]);
+    close(r.plans[0]!.expectedMs, expected, 'the grid start\'s race');
+    close(r.continue.expectedMs, expected, 'continue');
+  });
+
+  it('off the grid no lap carries it: laps 1 and 2 are the formula with the new set\'s warm-up', () => {
+    const input = dpInput(spec(false));
+    expect(input.grid).toBe(false);
+    let expected = 0;
+    for (let lap = 1; lap <= 6; lap++) expected += lapMs(input, lap, undefined);
+    close(solveDp(input).continue.expectedMs, expected, 'the race off the grid');
+    // the case: the start term differs from the warm-up it replaces, so a DP that drops or adds it is caught
+    const grid = solveDp(dpInput(spec(true))).continue.expectedMs;
+    const term = START.lap1Ms + START.gridSlopeMs * (SLOT - 1) + START.driverMs + START.lap2Ms;
+    close(grid - solveDp(input).continue.expectedMs, term - 900 - 300, 'the grid against off the grid');
+  });
+});
+
 describe('strategy-dp: the fuel follows the model\'s burn (A12 a)', () => {
   it('the burn per lap is the model\'s, never the fuel over the laps left', () => {
     const MS_PER_KG = 100;

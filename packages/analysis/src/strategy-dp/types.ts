@@ -55,6 +55,12 @@ export type DpInput = {
   fromLap: number;
   totalLaps: number;
   /**
+   * A grid start (the starting point's `start` set; supervisor ruling Q2 a): race laps 1 and 2 carry the standing
+   * start's term at the car's slot (R82, `lapFormulaMs` with `raceStart`, as the simulator adds it) in place of warm-up;
+   * `false`: no lap carries it. Test-phase stub (simulator switch Task E): optional until `dp-input.ts` fills it.
+   */
+  grid?: boolean;
+  /**
    * The point race model (math §12: the DP reads point values; simulator switch Task E, A12 a, B8, N7): the car's
    * `model.cars[car]` gives its laps (`lapFormulaMs`, ε at 0), wear, burn, stops (`stopLapsMs` with the mean stationary
    * time of its role's mixture) and stint limits (`lapsToLimitFrom`); `model.neutralised` the SC and VSC laps.

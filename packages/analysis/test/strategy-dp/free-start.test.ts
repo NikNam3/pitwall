@@ -47,7 +47,8 @@ const worldArb = fc.record({
 /**
  * A small grid start for the brute force: lap 1 of ≤ 10 laps, 1–3 new dry sets (one is the start's, so ≤ 2 stops), a
  * hazard on at most two laps, nothing out, one or two weather worlds, each compound its own wear rate and ν, sometimes
- * a limit on a set's laps. The car's fitted tyres are drawn too: a free start must not read them.
+ * a limit on a set's laps, the standing start's values and slot (laps 1 and 2 carry them). The car's fitted tyres are
+ * drawn too: a free start must not read them.
  */
 const freeStartArb: fc.Arbitrary<DpInput> = fc
   .record({
@@ -62,6 +63,9 @@ const freeStartArb: fc.Arbitrary<DpInput> = fc
     paceMs: fc.integer({ min: 80_000, max: 100_000 }),
     fuelKg: fc.integer({ min: 0, max: 30 }),
     role: fc.constantFrom<'ai' | 'human'>('ai', 'human'),
+    // the standing start (R82): a grid start's laps 1 and 2 carry it at the car's slot (`null`: a pit-lane starter)
+    start: fc.record({ lap1Ms: fc.integer({ min: 0, max: 5_000 }), gridSlopeMs: fc.integer({ min: 0, max: 400 }), lap2Ms: fc.integer({ min: 0, max: 1_500 }), driverMs: fc.integer({ min: -500, max: 500 }) }),
+    slot: fc.option(fc.integer({ min: 1, max: 20 }), { nil: null }),
     sets: fc.array(dryArb, { minLength: 1, maxLength: 3 }),
     owes: fc.boolean(),
     green: fc.integer({ min: 15_000, max: 30_000 }),
@@ -98,6 +102,8 @@ const freeStartArb: fc.Arbitrary<DpInput> = fc
         degMsPerLap: { soft: r.deg[0], medium: r.deg[1], hard: r.deg[2] },
         wearRatePct: rates,
         role: r.role,
+        start: r.start,
+        slot: r.slot,
       },
       ...(r.limitPct !== null && { limitPct: r.limitPct }),
       sets,

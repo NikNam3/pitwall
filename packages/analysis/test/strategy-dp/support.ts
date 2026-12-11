@@ -21,7 +21,10 @@
 //   values, ε at 0): a green lap is `lapFormulaMs` on the car's values of the compound on the car at the lap's state
 //   (session progress `lap − 1`, R48; the fuel, the set's laps and its mean wear at the lap's start; the AI difficulty
 //   on an AI role's lap; the world's wetness of the lap and the compound's tyre type, R92), with the car's start values
-//   and `model.wet`; no imperfection, big event or retirement. After the lap the set's mean wear grows by the
+//   and `model.wet`; no imperfection, big event or retirement. On a grid start (`input.grid`, supervisor ruling Q2 a)
+//   race laps 1 and 2 carry the standing start's term at the car's slot (`raceStart: { lap, slot: model.cars[car].slot
+//   }`, R82) in place of warm-up, as the simulator adds it; a lap-2 out-lap after a stop at the end of lap 1 then drops
+//   only the fresh offset (it holds no warm-up). Off the grid no lap carries it. After the lap the set's mean wear grows by the
 //   compound's `wear.ratePct` and fuel falls by `burn.kgPerLap` (never below 0); on an SC or VSC lap × its `scFactor`
 //   or `vscFactor` (A12 a; review N7).
 // - An SC lap is the queued neutralised lap (`neutralisedLapMs(model.neutralised, 'sc', { gapAheadMs: null, inQueue:
@@ -58,7 +61,8 @@
 //   `null` before the start (the grid, `fromLap` 1, nothing out): free. Then the car starts on a new set of the start
 //   compound the DP picks among those with a set left (`sets[c] ≥ 1`), so that set counts as used, and the compound rule
 //   reads it as the car's current compound; `carParams.compound`, `tyreAge` and `wearPct` are not read (the set is new:
-//   age 0, wear 0, a new set's laps to the limit; its first lap is no out-lap). Every plan, `boxThisLap` and `continue`
+//   age 0, wear 0, a new set's laps to the limit; its first lap is no out-lap). Such an input is a grid start: `dpInput`
+//   sets `grid` where `startCompound` is `null` unless the spec says otherwise. Every plan, `boxThisLap` and `continue`
 //   then carries the `startCompound` it starts on. A free start on compound c is exactly the fixed input `fixedStart(input,
 //   c)`: what the brute force solves per start compound.
 //
@@ -67,7 +71,8 @@
 // convex term `convexMsPerPct2 × max(0, w − convexFromPct)²`, at `lossScale` 1; warm-up `coldTyreMs`; γ `fuelMsPerKg`;
 // an inter or wet lap the medium's values (R92) with the wet term's offset `compoundOffsetMs[type] − compoundOffsetMs.medium`
 // and slope `wetSlopePerMs[type]` (a slick's slope is its zero point's 1); the neutralised lap's `T` the car's pace, the
-// SC and VSC pace factors, the delta pace 1 and a queue gap of 500 ms; a stop under c: lane `pitLossMs[c] −
+// SC and VSC pace factors, the delta pace 1 and a queue gap of 500 ms; the start values 0 and the slot `null` unless the
+// car spec gives them; a stop under c: lane `pitLossMs[c] −
 // STATIONARY_MS`, the in-lap share, a fixed stationary time `STATIONARY_MS` (so a stop's lane and stationary cost
 // `pitLossMs[c]`) unless the car spec gives its role's mixture; no wear limit (`limitPct` `Infinity`) and a stretch end
 // of 0 unless the spec gives them; the car alone in the model (slot 0) unless `fieldCars` fills the field with copies.
@@ -82,6 +87,7 @@ import {
   type NoiseCompound,
   type QueueState,
   type RaceModel,
+  type RaceStartValues,
   type StopTimeMixture,
   type TrackHazard,
   type WetParams,
@@ -170,11 +176,17 @@ export type CarSpec = {
   imperfection?: Partial<CarModel['imperfection']>;
   /** Compounds the model holds no values of (`lap` and `wear` `null`, review A8). */
   unknown?: readonly NoiseCompound[];
+  /** Its standing start's values (R82); every value 0 by default. */
+  start?: Partial<RaceStartValues>;
+  /** Its grid slot (from 1; `null`, a pit-lane starter); `null` by default. */
+  slot?: number | null;
 };
 
 export type DpSpec = {
   /** The start compound: absent, the car's compound (on its tyres); `null`, free (the grid). */
   startCompound?: NoiseCompound | null;
+  /** A grid start (laps 1 and 2 carry the start term); by default where `startCompound` is `null`. */
+  grid?: boolean;
   fromLap?: number;
   totalLaps?: number;
   lap?: LapSpec;
@@ -250,8 +262,8 @@ function carModelOf(spec: DpSpec, lapSpec: LapSpec, n: number): CarModel {
   return {
     role: c.role ?? 'ai',
     lap,
-    start: { lap1Ms: 0, gridSlopeMs: 0, lap2Ms: 0, driverMs: 0 },
-    slot: null,
+    start: { lap1Ms: 0, gridSlopeMs: 0, lap2Ms: 0, driverMs: 0, ...c.start },
+    slot: c.slot ?? null,
     wear,
     cornerShare: Object.fromEntries(NOISE_COMPOUNDS.map((k) => [k, { ...(c.cornerShare?.[k] ?? EVEN) }])) as CarModel['cornerShare'],
     burn: { kgPerLap: c.fuelBurnKgPerLap ?? (c.fuelKg ?? 0) / n, scFactor: n2.sc.fuelFactor, vscFactor: n2.vsc.fuelFactor },
@@ -315,6 +327,7 @@ export function dpInput(spec: DpSpec = {}): DpInput {
   return {
     car: carId(0),
     startCompound: spec.startCompound === undefined ? compound : spec.startCompound,
+    grid: spec.grid ?? spec.startCompound === null,
     fromLap,
     totalLaps,
     model,
@@ -367,13 +380,18 @@ const worldAt = (input: DpInput, key: 'wetnessByLap' | 'trafficMsByLap', lap: nu
 /** A queued car's state: the SC lap the DP reads is the queue's (review N7). */
 export const QUEUED: QueueState = { gapAheadMs: null, inQueue: true };
 
+/** Whether lap `lap` is race lap 1 or 2 of a grid start: it carries the standing start's term (R82). */
+export const isStartLap = (input: DpInput, lap: number): boolean => input.grid === true && (lap === 1 || lap === 2);
+
 /**
  * Car `input.car`'s green lap `lap` by the lap formula on its point values (ε at 0): the state at the lap's start
- * (see the header). The compound, the set's laps, its mean wear and the fuel are `state`'s.
+ * (see the header), on a grid start's laps 1 and 2 the standing start at the car's slot. The compound, the set's laps,
+ * its mean wear and the fuel are `state`'s.
  */
 export function greenLapMs(input: DpInput, state: { compound: NoiseCompound; onSet: number; wearPct: number; fuelKg: number }, lap: number): number {
   const m = carOf(input);
   const s: LapState = {
+    ...(isStartLap(input, lap) && { raceStart: { lap: lap === 1 ? 1 : 2, slot: m.slot } }),
     progressLaps: lap - 1,
     fuelKg: state.fuelKg,
     setAgeLaps: state.onSet,
@@ -406,9 +424,10 @@ function driveLap(input: DpInput, car: Car, lap: number, neutral: Neutral): { ms
   else {
     ms = greenLapMs(input, car, lap);
     if (car.outLap) {
-      // the out-lap's base: the formula without the new set's warm-up and fresh offset; the stop's remainder on a green out-lap
+      // the out-lap's base: the formula without the new set's warm-up (none on a start lap) and fresh offset; the stop's
+      // remainder on a green out-lap
       const v = lapValuesOf(input, car.compound);
-      ms += -v.warmupMs[0] - v.baseMs * v.freshOffset + outLapRemainderMs(v, v, input.context.stretchEndFraction);
+      ms += -(isStartLap(input, lap) ? 0 : v.warmupMs[0]) - v.baseMs * v.freshOffset + outLapRemainderMs(v, v, input.context.stretchEndFraction);
     }
   }
   const wear = m.wear[car.compound];
