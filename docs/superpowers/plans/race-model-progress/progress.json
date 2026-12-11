@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-11T04:03+01:00",
+ "updated": "2026-12-11T05:18+01:00",
  "branch": "race-model/switch",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -466,35 +466,38 @@
     {
      "id": "SW-R",
      "name": "ratingGuess learned",
-     "state": "test",
-     "updated": "2026-12-11T04:03+01:00"
+     "state": "merged",
+     "updated": "2026-12-11T04:15+01:00"
     },
     {
      "id": "SW-K",
      "name": "No throw on unknown reads (C3)",
-     "state": "implement",
-     "updated": "2026-12-11T02:53+01:00"
+     "state": "merged",
+     "updated": "2026-12-11T04:21+01:00"
     },
     {
      "id": "SW-B",
      "name": "Builders, raceModelOf, stop laps",
-     "state": "test",
-     "updated": "2026-12-11T04:03+01:00"
+     "state": "implement",
+     "updated": "2026-12-11T05:18+01:00"
     },
     {
      "id": "SW-C",
      "name": "Simulator on the model",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T05:18+01:00"
     },
     {
      "id": "SW-D",
      "name": "Starting point, strategy input",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T05:18+01:00"
     },
     {
      "id": "SW-T",
      "name": "Old recordings, bridge ports",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T05:18+01:00"
     },
     {
      "id": "SW-W",
@@ -573,5 +576,5 @@
    ]
   }
  ],
- "eta": "Simulator switch running overnight (approved rev 4). Branch race-model/switch stays off main until the Euler run. Merged into the branch: P0, P1, A, Q. Now: B tests, K implement, R test fix round. Next: wave 3 (C, D+T, F, G, W) once B merges."
+ "eta": "Simulator switch running overnight (approved rev 4). Branch race-model/switch stays off main until the Euler run. Merged into the branch: P0, P1, A, Q, R, K. Now: B implement; test phases C, D, T (they merge as one group). Next: S1, F, G, W."
 }
