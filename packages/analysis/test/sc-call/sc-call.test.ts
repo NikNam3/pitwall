@@ -365,8 +365,9 @@ describe('sc-call: the job', () => {
   });
 
   // row 3 (Review Focus 3)
-  it("no set: sets S H H I → M and W unknown('noSet'); nothing boxes onto a compound without a set", () => {
-    const sets = [tyreSet('hard', 10, true), tyreSet('soft', 0, false), tyreSet('hard', 0, false), tyreSet('inter', 0, false)];
+  it("no set: sets M (fitted) S H I → M and W unknown('noSet'); nothing boxes onto a compound without a set", () => {
+    // the fitted set is the medium the cars run (the game lists the set a car runs); no other medium, no wet
+    const sets = [tyreSet('medium', 10, true), tyreSet('soft', 0, false), tyreSet('hard', 0, false), tyreSet('inter', 0, false)];
     const out = runOn(green(LAP, { sets: { [PLAYER]: sets, [TEAMMATE]: sets } }));
     for (const car of OURS) {
       const call = callOf(out, car);
