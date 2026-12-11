@@ -164,6 +164,8 @@ export { fullResidualMs, lapFormulaMs, progressLapsAt, progressLapsIndex, stateP
 export * from './shared/estimation/index.ts';
 // Refinement through the levels: session values, the round and refined calculators (race model Plan 2 M8, review B5).
 export * from './shared/refine/index.ts';
+// The refined and round calculators as of a frame (simulator switch Task Q; user B1 a; reviews N3, N4).
+export { REFINED_AS_OF, ROUND_AS_OF, refinedAsOfReads } from './shared/refine/as-of.ts';
 // The closure check: per window, what happened minus the model's terms (race model Plan 2 X1; R36, R50, R56).
 export {
   closure,

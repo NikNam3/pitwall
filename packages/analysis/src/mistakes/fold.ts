@@ -386,7 +386,7 @@ function foldSpan(acc: MistakesAcc, machine: MachineId, span: DeepReadonly<Span>
 }
 
 /** Folds the projection's entries after the folded ones into `acc` (mutated and returned). */
-export function foldMistakes(acc: MistakesAcc, view: EngineView, config: FoldConfig): MistakesAcc {
+export function foldMistakes(acc: MistakesAcc, view: Pick<EngineView, 'history'>, config: FoldConfig): MistakesAcc {
   const { laps, crossings, events, spans } = view.history;
   for (let i = acc.folded.laps; i < laps.length; i++) foldLap(acc, laps[i] as DeepReadonly<LapRecord>);
   acc.folded.laps = laps.length;
