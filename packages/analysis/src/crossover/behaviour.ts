@@ -18,10 +18,9 @@ export type CrossoverEffect = {
   pitExit?: boolean;
 };
 
-/** The whole stop's rows (simulator switch Task F): whose stop it reads, and where the pit-exit stretch ends. */
+/** The whole stop's rows (simulator switch Task F): whose stop it reads (the stretch end is the profile entry `pit-loss.stretchEnd`, R94). */
 export const WHOLE_STOP_ROWS = {
   'car-driver': { ai: { stopRole: 'aiDriver' }, human: { stopRole: 'humanDriver' } },
-  'car-location': { track: {}, pitLane: { pitExit: true }, garage: { pitExit: true } },
 } as const satisfies BehaviourTable<CrossoverEffect>;
 
 const IN: CrossoverEffect = {};

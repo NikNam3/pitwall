@@ -1,11 +1,17 @@
 // The committed Zandvoort track file (a copy of data/tracks/26.json, C84) for tests that need a track (spec 9).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { TrackData, TrackFile } from '../packages/domain/src/index.ts';
+import { validateTrackFile, type TrackData, type TrackFile } from '../packages/domain/src/index.ts';
 
-/** The Zandvoort track file as committed: the data plus its provenance. */
-export const zandvoortTrackFile = (): TrackFile =>
-  JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures/track-zandvoort.json'), 'utf8')) as TrackFile;
+/**
+ * The Zandvoort track file as committed, as every reader gets it: the data plus its provenance, through the domain's
+ * validation (a field the file predates reads `unknown('notReceived')`, e.g. R94's stretch end).
+ */
+export const zandvoortTrackFile = (): TrackFile => {
+  const checked = validateTrackFile(JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures/track-zandvoort.json'), 'utf8')));
+  if (!checked.ok) throw new Error(`the Zandvoort fixture is not a valid track file: ${checked.errors.join('; ')}`);
+  return checked.file;
+};
 
 /** The Zandvoort track as `view.track` holds it: the file without `source` (C35); no validation, which is Task 3's. */
 export const zandvoortTrack = (): TrackData => {

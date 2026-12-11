@@ -10,8 +10,8 @@ import { describe, expect, it } from 'vitest';
 import { known, type EntryDeclaration } from '@pitwall/domain';
 import { ALL_ENTRIES, entryOf, generatedOf, neutralOf, withTau } from '../../../src/shared/entries/index.ts';
 
-/** The entries R85 names (run5 revision §3): their declared default is the track file's per-track statement. */
-const FILED = ['pit-loss.laneMs.green', 'pit-loss.laneMs.vsc', 'pit-loss.laneMs.sc', 'pit-loss.inLapShare'] as const;
+/** The entries R85 names (run5 revision §3) and R94's stretch end: their declared default is the track file's per-track statement. */
+const FILED = ['pit-loss.laneMs.green', 'pit-loss.laneMs.vsc', 'pit-loss.laneMs.sc', 'pit-loss.inLapShare', 'pit-loss.stretchEnd'] as const;
 const correctionOf = (key: string): EntryDeclaration | undefined => entryOf(`${key}.fileCorrection`);
 const tauOf = (key: string): EntryDeclaration | undefined => entryOf(`${key}.fileTauBetween`);
 
@@ -21,7 +21,7 @@ const declaredNumber = (d: EntryDeclaration | undefined): { value: number; sprea
 };
 
 describe('the file layer: generated population entries of every file-defaulted track entry (R85)', () => {
-  it('the four file-defaulted entries are the ones R85 names', () => {
+  it('the file-defaulted entries are the ones R85 and R94 name', () => {
     const filed = ALL_ENTRIES.filter((d) => d.type === 'track' && 'file' in d.declared && d.declared.file === 'track').map((d) => d.key);
     expect([...filed].sort()).toEqual([...FILED].sort());
   });

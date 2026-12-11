@@ -93,7 +93,9 @@ const triggerFrames = (spec: ScViewSpec = {}): FrameNumber[] =>
 /** One feed's job wiring: the scheduler with the features' demand for `subscribed`, the trigger's inputs and the job results as they arrive. */
 function feed(subscribed: TopicName[]) {
   const scCall = featureOf('sc-call');
-  const upstream = ['race-hazard', 'session-levels', 'rejoin', 'pit-loss', 'gaps'].map(featureOf);
+  // every other feature's calculators (the registry, no fixed list): the race model's inputs reach across units; the
+  // demand below runs only what sc-call needs (C49)
+  const upstream = FEATURES.filter((f) => f !== scCall);
   const results: JobResult[] = [];
   const waiting: Array<() => void> = [];
   const jobs = new FeedJobs([scCall], (r) => {

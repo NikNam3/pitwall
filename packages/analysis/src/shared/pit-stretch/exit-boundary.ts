@@ -57,7 +57,8 @@ export function pitExitsOf(source: MembershipSource): PitExit[] {
   const ends = new Map<CarId, number[]>();
   const lanes = new Map<CarId, ReturnType<typeof pitAwayCoverage>>();
   for (const s of spans) {
-    if (s.carId === undefined || s.carId === null || !(s.endFrame > s.startFrame)) continue;
+    // a zero-length span covers no frame (C26): the coverage check below drops it
+    if (s.carId === undefined || s.carId === null) continue;
     const car = s.carId as CarId;
     let lane = lanes.get(car);
     if (lane === undefined) lanes.set(car, (lane = pitAwayCoverage(source, car)));

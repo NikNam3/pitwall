@@ -7,6 +7,7 @@ import type { DeepReadonly, EngineView, Estimator, ProfileValues } from '@pitwal
 import { describe, expect, it } from 'vitest';
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { PIT_LOSS_REFINED, pitLossRefinedCalculator } from '../../src/pit-loss/refined.ts';
+import { STRETCH_END } from './stretch-support.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId, type LiveOutput, type RoundOutput } from '../../src/shared/refine/index.ts';
 // learned values and τs carry ν 1000 (NU_NORMAL, R25a) unless given: the Student-t is the normal to 0.1 %
 import { fromScratch, learned, num } from '../shared/refine/support.ts';
@@ -148,12 +149,13 @@ describe('this session (R35)', () => {
 });
 
 describe("the unit's refined output and rewinds (C31, C41, C43)", () => {
-  it("pit-loss-refined is the union of its six estimators' live values and reads each refined:<id>", () => {
+  it("pit-loss-refined is the union of its estimators' live values and reads each refined:<id>", () => {
     expect(pitLossRefinedCalculator.id).toBe(PIT_LOSS_REFINED);
     expect(pitLossRefinedCalculator.reads).toEqual(expect.arrayContaining([...IDS.map((id) => ({ calculator: refinedId(id) })), 'decisions']));
     let view = raceView({ values: VALUES, stops: routineStops(17_800) });
     const lives: Record<string, DeepReadonly<LiveOutput>> = {};
-    for (const id of IDS) {
+    // the stretch end's estimator too (R94, simulator switch Task J): the union holds every pit-loss estimator's values
+    for (const id of [...IDS, STRETCH_END]) {
       const r = runBoth(estimatorOf(id), view);
       lives[id] = r.live;
       view = { ...view, outputs: r.outputs };
