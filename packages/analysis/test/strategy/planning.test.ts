@@ -15,7 +15,7 @@
 // - The grid place of a car is its index in `gridOf(asOf)` plus 1.
 // - "Car 2's run has car 1's active prepared policy as committed" is read on our cars 2 (player) and 5 (teammate): the
 //   final `race-monte-carlo` call that plans the player follows the teammate's active prepared policy as certain input.
-import { IMPORTED, NOISE_COMPOUNDS, type CarId, type Policy, type StrategyOutput } from '@pitwall/domain';
+import { IMPORTED, NOISE_COMPOUNDS, type CarId, type Policy, type StrategyOutput, type TyreSet } from '@pitwall/domain';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as mc from '../../src/race-monte-carlo/index.ts';
 import type { McInput, McResult } from '../../src/race-monte-carlo/index.ts';
@@ -23,7 +23,7 @@ import { planningInputFrom } from '../../src/shared/strategy-input/index.ts';
 import { gridOf } from '../../src/shared/grid.ts';
 import { PLANNING_JOB, prefillOf, STRATEGY_JOB, type StrategyInput } from '../../src/strategy/index.ts';
 import { NO_PLANS, qualifyingAsOf, RACE_FORECAST_MAX_RAIN, runPlanning, type PreparedRound } from './planning-support.ts';
-import { json, once, oursIn, plannedIn, OURS, PLAYER, RACE, TEAMMATE } from './support.ts';
+import { json, once, oursIn, plannedIn, OURS, PLAYER, RACE, SETS, TEAMMATE } from './support.ts';
 
 const calls = vi.hoisted(() => ({ list: [] as { input: McInput; result: McResult }[] }));
 
@@ -181,9 +181,14 @@ describe('the planning round forwards its race assumptions (SP4.3e Task 3)', () 
       for (const s of sets) out[s.compound] = (out[s.compound] ?? 0) + 1;
       return out;
     };
-    const fresh = inputOf(NO_PLANS(OURS), QUALIFYING(), 'fresh');
+    // fixture (simulator switch GX round 2, ruling Q1 a): our cars' sets hold an inter and a wet set, as the game's
+    // TyreSets packet always does, so the start association names their tyre roles (C62c) and the race model holds them
+    const rainSet = (c: 'inter' | 'wet'): TyreSet => ({ ...SETS[3]!, actualCompound: c, visualCompound: c, fitted: false });
+    const gameSets = [...SETS, rainSet('inter'), rainSet('wet')];
+    const asOf = qualifyingAsOf(RACE(), { laps: LAPS, sets: Object.fromEntries(OURS.map((c) => [c, gameSets])) });
+    const fresh = inputOf(NO_PLANS(OURS), asOf, 'fresh');
     expect(fresh.start.known, fresh.start.known ? '' : fresh.start.reason).toBe(true);
-    const carried = inputOf(NO_PLANS(OURS), QUALIFYING(), 'carried');
+    const carried = inputOf(NO_PLANS(OURS), asOf, 'carried');
     expect(carried.start.known, carried.start.known ? '' : carried.start.reason).toBe(true);
     if (!fresh.start.known || !carried.start.known) return;
     for (const car of OURS) {

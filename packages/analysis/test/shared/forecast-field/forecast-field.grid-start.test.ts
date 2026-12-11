@@ -159,13 +159,13 @@ const driverSpans = () => Array.from({ length: CARS }, (_, k) => openSpan('car-d
  * The qualifying's field as the live state named it (Participants): team `k`, AI driver id `30 + k`, our cars human
  * (driver id 255), every car on its fitted soft with `DRY_SETS`: the start association's slots and compounds (C62c).
  */
-const qualifyingField = () =>
+const qualifyingField = (ours: { sets: TyreSet[]; fittedIdx: number } = { sets: DRY_SETS, fittedIdx: 0 }) =>
   engineView({
     cars: Array.from({ length: CARS }, (_, k) =>
       carState({
         id: carId(k),
         identity: { teamId: k, raceNumber: k + 1, driverId: k === PLAYER || k === TEAMMATE ? 255 : 30 + k },
-        tyres: { actualCompound: 'C3', visualCompound: 'soft', sets: known({ sets: DRY_SETS, fittedIdx: 0 }, 0) },
+        tyres: { actualCompound: 'C3', visualCompound: 'soft', sets: known(k === PLAYER || k === TEAMMATE ? ours : { sets: DRY_SETS, fittedIdx: 0 }, 0) },
         updatedAt: { participants: 0 },
       }),
     ),
@@ -561,11 +561,21 @@ describe('the race sets on the grid start (SP4.3e Task 3)', () => {
     tyreSet('hard', { available: false, recommendedSession: RACE_SESSION }),
     tyreSet('medium', { available: false, recommendedSession: RACE_SESSION }),
   ];
-  /** The qualifying view with our cars' sets `QUALIFYING_SETS` (fitted: the soft), every rival's hidden (realism). */
+  /**
+   * The game's rain sets every TyreSets packet holds besides the slicks: an inter and a wet, neither available nor
+   * reserved for the race (the race may not use them: they stay out of `tyre-model`'s `raceSets` below).
+   */
+  const RAIN_SETS: TyreSet[] = [tyreSet('inter', { available: false }), tyreSet('wet', { available: false })];
+  /**
+   * The qualifying view with our cars' sets `QUALIFYING_SETS` plus `RAIN_SETS` (fitted: the soft), every rival's hidden
+   * (realism); its run snapshot's start association from those sets, so it names the inter's and wet's tyre roles (C62c;
+   * fixture, simulator switch GX round 2, ruling Q1 a).
+   */
   const withSets = (): AsOfView => {
     const view = qualifyingView();
-    const setsNow = Array.from({ length: CARS }, (_, k) => (k === PLAYER || k === TEAMMATE ? known({ sets: QUALIFYING_SETS, fittedIdx: 1 }, view.at) : unknown('realism')));
-    return { ...view, fixed: { ...view.fixed, setsNow } };
+    const ours = { sets: [...QUALIFYING_SETS, ...RAIN_SETS], fittedIdx: 1 };
+    const setsNow = Array.from({ length: CARS }, (_, k) => (k === PLAYER || k === TEAMMATE ? known(ours, view.at) : unknown('realism')));
+    return withProfilesOf({ ...view, fixed: { ...view.fixed, setsNow } }, qualifyingField(ours));
   };
   /** `tyre-model`'s output with our cars' `raceSets` as Task 3b builds them from `QUALIFYING_SETS`: the available sets and the race-reserved ones (C43: availability is tyre-model's). */
   const withRaceSets = (outputs: Map<CalculatorId, unknown> = qualifyingOutputs()): Map<CalculatorId, unknown> => {
