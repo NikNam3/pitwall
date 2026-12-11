@@ -9,6 +9,7 @@ import { known, type EntryKey, type MistakesOutput, type ParentRef, type Profile
 import type { DeepReadonly, EngineView, Estimator, Observation, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { checkEstimator, closeTo } from '../../../engine/test/support/estimator-properties.ts';
+import { pv } from '../../../engine/test/support/profile-values.ts';
 import { INCIDENT_RATES_ESTIMATORS, INCIDENT_RATES_LIVE } from '../../src/incident-rates/estimators.ts';
 import { ALL_ENTRIES, ZERO_POINTS } from '../../src/shared/entries/index.ts';
 import { liveSlice } from '../../src/shared/refine/index.ts';
@@ -317,8 +318,26 @@ describe("the size's noise scale is the driver's read log spread (Q2 A; R62)", (
     expect(withOther.variance / alone.variance).toBeCloseTo(1, 9);
   });
 
-  it('without a read log spread the size observes nothing it could fall back on: it throws (no declared fallback)', () => {
-    expect(() => observed(est(BIG_MISTAKE_SIZE), losses([9_000]), () => undefined)).toThrow();
+  // ported (simulator switch, task K; C3, C62a): a run snapshot holds unknown where no source holds a declared default,
+  // and a key missing from it reads its declared default; observe (a run's refinement) then observes nothing of the
+  // driver, no fallback; learning keeps its check (the chain order guarantees the read values there)
+  it.each([
+    ['unknown (a declared default no source holds)', pv(null, 0)],
+    ['missing from the snapshot', undefined],
+  ] as const)("with a driver's log spread %s observe gives no observation of that driver, never a fallback or a throw; the other driver still observes", (_, sigma) => {
+    const slice = losses([9_000], [7_000]);
+    const read: ReadValue = (profile, key) => (profile === AI5 && key === SIGMA_KEY ? sigma : sigmaRead(0.3)(profile, key));
+    expect(() => observed(est(BIG_MISTAKE_SIZE), slice, read)).not.toThrow();
+    const obs = observed(est(BIG_MISTAKE_SIZE), slice, read);
+    expect(obs[ref(AI5, SIZE_KEY)]).toBeUndefined();
+    expect(obs[ref(AI6, SIZE_KEY)]).toBeDefined();
+    expect(obs[ref(AI6, SIZE_KEY)]).toEqual(observed(est(BIG_MISTAKE_SIZE), slice)[ref(AI6, SIZE_KEY)]);
+  });
+
+  it('learning without a read log spread has nothing it could fall back on: it throws (no declared fallback)', () => {
+    const e = est(BIG_MISTAKE_SIZE);
+    const s = e.measure(losses([9_000]), CTX);
+    expect(() => e.estimate(s, () => undefined, () => undefined, CTX)).toThrow();
   });
 });
 

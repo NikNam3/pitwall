@@ -7,6 +7,7 @@ import { known, type Association, type EntryKey, type ProfileId, type ProfileVal
 import { chainOrder, type DeepReadonly, type EngineView, type Estimator, type ProfileValues } from '@pitwall/engine/readers';
 import { PIT_STOP_ESTIMATORS, PIT_STOP_REFINED, pitStopRefinedCalculator, refinedCalculator, refinedId, roundCalculator, roundId, type PitStopRefined } from '../../src/index.ts';
 import { engineView } from '../../../../test-support/builders/index.ts';
+import { pv } from '../../../engine/test/support/profile-values.ts';
 import { learned } from '../shared/refine/support.ts';
 import { DRIVER_ODDS, JITTER_MS, LEVEL_MS, LEVEL_ODDS, merged, repairValues } from './mixture.ts';
 import { AI, KEYS, LIVE, num, PERSON, populationValues, raceSlice, RELEASE_GAP_MS, REPAIR_MS, SEATS, type Stop } from './support.ts';
@@ -122,6 +123,18 @@ describe('pit-stop-refined (M8: unitRefinedCalculator over the four estimators)'
     const kept = all.filter((s) => s.lap <= 4);
     const rewound = raceView(kept, { delta: { before: { pitStops: all.length }, after: { pitStops: kept.length }, rewound: { frameId: 5 * 300_000, at: 5 * 300_000 } } as unknown as EngineView['delta'] });
     expect(runUnit(rewound)).toEqual(runUnit(raceView(kept)));
+  });
+
+  it("track 3's stop levels unknown in the snapshot (a declared default no source holds): the race's stops observe nothing, every refined value is the one without them, no throw (task K; C3, C62a)", () => {
+    const values = merged(VALUES, { 'track:3': Object.fromEntries(LEVEL_MS.map((k) => [k, pv(null, 0)])) });
+    const at = (stops: readonly Stop[]): EngineView => {
+      const view = raceView(stops);
+      return { ...view, profiles: known({ snapshot: 'S', association: ASSOCIATION, values }, 0) };
+    };
+    const stops: Stop[] = [0, 1, 4].flatMap((slot) => [2, 4, 6].map((lap) => ({ slot, lap, stationaryMs: slot === 4 ? 2500 : 3320 })));
+    const repair: Stop = { slot: 0, lap: 8, stationaryMs: 3320 + 7000, damage: 'repair' };
+    expect(() => runUnit(at([...stops, repair]))).not.toThrow();
+    expect(runUnit(at([...stops, repair]))).toEqual(runUnit(at([])));
   });
 
   it('no profiles: the unknown passes through (C3)', () => {
