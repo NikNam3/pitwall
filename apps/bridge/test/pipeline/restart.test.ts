@@ -49,6 +49,8 @@ import { factRows, forbidFactRewrites } from '../storage/records.ts';
 const F = 'live' as FeedId;
 const SEGMENT = segmentPath('race-zandvoort-pit-exit.pwrec.gz');
 const ZANDVOORT = 26;
+/** A priors key `degradation` registers through `definePriors` (`pit-loss`'s went with the simulator switch, Task F). */
+const KEY = 'degradation.nuMsPerLap.medium';
 const tmp = () => mkdtempSync(join(tmpdir(), 'restart-'));
 /** The wall clock of the first run's session start. */
 const W0 = Date.UTC(2026, 10, 15, 12, 0, 0);
@@ -256,10 +258,10 @@ describe('a live session continues its recording across a bridge restart (C38, C
     const features = (probe: Feature): Feature[] => [defineFeature({ name: 'watcher', calculators: [], topics: [], config: [threshold] }), probe];
     writeFileSync(join(root, 'config.json'), JSON.stringify({ 'test.threshold': { limit: 5 } }));
     const firstConfig: FeatureConfig = loadFeatureConfig(root, features(probeFirst.feature));
-    const entries = (ms: number): PriorsEntries => ({ 'pitLoss.ms.green': known(ms, 0) });
+    const entries = (ms: number): PriorsEntries => ({ [KEY]: known(ms, 0) });
     const firstCal = fakeCalibration([
-      { trackId: ZANDVOORT, id: 'dry', name: 'Dry', sources: 2, entries: entries(21_000) },
-      { trackId: ZANDVOORT, id: 'wet', name: 'Wet', sources: 1, entries: entries(25_000) },
+      { trackId: ZANDVOORT, id: 'dry', name: 'Dry', sources: 2, entries: entries(60) },
+      { trackId: ZANDVOORT, id: 'wet', name: 'Wet', sources: 1, entries: entries(80) },
     ]);
     const wet = firstCal.snapshotNow(ZANDVOORT, 'wet');
     const place = newPlace();
@@ -276,7 +278,7 @@ describe('a live session continues its recording across a bridge restart (C38, C
     // between the runs: config.json changes, realism is switched on, the store preselects another set, the track file is gone
     writeFileSync(join(root, 'config.json'), JSON.stringify({ 'test.threshold': { limit: 9 } }));
     const probe = viewProbe();
-    const otherCal = fakeCalibration([{ trackId: ZANDVOORT, id: 'quali', name: 'Quali', sources: 1, entries: entries(30_000) }]);
+    const otherCal = fakeCalibration([{ trackId: ZANDVOORT, id: 'quali', name: 'Quali', sources: 1, entries: entries(100) }]);
     const again = await restartRun(segment, {
       place, features: features(probe.feature), topics: ['config.effective', 'calibration.active'],
       extra: { config: loadFeatureConfig(root, features(probe.feature)), calibration: otherCal.store, realismNextSession: () => true, tracks: () => unknown('notApplicable') },
@@ -344,20 +346,20 @@ const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'
 describe('decisions sent while a restarted run restores its recording (C76, C38, C59)', { timeout: 180_000 }, () => {
   it('a calibration edit, a plan and a calibration pick sent during the restore are applied at the first live frame, in order', async () => {
     const sets = (dry: number): FakeSet[] => [
-      { trackId: ZANDVOORT, id: 'dry', name: 'Dry', sources: 2, entries: { 'pitLoss.ms.green': known(dry, 0) } },
-      { trackId: ZANDVOORT, id: 'wet', name: 'Wet', sources: 1, entries: { 'pitLoss.ms.green': known(25_000, 0) } },
+      { trackId: ZANDVOORT, id: 'dry', name: 'Dry', sources: 2, entries: { [KEY]: known(dry, 0) } },
+      { trackId: ZANDVOORT, id: 'wet', name: 'Wet', sources: 1, entries: { [KEY]: known(80, 0) } },
     ];
     const player = carId(peekHeader(segment.rest[0]!.bytes)!.playerCarIndex);
     const plan: PlanDecision = { kind: 'planCommitted', carId: player, policy: { stops: [{ lap: 30, compound: 'hard' }] } };
     /** What the user and a teammate send, in this order: an edit of the set the run uses, a plan, a pick. */
     const send = (pipeline: FeedPipeline, cal: ReturnType<typeof fakeCalibration>): DecisionResult[] => {
-      cal.edit(ZANDVOORT, 'dry', { 'pitLoss.ms.green': known(22_000, 0) });
+      cal.edit(ZANDVOORT, 'dry', { [KEY]: known(70, 0) });
       pipeline.calibrationEdited('dry');
       return [pipeline.commitPlan(plan), pipeline.commitDecision('wet')];
     };
 
     // one run that never stopped: the run preselects `dry`; the three are sent just before the first packet after the split
-    const wholeCal = fakeCalibration(sets(21_000));
+    const wholeCal = fakeCalibration(sets(60));
     const wholeProbe = decisionsProbe();
     const wholePlace = newPlace();
     let wholeAnswers: DecisionResult[] = [];
@@ -376,9 +378,9 @@ describe('decisions sent while a restarted run restores its recording (C76, C38,
     const root = tmp();
     const dirs = dataDir({ PITWALL_DATA_DIR: root });
     const place: Place = { db: openDatabase(dirs.dbPath), recordingsDir: dirs.recordings };
-    const firstCal = fakeCalibration(sets(21_000));
+    const firstCal = fakeCalibration(sets(60));
     await firstRun(segment, { place, wallMs: W0, features: [decisionsProbe().feature], extra: { calibration: firstCal.store } });
-    const againCal = fakeCalibration(sets(21_000));
+    const againCal = fakeCalibration(sets(60));
     const probe = decisionsProbe();
     const again = livePipeline(new ArraySource(F, restarted(segment)), { place, wallMs: restartWall(segment), features: [probe.feature], extra: { calibration: againCal.store } });
     again.pipeline.start();
@@ -424,10 +426,10 @@ describe('decisions sent while a restarted run restores its recording (C76, C38,
   it('a pick of a set the stored session\'s track does not have is answered invalid at once and never reaches the sidecar (C73)', async () => {
     const MONZA = 11;
     const sets: FakeSet[] = [
-      { trackId: ZANDVOORT, id: 'dry', name: 'Dry', sources: 2, entries: { 'pitLoss.ms.green': known(21_000, 0) } },
-      { trackId: ZANDVOORT, id: 'wet', name: 'Wet', sources: 1, entries: { 'pitLoss.ms.green': known(25_000, 0) } },
+      { trackId: ZANDVOORT, id: 'dry', name: 'Dry', sources: 2, entries: { [KEY]: known(60, 0) } },
+      { trackId: ZANDVOORT, id: 'wet', name: 'Wet', sources: 1, entries: { [KEY]: known(80, 0) } },
       // a set of another track: unknown on the stored session's track (Zandvoort)
-      { trackId: MONZA, id: 'monza', name: 'Monza', sources: 1, entries: { 'pitLoss.ms.green': known(19_000, 0) } },
+      { trackId: MONZA, id: 'monza', name: 'Monza', sources: 1, entries: { [KEY]: known(50, 0) } },
     ];
     const place = newPlace();
     await firstRun(segment, { place, wallMs: W0, extra: { calibration: fakeCalibration(sets).store } });
