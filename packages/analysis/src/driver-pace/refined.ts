@@ -47,8 +47,17 @@ export const driverPaceRaceModeRefinedCalculator: QuickCalculator<Known<DeepRead
   live: [...DRIVER_PACE_LIVE, ...MEASURE_LISTS],
 });
 
+// R89: β (`driver-pace.rating-guess`), kind 3 (no level, never refined: its refined value is the snapshot's), measuring
+// the offset's lists; first in chain order (the offset and car-pace read it)
+export const driverPaceRatingGuessRoundCalculator: QuickCalculator<Known<DeepReadonly<RoundOutput>>> = roundCalculator(estimator('driver-pace.rating-guess'));
+export const driverPaceRatingGuessRefinedCalculator: QuickCalculator<Known<DeepReadonly<LiveOutput>>> = refinedCalculator(estimator('driver-pace.rating-guess'), {
+  live: [...DRIVER_PACE_LIVE, ...MEASURE_LISTS],
+});
+
 /** Every round and refined calculator of the unit, in chain order: what its feature registers. */
 export const DRIVER_PACE_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [
+  driverPaceRatingGuessRoundCalculator,
+  driverPaceRatingGuessRefinedCalculator,
   driverPaceOffsetRoundCalculator,
   driverPaceOffsetRefinedCalculator,
   driverPaceDifficultySlopeRoundCalculator,
