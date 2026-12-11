@@ -6,7 +6,7 @@
 // dry (`dryLaps`, R31), clean (`cleanLap`), outside warm-up windows (`warmupWindow`, Q4 a), fuel and wear known (C8).
 // A lap's own residual is its time minus the one lap formula's prediction (`lapFormulaMs`) without the car term: the
 // track's T, evolution by session progress and fuel effect, the compound's fresh offset and the scale on its stated
-// loss curve, the AI driver's declared default `β_guess · (ratings.pace − r_ref)` as a fixed number (R60, no
+// loss curve, the AI driver's rating term `β · (ratings.pace − r_ref)` at the learned β it reads (R89, with its
 // sensitivity), the difficulty term (every learned value the formula holds, R44). Its field reference is the other
 // car slots' laps in the race-clock window (`fieldReferences`, R42), each against its full prediction with its car at
 // its prior (R46, R49: the leave-one-out bias accepted). A team's session value is the mean of its laps' own residual
@@ -316,16 +316,20 @@ function predictor(s: CarSession, read: ReadValue): ((l: CarLap) => Predicted | 
   if (base === null || evolution === null || gamma === null) return null;
   const difficulty = s.difficulty;
   const off = difficulty === null ? 0 : difficulty - DIFFICULTY_CENTRE;
-  // an AI driver's declared default (R60, R70) through its one owner (C43), a fixed number; unrated: the entry's declared value
+  // an AI driver's rating term at the learned β it reads (R89; R70) through its one owner (C43), with its derivative in β
+  // (r − r_ref); unrated: the entry's declared value, no β in it
   const asKnown = (v: { x: number } | null): Known<number> => (v === null ? unknown('notApplicable') : known(v.x, 0));
-  const defaults = new Map<ProfileId, number | null>();
-  const defaultOf = (driver: ProfileId): number | null => {
+  const defaults = new Map<ProfileId, { x: number; dBeta: number } | null>();
+  const defaultOf = (driver: ProfileId): { x: number; dBeta: number } | null => {
     if (!defaults.has(driver)) {
       const r = get(driver, PACE_RATING);
       const rated = r === null ? null : aiRatingDefault(asKnown(beta), asKnown(r), asKnown(rRef));
-      defaults.set(driver, rated === null ? declaredOf(DRIVER_PACE).value : rated.known ? rated.value : null);
+      defaults.set(
+        driver,
+        rated === null ? { x: declaredOf(DRIVER_PACE).value, dBeta: 0 } : rated.known ? { x: rated.value, dBeta: (r as { x: number }).x - (rRef as { x: number }).x } : null,
+      );
     }
-    return defaults.get(driver) as number | null;
+    return defaults.get(driver) as { x: number; dBeta: number } | null;
   };
   // R84: a driver role's lap noise = the track's field noise × its factor (`driverLapNoiseMs`, the one reader)
   const noises = new Map<ProfileId, { x: number } | null>();
@@ -342,9 +346,10 @@ function predictor(s: CarSession, read: ReadValue): ((l: CarLap) => Predicted | 
     const scale = get(l.tyre, LOSS_SCALE);
     const knots = CURVE_KEYS.map((k) => get(l.tyre, k));
     const sigma = lapNoiseOf(l.driver);
-    const dd = defaultOf(l.driver);
+    const term = defaultOf(l.driver);
     const slope = off === 0 ? { x: 0, ref: null } : get(l.driver, DIFFICULTY_SLOPE);
-    if (fresh === null || scale === null || sigma === null || dd === null || slope === null || knots.some((k) => k === null)) return null;
+    if (fresh === null || scale === null || sigma === null || term === null || slope === null || knots.some((k) => k === null)) return null;
+    const dd = term.x;
     const curve = knots.map((k) => (k as { x: number }).x) as unknown as LossCurveMs;
     const T = base.x;
     const predMs = lapFormulaMs(
@@ -365,7 +370,7 @@ function predictor(s: CarSession, read: ReadValue): ((l: CarLap) => Predicted | 
       { progressLaps: l.progress, fuelKg: l.fuelKg, setAgeLaps: 2, wearPct: l.wearMid, difficulty, race: false },
     );
     const curveAt = lossCurveAtMs(curve, l.wearMid);
-    // ∂ prediction / ∂ each learned value it subtracts (the declared default a fixed number: none, R60)
+    // ∂ prediction / ∂ each learned value it subtracts, the learned β included (T · (r − r_ref), R89)
     const d: [ValueRef, number][] = [
       [base.ref, 1 + evolution.x * l.progress + fresh.x + dd + slope.x * off],
       [evolution.ref, T * l.progress],
@@ -378,6 +383,7 @@ function predictor(s: CarSession, read: ReadValue): ((l: CarLap) => Predicted | 
       if (w !== 0) d.push([(k as { ref: ValueRef }).ref, scale.x * w]);
     });
     if (slope.ref !== null && off !== 0) d.push([slope.ref, T * off]);
+    if (beta !== null && term.dBeta !== 0) d.push([beta.ref, T * term.dBeta]);
     return { predMs, baseMs: T, baseRef: base.ref, sigma: sigma.x, d };
   };
 }
@@ -507,7 +513,41 @@ function pooledCars(stat: CarStat, prior: ReadValue, read: ReadValue, ctx: Estim
   return out;
 }
 
+/**
+ * The car block (`estimateAt`) with each car's sensitivity to the learned β (R89) as the central secant of the whole
+ * estimate, step β's own spread (math §8.1; ruling R Q1 a): β moves every lap's rating term, the field references, the
+ * between spread and the penalised solve together, which the linear gain of the other reads does not follow. Its part
+ * of each car's total is the secant × β's total.
+ */
 function estimateCars(stat: CarStat, prior: ReadValue, read: ReadValue, ctx: EstimatorCtx): ProfileValues {
+  const out = estimateAt(stat, prior, read, ctx);
+  const betaV = read(AI_POPULATION, RATING_GUESS);
+  const b = numberOf(betaV);
+  const ref = refOf(AI_POPULATION, RATING_GUESS);
+  const named = Object.values(out).some((byKey) => (byKey[OFFSET]?.sensitivities[ref] ?? 0) !== 0);
+  if (betaV === undefined || b === undefined || !named) return out;
+  const h = betaV.own > 0 ? betaV.own : 1e-6 * Math.max(1, Math.abs(b));
+  const at = (x: number): ProfileValues => {
+    const moved = { ...betaV, value: known(x, 0) } as ProfileValue;
+    return estimateAt(stat, prior, (p, k, s) => (p === AI_POPULATION && k === RATING_GUESS ? moved : read(p, k, s)), ctx);
+  };
+  const up = at(b + h);
+  const down = at(b - h);
+  for (const [car, byKey] of Object.entries(out)) {
+    const v = byKey[OFFSET];
+    const u = numberOf(up[car]?.[OFFSET]);
+    const d = numberOf(down[car]?.[OFFSET]);
+    if (v === undefined || v.source.kind !== 'learned' || v.source.noData === true || u === undefined || d === undefined) continue;
+    const linear = v.sensitivities[ref] ?? 0;
+    const secant = (u - d) / (2 * h);
+    const { [ref]: _, ...rest } = v.sensitivities;
+    const variance = Math.max(0, v.total * v.total - (linear * betaV.total) ** 2) + (secant * betaV.total) ** 2;
+    out[car] = { ...byKey, [OFFSET]: { ...v, total: Math.sqrt(variance), sensitivities: secant === 0 ? rest : { ...rest, [ref]: secant } } };
+  }
+  return out;
+}
+
+function estimateAt(stat: CarStat, prior: ReadValue, read: ReadValue, ctx: EstimatorCtx): ProfileValues {
   const nu = ctx.hyper.nu;
   const out: ProfileValues = {};
   const named = [...new Set(stat.flatMap((s) => s.named))].filter((p) => p !== CAR_POPULATION).sort();
@@ -588,10 +628,11 @@ function carOffsetEstimator(): Estimator<CarStat> {
     blockBecause:
       'the cars: Σ C_c = 0 over the ten teams (car-sum-0) ties every car profile, so no car value exists without the others (design §8, math §6.2); the car population’s between spread is learned from the same cars’ values it pulls (Q3 a)',
     isolatedBy:
-      "each team's dry clean AI-driven laps of push sessions (practice, qualifying; R58), outside warm-up windows, against the leave-one-out field (fieldReference: the other car slots' laps in a race-clock window, each against its full learned prediction, the other cars at their prior, R42, R46, R49), net of every learned value the lap formula holds (R44) and of each AI driver's declared default β_guess · (rating.pace − r_ref) as a fixed number (R60), ÷ T (the read session-levels.base of the session's track: the car term enters the formula as T · C_c)",
-    reads: ['tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.field-lap-noise', 'tyre-pace.driver-lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution'],
-    // the rating default's inputs are read as fixed numbers, sensitivities 0 (R60; C62a): subtracted, no ordering edge (R44)
-    subtracts: [BASE, DIFFICULTY_SLOPE, RATING_GUESS, PACE_REF, PACE_RATING],
+      "each team's dry clean AI-driven laps of push sessions (practice, qualifying; R58), outside warm-up windows, against the leave-one-out field (fieldReference: the other car slots' laps in a race-clock window, each against its full learned prediction, the other cars at their prior, R42, R46, R49), net of every learned value the lap formula holds (R44) and of each AI driver's rating term β · (rating.pace − r_ref) at the learned β (R89), ÷ T (the read session-levels.base of the session's track: the car term enters the formula as T · C_c)",
+    // β through its estimator (R89: learned within teams, before car-pace; its sensitivity carried, C62a)
+    reads: ['tyre-pace.fresh-offset', 'tyre-pace.loss-curve', 'tyre-pace.field-lap-noise', 'tyre-pace.driver-lap-noise', 'tyre-pace.loss-scale', 'track-evolution.fuel-evolution', 'driver-pace.rating-guess'],
+    // the rating term's game-stated inputs (spread 0) and the lap formula's later values: subtracted, no ordering edge (R44)
+    subtracts: [BASE, DIFFICULTY_SLOPE, PACE_REF, PACE_RATING],
     kind: 'quick',
     version: VERSION,
     parents: {
