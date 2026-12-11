@@ -4,21 +4,25 @@
 // cars, with the change tags each frame sets; the scheduler runs `rejoin` and `race-hazard` (and what they read) as
 // the bridge does. The job's trigger is `strategy`'s (spec §9): a lap record of one of our cars, a stop, a change of
 // the race's session phase or a decision.
+// Simulator switch Task T (review B2, R92; supervisor ruling Q1 a; C82: ported, not dropped): the job forecasts on the
+// race model, so the scheduler gets the run snapshot a recording without a snapshot sidecar enters
+// (`declaredProfilesOf`: every key its declared default, the association of the slots) and every calculator the
+// feature reads (`calculatorsFor`, the refined outputs included); row 10's single views run the job on the input the
+// scheduler prepares on them (`preparedOn`), its outputs computed by the scheduler, not set by the view.
 import type { TopicName } from '@pitwall/contracts';
 import { unknown, type FrameNumber } from '@pitwall/domain';
-import { createRng, type Calculator, type EngineView } from '@pitwall/engine/readers';
+import { createRng, type EngineView } from '@pitwall/engine/readers';
 import { CalculatorRegistry, projectionLengths, Scheduler, type SchedulerInput } from '@pitwall/engine';
 import { UNDERCUT_JOB, type UndercutInput, type UndercutOutput } from '@pitwall/analysis';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Feature } from '../../../src/features/feature.ts';
-import { FEATURES } from '../../../src/features/index.generated.ts';
 import { FeedJobs, jobCalculatorId } from '../../../src/jobs/feed-jobs.ts';
 import { jobSeed, type JobResult } from '../../../src/jobs/job-runner.ts';
 import { demandOf } from '../../../src/pipeline/demand.ts';
-import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../../test-support/builders/index.ts';
+import { NO_DRIVERS, NO_PRIORS } from '../../../../../test-support/builders/index.ts';
 import { generated, OURS, PARAMS, PLAYER, TEAMMATE, viewAtFrame, type ViewSpec } from '../../../../../packages/analysis/test/strategy/support.ts';
 import { UNDERCUT_TEST_CAP, undercutView } from '../../../../../packages/analysis/test/undercut/support.ts';
 import { run } from '../../../../../packages/analysis/src/undercut/job.ts';
+import { calculatorsFor, declaredProfilesOf, deployedSc, featureOf, preparedOn } from '../strategy/support.ts';
 
 const TOPIC: TopicName = 'undercut.car';
 const TRIGGER = jobCalculatorId('undercut');
@@ -27,28 +31,6 @@ const open: FeedJobs[] = [];
 
 /** A short race: the small generator field, 6 laps, one stop each on lap 3 or 4. */
 const RACE = generated({ ...PARAMS, laps: 6, field: PARAMS.field.map((car, i) => ({ ...car, stops: [{ lap: 3 + (i % 2), compound: 'hard' as const }] })) });
-
-function featureOf(name: string): Feature {
-  const f = FEATURES.find((x) => x.name === name);
-  if (f === undefined) throw new Error(`no ${name} feature in the generated feature index`);
-  return f;
-}
-
-/** The features' calculators the job reads, with everything they read in turn. */
-function calculatorsFor(reads: readonly unknown[]): Calculator[] {
-  const byId = new Map<string, Calculator>(FEATURES.flatMap((f) => f.calculators.map((c) => [c.id, c] as const)));
-  const need = new Map<string, Calculator>();
-  const stack = reads.flatMap((r) => (typeof r === 'object' && r !== null && 'calculator' in r ? [String(r.calculator)] : []));
-  while (stack.length > 0) {
-    const id = stack.pop()!;
-    if (need.has(id)) continue;
-    const calc = byId.get(id);
-    if (calc === undefined) throw new Error(`no feature registers the calculator ${id}`);
-    need.set(id, calc);
-    for (const r of calc.reads) if (typeof r === 'object' && 'calculator' in r) stack.push(r.calculator);
-  }
-  return [...need.values()];
-}
 
 /** The fact lists and the change tag each sets when it grows. */
 const LIST_TAGS = { laps: 'laps', stints: 'stints', pitStops: 'pitStops', crossings: 'miniSectors', events: 'events', penalties: 'penalties', decisions: 'decisions', clock: 'clock' } as const;
@@ -71,13 +53,16 @@ function changedOf(prev: EngineView | undefined, cur: EngineView): Set<string> {
 
 const viewOf = (frame: FrameNumber, spec: ViewSpec = {}): EngineView => viewAtFrame(RACE, frame, spec);
 
-/** The scheduler's input after `frame`, its change tags from the frame before, its delta optionally replaced. */
+/**
+ * The scheduler's input after `frame`, its change tags from the frame before, its delta optionally replaced: the run
+ * snapshot a recording without a snapshot sidecar enters (R92).
+ */
 function inputOf(frame: FrameNumber, spec: ViewSpec = {}, delta?: SchedulerInput['delta']): SchedulerInput {
   const cur = viewOf(frame, spec);
   const prev = frame > 1 ? viewOf(frame - 1, spec) : undefined;
-  const { outputs: _outputs, priors: _priors, drivers: _drivers, ...view } = cur;
+  const { outputs: _outputs, priors: _priors, drivers: _drivers, profiles: _profiles, ...view } = cur;
   const config = { ...view.config, undercut: { maxScenarioPolicies: UNDERCUT_TEST_CAP } };
-  return { ...view, config, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES, changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
+  return { ...view, config, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: declaredProfilesOf(cur), changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
 }
 
 /** Per frame after the first: whether a lap record of ours was appended, and the frame's change tags. */
@@ -112,7 +97,7 @@ function feed(subscribed: TopicName[]) {
     results.push(r);
     waiting.splice(0).forEach((w) => w());
   });
-  const registry = CalculatorRegistry.build([...calculatorsFor(UNDERCUT_JOB.reads), ...undercut.calculators, ...jobs.calculators]);
+  const registry = CalculatorRegistry.build([...calculatorsFor(undercut), ...jobs.calculators]);
   const scheduler = new Scheduler(registry);
   scheduler.setNeeded(demandOf([undercut], registry)(new Set(subscribed)));
   const triggered: FrameNumber[] = [];
@@ -207,21 +192,21 @@ describe('undercut feature', () => {
   // row 10
   it('notApplicable (unknown, never absent) outside the race phase, under a neutralised span and with our car in boxStop or inLap; on demand only (C49)', async () => {
     const NOT_APPLICABLE = unknown('notApplicable');
-    const outOf = (view: EngineView): UndercutOutput => run(structuredClone(UNDERCUT_JOB.prepare(view)), createRng(3));
+    const outOf = async (view: EngineView): Promise<UndercutOutput> => run((await preparedOn(featureOf('undercut'), TOPIC, view)) as UndercutInput, createRng(3));
 
     // the race, racing: both cars computed
-    const racing = outOf(undercutView());
+    const racing = await outOf(undercutView());
     for (const car of OURS) expect(racing[car]?.known, `car ${car}`).toBe(true);
 
     for (const weekendPhase of ['practice', 'qualifying', 'none'] as const) {
-      const out = outOf(undercutView(3, { weekendPhase }));
+      const out = await outOf(undercutView(3, { weekendPhase }));
       expect(Object.keys(out).map(Number).sort(), weekendPhase).toEqual([...OURS].sort());
       for (const car of OURS) expect(out[car], `${weekendPhase} car ${car}`).toEqual(NOT_APPLICABLE);
     }
-    const neutralised = outOf(undercutView(3, { sessionPhase: 'neutralised' }));
+    const neutralised = await outOf(deployedSc(undercutView(3, { sessionPhase: 'neutralised' })));
     for (const car of OURS) expect(neutralised[car], `neutralised car ${car}`).toEqual(NOT_APPLICABLE);
     for (const kind of ['boxStop', 'inLap']) {
-      const out = outOf(undercutView(3, { activity: { car: PLAYER, kind } }));
+      const out = await outOf(undercutView(3, { activity: { car: PLAYER, kind } }));
       expect(out[PLAYER], kind).toEqual(NOT_APPLICABLE);
       // the other car still computes
       expect(out[TEAMMATE]?.known, `${kind}: teammate`).toBe(true);

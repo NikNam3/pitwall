@@ -4,14 +4,14 @@
 // replay controller's jumps run it (apps/bridge/test/replay/replay-controller.test.ts). The test runs set
 // `PITWALL_FREEZE_OUTPUTS` (vitest.global-setup.ts), so every output is frozen deep as in every bridge test.
 //
-// Simulator switch Task T (review B11, A13; C49, C62a): the pipeline runs as `serve` builds a served feed
-// (`servesUi: true`: every job and the units it reads, the race model's refined calculators among them, run on their
-// trigger throughout) on a snapshot-sized run snapshot: the segment's own empty snapshot (every key of every role
+// Simulator switch Task T (review B11, A13, N12; supervisor ruling Q2 b; C62a): the pipeline runs unserved, as a
+// replay serving no UI builds it (jobs on demand, C49), on a snapshot-sized run snapshot, so the budget measures the
+// race model's refined calculators (`shared/refine`) on it: the segment's own empty snapshot (every key of every role
 // profile of its 20-car race at its declared default, R92), each value given sensitivities as a learned value has them
 // (each reads the same profile's values of the entries its estimator reads, 0.01, and the same key of the profile above
 // it, 0.1; the rule of `packages/analysis/test/shared/refine/as-of-support.ts`'s `withSensitivities`), handed over as the
-// recording's snapshot sidecar at the slots. A miss whose cause lies in `shared/refine` is reported to the supervisor,
-// never met by raising the target (review N12).
+// recording's snapshot sidecar at the slots. The served cost (C49's jobs always) has no budget here (the user's call).
+// A miss whose cause lies in `shared/refine` is reported to the supervisor, never met by raising the target (review N12).
 //
 // Measured on the shared machine, best of 3 passes: 3.6–4.8 ms per frame at d817eea8 (`tyre-model`, Task 12, runs on every
 // frame through its `onChange: ['tyres']` cadence: 332 runs, ~1.7 ms each plus the deep freeze of its output), against
@@ -20,7 +20,8 @@
 // a margin for load. The best of the timed passes counts, so machine load cannot flake it (docs/testing.md 6).
 // At Task T's test commit (on 93b1bf9f; the machine shared with three other workers, timed with dev calculator stats):
 // 2.4–2.7 ms per frame without a snapshot and unserved (this test before T); 3.7–3.9 with the declared snapshot (the
-// `refined:` and `round:` calculators ~1 ms per frame of the added time); 5.8–7.5 served on the snapshot-sized one.
+// `refined:` and `round:` calculators ~1 ms per frame of the added time); 5.8–7.5 served on the snapshot-sized one;
+// 6.5 unserved on the snapshot-sized one (this test at its round-2 test commit, the machine shared likewise).
 import { MODEL_ESTIMATORS } from '@pitwall/analysis';
 import { feedId, profileAbove, type Association, type EntryKey, type ProfileId, type ProfileValue, type ValueRef } from '@pitwall/domain';
 import { SessionTracker } from '@pitwall/engine';
@@ -107,7 +108,7 @@ async function sizedSnapshot(): Promise<RecordedSnapshot> {
   return { ...recorded, sidecar: { start: snapshot.fingerprint, startAt: null, snapshots: { [snapshot.fingerprint]: snapshot } } };
 }
 
-/** One pass: a fresh served pipeline replays the segment as fast as possible; its last position keeps the work observable. */
+/** One pass: a fresh unserved pipeline replays the segment as fast as possible; its last position keeps the work observable. */
 async function pass(snapshot: RecordedSnapshot): Promise<{ ms: number; sessionTimeMs: number | undefined; profiles: number }> {
   let profiles = 0;
   const count: QuickCalculator<number> = {
@@ -119,7 +120,7 @@ async function pass(snapshot: RecordedSnapshot): Promise<{ ms: number; sessionTi
   };
   const features = [...FEATURES, defineFeature({ name: 'budget-profiles', calculators: [count], topics: [] })];
   const source = new PwrecSource({ feedId: FEED, path: segmentPath(SEGMENT), mode: 'asFastAsPossible' });
-  const pipeline = new FeedPipeline({ feedId: FEED, source, hub: new TopicHub({ now: () => 0 }), features, log, servesUi: true, recordedSnapshot: snapshot });
+  const pipeline = new FeedPipeline({ feedId: FEED, source, hub: new TopicHub({ now: () => 0 }), features, log, recordedSnapshot: snapshot });
   const start = performance.now();
   pipeline.start();
   await pipeline.done;
@@ -128,7 +129,7 @@ async function pass(snapshot: RecordedSnapshot): Promise<{ ms: number; sessionTi
 }
 
 describe('replay pipeline budget', () => {
-  it(`${SEGMENT}, every shipped feature served on a snapshot-sized run snapshot: the best of ${PASSES} warm passes replays a frame in under ${TARGET_MS_PER_FRAME} ms on average`, async () => {
+  it(`${SEGMENT}, every shipped feature, unserved, on a snapshot-sized run snapshot: the best of ${PASSES} warm passes replays a frame in under ${TARGET_MS_PER_FRAME} ms on average`, async () => {
     expect(process.env.PITWALL_FREEZE_OUTPUTS).toBe('1');
     const frames = await frameCount();
     expect(frames).toBeGreaterThan(300);
