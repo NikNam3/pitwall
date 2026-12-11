@@ -8,7 +8,7 @@
 // hands back the race samples the qualifying held at its end (`imported`) and its own temperatures then (`atEnd`), from
 // which the main thread shows the round's forecast rows. The basis's sessions are read from the bridge's database, read only.
 import { planningInputFrom, type StrategyInput } from '@pitwall/analysis';
-import type { CarKey, ForecastSample, RaceAssumptions, RunSnapshots } from '@pitwall/domain';
+import type { Association, CarKey, ForecastSample, RaceAssumptions, RunSnapshots } from '@pitwall/domain';
 import { asOfEnded, type AsOfView, type BasisContext, type CalculatorId, type DeepReadonly, type EngineState } from '@pitwall/engine/readers';
 import { recordedSnapshotOf } from '../profiles/snapshot/recorded.ts';
 import type { FeatureConfig } from '../feature-config.ts';
@@ -54,6 +54,19 @@ const finalPassUnit = (id: CalculatorId): boolean => id.startsWith('round:') || 
 /** The job's run snapshot as the replay's snapshots, entering with the slots known; none: declared defaults (C62a). */
 const carriedSnapshots = (job: ReplayJob): RunSnapshots | null =>
   job.snapshot == null ? null : { start: job.snapshot.fingerprint, startAt: null, snapshots: { [job.snapshot.fingerprint]: job.snapshot } };
+
+/**
+ * The round's start association with its tyre roles covering the allocation (simulator switch Task D; R92; reviews B19,
+ * N8; C62c, C62d): the job's start association (the qualifying's final one) where it names a compound, and a tyre profile
+ * for each actual compound the session's slots name besides (every compound a car runs and the player car's tyre sets',
+ * as the live start association takes them, `fromSlots`), so a compound the qualifying never ran is refined, drawn and
+ * offered like the rest. Without a carried snapshot the slots' association as it is (declared defaults).
+ */
+const coveringAllocation = (job: ReplayJob) => (fromSlots: Association): Association => {
+  const start = job.snapshot?.start;
+  if (start == null) return fromSlots;
+  return { ...structuredClone(start), tyre: { ...fromSlots.tyre, ...start.tyre } };
+};
 
 /** `asOf` with the final pass's outputs: the fields stay getters, as `asOfEnded`'s (C41). */
 const withOutputs = (asOf: AsOfView, outputs: ReadonlyMap<CalculatorId, unknown>): AsOfView =>
@@ -125,8 +138,9 @@ export async function replayForPlanning(job: ReplayJob, o: PlanningReplayOptions
       // round names them (C62d); and the round's profile snapshot, not the recording's sidecar (C62c, C62d).
       recorded: { ...recorded, decisions: recorded.decisions.filter((d) => !ROUND_DECIDES.has(d.decision.kind)) },
       recordedProfiles: job.profiles,
-      // The round's run snapshot in place of the recording's `.snapshot.json` (C62d): it enters with the slots known.
-      recordedSnapshot: { ...recordedSnapshotOf(path, o.log), sidecar: carriedSnapshots(job) },
+      // The round's run snapshot in place of the recording's `.snapshot.json` (C62d): it enters with the slots known, its
+      // start association covering the allocation's compounds (R92, review N8)
+      recordedSnapshot: { ...recordedSnapshotOf(path, o.log), sidecar: carriedSnapshots(job), association: coveringAllocation(job) },
       storage: { db: scratch, rulesVersion: o.rulesVersion, mode: 'replace', sourcePath: path },
       basisOverride: (player) => (repo === undefined
         ? { basis: { practice: [], qualifying: null }, player: { teamId: player.teamId, raceNumber: player.raceNumber }, sessions: [] }

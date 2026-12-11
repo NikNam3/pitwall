@@ -17,7 +17,10 @@ export { prepareScCall, type ScCallInput } from './prepare.ts';
 /** The analysis id (its job's id). */
 export const SC_CALL = 'sc-call';
 
-/** The job (C51): `strategy`'s trigger and input reads, plus `rejoin`; on demand of `scCall.car` (C49); one part per our car. */
+/**
+ * The job (C51): `strategy`'s trigger and input reads (the live refined and round outputs the race model reads among
+ * them, simulator switch Task D, review B13), plus `rejoin`; on demand of `scCall.car` (C49); one part per our car.
+ */
 export const SC_CALL_JOB: Job<ScCallInput, ScCallOutput> = {
   kind: 'job',
   id: SC_CALL,

@@ -2,13 +2,14 @@
 // (`forecast-field`), `race-hazard`'s tables, the newest plan decision and the saved plan slots per our car, our cars' race positions and the
 // config from the view; structured-cloneable (C51). `strategy` and the calls read the same input (C43).
 import { activePlan, planSlots, unknown, type CarId, type DecisionRecord, type Known, type Policy, type RaceHazard, type Slot, type StartingPoint } from '@pitwall/domain';
-import { asOfNow, runAsOf, type Dependency, type EngineView } from '@pitwall/engine/readers';
+import { asOfNow, runAsOf, type CalculatorId, type Dependency, type EngineView } from '@pitwall/engine/readers';
 import { GAPS } from '../../gaps/index.ts';
 import { RACE_HAZARD } from '../../race-hazard/id.ts';
 import { STRATEGY_BEHAVIOUR } from '../../strategy/behaviour.ts';
 import { behaviourFor } from '../behaviour.ts';
 import { CAR_STATUS_READS } from '../car-status.ts';
 import { buildStartingPoint, FORECAST_UNITS } from '../forecast-field/index.ts';
+import { REFINED_AS_OF } from '../refine/as-of.ts';
 import { ourCars } from '@pitwall/domain';
 
 /**
@@ -51,8 +52,15 @@ const OWN_READS: Dependency[] = [
   { calculator: GAPS },
 ];
 
-/** What `strategyInputFrom` reads (C41): its own reads and those of `forecast-field`'s estimation units, which run inside it. */
-export const STRATEGY_INPUT_READS: Dependency[] = [...OWN_READS];
+/** The refined and round calculators the race model reads (`REFINED_AS_OF`, simulator switch Task Q): seeded from the view. */
+const REFINED_IDS: readonly CalculatorId[] = REFINED_AS_OF.map((u) => u.id);
+
+/**
+ * What `strategyInputFrom` reads (C41): its own reads, the live outputs of the refined and round calculators it seeds
+ * (`REFINED_AS_OF`, simulator switch Task D; review B3), and those of `forecast-field`'s estimation units, which run
+ * inside it.
+ */
+export const STRATEGY_INPUT_READS: Dependency[] = [...OWN_READS, ...REFINED_IDS.map((calculator) => ({ calculator }))];
 for (const unit of FORECAST_UNITS) {
   for (const read of unit.reads) {
     // an estimation unit's upstream unit runs inside too: no output of it is read from the view
@@ -61,12 +69,20 @@ for (const unit of FORECAST_UNITS) {
   }
 }
 
-/** The starting point now, `notApplicable` without a track file's braking zones (the forecast's lap points). */
+/**
+ * The starting point now, `notApplicable` without a track file's braking zones (the forecast's lap points). The as-of
+ * view's outputs are the live outputs of `REFINED_AS_OF`'s units the view holds (C41; `runAsOf` reuses them, Task Q, and
+ * runs the rest as of the view, N3); no other output is copied.
+ */
 function startOf(view: EngineView): Known<StartingPoint> {
   const track = view.track;
   if (!track.known || !track.value.brakingZones.known) return unknown('notApplicable');
-  // the estimation units read no output from the view (they run their upstream inside): none is copied (C41)
-  const asOf = { ...asOfNow(view), outputs: new Map() };
+  const seeded = new Map<CalculatorId, unknown>();
+  for (const id of REFINED_IDS) {
+    const output = view.outputs.get(id);
+    if (output !== undefined) seeded.set(id, output);
+  }
+  const asOf = { ...asOfNow(view), outputs: seeded };
   const outputs = new Map(runAsOf(FORECAST_UNITS, asOf));
   // a live build: the order and the gaps now are `gaps`' (O10)
   const gaps = view.outputs.get(GAPS);
