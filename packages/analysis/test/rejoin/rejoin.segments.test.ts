@@ -1,8 +1,8 @@
 // `rejoin` on real data (contract C84, SP4.2 spec 6.1): the ghost needs gaps of about a pit loss and our own crossings of
 // that long ago, so only full-lap segments carry it. The engine runs each segment frame by frame (`SessionTracker`,
 // `SessionRunner`), and a scheduler that needs `rejoin` (through its guarded view, C41) runs on every frame, with
-// `gaps` and `pit-loss` upstream; the track file is the session's committed one (C62b), so `pit-loss` has its
-// defaults for every condition. Behaviour only, never the recording's values (C84):
+// `gaps` and `stop-cost` upstream; the track file is the session's committed one (C62b) and the profiles the empty run
+// snapshot's declared defaults (simulator switch Task F; C62a), so `stop-cost` is known for every condition. Behaviour only, never the recording's values (C84):
 //  - race-zandvoort-full-lap at its end: for our car every condition has a known rejoin position no better than its
 //    position, the order holds exactly one ghost and at most `orderAround` rows either side of it (fewer where the field
 //    ends: no wrap around the lap), in `t` order, and `rejoin-ghost`'s map point (SP4.3c §5.7, O18), needed on every
@@ -11,11 +11,12 @@
 // The runner changes its state in place on every frame, so a kept frame records what the test reads at that frame.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { feedId, known, unknown, type MapPoint, type TrackData, type TrackFile } from '@pitwall/domain';
-import { CalculatorRegistry, Scheduler, SessionRunner, SessionTracker, situationOf, type Calculator, type DeepReadonly, type EngineState, type StepResult } from '@pitwall/engine';
+import { feedId, known, unknown, type Association, type MapPoint, type RunSnapshot, type RunSnapshots, type TrackData, type TrackFile } from '@pitwall/domain';
+import { CalculatorRegistry, Scheduler, SessionRunner, SessionTracker, situationOf, type Calculator, type DeepReadonly, type EngineState, type EngineView, type StepResult } from '@pitwall/engine';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { guarded } from '../../../engine/test/support/scheduler.ts';
 import { IDLE_FEED, NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../test-support/builders/index.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { segmentPackets } from '../../../../test-support/segments.ts';
 import { rejoinCalculator } from '../../src/rejoin/calculator.ts';
 import { REJOIN, REJOIN_CONFIG, type RejoinOutput } from '../../src/rejoin/index.ts';
@@ -30,6 +31,18 @@ const MEXICO_VSC_LAP = 'race-mexico-vsc-full-lap.pwrec.gz';
 function trackOf(trackId: number): DeepReadonly<TrackData> {
   const { source: _source, ...data } = JSON.parse(readFileSync(join(import.meta.dirname, `../../../../data/tracks/${trackId}.json`), 'utf8')) as TrackFile;
   return data;
+}
+
+/**
+ * The empty run snapshot (`withDeclaredProfiles`) as the scheduler takes it: the snapshot of the frame's start
+ * association, `previous` kept while that snapshot is the same, so the scheduler's `profiles` tag changes only with it.
+ */
+function declaredRunOf(parts: Pick<EngineView, 'live' | 'situation' | 'history'>, previous: RunSnapshots | null): RunSnapshots | null {
+  const profiles = withDeclaredProfiles({ ...parts, profiles: unknown('notApplicable') } as Pick<EngineView, 'live' | 'situation' | 'history' | 'profiles'>).profiles;
+  if (!profiles.known) return previous;
+  const { snapshot, association, values } = profiles.value;
+  if (previous?.start === snapshot) return previous;
+  return { start: snapshot, startAt: null, snapshots: { [snapshot]: { fingerprint: snapshot, values: values as RunSnapshot['values'], start: association as Association } } };
 }
 
 /** A run's output on one frame, with what the test reads of that frame's state, recorded at that frame. */
@@ -54,19 +67,22 @@ async function runSegment(file: string, keep: (state: DeepReadonly<EngineState>)
   const scheduler = new Scheduler(CalculatorRegistry.build(units), { freezeOutputs: true });
   scheduler.setNeeded([REJOIN, REJOIN_GHOST]);
   let track: DeepReadonly<TrackData> | undefined;
+  let run: RunSnapshots | null = NO_PROFILES;
   let seen: Seen | undefined;
   const onResult = ({ state, changed, delta }: StepResult): void => {
     track ??= trackOf(state.session.trackId);
+    const situation = situationOf(state);
+    run = declaredRunOf({ live: state, situation, history: state.history }, run);
     const result = scheduler.run({
       live: state,
-      situation: situationOf(state),
+      situation,
       history: state.history,
       changed,
       delta,
       basis: state.basis,
       feed: IDLE_FEED,
       config: {},
-      priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES,
+      priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: run,
       track: known(track, 0),
     });
     expect(result.errors).toEqual([]);

@@ -206,7 +206,8 @@ describe('plan routing to the team\'s feeds (C1a, C76)', () => {
 
   it('a feed of another team never gets it; a calibrationChosen stays with its own feed', async () => {
     const b = await bridge();
-    const cal = fakeCalibration([{ trackId: 0, id: 'dry', name: 'Dry', sources: 1, entries: { 'pitLoss.ms.green': known(21_000, toSessionTime(0)) } }]);
+    // a priors key `degradation` registers through `definePriors` (`pit-loss`'s went with the simulator switch, Task F)
+    const cal = fakeCalibration([{ trackId: 0, id: 'dry', name: 'Dry', sources: 1, entries: { 'degradation.nuMsPerLap.medium': known(60, toSessionTime(0)) } }]);
     const a = b.feed(A, cal);
     const bb = b.feed(B);
     // C: the same session, player car 2 of team 4

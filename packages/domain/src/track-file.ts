@@ -56,6 +56,11 @@ export type TrackData = {
     pitLaneLossMs: { green: Known<TrackDefault<Ms>>; vsc: Known<TrackDefault<Ms>>; sc: Known<TrackDefault<Ms>> };
     /** The in-lap's share of a green stop's loss, in [0, 1] (the rest on the out-lap; SP4.3b Q5 A). A file without it reads as `unknown('notReceived')`. */
     pitLossInLapShare: Known<TrackDefault<number>>;
+    /**
+     * Where the pit-exit stretch ends, as the share of the out-lap's time before it, in [0, 1] (R94: the declared default
+     * of `pit-loss.stretchEnd`); measured outside pitwall. A file without it reads as `unknown('notReceived')`.
+     */
+    pitStretchEndFraction: Known<TrackDefault<number>>;
     /** Relative to medium = 0. */
     compoundOffsetsMs: Known<TrackDefault<{ soft: Ms; medium: Ms; hard: Ms }>>;
     /** The SC and VSC chances (SP4.3b spec §5.1). */
@@ -245,6 +250,13 @@ export function validateTrackFile(json: unknown): { ok: true; file: TrackFile } 
         }),
       );
     }
+    if (defaults.pitStretchEndFraction !== undefined) {
+      checkKnown(defaults.pitStretchEndFraction, 'defaults.pitStretchEndFraction', errors, (v, p) =>
+        checkDefault(v, p, errors, (share, sp) => {
+          if (!isNum(share) || share < 0 || share > 1) errors.push(`${sp}: not a share in [0, 1]`);
+        }),
+      );
+    }
     checkKnown(defaults.compoundOffsetsMs, 'defaults.compoundOffsetsMs', errors, (v, p) =>
       checkDefault(v, p, errors, (offsets, op) => {
         if (!isRec(offsets)) return void errors.push(`${op}: not an object`);
@@ -268,13 +280,14 @@ export function validateTrackFile(json: unknown): { ok: true; file: TrackFile } 
   if (errors.length > 0) return { ok: false, errors };
   const file = json as TrackFile;
   const given = file.defaults as Partial<TrackFile['defaults']>;
-  // a file made before the in-lap share (SP4.3b Q5 A) or the lane loss (R86): each is not received
-  if (given.pitLossInLapShare !== undefined && given.pitLaneLossMs !== undefined) return { ok: true, file };
+  // a file made before the in-lap share (SP4.3b Q5 A), the lane loss (R86) or the stretch end (R94): each is not received
+  if (given.pitLossInLapShare !== undefined && given.pitLaneLossMs !== undefined && given.pitStretchEndFraction !== undefined) return { ok: true, file };
   const notReceived = { known: false, reason: 'notReceived' } as const;
   const filled: TrackFile['defaults'] = {
     ...file.defaults,
     pitLossInLapShare: given.pitLossInLapShare ?? notReceived,
     pitLaneLossMs: given.pitLaneLossMs ?? { green: notReceived, vsc: notReceived, sc: notReceived },
+    pitStretchEndFraction: given.pitStretchEndFraction ?? notReceived,
   };
   return { ok: true, file: { ...file, defaults: filled } };
 }

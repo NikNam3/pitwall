@@ -1,7 +1,7 @@
 // `rejoin-ghost` (SP4.3c spec §5.7, O18; live test T13): per our car and condition, where the car was `rejoin`'s stop
 // cost ago, on every frame. `rejoin` keeps its order and rejoin position on our crossings and outputs the stop cost its
-// position used (`RejoinAt.lossMs`, ruling R41); the ghost reads only `rejoin` (never `pit-loss`: one stop cost, O8,
-// C43) and puts the map point at `view.live.sessionTime − lossMs`: our progress interpolated between our two crossings
+// position used (`RejoinAt.lossMs`, ruling R41; the loss to pit exit, simulator switch Task F); the ghost reads only
+// `rejoin` (never `stop-cost`: one stop cost, O8, C43) and puts the map point at `view.live.sessionTime − lossMs`: our progress interpolated between our two crossings
 // around that time, its part within its lap over 50 as the lap fraction, on the track file's outline (C62b). So between
 // two crossings the ghost moves on every frame instead of jumping once per crossing. Quick (C31), cadence `frame`, its
 // output bound to `rejoinGhost.car` (C42). Built races (`../rejoin/field.ts`); every case runs through the guarded view
@@ -12,12 +12,12 @@ import { carId, known, pointAt, unknown, type CarId, type Known, type MapPoint, 
 import type { EngineView } from '@pitwall/engine/readers';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { PIT_LOSS } from '../../src/pit-loss/index.ts';
+import { STOP_COST } from '../../src/stop-cost/index.ts';
 import { rejoinCalculator } from '../../src/rejoin/calculator.ts';
 import { REJOIN, type RejoinOutput } from '../../src/rejoin/index.ts';
 import { rejoinGhostCalculator } from '../../src/rejoin-ghost/calculator.ts';
 import { REJOIN_GHOST, type RejoinGhostOutput } from '../../src/rejoin-ghost/index.ts';
-import { INSUFFICIENT, NOT_APPLICABLE, NOW, pitLosses, rejoinCase, SEGMENT_MS, US, ZANDVOORT, type RejoinCase } from '../rejoin/field.ts';
+import { INSUFFICIENT, NOT_APPLICABLE, NOW, rejoinCase, stopCosts, SEGMENT_MS, US, ZANDVOORT, type RejoinCase } from '../rejoin/field.ts';
 import { guardedQuick } from '../situated.ts';
 
 const rejoin = guardedQuick(rejoinCalculator);
@@ -44,8 +44,8 @@ type GhostCase = { race?: RejoinCase; sessionTime?: number; rejoin?: (out: Rejoi
 
 /**
  * The view `rejoin-ghost` sees on a frame: `rejoin`'s output of the race (computed on our newest crossing, `race.now`,
- * default `NOW`), the live state at `sessionTime` (default the race's `now`), and `pit-loss`'s output with other
- * losses (green 30 000) in the outputs as well: the ghost never reads it.
+ * default `NOW`), the live state at `sessionTime` (default the race's `now`), and `stop-cost`'s output with other
+ * losses (30 000 to pit exit) in the outputs as well: the ghost never reads it.
  */
 function ghostView(o: GhostCase = {}): EngineView {
   const { view } = rejoinCase(o.race);
@@ -56,7 +56,7 @@ function ghostView(o: GhostCase = {}): EngineView {
     live: { ...view.live, sessionTime: o.sessionTime ?? o.race?.now ?? NOW },
     outputs: new Map<string, unknown>([
       [REJOIN, out],
-      [PIT_LOSS, pitLosses({ green: 30_000, vsc: 30_000, sc: 30_000 })],
+      [STOP_COST, stopCosts(view.live.cars.map((c) => c.id as number), { losses: { green: 30_000, vsc: 30_000, sc: 30_000 } })],
     ]),
   };
 }
@@ -91,13 +91,13 @@ const withLoss =
   });
 
 describe('rejoin-ghost', () => {
-  it('is the quick unit `rejoin-ghost` on every frame, reading `rejoin` only (never `pit-loss`)', () => {
+  it('is the quick unit `rejoin-ghost` on every frame, reading `rejoin` only (never `stop-cost`)', () => {
     expect(rejoinGhostCalculator.id).toBe(REJOIN_GHOST);
     expect(REJOIN_GHOST).toBe('rejoin-ghost');
     expect(rejoinGhostCalculator.kind).toBe('quick');
     expect(rejoinGhostCalculator.cadence).toBe('frame');
     expect(rejoinGhostCalculator.reads).toEqual([{ calculator: REJOIN }]);
-    expect(rejoinGhostCalculator.reads).not.toContainEqual({ calculator: PIT_LOSS });
+    expect(rejoinGhostCalculator.reads).not.toContainEqual({ calculator: STOP_COST });
   });
 
   it('per our car and condition: where the car was `lossMs` ago, on the outline', () => {

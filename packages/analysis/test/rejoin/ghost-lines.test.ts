@@ -6,6 +6,7 @@
 import { known, MINI_SECTORS, ourCars, unknown, type CarId, type GapperReference, type GhostLines, type Known, type Ms, type PitCondition } from '@pitwall/domain';
 import { CalculatorRegistry, type Calculator, type CalculatorId, type EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { rejoinCalculator } from '../../src/rejoin/calculator.ts';
 import { ghostLinesOf } from '../../src/rejoin/ghost-lines.ts';
@@ -83,15 +84,19 @@ const upstreamOf = (calc: Calculator): Calculator[] => {
   return ORDER.filter((u) => needed.has(u.id));
 };
 
-/** The long race's view of `frame` with the outputs of every unit `rejoin` reads, computed from scratch on it. */
+/**
+ * The long race's view of `frame` with the empty run snapshot (`withDeclaredProfiles`: every key its declared default,
+ * the start association from the slots) and the outputs of every unit `rejoin` reads, computed from scratch on it.
+ */
 function longRaceView(frame: number): EngineView {
   const race = longRace();
   const outputs = new Map<CalculatorId, unknown>();
+  const viewOf = (): EngineView => withDeclaredProfiles(race.viewAt(frame, { outputs }));
   for (const unit of upstreamOf(rejoinCalculator as Calculator)) {
-    const view = race.viewAt(frame, { outputs });
+    const view = viewOf();
     outputs.set(unit.id, unit.kind === 'quick' ? unit.compute(view) : unit.output(unit.init(view), view));
   }
-  return race.viewAt(frame, { outputs });
+  return viewOf();
 }
 
 /** The median of 50 warm runs of `f`, in ms. */
