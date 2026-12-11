@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-11T05:18+01:00",
+ "updated": "2026-12-11T07:53+01:00",
  "branch": "race-model/switch",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -491,7 +491,7 @@
      "id": "SW-D",
      "name": "Starting point, strategy input",
      "state": "test",
-     "updated": "2026-12-11T05:18+01:00"
+     "updated": "2026-12-11T07:53+01:00"
     },
     {
      "id": "SW-T",
@@ -512,12 +512,14 @@
     {
      "id": "SW-F",
      "name": "Stop-cost readers",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T07:53+01:00"
     },
     {
      "id": "SW-G",
      "name": "tyre-model on profiles",
-     "state": "todo"
+     "state": "test",
+     "updated": "2026-12-11T07:53+01:00"
     },
     {
      "id": "SW-H",
@@ -532,7 +534,8 @@
     {
      "id": "SW-S1",
      "name": "Score: as-of rebuild",
-     "state": "todo"
+     "state": "implement",
+     "updated": "2026-12-11T07:23+01:00"
     },
     {
      "id": "SW-S2",
@@ -576,5 +579,5 @@
    ]
   }
  ],
- "eta": "Simulator switch running overnight (approved rev 4). Branch race-model/switch stays off main until the Euler run. Merged into the branch: P0, P1, A, Q, R, K. Now: B implement; test phases C, D, T (they merge as one group). Next: S1, F, G, W."
+ "eta": "Simulator switch (approved rev 4); branch race-model/switch stays off main until the Euler run. Merged: P0, P1, A, Q, R, K. Tests written: C, D, T, S1. Now: B implement (its gate run), S1 implement, F and G tests. Then the group {C, D, T} implements, W, E, H, U, S2."
 }
