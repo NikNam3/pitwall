@@ -173,18 +173,51 @@ const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key
 
 const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
 
-/** A learned value the estimator reads: it always exists (R33, R63: learning saves one without data as its parent ± spread; a run's snapshot holds every key). */
-const readNumber = (read: ReadValue, profile: ProfileId, key: EntryKey, session?: DeepReadonly<SessionRef>): { x: number; df: number } => {
-  const v = read(profile, key, session);
-  const x = numberOf(v);
-  if (v === undefined || x === undefined) throw new Error(`pit-stop: no learned ${key} for ${profile}`);
-  return { x, df: v.df };
+/** A learned value an observation reads, as its number and degrees of freedom, or none. */
+type Reader = (profile: ProfileId, key: EntryKey, session?: DeepReadonly<SessionRef>) => { x: number; df: number } | null;
+
+/**
+ * Learning's reader: a value it reads always exists there (R33, R63: the chain order learns it first; learning saves one
+ * without data as its parent ± spread), so one missing or unknown is a bug.
+ */
+const strictReader =
+  (read: ReadValue): Reader =>
+  (profile, key, session) => {
+    const v = read(profile, key, session);
+    const x = numberOf(v);
+    if (v === undefined || x === undefined) throw new Error(`pit-stop: no learned ${key} for ${profile}`);
+    return { x, df: v.df };
+  };
+
+/**
+ * A run's reader (`observe`): a run snapshot holds `unknown('notApplicable')` for a declared default no source holds, and
+ * a key missing from it reads its declared default (C3, C62a, C62b); either gives none, so no observation of the entries
+ * that need it (never a stand-in).
+ */
+const runReader =
+  (read: ReadValue): Reader =>
+  (profile, key, session) => {
+    const v = read(profile, key, session);
+    const x = numberOf(v);
+    return v === undefined || x === undefined ? null : { x, df: v.df };
+  };
+
+/** The numbers `read` gives of `keys` of `profile`, or none when it gives none of one. */
+const numbersOf = (read: Reader, profile: ProfileId, keys: readonly EntryKey[], session?: DeepReadonly<SessionRef>): number[] | null => {
+  const xs: number[] = [];
+  for (const k of keys) {
+    const v = read(profile, k, session);
+    if (v === null) return null;
+    xs.push(v.x);
+  }
+  return xs;
 };
 
-/** A track's learned levels and jitter (R87). */
-const levelsOf = (read: ReadValue, track: ProfileId): { levels: number[]; jitter: number; jitterDf: number } => {
-  const j = readNumber(read, track, LEVEL_JITTER_MS);
-  return { levels: LEVEL_MS.map((k) => readNumber(read, track, k).x), jitter: j.x, jitterDf: j.df };
+/** A track's learned levels and jitter (R87), or none when `read` gives none of one. */
+const levelsOf = (read: Reader, track: ProfileId): { levels: number[]; jitter: number; jitterDf: number } | null => {
+  const j = read(track, LEVEL_JITTER_MS);
+  const levels = numbersOf(read, track, LEVEL_MS);
+  return j === null || levels === null ? null : { levels, jitter: j.x, jitterDf: j.df };
 };
 
 /** The refs of a track's levels and jitter, in the order of `levelPosterior`'s derivatives. */
@@ -199,13 +232,17 @@ type Own = { value: number; variance: number; df: number; sensitivities: Record<
 /**
  * `xs` minus the role's routine stop as the mixture gives it (R44, R87: `routineReference` at the track's levels and
  * jitter and the track's + the role's odds), averaged; its spread the routine stop's per value (the levels' spread
- * around the expected time plus the jitter); none without values or a track.
+ * around the expected time plus the jitter); none without values or a track, or when `read` gives none of a value it reads.
  */
-const lessRoutine = (s: SessionStops, r: RoleStops, xs: readonly number[], read: ReadValue): Own | null => {
+const lessRoutine = (s: SessionStops, r: RoleStops, xs: readonly number[], read: Reader): Own | null => {
   if (xs.length === 0 || s.track === null) return null;
   const track = s.track;
-  const { levels, jitter, jitterDf } = levelsOf(read, track);
-  const z = LEVEL_ODDS.map((k, j) => readNumber(read, track, k).x + readNumber(read, r.profile, DRIVER_LEVEL_ODDS[j] as string).x);
+  const at = levelsOf(read, track);
+  const trackOdds = numbersOf(read, track, LEVEL_ODDS);
+  const roleOdds = numbersOf(read, r.profile, DRIVER_LEVEL_ODDS);
+  if (at === null || trackOdds === null || roleOdds === null) return null;
+  const { levels, jitter, jitterDf } = at;
+  const z = trackOdds.map((x, j) => x + (roleOdds[j] as number));
   const ref = routineReference(levels, jitter, z);
   const mean = xs.reduce((a, x) => a + x, 0) / xs.length;
   const sensitivities: Record<ValueRef, number> = {};
@@ -520,12 +557,13 @@ const RESIDUAL_SPECS: readonly Spec[] = [
 function residualData(spec: Spec, s: PitStopStat, role: Role, read: ReadValue, only?: ProfileId): { named: ProfileId[]; data: Map<ProfileId, ProfileData> } {
   const named = new Set<ProfileId>();
   const data = new Map<ProfileId, ProfileData>();
+  const reader = strictReader(read);
   for (const session of s) {
     for (const r of session.roles) {
       if (r.role !== role || (only !== undefined && r.profile !== only)) continue;
       named.add(r.profile);
       if (!(session.weight > 0)) continue;
-      const own = lessRoutine(session, r, spec.xs(r), read);
+      const own = lessRoutine(session, r, spec.xs(r), reader);
       if (own === null) continue;
       const at = onScale(spec.key, own);
       if (at === null) continue;
@@ -563,9 +601,10 @@ function residualEstimator(spec: Spec): Estimator<PitStopStat> {
     },
     observe: (s, read) => {
       const values: Record<ValueRef, Observation> = {};
+      const reader = runReader(read);
       for (const session of s) {
         for (const r of session.roles) {
-          const own = lessRoutine(session, r, spec.xs(r), read);
+          const own = lessRoutine(session, r, spec.xs(r), reader);
           if (own === null) continue;
           values[refOf(r.profile, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: own.sensitivities };
         }
@@ -671,20 +710,32 @@ const categoricalOf = (draw: Draw, joint: readonly ValueRef[], track: ProfileId)
   return { kind: 'categorical', levels: LEVEL_MS.length + 0, joint: [...joint], posteriors: draw.events.map((e) => [...e.post]), offsets: draw.events.map((e) => [...e.offsets]), sensitivities };
 };
 
-/** The track's draw in one session (stop-odds): every AI role's routine stops, offsets its read odds (R44); none without one. */
-const trackDraw = (session: SessionStops, read: ReadValue): Draw | null => {
+/**
+ * The track's draw in one session (stop-odds): every AI role's routine stops, offsets its read odds (R44); none without
+ * one, or when `read` gives none of the track's levels or jitter or of one AI role's odds (the draw is every AI role's).
+ */
+const trackDraw = (session: SessionStops, read: Reader): Draw | null => {
   if (session.track === null) return null;
   const ai = session.roles.filter((r) => r.role === 'ai' && r.routine.length > 0);
   if (ai.length === 0) return null;
   const at = levelsOf(read, session.track);
-  return joinDraws(ai.map((r) => drawOf(r.routine, at, DRIVER_LEVEL_ODDS.map((k) => readNumber(read, r.profile, k).x))));
+  if (at === null) return null;
+  const draws: Draw[] = [];
+  for (const r of ai) {
+    const offsets = numbersOf(read, r.profile, DRIVER_LEVEL_ODDS);
+    if (offsets === null) return null;
+    draws.push(drawOf(r.routine, at, offsets));
+  }
+  return joinDraws(draws);
 };
 
-/** A role's draw in one session (driver-stop-odds): its routine stops, offsets the track's odds at the session (R88); none without one. */
-const roleDraw = (session: SessionStops, r: RoleStops, read: ReadValue): Draw | null => {
+/** A role's draw in one session (driver-stop-odds): its routine stops, offsets the track's odds at the session (R88); none without one, or when `read` gives none of a track value it reads. */
+const roleDraw = (session: SessionStops, r: RoleStops, read: Reader): Draw | null => {
   if (session.track === null || r.routine.length === 0) return null;
   const track = session.track;
-  return drawOf(r.routine, levelsOf(read, track), LEVEL_ODDS.map((k) => readNumber(read, track, k, session.ref).x));
+  const at = levelsOf(read, track);
+  const offsets = numbersOf(read, track, LEVEL_ODDS, session.ref);
+  return at === null || offsets === null ? null : drawOf(r.routine, at, offsets);
 };
 
 /** The refs a track's draw reads: its levels and jitter, and each AI role's odds. */
@@ -738,15 +789,16 @@ function oddsData(
   return perKey;
 }
 
+// learning's draws (`estimate`): every value they read exists (`strictReader`)
 const trackDrawsOf = (session: SessionStops, read: ReadValue) => {
-  const draw = trackDraw(session, read);
+  const draw = trackDraw(session, strictReader(read));
   return draw === null ? [] : [{ profile: session.track as ProfileId, draw, reads: trackDrawReads(session) }];
 };
 
 const roleDrawsOf = (role: Role) => (session: SessionStops, read: ReadValue) =>
   session.roles.flatMap((r) => {
     if (r.role !== role) return [];
-    const draw = roleDraw(session, r, read);
+    const draw = roleDraw(session, r, strictReader(read));
     return draw === null ? [] : [{ profile: r.profile, draw, reads: roleDrawReads(session) }];
   });
 
@@ -772,8 +824,9 @@ const stopOddsEstimator: Estimator<PitStopStat> = {
   },
   observe: (s, read) => {
     const values: Record<ValueRef, Observation> = {};
+    const reader = runReader(read);
     for (const session of s) {
-      const draw = trackDraw(session, read);
+      const draw = trackDraw(session, reader);
       if (draw === null) continue;
       const track = session.track as ProfileId;
       const joint = LEVEL_ODDS.map((k) => refOf(track, k));
@@ -821,9 +874,10 @@ const driverStopOddsEstimator: Estimator<PitStopStat> = {
   },
   observe: (s, read) => {
     const values: Record<ValueRef, Observation> = {};
+    const reader = runReader(read);
     for (const session of s) {
       for (const r of session.roles) {
-        const draw = roleDraw(session, r, read);
+        const draw = roleDraw(session, r, reader);
         if (draw === null) continue;
         const joint = DRIVER_LEVEL_ODDS.map((k) => refOf(r.profile, k));
         const o = categoricalOf(draw, joint, session.track as ProfileId);

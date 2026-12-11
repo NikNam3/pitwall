@@ -190,11 +190,21 @@ function sizeFamily(spec: SizeSpec, reads: readonly EstimatorId[], scale: LevelS
 // ---------------------------------------------------------------------------------------------------------------------
 // The size: a Huber centre of the log sizes at the profile's learned log spread, back in ms
 
-/** The profile's learned log spread of sizes (Q2 A): read, never a fallback; a missing one is a bug (C3). */
+/** The profile's learned log spread of sizes (Q2 A), in learning: read, never a fallback; a missing one is a bug there (the chain order learns it first, C3). */
 const sigmaOf = (read: ReadValue, profile: ProfileId, sigmaKey: EntryKey): number => {
   const v = read(profile, sigmaKey);
   if (v === undefined || !v.value.known || !(v.value.value > 0)) throw new Error(`incident-rates: no learned ${sigmaKey} for ${profile}`);
   return v.value.value;
+};
+
+/**
+ * The profile's log spread in a run (`observe`): a run snapshot holds `unknown('notApplicable')` for a declared default no
+ * source holds, and a key missing from it reads its declared default (C3, C62a, C62b); either gives none, so no
+ * observation of that profile (never a fallback). A known value is `sigmaOf`'s.
+ */
+const runSigmaOf = (read: ReadValue, profile: ProfileId, sigmaKey: EntryKey): number | undefined => {
+  const v = read(profile, sigmaKey);
+  return v === undefined || !v.value.known ? undefined : sigmaOf(read, profile, sigmaKey);
 };
 
 /** The Huber centre of log sizes `logs` at log scale `sigma`, and its effective count. */
@@ -221,7 +231,9 @@ export function sizeEstimator(spec: SizeSpec, sigma: { id: EstimatorId; key: Ent
     IN_UNIT,
     (xs, p, read) => sizeCentre(xs, sigmaOf(read, p, sigma.key)),
     (xs, p, read) => {
-      const c = sizeCentre(xs, sigmaOf(read, p, sigma.key));
+      const s = runSigmaOf(read, p, sigma.key);
+      if (s === undefined) return undefined;
+      const c = sizeCentre(xs, s);
       return { kind: 'normal', value: c.value, variance: c.se * c.se, df: Math.max(0, xs.length - 1), sensitivities: { [refOf(p, sigma.key)]: c.dSigma } };
     },
   );
