@@ -129,7 +129,8 @@ export type EntryDeclaration = {
   conditions: readonly (typeof CONDITIONS)[number][];
 };
 export type ValueSource =
-  | { kind: 'declared'; from: string }
+  /** `file`: the committed file the value comes from (C62b); absent for a declared value no file states (an entry's `otherwise` included, R94): only a file's value takes the file layer (R85). */
+  | { kind: 'declared'; from: string; file?: 'track' | 'ratings' }
   | {
       kind: 'learned';
       /** Each session it learned from with its statistic's fingerprint (math §9.2, §9.3). */
