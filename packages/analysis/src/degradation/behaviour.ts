@@ -20,6 +20,8 @@ export type DegradationEffect = {
 export const DEGRADATION_BEHAVIOUR: BehaviourTable<DegradationEffect> = {
   'weekend-phase': RACE_LAP_PHASE_ROWS,
   'car-status': IN_SESSION_ROWS,
+  // the race model's driver role (`modelReads`: which driver's values a car's frames read); a driver changes no stint fit
+  'car-driver': { ai: {}, human: {} },
 };
 
 /** The weekend-phase row of `phase`: a pending phase has no span yet and reads as the race (C14, `lapPhaseRowOf`). */
