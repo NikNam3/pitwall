@@ -2187,16 +2187,28 @@
     },
     "pitLaneLossMs": {
       "green": {
-        "known": false,
-        "reason": "notReceived"
+        "known": true,
+        "value": {
+          "value": 16858,
+          "source": "OpenF1, 2023 British Grand Prix R, pitLossMs.green 19458 ms less the median stationary time (OpenF1 stop_duration) 2600 ms of all 28 stops of the 2025 British Grand Prix R, whatever the condition (none of the 2023 race's 10 green stops has one); no dry stops in the 2025 race"
+        },
+        "at": 0
       },
       "vsc": {
-        "known": false,
-        "reason": "notReceived"
+        "known": true,
+        "value": {
+          "value": 16858,
+          "source": "pitLaneLossMs.green 16858 ms (the green lane loss: against a neutralised field the game's lane loss reads about as green (pitwall research 26 §7b.6, Singapore VSC 19.1 s); a real-F1 VSC or SC stop loses less against a slowed field, which pitwall's entry does not measure; OpenF1, 2023 British Grand Prix R); no dry stops in the 2025 race"
+        },
+        "at": 0
       },
       "sc": {
-        "known": false,
-        "reason": "notReceived"
+        "known": true,
+        "value": {
+          "value": 16858,
+          "source": "pitLaneLossMs.green 16858 ms (the green lane loss: against a neutralised field the game's lane loss reads about as green (pitwall research 26 §7b.6, Singapore VSC 19.1 s); a real-F1 VSC or SC stop loses less against a slowed field, which pitwall's entry does not measure; OpenF1, 2023 British Grand Prix R); no dry stops in the 2025 race"
+        },
+        "at": 0
       }
     },
     "pitLossInLapShare": {
