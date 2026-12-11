@@ -105,7 +105,8 @@ A new analysis states which of these apply, and adds its own domain property if 
 
 | gate | runs | holds |
 |---|---|---|
-| related tests | by the worker, during a task | `vitest related <changed files>` plus typecheck, lint and depcruise (C88) |
+| own tests | by the worker, during a task, one run at a time | the task's own test files (named in its brief) plus typecheck, lint and depcruise (C88) |
+| related tests | by the supervisor, one run at a time, before a task's merge | `vitest related <changed files>` and the budgets the change touches (C88) |
 | `pnpm check` | by the supervisor, before every merge to main (an integration-branch merge: related tests) | typecheck, lint, depcruise, unit and property tests, segment tests; no whole recording |
 | `pnpm test:acceptance` | at the end of each sub-project, and after changes to the pipeline or the decoder | whole-pipeline properties on whole recordings; speed targets |
 | `pnpm test:ui` | at the end of each sub-project, and when the UI changed | gallery, fit, screenshot baselines (budget in `screenshot-budget.test.ts`), Playwright e2e |
@@ -124,7 +125,7 @@ A speed target on a segment is a `*.budget.test.ts` file. `pnpm test` and `pnpm 
 
 - **Two phases, two agents:** the test agent writes failing tests and commits them; the implementation agent makes them pass without touching them. The supervisor checks `git diff --stat <test-commit>..HEAD -- '*.test.ts' '**/test/**' test-support fixtures` is empty afterwards.
 - **A test that fails on current code is a finding:** keep it, change no source, report it. The supervisor rules: fix (the test becomes the fix task's test phase), or turn the test around when the behaviour is deliberate (with the ruling in a comment).
-- **Test levels (C88):** a worker runs the tests related to its changes (`vitest related`) plus typecheck, lint and depcruise; the supervisor runs `pnpm check` before every merge to main (a merge into an integration branch: the related tests with typecheck, lint, depcruise) and the UI and acceptance suites at a sub-project's end, never while an agent edits source. Vitest's `Errors` line is read as well as `Tests`.
+- **Test levels (C88):** a worker runs only its task's own test files (named in its brief), one run at a time, plus typecheck, lint and depcruise; every broader run (`vitest related`, budgets) is the supervisor's, one at a time, before the task's merge; the supervisor runs `pnpm check` before every merge to main (a merge into an integration branch: the related tests with typecheck, lint, depcruise) and the UI and acceptance suites at a sub-project's end, never while an agent edits source. Vitest's `Errors` line is read as well as `Tests`.
 - **Sub-machine transitions (C85):** each sub-machine's test file holds a transition table, one row per declared transition and per join; completeness tests check rows and declared transitions both ways; recorded transitions also get a segment test on the produced span sequence. Adopting or widening a rule needs `pitwall scan-situations` over every recording in the report.
 - **No test reads the priors store, storage or the data dir (C84):** a test that needs priors passes them explicitly.
 - **Assumptions** the brief doesn't pin go into the test agent's report; the supervisor rules on them before the implementer starts.

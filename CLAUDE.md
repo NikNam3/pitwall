@@ -40,7 +40,7 @@ Other docs: `docs/research/README.md` (index of the domain research), `docs/acce
 ## Commands
 
 - `pnpm check`: typecheck, lint, depcruise and tests; the supervisor runs it before every merge to main (C88); a merge into an integration branch runs `vitest related` with typecheck, lint, depcruise
-- `pnpm vitest related <files>`: the tests a worker runs for its changes, with `pnpm typecheck`, `pnpm lint`, `pnpm depcruise`
+- `pnpm vitest run <own test files>`: the only tests a worker runs (its brief names them), one run at a time, with `pnpm typecheck`, `pnpm lint`, `pnpm depcruise`; `pnpm vitest related <files>` and budgets are the supervisor's, one run at a time, before a task's merge (C88)
 - `pnpm test` / `pnpm test:budget` / `pnpm test:acceptance`: unit and property tests / the `*.budget.test.ts` speed targets, one file at a time / acceptance tests on real recordings, then `test:budget`
 - `pnpm test:ui`: the Playwright suite. Screenshots: one baseline per display size of the display's first gallery case, default theme (plus kit and shell cells); the budget (`apps/ui/test/gallery/screenshot-budget.test.ts`) is at most 2 per registered display plus 5 misc (top bar, shell, kit, frame states), computed from the widget registry; `fit.spec` checks every case and theme
 - `pnpm mutation`: Stryker on protocol, engine, analysis and the UI logic (at least 80 %); once at the MVP end

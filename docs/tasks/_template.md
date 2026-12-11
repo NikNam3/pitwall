@@ -38,7 +38,7 @@ This brief is for phase: `<test|implement>`.
 
 ## Done when
 
-The tests related to the change (`vitest related`), typecheck, lint and depcruise are green, and the commit is made (C88).
+The task's own test files (listed in this brief), typecheck, lint and depcruise are green, and the commit is made; the supervisor runs the related tests (`vitest related`) before the merge (C88).
 
 ## Report
 
