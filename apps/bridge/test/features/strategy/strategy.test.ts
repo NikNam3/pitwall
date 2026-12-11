@@ -8,33 +8,32 @@
 //    at every frame with a lap record of one of our cars, a stop, a change of the race's session phase or a decision;
 //  - a rewind: the run under way is cancelled, the rewound frame re-triggers the job (C30), and a plan committed after
 //    the rewind's target no longer counts (C27a): the output equals the one of a run that never received it.
+// Simulator switch Task T (review B2, R92; C82: ported, not dropped): the job forecasts on the race model, so the
+// scheduler gets the run snapshot a recording without a snapshot sidecar enters (`declaredProfilesOf`: every key its
+// declared default, the association of the slots) and every calculator the feature reads (`calculatorsFor`, the refined
+// outputs included); the in-process run takes the trigger's own input (the job's `prepare` on the scheduler's view).
 import type { TopicName } from '@pitwall/contracts';
 import type { CarId, FrameNumber, StrategyOutput } from '@pitwall/domain';
 import { createRng, type EngineView } from '@pitwall/engine/readers';
 import { CalculatorRegistry, projectionLengths, Scheduler, type SchedulerInput } from '@pitwall/engine';
-import { prepareStrategy, runStrategy, STRATEGY_JOB } from '@pitwall/analysis';
+import { runStrategy, STRATEGY_JOB } from '@pitwall/analysis';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Feature } from '../../../src/features/feature.ts';
-import { FEATURES } from '../../../src/features/index.generated.ts';
 import { FeedJobs, jobCalculatorId } from '../../../src/jobs/feed-jobs.ts';
 import { jobSeed, type JobResult } from '../../../src/jobs/job-runner.ts';
 import { demandOf } from '../../../src/pipeline/demand.ts';
-import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../../test-support/builders/index.ts';
+import { NO_DRIVERS, NO_PRIORS } from '../../../../../test-support/builders/index.ts';
 import { generated, OURS, PARAMS, PLAYER, stopIn, viewAtFrame, type ViewSpec } from '../../../../../packages/analysis/test/strategy/support.ts';
+import { calculatorsFor, declaredProfilesOf, featureOf } from './support.ts';
 
 const TOPIC: TopicName = 'strategy.plans';
 const TRIGGER = jobCalculatorId('strategy');
+/** The job's input: what its trigger's `prepare` gives. */
+type StrategyInput = Parameters<typeof runStrategy>[0];
 /** Every feed's jobs, closed after each test. */
 const open: FeedJobs[] = [];
 
 /** A short race: the small generator field, 6 laps, one stop each on lap 3 or 4. */
 const RACE = generated({ ...PARAMS, laps: 6, field: PARAMS.field.map((car, i) => ({ ...car, stops: [{ lap: 3 + (i % 2), compound: 'hard' as const }] })) });
-
-function featureOf(name: string): Feature {
-  const f = FEATURES.find((x) => x.name === name);
-  if (f === undefined) throw new Error(`no ${name} feature in the generated feature index`);
-  return f;
-}
 
 /** The fact lists and the change tag each sets when it grows. */
 const LIST_TAGS = { laps: 'laps', stints: 'stints', pitStops: 'pitStops', crossings: 'miniSectors', events: 'events', penalties: 'penalties', decisions: 'decisions', clock: 'clock' } as const;
@@ -55,15 +54,18 @@ function changedOf(prev: EngineView | undefined, cur: EngineView): Set<string> {
   return tags;
 }
 
-/** The view after `frame` with `spec` (the plan decisions): no priors snapshot, no profiles, as the scheduler's view of `NO_PRIORS` and `NO_DRIVERS`. */
+/** The view after `frame` with `spec` (the plan decisions). */
 const viewOf = (frame: FrameNumber, spec: ViewSpec = {}): EngineView => viewAtFrame(RACE, frame, spec);
 
-/** The scheduler's input after `frame`, its change tags from the frame before, its delta optionally replaced. */
+/**
+ * The scheduler's input after `frame`, its change tags from the frame before, its delta optionally replaced: no priors
+ * snapshot (`NO_PRIORS`, `NO_DRIVERS`), the run snapshot a recording without a snapshot sidecar enters (R92).
+ */
 function inputOf(frame: FrameNumber, spec: ViewSpec = {}, delta?: SchedulerInput['delta']): SchedulerInput {
   const cur = viewOf(frame, spec);
   const prev = frame > 1 ? viewOf(frame - 1, spec) : undefined;
-  const { outputs: _outputs, priors: _priors, drivers: _drivers, ...view } = cur;
-  return { ...view, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES, changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
+  const { outputs: _outputs, priors: _priors, drivers: _drivers, profiles: _profiles, ...view } = cur;
+  return { ...view, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: declaredProfilesOf(cur), changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
 }
 
 /** The frames after the first whose change is one of the job's triggers: a lap record of ours, a stop, the race's session phase, a decision. */
@@ -80,27 +82,31 @@ function triggerFrames(spec: ViewSpec = {}, upTo: FrameNumber = RACE.lastFrame):
   return frames;
 }
 
-/** One feed's job wiring: the scheduler with the features' demand for `subscribed`, and the job results as they arrive. */
+/**
+ * One feed's job wiring: the scheduler with every calculator the feature reads and its demand for `subscribed`, the
+ * trigger's inputs and the job results as they arrive.
+ */
 function feed(subscribed: TopicName[]) {
   const strategy = featureOf('strategy');
-  const hazard = featureOf('race-hazard');
-  const gaps = featureOf('gaps');
-  const levels = featureOf('session-levels');
   const results: JobResult[] = [];
   const waiting: Array<() => void> = [];
   const jobs = new FeedJobs([strategy], (r) => {
     results.push(r);
     waiting.splice(0).forEach((w) => w());
   });
-  const registry = CalculatorRegistry.build([...gaps.calculators, ...levels.calculators, ...hazard.calculators, ...strategy.calculators, ...jobs.calculators]);
+  const registry = CalculatorRegistry.build([...calculatorsFor(strategy), ...jobs.calculators]);
   const scheduler = new Scheduler(registry);
-  scheduler.setNeeded(demandOf([strategy, hazard, levels, gaps], registry)(new Set(subscribed)));
+  scheduler.setNeeded(demandOf([strategy], registry)(new Set(subscribed)));
   const triggered: FrameNumber[] = [];
+  const inputs = new Map<number, StrategyInput>();
   /** One pass on `input`; a job whose trigger ran goes to the worker, computed for `frameId`. */
   const pass = (input: SchedulerInput, frameId: number): void => {
     const result = scheduler.run(input);
     expect(result.errors).toEqual([]);
-    if (result.ran.includes(TRIGGER)) triggered.push(frameId);
+    if (result.ran.includes(TRIGGER)) {
+      triggered.push(frameId);
+      inputs.set(frameId, structuredClone(result.outputs.get(TRIGGER) as StrategyInput));
+    }
     jobs.triggerRan(result, { lap: 0, frameId });
   };
   /** The first result computed for `frameId` among those arriving from index `from` on. */
@@ -117,7 +123,7 @@ function feed(subscribed: TopicName[]) {
       wait();
     });
   open.push(jobs);
-  return { pass, triggered, results, resultFor, jobs };
+  return { pass, triggered, inputs, results, resultFor, jobs };
 }
 
 const valueOf = (r: JobResult): StrategyOutput => {
@@ -146,8 +152,9 @@ describe('strategy feature', () => {
     const liveOut = valueOf(await live.resultFor(at));
     for (const car of OURS) expect(liveOut[car]?.known, `car ${car}`).toBe(true);
 
-    // in process, with the frame's seed: twice the same, and the worker's
-    const input = prepareStrategy(viewOf(at));
+    // in process, the trigger's input with the frame's seed: twice the same, and the worker's
+    const input = live.inputs.get(at);
+    if (input === undefined) throw new Error(`the trigger ran on frame ${at}`);
     // ported in SP4.3b Task 25: the job runs in one part per car, part i seeded with jobSeed(…, `${id}/${i}`, …) (Task 24)
     const parts = STRATEGY_JOB.parts;
     if (parts === undefined) throw new Error('strategy runs in parts');

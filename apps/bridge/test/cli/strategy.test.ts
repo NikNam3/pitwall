@@ -10,9 +10,9 @@
 // the race reads it to its end), so the segment's length is the file's time.
 //
 // The segment: `race-zandvoort-lap10`, car 1 the player (teammate 4), its lap 9 completed at 723.381, the segment's
-// only crossing of car 1. No committed segment holds enough of a race for the real job to rank a policy (each car's
-// estimates need the laps before the segment), so rows 1 and 2 stand in for the job's worker module with
-// `strategy-stub-job.ts` (a fixed output: ranked rows for car 1, `insufficientData` for car 4). For that the command
+// only crossing of car 1. The segment has no snapshot sidecar: the real job forecasts on declared defaults (R92;
+// `pipeline/no-snapshot.test.ts` pins that). The printed shape is pinned on a fixed output, so rows 1 and 2 stand in for
+// the job's worker module with `strategy-stub-job.ts` (ranked rows for car 1, `insufficientData` for car 4). For that the command
 // module exports `run(positionals, values, io, features?)`, `features` defaulting to the generated feature index; the
 // tests replace the `strategy` job's `module` and keep everything else (its `prepare`, its trigger, its binding).
 // Rows 3 and 4 run the real job through `main`.

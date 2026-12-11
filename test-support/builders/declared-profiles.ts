@@ -59,11 +59,10 @@ function startOf(view: DeepReadonly<ViewParts>): Association {
 }
 
 /**
- * `view` with `profiles` the empty run snapshot (see the header): every profile the start association names and every
- * population profile, each declared key its declared default, through `profilesOf` (the projection's association and
- * snapshot-chosen decisions apply as in a run). Every other field of `view` is kept as it is (getters included).
+ * The empty run snapshot of `view`'s slots as a run's snapshots (`RunSnapshots`, entered at the slots: `startAt` null):
+ * what the scheduler takes as `SchedulerInput.profiles` where `withDeclaredProfiles` gives the view's resolved ones.
  */
-export function withDeclaredProfiles<V extends ViewParts>(view: V): V {
+export function declaredRunOf(view: DeepReadonly<ViewParts> | ViewParts): RunSnapshots {
   const start = startOf(view as DeepReadonly<ViewParts>);
   const key = JSON.stringify(start);
   let run = runs.get(key);
@@ -72,6 +71,15 @@ export function withDeclaredProfiles<V extends ViewParts>(view: V): V {
     run = { start: snapshot.fingerprint, startAt: null, snapshots: { [snapshot.fingerprint]: snapshot } };
     runs.set(key, run);
   }
-  const profiles = profilesOf(view.history.decisions, run);
+  return run;
+}
+
+/**
+ * `view` with `profiles` the empty run snapshot (see the header): every profile the start association names and every
+ * population profile, each declared key its declared default, through `profilesOf` (the projection's association and
+ * snapshot-chosen decisions apply as in a run). Every other field of `view` is kept as it is (getters included).
+ */
+export function withDeclaredProfiles<V extends ViewParts>(view: V): V {
+  const profiles = profilesOf(view.history.decisions, declaredRunOf(view));
   return Object.defineProperties({} as V, { ...Object.getOwnPropertyDescriptors(view), profiles: { value: profiles, enumerable: true } });
 }
