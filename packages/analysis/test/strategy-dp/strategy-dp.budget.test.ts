@@ -1,7 +1,8 @@
 // `strategy-dp`'s budget (SP4.3b spec §6, §11.2; plan 4.3b1 Task 18 row 10; SP4.3c spec §7, plan Task 19 row 7): one
 // car's solve from lap 1 of the long race (70 laps, as the long-race builder), up to 3 stops, the hazard of a track table
 // and every dry compound with sets left, under 300 ms per weather world: one world under 300 ms, two (the default K = 2)
-// under 600 ms. The best of several passes counts, after warm passes, so machine load cannot flake it (docs/testing.md).
+// under 600 ms. The input carries a snapshot-sized point race model (20 car slots; simulator switch Task E, review
+// A13). The best of several passes counts, after warm passes, so machine load cannot flake it (docs/testing.md).
 import { describe, expect, it } from 'vitest';
 import { bestWith, solveDp, solveWorld, type DpFirst, type DpInput, type DpUnder } from '../../src/strategy-dp/index.ts';
 import { HAZARD } from '../race-hazard/support.ts';
@@ -22,9 +23,13 @@ const spec: DpSpec = {
     convexMsPerPct2: 0.5,
     coldTyreMs: [800, 300],
     neutralised: { sc: { paceFactor: 1.4, wearFactor: 0.3, fuelFactor: 0.5 }, vsc: { paceFactor: 1.3, wearFactor: 0.4, fuelFactor: 0.6 } },
-    wetnessMsPerMs: { slick: 0.3, inter: 0, wet: 0 },
+    wetSlopePerMs: { inter: 0.2, wet: 0.1 },
   },
-  car: { compound: 'soft', fuelKg: 100, degMsPerLap: { soft: 30, medium: 22, hard: 15 }, lapsToLimit: { soft: 20, medium: 30, hard: 45 } },
+  // at a 70 % limit a new soft lasts 20 laps, a medium 28, a hard 40
+  car: { compound: 'soft', fuelKg: 100, degMsPerLap: { soft: 30, medium: 22, hard: 15 }, wearRatePct: { soft: 3.5, medium: 2.5, hard: 1.75 } },
+  limitPct: 70,
+  stretchEndFraction: 0.3,
+  fieldCars: 20,
   sets: { soft: 2, medium: 2, hard: 2 },
   owesSecondCompound: true,
   scByLap: chancesFrom(HAZARD, 1, LAPS, 'sc'),

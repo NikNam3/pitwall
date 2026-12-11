@@ -6,16 +6,24 @@
 //   gives the closed-loop box-this-lap and continue values and the per-lap table.
 // - the plan graph: a node is the compound on the car and the compound sequence still to fit; a stop fits only the
 //   sequence's next compound. Each feasible sequence's root gives that plan's expected time.
-// The model: a stop at lap L boxes at the end of lap L, costs lap L's condition's pit loss (green, VSC, SC) less the
-// human saving plus lap L's traffic cost; an SC or VSC and its length are known from the lap it starts on; none starts
-// on the lap after one ends. Each compound runs on its own tyre terms (ν and wear rate, SP4.3c Task 12, B5). Wear is the
-// set's laps times its compound's wear rate (exact where neutralised laps wear as green ones; where the wear is hidden,
-// the rate is 0 and the age terms remain) and fuel is the green burn per lap from `fromLap`. A solve is of one weather
-// world (`worlds[0]` of its input, `solve.ts`): its wetness and traffic per lap. The 70 % limit (SP4.3c §5.2): no lap
-// starts on a set past its laps to the limit (the fitted set at least `fromLap`). Pure, no randomness (C2).
-import { NOISE_COMPOUNDS, type LapInput, type NoiseCompound } from '@pitwall/domain';
-import { lapTimeMs } from '../lap-model/index.ts';
-import { stopCostOf } from '../race-forecast/stop.ts';
+// The model is the point race model's (`DpInput.model`, math §12: point values, ε at 0; simulator switch Task E): a green
+// lap is `lapFormulaMs` on the car's values of the compound on it (on a grid start race laps 1 and 2 with the standing
+// start's term at the car's slot, R82); an SC lap the queued neutralised lap and a VSC lap `T · vscPaceFactor`
+// (`neutralisedLapMs`, review N7). A stop at lap L boxes at the end of lap L: `stopLapsMs` (reviews A1, B4) on lap L's
+// condition's stop values with the mean stationary time of the car's role (R87), its base laps the rows (the in-lap
+// lap L's, the out-lap lap L + 1's: on green the formula without the new set's warm-up and fresh offset plus the stop's
+// remainder, neutralised the neutralised lap), plus lap L's traffic cost. An SC or VSC and its length are known from
+// the lap it starts on; none starts on the lap after one ends. A set's mean wear grows by its compound's rate and the
+// fuel falls by the model's burn, each lap × its expected factor over the neutralisation chances (1 green, the model's
+// SC or VSC factor; exact for a certain neutralisation; supervisor ruling Q1 a), so the state space holds no wear. A
+// solve is of one weather world (`worlds[0]` of its input, `solve.ts`): its wetness and traffic per lap. The stint limit
+// (R90, B8): no lap starts on a set past its laps to the limit (`lapsToLimitFrom`, the worst corner; the fitted set at
+// least `fromLap`). A compound the model holds no values of is never fitted (review A8). Pure, no randomness (C2).
+import { NOISE_COMPOUNDS, tyreTypeOf, type CarModel, type LapValues, type NoiseCompound } from '@pitwall/domain';
+import { lapFormulaMs, type LapState } from '../shared/lap-formula/index.ts';
+import { neutralisedLapMs } from '../shared/neutralised-lap/index.ts';
+import { lapsToLimitFrom } from '../shared/race-model/index.ts';
+import { meanStationaryMs, stopLapsMs, stopPartsMs } from '../stop-cost/index.ts';
 import type { DpInput, DpPlan, DpWorld } from './types.ts';
 
 /** At most this many stops from `fromLap` (spec §6, §11.1 `strategy`'s maximum stops). */
@@ -42,11 +50,33 @@ export function worldOf(input: DpInput): DpWorld {
   return world;
 }
 
-/** The laps a set may run (the 70 % limit): the fitted set's (`null`) from `fromLap`, at least 1; a new set's; `Infinity` unknown. */
+/** The car's point model; none is a caller's bug (C3: `dp-input` plans no car without one). */
+export function carModelOf(input: DpInput): CarModel {
+  const m = input.model.cars[input.car];
+  if (m === null || m === undefined) throw new Error(`strategy-dp: car ${input.car} has no race model`);
+  return m;
+}
+
+/** Whether the car's model holds `compound`'s lap values and wear: only such a compound is fitted (review A8). */
+export const offered = (input: DpInput, compound: NoiseCompound): boolean => {
+  const m = carModelOf(input);
+  return m.lap[compound] !== null && m.wear[compound] !== null;
+};
+
+/** The car's lap values on `compound`; none is a bug (C3: the car's compound is modelled, no other is offered). */
+function lapValuesOf(m: CarModel, compound: NoiseCompound): LapValues {
+  const v = m.lap[compound];
+  if (v === null) throw new Error(`strategy-dp: the race model holds no lap values of ${compound}`);
+  return v;
+}
+
+/**
+ * The laps a set may run (the stint limit, R90, B8: `lapsToLimitFrom` on the worst corner): the fitted set's (`null`)
+ * from `fromLap` at its mean wear now, at least 1; a new set's from 0; `Infinity` for a set that does not wear.
+ */
 export function stintLimit(input: DpInput, tyre: NoiseCompound | null): number {
-  const p = input.carParams;
-  if (tyre === null) return p.fittedLapsToLimit === null ? Infinity : Math.max(1, p.fittedLapsToLimit);
-  return p.lapsToLimit[tyre] ?? Infinity;
+  if (tyre === null) return Math.max(1, Math.floor(lapsToLimitFrom(input.model, input.context, input.car, input.carParams.compound, input.carParams.wearPct)));
+  return Math.floor(lapsToLimitFrom(input.model, input.context, input.car, tyre, 0));
 }
 
 /** A node: the set on the car (`null` = the set the car is on at `fromLap`) and the stops it can make. */
@@ -98,6 +128,7 @@ const countOf = (fitted: readonly NoiseCompound[], c: NoiseCompound): number => 
 export function adaptiveGraph(input: DpInput, rule: boolean): DpNode[] {
   const nodes: DpNode[] = [];
   const byKey = new Map<string, number>();
+  const compounds = NOISE_COMPOUNDS.filter((c) => offered(input, c));
   const visit = (tyre: NoiseCompound | null, fitted: NoiseCompound[]): number => {
     const key = `${tyre ?? ''}|${NOISE_COMPOUNDS.map((c) => countOf(fitted, c)).join(',')}`;
     const seen = byKey.get(key);
@@ -107,7 +138,7 @@ export function adaptiveGraph(input: DpInput, rule: boolean): DpNode[] {
     nodes.push(node);
     byKey.set(key, index);
     if (fitted.length < MAX_STOPS) {
-      for (const c of NOISE_COMPOUNDS) {
+      for (const c of compounds) {
         if (input.sets[c] - countOf(fitted, c) > 0) node.children.push({ compound: c, node: visit(c, [...fitted, c]) });
       }
     }
@@ -117,14 +148,15 @@ export function adaptiveGraph(input: DpInput, rule: boolean): DpNode[] {
   return nodes;
 }
 
-/** Every compound sequence of at most `MAX_STOPS` stops within the sets that meets the rule. */
+/** Every compound sequence of at most `MAX_STOPS` stops within the sets, onto offered compounds, that meets the rule. */
 export function feasibleSequences(input: DpInput): NoiseCompound[][] {
   const out: NoiseCompound[][] = [];
   const left = { ...input.sets };
+  const compounds = NOISE_COMPOUNDS.filter((c) => offered(input, c));
   const walk = (acc: NoiseCompound[]): void => {
     if (ruleMet(input, acc)) out.push([...acc]);
     if (acc.length === MAX_STOPS) return;
-    for (const c of NOISE_COMPOUNDS) {
+    for (const c of compounds) {
       if (left[c] <= 0) continue;
       left[c]--;
       acc.push(c);
@@ -160,46 +192,135 @@ export function planGraph(sequences: readonly NoiseCompound[][]): { nodes: DpNod
 /** The laps on the set at lap offset i that a node's states cover: the car's set has i, a new set 0 … i − 1. */
 const ageRange = (tyre: NoiseCompound | null, i: number): [number, number] => (tyre === null ? [i, i] : [0, i - 1]);
 
-/** A set's lap time per condition, lap offset i and laps on the set j (`[(cond * n + i) * n + j]`), on its compound's terms. */
-function lapTable(input: DpInput, n: number, fuel: Float64Array, tyre: NoiseCompound | null): Float64Array {
+/** Per lap offset the chance that the lap is an SC lap and a VSC lap (over the hazard and `active`'s pmf). */
+export type NeutralChances = { sc: Float64Array; vsc: Float64Array };
+
+/**
+ * Per lap offset the chance of an SC and a VSC lap: the layout's states walked forward from `fromLap` (`active`'s laps
+ * left, else green), a green state split by the lap's start chances and duration pmfs, as the solve weighs them.
+ */
+export function neutralChancesOf(input: DpInput, layout: Layout, n: number): NeutralChances {
+  const { ns, condOf, nextOf } = layout;
+  const { byLap, vscByLap, scDur, vscDur } = input.hazard;
+  const scFirst = layout.stateOf('sc', 0);
+  const vscFirst = layout.stateOf('vsc', 0);
+  const sc = new Float64Array(n);
+  const vsc = new Float64Array(n);
+  let at = new Float64Array(ns);
+  let next = new Float64Array(ns);
+  const { active } = input;
+  if (active === null) at[NS_GREEN] = 1;
+  else active.remaining.forEach((p, k) => {
+    if (p > 0) at[layout.stateOf(active.condition, k)] = (at[layout.stateOf(active.condition, k)] ?? 0) + p;
+  });
+  for (let i = 0; i < n; i++) {
+    const g = at[NS_GREEN] ?? 0;
+    at[NS_GREEN] = 0;
+    if (g > 0) {
+      const pSc = byLap[i] ?? 0;
+      const pVsc = vscByLap[i] ?? 0;
+      if (1 - pSc - pVsc > 0) at[NS_NO_START] = (at[NS_NO_START] ?? 0) + g * (1 - pSc - pVsc);
+      scDur.forEach((p, k) => {
+        if (pSc * p > 0) at[scFirst + k] = (at[scFirst + k] ?? 0) + g * pSc * p;
+      });
+      vscDur.forEach((p, k) => {
+        if (pVsc * p > 0) at[vscFirst + k] = (at[vscFirst + k] ?? 0) + g * pVsc * p;
+      });
+    }
+    next.fill(0);
+    let total = 0;
+    let pSc = 0;
+    let pVsc = 0;
+    for (let s = 1; s < ns; s++) {
+      const p = at[s] ?? 0;
+      if (!(p > 0)) continue;
+      total += p;
+      if (condOf[s] === COND_SC) pSc += p;
+      else if (condOf[s] === COND_VSC) pVsc += p;
+      const to = nextOf[s] ?? NS_GREEN;
+      next[to] = (next[to] ?? 0) + p;
+    }
+    sc[i] = total > 0 ? pSc / total : 0;
+    vsc[i] = total > 0 ? pVsc / total : 0;
+    [at, next] = [next, at];
+  }
+  return { sc, vsc };
+}
+
+/**
+ * Per lap offset i the expected factor sum of the laps before it (`[i]` = Σ over laps 0 … i − 1, `[0]` = 0): a lap's
+ * factor 1 green, `f.scFactor` or `f.vscFactor` neutralised, weighed by the lap's chances (supervisor ruling Q1 a).
+ */
+function factorSums(chances: NeutralChances, f: { scFactor: number; vscFactor: number }, n: number): Float64Array {
+  const sums = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const sc = chances.sc[i] ?? 0;
+    const vsc = chances.vsc[i] ?? 0;
+    sums[i + 1] = (sums[i] ?? 0) + (1 - sc - vsc) + sc * f.scFactor + vsc * f.vscFactor;
+  }
+  return sums;
+}
+
+/** The SC queue's state the DP reads: a queued car (review N7). */
+const QUEUED = { gapAheadMs: null, inQueue: true } as const;
+
+/**
+ * A set's lap time per condition, lap offset i and laps on the set j (`[(cond * n + i) * n + j]`), on the point model:
+ * green `lapFormulaMs` (ε at 0) at the lap's state, a new set's first lap (j 0, a stop's out-lap) without its warm-up and
+ * fresh offset plus the stop's remainder (`stopLapsMs`' out-lap base and green share); SC and VSC the neutralised laps.
+ */
+function lapTable(input: DpInput, n: number, fuel: Float64Array, tyre: NoiseCompound | null, chances: NeutralChances): Float64Array {
+  const m = carModelOf(input);
   const p = input.carParams;
   const compound = tyre ?? p.compound;
-  const rate = p.wearRatePct?.[compound] ?? 0;
+  const v = lapValuesOf(m, compound);
+  const wear = m.wear[compound];
+  if (wear === null) throw new Error(`strategy-dp: the race model holds no wear of ${compound}`);
+  const worn = factorSums(chances, wear, n);
+  // the out-lap's base (`stopLapsMs`): the formula without the new set's warm-up and fresh offset; its remainder on green
+  const outBase: LapValues = { ...v, warmupMs: [0, v.warmupMs[1]], freshOffset: 0 };
+  const remainderMs = stopPartsMs(m.stop.green, v, v, 0, 0, input.context.stretchEndFraction).remainderMs;
+  const scMs = neutralisedLapMs(input.model.neutralised, 'sc', QUEUED);
+  const vscMs = neutralisedLapMs(input.model.neutralised, 'vsc', QUEUED);
   const wetness = worldOf(input).wetnessByLap;
-  const lap: LapInput = { paceMs: p.paceMs, degMsPerLap: p.degMsPerLap[compound], wearPct: 0, fuelKg: 0, compound, lapOnSet: 1, neutralised: 'none', wetnessMs: 0, wet: false, scatterMs: 0, mistakeMs: 0 };
+  const difficulty = m.role === 'ai' ? input.model.difficulty : null;
+  const tyreType = tyreTypeOf(compound);
   const table = new Float64Array(CONDITIONS.length * n * n);
   for (let i = 0; i < n; i++) {
-    lap.fuelKg = fuel[i] ?? 0;
-    lap.wetnessMs = wetness[i] ?? 0;
+    const lap = input.fromLap + i;
+    const s: LapState = { progressLaps: lap - 1, fuelKg: fuel[i] ?? 0, setAgeLaps: 0, wearPct: 0, difficulty, race: true, wetnessMs: wetness[i] ?? 0, tyreType };
+    // a grid start's race laps 1 and 2: the standing start's term at the car's slot in place of warm-up (R82)
+    if (input.grid && (lap === 1 || lap === 2)) s.raceStart = { lap, slot: m.slot };
     const [jFrom, jTo] = ageRange(tyre, i);
     for (let j = jFrom; j <= jTo; j++) {
-      lap.wearPct = tyre === null ? p.wearPct + rate * i : rate * j;
-      lap.lapOnSet = tyre === null ? p.tyreAge + i + 1 : j + 1;
-      CONDITIONS.forEach((cond, c) => {
-        lap.neutralised = cond;
-        table[(c * n + i) * n + j] = lapTimeMs(input.lap, lap);
-      });
+      s.wearPct = tyre === null ? p.wearPct + wear.ratePct * (worn[i] ?? 0) : wear.ratePct * ((worn[i] ?? 0) - (worn[i - j] ?? 0));
+      s.setAgeLaps = tyre === null ? p.tyreAge + i : j;
+      table[i * n + j] = tyre !== null && j === 0 ? lapFormulaMs(outBase, s, m.start, input.model.wet) + remainderMs : lapFormulaMs(v, s, m.start, input.model.wet);
+      table[(COND_SC * n + i) * n + j] = scMs;
+      table[(COND_VSC * n + i) * n + j] = vscMs;
     }
   }
   return table;
 }
 
-/** Per lap offset the fuel at the lap's start: the car's green burn per lap (the starting point's, O15), never below 0. */
-function fuelByLap(input: DpInput, n: number): Float64Array {
-  const burn = input.carParams.fuelBurnKgPerLap;
-  const fuel = new Float64Array(n);
-  let kg = input.carParams.fuelKg;
-  for (let i = 0; i < n; i++) {
-    fuel[i] = kg;
-    kg = Math.max(0, kg - burn);
-  }
-  return fuel;
+/** Per lap offset the fuel at the lap's start: the model's burn per lap × its expected factor (A12 a), never below 0. */
+function fuelByLap(input: DpInput, n: number, chances: NeutralChances): Float64Array {
+  const { burn } = carModelOf(input);
+  const burnt = factorSums(chances, burn, n);
+  return Float64Array.from({ length: n }, (_, i) => Math.max(0, input.carParams.fuelKg - burn.kgPerLap * (burnt[i] ?? 0)));
 }
 
-/** A stop at the end of lap offset i under condition `cond` (0 green, SC, VSC): the stop model's cost (`race-forecast`), plus the world's traffic. */
+/**
+ * A stop at the end of lap offset i under condition `cond` (0 green, SC, VSC): `stopLapsMs`' lane loss and the mean
+ * stationary time of the car's role's mixture (R87; its base laps and its remainder are the rows, `lapTable`), plus the
+ * world's traffic of the lap.
+ */
 export function stopCostMs(input: DpInput, cond: number, i: number): number {
-  const condition = cond === COND_SC ? 'sc' : cond === COND_VSC ? 'vsc' : 'green';
-  return stopCostOf(input.pitLossMs, input.carParams.human, condition) + (worldOf(input).trafficMsByLap[i] ?? 0);
+  const m = carModelOf(input);
+  const stop = m.stop[cond === COND_SC ? 'sc' : cond === COND_VSC ? 'vsc' : 'green'];
+  const v = lapValuesOf(m, input.carParams.compound);
+  const laps = stopLapsMs(stop, 0, 0, 0, v, v, meanStationaryMs(stop.stationary), 0, input.context.stretchEndFraction);
+  return laps.inLapMs + laps.outLapMs + (worldOf(input).trafficMsByLap[i] ?? 0);
 }
 
 /** A neutralisation starting at a state: its expected value staying out and (where kept) boxing onto the best child. */
@@ -295,12 +416,13 @@ const neutralValues = (size: number, box: boolean): NeutralValues => ({
 export function solveGraph(input: DpInput, layout: Layout, nodes: readonly DpNode[], keep: KeepNeutral = null, limit = true): GraphSolution {
   const n = input.totalLaps - input.fromLap + 1;
   const { ns, condOf, nextOf } = layout;
-  const fuel = fuelByLap(input, n);
+  const chances = neutralChancesOf(input, layout, n);
+  const fuel = fuelByLap(input, n, chances);
   const tables = new Map<NoiseCompound | null, Float64Array>();
   const tableOf = (tyre: NoiseCompound | null): Float64Array => {
     const seen = tables.get(tyre);
     if (seen !== undefined) return seen;
-    const table = lapTable(input, n, fuel, tyre);
+    const table = lapTable(input, n, fuel, tyre, chances);
     tables.set(tyre, table);
     return table;
   };
