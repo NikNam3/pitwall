@@ -8,31 +8,23 @@
 //    calculator share the filter).
 //  - `excludedLap(lap, ctx)`: the spec 5.5 filter: lap 1, in- and out-laps, SC and VSC laps, laps in a formation span
 //    (membership, C26), a car with aero damage (wings) of 10 % or more.
-//  - `fitPassCurve(episodes, prior, shrinkEpisodes)`: the prior refined by the episodes, the prior weighing as
-//    `shrinkEpisodes` episodes; without episodes it is the prior.
-//  - Prior order per band: the calibration's entries (`view.priors`, `raceInteraction.passLevel.b<i>` and
-//    `raceInteraction.passSlope.b<i>`), else the config's default; then the session's band only refined by this race's
-//    episodes with shrinkage (`shrinkEpisodes`); the source's `sessionShare` is `n / (n + shrinkEpisodes)` for `n` of this
-//    race's episodes, its kind by the half rule (spec 4.4).
-//  - `RACE_INTERACTION_PRIORS`: a band's entries aggregate the episodes of every source in that band (the source's
-//    `aiDifficulty`) whose follower is the source stint's car, pooled, fitted from the config's default with its
-//    shrinkage.
+//  - Simulator switch Task H (R92): the pass curve of a pair is the profiles' (`passCurveFromProfiles`, math §2.8), so
+//    the unit keeps no curve of its own: no calibration prior, no per-race refit with shrinkage, no priors entries.
+//    Every band's curve is the config's default curve with the default source; the session's band still counts this
+//    race's following episodes and passes (observations); the DRS and gap parameters stay the config's.
 //  - Outside the race and qualifying phases (`weekend-phase` row): `band`, `heldLossMsPerLap` and `rejoinPushBackMs` are
 //    `notApplicable`; the qualifying row is `qualifying.test.ts`'s (SP4.3d2 Task 6).
-import { carId, currentLaps, known, unknown, type LapRecord, type PassCurve, type PriorsSnapshot } from '@pitwall/domain';
-import { projectionLengths, type StoredSource } from '@pitwall/engine/readers';
+import { carId, known, unknown, type LapRecord, type PassCurve, type PriorsSnapshot } from '@pitwall/domain';
+import { projectionLengths } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { lap } from '../../../../test-support/builders/index.ts';
 import { raceInteractionCalculator } from '../../src/race-interaction/calculator.ts';
+import * as unit from '../../src/race-interaction/index.ts';
 import {
   excludedLap,
-  fitPassCurve,
   followingEpisodes,
-  passLevelKey,
-  passSlopeKey,
   RACE_INTERACTION,
   RACE_INTERACTION_CONFIG,
-  RACE_INTERACTION_PRIORS,
   type FollowingEpisode,
   type LapFilterCtx,
 } from '../../src/race-interaction/index.ts';
@@ -50,15 +42,14 @@ const DEFAULT_CURVE: PassCurve = {
   wetFactor: CONFIG.wetFactor,
   drsFactor: CONFIG.drsPassFactor,
 };
-const CALIBRATED_CURVE: PassCurve = { ...DEFAULT_CURVE, level: -1.5, slopePerMs: 0.006 };
 
-/** A calibration set `league` of 3 sources holding band 0's pass curve only. */
+/** A calibration set `league` of 3 sources holding a pass curve under the old priors keys: nothing reads it any more. */
 const LEAGUE: PriorsSnapshot = {
   fingerprint: 'fp-league',
   setId: 'league',
   setName: 'league',
   sources: 3,
-  entries: { [passLevelKey(0)]: known(CALIBRATED_CURVE.level, 0), [passSlopeKey(0)]: known(CALIBRATED_CURVE.slopePerMs, 0) },
+  entries: { 'raceInteraction.passLevel.b0': known(-1.5, 0), 'raceInteraction.passSlope.b0': known(0.006, 0) },
 };
 
 /** Car 1 starts 0.4 s behind car 0 and gains 0.1 s a lap: it is held, then passes about lap 4; car 2 runs alone 10 s back. */
@@ -77,8 +68,9 @@ describe('race-interaction', () => {
     expect(raceInteractionCalculator.id).toBe(RACE_INTERACTION);
     expect(RACE_INTERACTION).toBe('race-interaction');
     expect(raceInteractionCalculator.kind).toBe('quick');
+    // no `decisions`: it reads no priors (Task H)
     expect([...raceInteractionCalculator.reads].sort()).toEqual(
-      ['decisions', 'laps', 'miniSectors', 'pitStops', 'session', 'spans:car-status', 'spans:session-phase-race', 'spans:weekend-phase'].sort(),
+      ['laps', 'miniSectors', 'pitStops', 'session', 'spans:car-status', 'spans:session-phase-race', 'spans:weekend-phase'].sort(),
     );
     expect(raceInteractionCalculator.cadence).toBe('lapCompleted');
   });
@@ -188,8 +180,8 @@ describe('race-interaction', () => {
     });
   });
 
-  describe('prior order: calibration entry, else config default, then this race\'s episodes with shrinkage, each with its source', () => {
-    it('without a calibration and without episodes: every band is the config default; the fixed values are the config\'s', () => {
+  describe("each band's curve: the config's default, the pass curve being the profiles' (Task H; R92)", () => {
+    it('without episodes: every band is the config default; the fixed values are the config\'s', () => {
       const out = calc.compute(raceView(scene([])));
       expect(out.bands).toHaveLength(2);
       for (const band of out.bands) {
@@ -204,88 +196,28 @@ describe('race-interaction', () => {
       expect(out.rejoinPushBackMs).toEqual(expect.objectContaining({ known: true, value: CONFIG.rejoinPushBackMs }));
     });
 
-    it('a calibration entry replaces the default of its band; a band without one keeps the default', () => {
-      const out = calc.compute(raceView(scene([]), { priors: LEAGUE }));
-      expect(out.bands[0]!.curve).toEqual(CALIBRATED_CURVE);
-      expect(out.bands[0]!.source).toEqual(expect.objectContaining({ kind: 'calibration', setName: 'league', sources: 3, sessionShare: 0 }));
-      expect(out.bands[1]!.curve).toEqual(DEFAULT_CURVE);
-      expect(out.bands[1]!.source.kind).toBe('default');
-    });
-
-    it("this race's episodes refine the session's band from its prior with shrinkage", () => {
+    it("this race's episodes are counted in the session's band; no curve moves with them, its source stays the default", () => {
       const episodes = followingEpisodes(projectionOf(FOLLOW), TRACK, CONFIG);
       const n = episodes.length;
       expect(n).toBeGreaterThan(0);
-      const share = n / (n + CONFIG.shrinkEpisodes);
-      expect(share).toBeLessThanOrEqual(0.5);
-
-      const calibrated = calc.compute(raceView(FOLLOW, { priors: LEAGUE }));
-      expect(calibrated.bands[0]!.curve).toEqual(fitPassCurve(episodes, CALIBRATED_CURVE, CONFIG.shrinkEpisodes));
-      expect([calibrated.bands[0]!.episodes, calibrated.bands[0]!.passes]).toEqual([n, passesOf(episodes)]);
-      expect(calibrated.bands[0]!.source).toEqual(expect.objectContaining({ kind: 'calibration', setName: 'league', sessionShare: share }));
-      expect(calibrated.bands[1]!.curve).toEqual(DEFAULT_CURVE);
-
-      const plain = calc.compute(raceView(FOLLOW));
-      expect(plain.bands[0]!.curve).toEqual(fitPassCurve(episodes, DEFAULT_CURVE, CONFIG.shrinkEpisodes));
-      expect(plain.bands[0]!.source).toEqual(expect.objectContaining({ kind: 'default', sessionShare: share }));
+      expect(passesOf(episodes)).toBeGreaterThan(0);
+      const out = calc.compute(raceView(FOLLOW));
+      expect([out.bands[0]!.episodes, out.bands[0]!.passes]).toEqual([n, passesOf(episodes)]);
+      expect([out.bands[1]!.episodes, out.bands[1]!.passes]).toEqual([0, 0]);
+      for (const band of out.bands) {
+        expect(band.curve).toEqual(DEFAULT_CURVE);
+        expect(band.source).toEqual(expect.objectContaining({ kind: 'default', sessionShare: 0 }));
+      }
     });
 
-    it('fitPassCurve: no episodes give the prior; the cap and the wet factor stay the prior\'s', () => {
-      expect(fitPassCurve([], CALIBRATED_CURVE, CONFIG.shrinkEpisodes)).toEqual(CALIBRATED_CURVE);
-      const fitted = fitPassCurve(followingEpisodes(projectionOf(FOLLOW), TRACK, CONFIG), CALIBRATED_CURVE, CONFIG.shrinkEpisodes);
-      expect([fitted.cap, fitted.wetFactor]).toEqual([CALIBRATED_CURVE.cap, CALIBRATED_CURVE.wetFactor]);
-      expect(Number.isFinite(fitted.level) && Number.isFinite(fitted.slopePerMs)).toBe(true);
-    });
-  });
-
-  describe('a priors aggregate over two sources pools their episodes', () => {
-    /** A stored source of session `session` (AI difficulty `difficulty`): car 1's stint over the whole scene. */
-    const sourceOf = (s: Scene, session: string, difficulty: number): StoredSource => {
-      const sessionLaps = currentLaps(s.laps);
-      return {
-        source: { sessionUid: session, weekendId: 'w1', feedCar: carId(0), car: carId(1), firstLap: 1, excludedLaps: [] },
-        phase: { kind: 'race', format: 'grandPrix' },
-        stint: { carId: carId(1), firstLap: 1, lastLap: 8, actualCompound: 'C3', visualCompound: 'soft', tyreAgeAtFitting: 0, frame: 0 },
-        laps: sessionLaps.filter((l) => l.carId === carId(1)),
-        pitStops: s.pitStops,
-        sessionLaps,
-        track: known(TRACK, 0),
-        aiDifficulty: known(difficulty, 0),
-        projection: projectionOf(s),
-      };
-    };
-    /** Car 1 starts 0.4 s behind car 0 and gains `gainMs` a lap. */
-    const chase = (gainMs: number): Scene =>
-      scene([
-        { car: 0, startAt: 0, lapTimes: laps(8, 90_000) },
-        { car: 1, startAt: 400, lapTimes: laps(8, 90_000 - gainMs) },
-      ]);
-    const A = chase(100);
-    const B = chase(40);
-    const C = chase(150);
-    const ctx = { config: {}, overrides: {} };
-    const carOnes = (s: Scene) => followingEpisodes(projectionOf(s), TRACK, CONFIG).filter((e) => e.follower === carId(1));
-    const valueOf = (key: string, sources: StoredSource[]): number => {
-      const v = RACE_INTERACTION_PRIORS.entries[key]!.aggregate!(sources, ctx);
-      if (!v.known) throw new Error(`${key}: ${v.reason}`);
-      return v.value;
-    };
-
-    it('declares a level and a slope per configured band', () => {
-      expect(Object.keys(RACE_INTERACTION_PRIORS.entries).sort()).toEqual([passLevelKey(0), passLevelKey(1), passSlopeKey(0), passSlopeKey(1)].sort());
-      expect(RACE_INTERACTION_PRIORS.unit).toBe(RACE_INTERACTION);
+    it('a calibration set changes nothing: the unit reads no priors', () => {
+      for (const s of [scene([]), FOLLOW]) expect(calc.compute(raceView(s, { priors: LEAGUE }))).toEqual(calc.compute(raceView(s)));
     });
 
-    it("pools the sources of a band (their aiDifficulty): b0 over 62 and 70, b1 over 90", () => {
-      const sources = [sourceOf(A, '1', 62), sourceOf(B, '2', 70), sourceOf(C, '3', 90)];
-      const b0 = fitPassCurve([...carOnes(A), ...carOnes(B)], DEFAULT_CURVE, CONFIG.shrinkEpisodes);
-      const b1 = fitPassCurve(carOnes(C), DEFAULT_CURVE, CONFIG.shrinkEpisodes);
-      expect(valueOf(passLevelKey(0), sources)).toBeCloseTo(b0.level, 9);
-      expect(valueOf(passSlopeKey(0), sources)).toBeCloseTo(b0.slopePerMs, 9);
-      expect(valueOf(passLevelKey(1), sources)).toBeCloseTo(b1.level, 9);
-      expect(valueOf(passSlopeKey(1), sources)).toBeCloseTo(b1.slopePerMs, 9);
-      // pooled, not one source's: two sources differ from either alone
-      expect(valueOf(passLevelKey(0), sources)).not.toBeCloseTo(valueOf(passLevelKey(0), [sourceOf(A, '1', 62)]), 9);
+    it('keeps no prior path: no shrinkage or candidate knob in its config, no priors entries in its exports', () => {
+      expect(RACE_INTERACTION_CONFIG.defaults).not.toHaveProperty('shrinkEpisodes');
+      expect(RACE_INTERACTION_CONFIG.defaults).not.toHaveProperty('candidateEpisodes');
+      expect(unit).not.toHaveProperty('RACE_INTERACTION_PRIORS');
     });
   });
 
