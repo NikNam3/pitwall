@@ -23,6 +23,7 @@ import {
   toyDriverPace,
   toyDriverWear,
   toyLevel,
+  fromScratch,
 } from '../refine/support.ts';
 import { covariance, drawMany, mean, of, sd } from './support.ts';
 
@@ -33,7 +34,7 @@ const any = <S>(e: Estimator<S>): AnyEstimator => e as unknown as AnyEstimator;
 const withOutputs = (e: AnyEstimator, view: EngineView): { view: EngineView; live: DeepReadonly<LiveOutput> } => {
   const roundOut = roundCalculator(e).compute(view);
   const withRound = { ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) };
-  const liveOut = refinedCalculator(e, { live: ['laps'] }).compute(withRound);
+  const liveOut = fromScratch(refinedCalculator(e, { live: ['laps'] }), withRound);
   if (!liveOut.known) throw new Error(`refined output unknown: ${liveOut.reason}`);
   return { view: { ...withRound, outputs: new Map([...withRound.outputs, [refinedId(e.id), liveOut]]) }, live: liveOut.value };
 };

@@ -11,7 +11,7 @@ import { carId, feedId, type FrameNumber, type LapRecord, type OpenSpan } from '
 import { SessionRunner, SessionTracker, type StepResult } from '@pitwall/engine';
 import { asOfNow, projectionAsOf, runAsOf, type AsOfView, type Calculator, type CalculatorId, type EngineView, type IncrementalCalculator } from '@pitwall/engine/readers';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { runAsOfSeries } from '../../../../engine/src/calc/as-of.ts';
+import { runAsOfSeries } from '@pitwall/engine/readers';
 import { countReads } from '../../../../engine/test/support/scheduler.ts';
 import { segmentPackets } from '../../../../../test-support/segments.ts';
 import { REFINED_AS_OF } from '../../../src/shared/refine/as-of.ts';
