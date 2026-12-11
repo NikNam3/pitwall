@@ -326,6 +326,10 @@ export function scenarioModel(start: StartingPoint, base: number, scenario: numb
 
 ---
 
+## Deferred: incremental calculators (user, 2026-12-11)
+
+Task I (added during the run) delivered `runAsOfSeries` and the `liveFrom` units' as-of folds; the refined calculators stay quick (I Q1 a): measured, their statistic costs ≤ 0.6 ms at lap 70, the cost is `refined:pit-stop.driver-stop-odds`' fit, which Task O speeds up. Some calculators may be converted to `IncrementalCalculator`s later, when a cost that grows with the race shows up; that needs per-seat statistics (C31.2) and a rule for the cross-car statistics' open pieces.
+
 ## Order and parallelism (max 4 workers)
 
 1. P0 (main), P1 with `withDeclaredProfiles` and the guard rows (branch).

@@ -1,15 +1,22 @@
 // The draw's scales (simulator switch Task A; R93, math §12; review B5, N5, N11): a positive quantity (range from 0,
 // learned value above 0) is drawn on the log scale, moment-matched (`v̂ · exp(w − ½ σ_w²)`, `w = (σ_w / σ_lin) · (Σ s·δ
 // + σ_own · z)`, `σ_w² = log(1 + (σ_lin / v̂)²)`, `z` normal), so its draws stay above 0 and average v̂; a share on the
-// logit scale; its level combines as `v · exp(level / v̂)`; the deviation handed on is `draw − v̂` in the entry's unit.
-// Additive values keep their Student-t (draw.test.ts). `chainedInput` marks each value's scale from its entry and leaves
-// deferred refs out (R92). Means within 4 standard errors (review N11).
-import type { ProfileValue, ValueRef } from '@pitwall/domain';
+// logit scale; the deviation handed on is `draw − v̂` in the entry's unit. A round or session level follows its value's
+// layer-1 rule (R95, simulator switch Task L): a log-scale value's level is drawn normal and combines as
+// `v · exp(w − ½ σ_w²)`, `w = (σ_w / σ_lin) · level`, `σ_lin` the level's linear spread (mean factor 1, never ≤ 0); a
+// share's level normal, by the delta-method slope on the logit; an additive value's level keeps its Student-t; a count
+// level (R43) still `v · exp(x)`. Additive values keep their Student-t (draw.test.ts). `chainedInput` marks each value's
+// scale from its entry and leaves deferred refs out (R92). Means within 4 standard errors (review N11).
+import type { LevelDraw, ProfileValue, ValueRef } from '@pitwall/domain';
 import { asOfEnded, asOfNow, type AsOfView, type DeepReadonly, type EngineView, type ProfileValues } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
-import { chainedInput, type ChainedInput, type DrawScale } from '../../../src/shared/chained-draw/index.ts';
+import { chainedInput, drawnRefs, type ChainedInput, type DrawScale } from '../../../src/shared/chained-draw/index.ts';
+import { levelPosterior } from '../../../src/shared/estimation/chain.ts';
+import { MODEL_ESTIMATORS } from '../../../src/shared/model-values/index.ts';
+import { refinedCalculator, refinedId, roundCalculator, roundId } from '../../../src/shared/refine/index.ts';
 import { association, learned, refineView } from '../refine/support.ts';
-import { drawMany, level, mean, of, sd, value } from './support.ts';
+import { declaredRaceView } from '../race-model/support.ts';
+import { drawMany, level, mean, of, quantile, sd, value } from './support.ts';
 
 const N = 20_000;
 
@@ -74,16 +81,6 @@ describe('drawRace: the log scale (R93)', () => {
     }
   });
 
-  it("a log-scale value's level combines as v · exp(level / v̂): v̂ · log(draw / v̂) carries the level's spread", () => {
-    const WEAR: ValueRef = 'driver:ai:5|wear-factors.driver';
-    // a value with a negligible own spread: the draw's spread is its level's (prior τ_round² + τ_session², no observations)
-    const input: ChainedInput = { values: [value(WEAR, 0.5, 1e-9, {}, 0, { scale: 'log' })], levels: [level(WEAR, { tauRound: 0.3, tauSession: 0.4, scale: 'log' })] };
-    const draws = of(drawMany(input, N), WEAR);
-    const levels = draws.map((d) => 0.5 * Math.log(d / 0.5));
-    within(mean(levels), 0, 0.5 / Math.sqrt(N));
-    within(sd(levels), 0.5, 0.5 / Math.sqrt(2 * N));
-  });
-
   it('a level far below its value never takes a log-scale value to 0 or below', () => {
     const WEAR: ValueRef = 'driver:ai:5|wear-factors.driver';
     const input: ChainedInput = {
@@ -117,6 +114,135 @@ describe('drawRace: the logit scale (R93)', () => {
     const draws = of(drawMany(input, 5_000), SHARE);
     expect(min(draws)).toBeGreaterThan(0);
     expect(max(draws)).toBeLessThan(1);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A level follows its value's layer-1 rule (R95; math §12 "Scales")
+
+/** The sample kurtosis m4 / m2² (a normal's 3, the Student-t ν 4's unbounded). */
+const kurtosis = (x: ArrayLike<number>): number => {
+  const m = mean(x);
+  let m2 = 0;
+  let m4 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const d = (x[i] as number) - m;
+    m2 += d * d;
+    m4 += d * d * d * d;
+  }
+  m2 /= x.length;
+  m4 /= x.length;
+  return m4 / (m2 * m2);
+};
+
+/** A normal sample's kurtosis within 4 standard errors (√(24 / N)) of 3. */
+const normalKurtosis = (x: ArrayLike<number>): void => within(kurtosis(x), 3, Math.sqrt(24 / x.length));
+
+/** The value's own spread: negligible, so a draw's spread is its level's. */
+const TINY = 1e-9;
+
+/**
+ * A value `v̂` (own spread negligible) on `scale` with a level of Student-t ν 4 (prior τ_round, τ_session, no
+ * observations), and the level's linear spread σ_lin: its posterior sd (`levelPosterior`, the variance the draw uses).
+ */
+const withLevel = (ref: ValueRef, vHat: number, tau: { tauRound: number; tauSession: number }, scale: DrawScale, rate = false): { input: ChainedInput; sigmaLin: number } => {
+  const l: LevelDraw & { scale: DrawScale } = { ...level(ref, { ...tau, nu: 4, scale }), rate };
+  return { input: { values: [value(ref, vHat, TINY, {}, 0, { scale })], levels: [l] }, sigmaLin: Math.sqrt(levelPosterior(l, TINY * TINY).variance) };
+};
+
+const logit = (p: number): number => Math.log(p / (1 - p));
+
+describe('drawRace: a level follows its value\'s layer-1 rule (R95)', () => {
+  const WEAR: ValueRef = 'driver:ai:5|wear-factors.driver';
+  const SCALE: ValueRef = 'driver:person:p|imperfection.scale';
+
+  // a narrow level and a wide never-learned one (σ_lin / v̂ ≈ 3, as imperfection.scale's 700 on 250)
+  for (const [ref, vHat, tau] of [
+    [WEAR, 0.5, { tauRound: 0.12, tauSession: 0.1 }],
+    [SCALE, 250, { tauRound: 500, tauSession: 400 }],
+  ] as const) {
+    it(`a log-scale level (v̂ ${vHat}, Student-t ν 4 declared): drawn normal, its factor > 0 with mean 1, log(factor) normal with sd σ_w and mean −½ σ_w²`, () => {
+      const { input, sigmaLin } = withLevel(ref, vHat, tau, 'log');
+      const factor = of(drawMany(input, N), ref).map((d) => d / vHat);
+      expect(factor.every((f) => Number.isFinite(f)), 'every factor finite').toBe(true);
+      expect(min(factor)).toBeGreaterThan(0);
+      // the log-normal factor's sd is σ_lin / v̂ (moment-matched)
+      within(mean(factor), 1, sigmaLin / vHat / Math.sqrt(N));
+      const sw = Math.sqrt(Math.log1p((sigmaLin / vHat) ** 2));
+      const logs = factor.map((f) => Math.log(f));
+      within(mean(logs), -(sw * sw) / 2, sw / Math.sqrt(N));
+      within(sd(logs), sw, sw / Math.sqrt(2 * N));
+      normalKurtosis(logs);
+    });
+  }
+
+  it("a share's level (Student-t ν 4 declared): drawn normal on the logit by the delta-method slope, in (0, 1), v̂ its median", () => {
+    const SHARE: ValueRef = 'track:3|pit-loss.inLapShare';
+    const vHat = 0.3;
+    const { input, sigmaLin } = withLevel(SHARE, vHat, { tauRound: 0.1, tauSession: 0.08 }, 'logit');
+    const draws = of(drawMany(input, N), SHARE);
+    expect(min(draws)).toBeGreaterThan(0);
+    expect(max(draws)).toBeLessThan(1);
+    const slope = sigmaLin / (vHat * (1 - vHat));
+    const logits = draws.map((d) => logit(d) - logit(vHat));
+    // the median of a normal sample: standard error σ · √(π / 2) / √N
+    within(quantile(logits, 0.5), 0, (slope * Math.sqrt(Math.PI / 2)) / Math.sqrt(N));
+    within(sd(logits), slope, slope / Math.sqrt(2 * N));
+    normalKurtosis(logits);
+  });
+
+  it("an additive value's level keeps its Student-t (ν 4): heavier-tailed than the normal", () => {
+    const OFFSET: ValueRef = 'driver:ai:5|driver-pace.offset';
+    const { input } = withLevel(OFFSET, 0.2, { tauRound: 0.3, tauSession: 0.4 }, 'linear');
+    const levels = of(drawMany(input, N), OFFSET).map((d) => d - 0.2);
+    expect(kurtosis(levels)).toBeGreaterThan(3 + 8 * Math.sqrt(24 / N));
+  });
+
+  it('a count level (R43) is unchanged: v · exp(x), log(draw / v̂) normal with mean 0 and sd √(τ_round² + τ_session² · ν / (ν − 2))', () => {
+    const RATE: ValueRef = 'driver:ai:5|incident-rates.bigMistake';
+    const vHat = 0.02;
+    const tau = { tauRound: 0.3, tauSession: 0.4 };
+    const { input } = withLevel(RATE, vHat, tau, 'log', true);
+    const logs = of(drawMany(input, N), RATE).map((d) => Math.log(d / vHat));
+    const want = Math.sqrt(tau.tauRound ** 2 + tau.tauSession ** 2 * (4 / (4 - 2)));
+    within(mean(logs), 0, want / Math.sqrt(N));
+    within(sd(logs), want, want / Math.sqrt(2 * N));
+    normalKurtosis(logs);
+  });
+});
+
+/**
+ * The declared race (`withDeclaredProfiles`: every key its declared default, never learned) with every model estimator's
+ * `round:<id>` and `refined:<id>` computed in chain order, as the scheduler hands them on: its levels are the refined
+ * outputs' own (prior τ, no observations), not `withRefinedOutputs`' empty ones.
+ */
+const declaredWithLevels = (): EngineView => {
+  let view = declaredRaceView();
+  for (const e of MODEL_ESTIMATORS) {
+    view = { ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundCalculator(e).compute(view)]]) };
+    view = { ...view, outputs: new Map([...view.outputs, [refinedId(e.id), refinedCalculator(e, { live: ['laps'] }).compute(view)]]) };
+  }
+  return view;
+};
+
+describe('drawRace on a never-learned snapshot (R95; withDeclaredProfiles)', () => {
+  it('no drawn log-scale value is ≤ 0 or non-finite (300 races of the declared race, every model estimator)', () => {
+    const k = chainedInput(asOfNow(declaredWithLevels()), MODEL_ESTIMATORS, 'live');
+    if (!k.known) throw new Error(`chainedInput unknown: ${k.reason}`);
+    const input = k.value;
+    const logRefs = input.values.filter((v) => v.scale === 'log').map((v) => v.ref);
+    expect(logRefs.length, 'the declared race draws log-scale values').toBeGreaterThan(0);
+    // levels on log-scale values are part of the draws checked (the property is about levels, R95); a level without its
+    // own scale takes its value's (`planOf`)
+    const logSet = new Set(logRefs);
+    expect(input.levels.some((l) => !l.rate && logSet.has(l.ref) && (l.scale === undefined || l.scale === 'log')), 'some level moves a log-scale value').toBe(true);
+    expect(drawnRefs(input)).toEqual(expect.arrayContaining(logRefs));
+    const draws = drawMany(input, 300);
+    for (const ref of logRefs) {
+      const d = of(draws, ref);
+      expect(d.every((x) => Number.isFinite(x)), `${ref}: every draw finite`).toBe(true);
+      expect(min(d), ref).toBeGreaterThan(0);
+    }
   });
 });
 
