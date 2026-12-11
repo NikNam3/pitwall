@@ -341,10 +341,9 @@ describe('crossover calculator', () => {
         qualifying: { isRace: false, notApplicable: true },
         none: { isRace: false, notApplicable: true },
       },
-      // the payback's whole stop (simulator switch Task F): the stop of the car's driver role (C62c), and a crossing in
-      // the pit lane or the garage lies before pit exit
+      // the payback's whole stop (simulator switch Task F): the stop of the car's driver role (C62c); the stretch end is
+      // the profile entry `pit-loss.stretchEnd` (R94), no car-location read
       'car-driver': { ai: { stopRole: 'aiDriver' }, human: { stopRole: 'humanDriver' } },
-      'car-location': { track: {}, pitLane: { pitExit: true }, garage: { pitExit: true } },
     });
   });
 

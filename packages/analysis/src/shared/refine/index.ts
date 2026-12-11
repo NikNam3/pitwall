@@ -59,7 +59,7 @@ import { chainCovariance, rateLevel, tUpdate } from '../estimation/index.ts';
 import { progressLapsAt, type LapState } from '../lap-formula/index.ts';
 import { roundIdOf } from '../slices/rounds.ts';
 import { sliceOf } from '../slices/slice.ts';
-import { jointCache, jointOddsIn, shiftedIn, type CategoricalSession, type JointCache, type JointLevel } from './categorical.ts';
+import { jointCache, jointOddsIn, observationId, type CategoricalSession, type JointCache, type JointFigures, type JointLevel, type Shift } from './categorical.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Types
@@ -862,10 +862,55 @@ const learnedNumber = (m: Moving): number => (m.learned.value.known ? m.learned.
  * refines together), each one's term variance, the values the posteriors read (their spreads, by secants), and the pass's
  * memo of the joint integration (`JointCache`: the two odds of a pair and their secants share it; dropped with the pass).
  */
-type JointCtx = { byRef: ReadonlyMap<ValueRef, Moving>; termVar: (m: Moving) => number; read: ReadValue; cache: JointCache };
+type JointCtx = {
+  byRef: ReadonlyMap<ValueRef, Moving>;
+  termVar: (m: Moving) => number;
+  read: ReadValue;
+  cache: JointCache;
+  /** Each joint's fit at a target, and each set of reads' secants, once per pass. */
+  fits: Map<string, JointFit>;
+  secants: Map<string, { secants: JointFit['secants']; shifts: readonly Shift[] }>;
+};
 
-/** The secant step of a read value `x` the posteriors read (math §8.1): small against the value, the posterior mean being smooth in it. */
-const secantStep = (x: number): number => 1e-4 * Math.max(1, Math.abs(x));
+/** The pass's joint context (`JointCtx`), each moving value's term variance asked once. */
+const jointCtx = (byRef: ReadonlyMap<ValueRef, Moving>, termVar: (m: Moving) => number, read: ReadValue): JointCtx => {
+  const vars = new Map<Moving, number>();
+  const memo = (m: Moving): number => {
+    let v = vars.get(m);
+    if (v === undefined) {
+      v = termVar(m);
+      vars.set(m, v);
+    }
+    return v;
+  };
+  return { byRef, termVar: memo, read, cache: jointCache(), fits: new Map(), secants: new Map() };
+};
+
+/**
+ * A joint's fit at a target: its figures (index 0 unshifted, then each secant's shifted points) and each read value's
+ * secant, its points' indices into the figures (0 where a point is the read's own value).
+ */
+type JointFit = { figures: readonly JointFigures[]; secants: readonly { from: number; to: number; fromAt: number; toAt: number; total: number }[] };
+
+/**
+ * The secant of a read value `x` the posteriors read (math §8.1), its two points as shifts from `x`: central with a step
+ * of its own spread `own`; one-sided with that step where one side would leave its declared range `range`; where both
+ * would, one-sided with the step shrunk to the larger in-range distance. Without an own spread the secant's limit, the
+ * derivative, by a step small against the value.
+ */
+const secantOf = (x: number, own: number, range: readonly [number, number] | undefined): [from: number, to: number] => {
+  const step = own > 0 ? own : 1e-4 * Math.max(1, Math.abs(x));
+  const [lo, hi] = range ?? [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
+  const down = x - step >= lo;
+  const up = x + step <= hi;
+  if (down && up) return [-step, step];
+  if (up) return [0, step];
+  if (down) return [-step, 0];
+  return hi - x >= x - lo ? [0, hi - x] : [lo - x, 0];
+};
+
+/** A read key's declared range (a `#<setting>` key: its pooled key's). */
+const rangeOf = (key: EntryKey): readonly [number, number] | undefined => (entryOf(key) ?? entryOf(key.split('#')[0] as EntryKey))?.range;
 
 /**
  * A value refined jointly with its odds' partners by its categorical observations (R87, run5 revision §2.4;
@@ -874,30 +919,57 @@ const secantStep = (x: number): number => 1e-4 * Math.max(1, Math.abs(x));
  * learned value where a partner of the joint does not move.
  */
 const jointValue = (m: Moving, round: readonly RoundObservation[], target: string | 'new', joint: JointCtx, which: 'session' | 'round'): ProfileValue | null => {
-  const sessions: CategoricalSession[] = round.flatMap((o) => (o.obs.kind === 'categorical' ? [{ session: o.session, obs: o.obs }] : []));
+  const sessions: CategoricalSession[] = [];
+  for (const o of round) if (o.obs.kind === 'categorical') sessions.push({ session: o.session, obs: o.obs });
   if (sessions.length === 0) return null;
   const refs = (sessions[0] as CategoricalSession).obs.joint;
-  const ms = refs.map((r) => joint.byRef.get(r));
   const at = refs.indexOf(m.ref);
-  if (at < 0 || ms.some((x) => x === undefined)) return m.learned;
-  const levels: JointLevel[] = (ms as Moving[]).map((x) => ({ value: learnedNumber(x), termVar: joint.termVar(x), tauRound: x.levels.tauRound, tauSession: x.levels.tauSession, nu: x.levels.nu }));
-  const meanOf = (ss: readonly CategoricalSession[]): { mean: number; variance: number } => {
-    const r = jointOddsIn(joint.cache, levels, ss, target)[which];
-    return { mean: r.mean[at] as number, variance: (r.cov[at] as number[])[at] as number };
-  };
-  const base = meanOf(sessions);
+  if (at < 0) return m.learned;
+  const fit = jointFitOf(joint, refs, sessions, target);
+  if (fit === null) return m.learned;
+  const meanAt = (k: number): number => (fit.figures[k] as JointFigures)[which].mean[at] as number;
+  const base = (fit.figures[0] as JointFigures)[which];
   let readVar = 0;
-  const read = new Set(sessions.flatMap((s) => Object.keys(s.obs.sensitivities)));
-  for (const ref of [...read].sort()) {
-    const [profile, key] = splitRef(ref as ValueRef);
-    const rv = joint.read(profile, key);
+  for (const s of fit.secants) readVar += (((meanAt(s.toAt) - meanAt(s.fromAt)) / (s.to - s.from)) * s.total) ** 2;
+  return withValue(m.learned, base.mean[at] as number, Math.sqrt(Math.max(0, (base.cov[at] as number[])[at] as number) + readVar));
+};
+
+/**
+ * A joint's fit at `target` (`JointFit`), once per pass for every odds of the joint: its levels, each read value's secant
+ * points (math §8.1), integrated with the unshifted sessions on one grid. Null where a partner of the joint does not move.
+ */
+const jointFitOf = (joint: JointCtx, refs: readonly ValueRef[], sessions: readonly CategoricalSession[], target: string | 'new'): JointFit | null => {
+  const key = `${target}|${refs.join(',')}|${sessions.map((s) => `${s.session}#${observationId(joint.cache, s.obs)}`).join(',')}`;
+  const hit = joint.fits.get(key);
+  if (hit !== undefined) return hit;
+  const ms = refs.map((r) => joint.byRef.get(r));
+  if (ms.some((x) => x === undefined)) return null;
+  const levels: JointLevel[] = (ms as Moving[]).map((x) => ({ value: learnedNumber(x), termVar: joint.termVar(x), tauRound: x.levels.tauRound, tauSession: x.levels.tauSession, nu: x.levels.nu }));
+  const reads = sessions.length === 1 ? Object.keys((sessions[0] as CategoricalSession).obs.sensitivities) : [...new Set(sessions.flatMap((s) => Object.keys(s.obs.sensitivities)))];
+  const { secants, shifts } = secantsOf(joint, reads);
+  const fit: JointFit = { figures: jointOddsIn(joint.cache, levels, sessions, target, shifts), secants };
+  joint.fits.set(key, fit);
+  return fit;
+};
+
+/** The secants of the read values `reads` (math §8.1, `secantOf`) and their shifted points, once per pass for each set of reads. */
+const secantsOf = (joint: JointCtx, reads: readonly string[]): { secants: JointFit['secants']; shifts: readonly Shift[] } => {
+  const key = reads.join(',');
+  const hit = joint.secants.get(key);
+  if (hit !== undefined) return hit;
+  const secants: { from: number; to: number; fromAt: number; toAt: number; total: number }[] = [];
+  const shifts: Shift[] = [];
+  const point = (ref: string, by: number): number => (by === 0 ? 0 : shifts.push({ ref, by }));
+  for (const ref of [...reads].sort()) {
+    const [profile, k] = splitRef(ref as ValueRef);
+    const rv = joint.read(profile, k);
     if (rv === undefined || !rv.value.known || !(rv.total > 0)) continue;
-    const h = secantStep(rv.value.value);
-    const shifted = (by: number) => meanOf(sessions.map((s) => ({ ...s, obs: shiftedIn(joint.cache, s.obs, ref, by) }))).mean;
-    const d = (shifted(h) - shifted(-h)) / (2 * h);
-    readVar += (d * rv.total) ** 2;
+    const [from, to] = secantOf(rv.value.value, rv.own, rangeOf(k));
+    secants.push({ from, to, fromAt: point(ref, from), toAt: point(ref, to), total: rv.total });
   }
-  return withValue(m.learned, base.mean, Math.sqrt(Math.max(0, base.variance) + readVar));
+  const got = { secants, shifts };
+  joint.secants.set(key, got);
+  return got;
 };
 
 /** A session value, normal, count or categorical (joint, R87), by the moving value's kind and its observations. */
@@ -1046,7 +1118,7 @@ export function roundCalculator(e: Estimator<unknown>): QuickCalculator<Known<De
       const round = new Map<ValueRef, ProfileValue>();
       const bySession = new Map<string, Map<ValueRef, ProfileValue>>(names.map((n) => [n, new Map()]));
       const kind = run.kind === 'none' ? 'practice' : run.kind;
-      const joint: JointCtx = { byRef, termVar: (x) => termOf(e, x, run, kind).termVar, read: (p, k) => held(run.values, p, k), cache: jointCache() };
+      const joint = jointCtx(byRef, (x) => termOf(e, x, run, kind).termVar, (p, k) => held(run.values, p, k));
       for (const m of moving) {
         const { termVar } = termOf(e, m, run, kind);
         const obs = observations[m.ref] ?? [];
@@ -1275,7 +1347,7 @@ export function refinedCalculator(
       const kind = run.kind === 'none' ? 'practice' : run.kind;
       // θ_live spreads still to compute: one chainSpreads call for the whole pass (M8d), then filled in
       const pending: { ref: ValueRef; quiet: string | null; figures: Figures; part: ChainPart }[] = [];
-      const joint: JointCtx = { byRef: new Map(memo.moving.map((x) => [x.ref, x])), termVar: (x) => termOf(e, x, run, kind).termVar, read: (p, k) => held(run.values, p, k), cache: jointCache() };
+      const joint = jointCtx(new Map(memo.moving.map((x) => [x.ref, x])), (x) => termOf(e, x, run, kind).termVar, (p, k) => held(run.values, p, k));
       for (const m of memo.moving) {
         const basisObs = (round.observations[m.ref] ?? []) as RoundObservation[];
         const own = inProvenance(m.learned, name) ? [] : (liveObs.get(m.ref) ?? []);

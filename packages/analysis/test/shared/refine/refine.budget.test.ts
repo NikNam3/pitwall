@@ -3,11 +3,12 @@
 // calculator ≤ 150 ms per run (three full basis sessions; it runs only on its triggers). Toy estimators over real keys
 // (each lap one sample); each figure is the best of several warm passes, so machine load cannot flake it
 // (docs/testing.md 6). The timer is in this test only.
-import { known, type LapRecord } from '@pitwall/domain';
-import type { EngineView, Estimator } from '@pitwall/engine/readers';
+import { known, type Known, type LapRecord, type ProfileId } from '@pitwall/domain';
+import type { CalculatorId, DeepReadonly, EngineView, Estimator, ProfileValues } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../../test-support/builders/long-race.ts';
-import { refinedCalculator, roundCalculator, roundId } from '../../../src/shared/refine/index.ts';
+import { refinedCalculator, refinedId, roundCalculator, roundId, type LiveOutput } from '../../../src/shared/refine/index.ts';
+import { associationIn, calculatorReads, LIVE, liveOrder, liveOutputOf, livePass, longRaceView, withSensitivities } from './as-of-support.ts';
 import { bestPasses } from './budget-passes.ts';
 import { basisOf, driverSpan, driverValues, driverWearFieldValues, driverWearValues, fieldValues, fromScratch, merged, stored, toyDriverPace, toyDriverWear, toyDriverWearField, toyField } from './support.ts';
 
@@ -21,6 +22,20 @@ const EMPTY_REFINED_MS = 0.5;
 /** At most 0.6 ms per refined pass of a driver-role estimator with 20 moving values and an empty statistic (M8c). */
 const SHARED_REFINED_MS = 0.6;
 /** The driver role's stop odds (R87): S1's per-frame rebuild spent up to ~4 s a frame in it (simulator switch Task I). */
+const DRIVER_STOP_ODDS = refinedId('pit-stop.driver-stop-odds');
+
+/** Every live calculator `id` reads, transitively, without itself. */
+const upstreamOf = (id: CalculatorId): Set<CalculatorId> => {
+  const out = new Set<CalculatorId>();
+  const queue = calculatorReads(LIVE.get(id)?.reads ?? []);
+  while (queue.length > 0) {
+    const next = queue.pop() as CalculatorId;
+    if (out.has(next)) continue;
+    out.add(next);
+    queue.push(...calculatorReads(LIVE.get(next)?.reads ?? []));
+  }
+  return out;
+};
 
 const race = longRace();
 const finalLaps = race.viewAt(race.lastFrame).history.laps as readonly LapRecord[];
@@ -141,4 +156,27 @@ describe('refinement budgets', () => {
     console.info(`[refine budget] refined:${est.id}, 20 driver values against the field, empty statistic: ${ms.toFixed(3)} ms per pass (target ${SHARED_REFINED_MS} ms)`);
     expect(ms).toBeLessThanOrEqual(SHARED_REFINED_MS);
   }, 120_000);
+
+  // R87 (simulator switch Task O): the driver role's stop odds, the live unit, on the snapshot-sized view Task I timed
+  // (lap 70 of the long race, every role profile of the declared snapshot with every key, each value with sensitivities
+  // to its reads and its parent, two full basis sessions): each AI driver's two odds refined jointly by this race's stop.
+  // Its upstream calculators' outputs are made outside the timer; the pass is the unit's own computation on the view.
+  it(`budget: ${DRIVER_STOP_ODDS}, one pass at lap 70 of the long race on a snapshot-sized view, at most ${REFINED_MS} ms per pass`, () => {
+    const frame = race.framesOfLap(70)[0]!;
+    const view = withSensitivities(longRaceView(frame));
+    const at: EngineView = { ...view, outputs: livePass(liveOrder(upstreamOf(DRIVER_STOP_ODDS)), view) };
+    const calc = LIVE.get(DRIVER_STOP_ODDS);
+    if (calc === undefined) throw new Error(`no live calculator ${DRIVER_STOP_ODDS}`);
+    // the pass refines every AI driver's odds: each one's spread is its joint posterior's, not the snapshot's
+    const out = liveOutputOf(calc, at) as Known<DeepReadonly<LiveOutput>>;
+    if (!out.known) throw new Error(`${DRIVER_STOP_ODDS}: ${out.reason}`);
+    if (!view.profiles.known) throw new Error('no profiles in the view');
+    const snapshot = view.profiles.value.values as ProfileValues;
+    const drivers = associationIn(view).aiDriver.filter((p): p is ProfileId => p !== null);
+    expect(drivers.length).toBeGreaterThan(0);
+    for (const d of drivers) for (const k of ['pit-stop.driverLevelOdds.1', 'pit-stop.driverLevelOdds.2']) expect(out.value.live[d]?.[k]?.total, `${d} ${k}`).not.toBe(snapshot[d]?.[k]?.total);
+    const ms = best(() => liveOutputOf(calc, at));
+    console.info(`[refine budget] ${DRIVER_STOP_ODDS}, lap 70, snapshot-sized: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
+    expect(ms).toBeLessThanOrEqual(REFINED_MS);
+  }, 600_000);
 });

@@ -39,7 +39,10 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
 // `scQueueMaxGapChangeMs`, C47), so the effective config changed; with them reverted the old reference holds.
 // Simulator switch P1 (2026-12-11): `forecast-score`'s config gains `predictiveRaces` (C47), so the effective config
 // changed; with it reverted the old reference (`b001c4a8…73b6`) holds.
-const REFERENCE = '562c9a983052fca3f7adeb47e51aa12c8f559a0b767bcd2725ba5ac98ffcc4e8';
+// Simulator switch F + J (2026-12-12): the stop-cost readers (Task F: `pitLosses.track` from `stop-cost`) and the
+// pit-exit stretch end as a profile entry (Task J, R94) change the segment's topic stream (ruled changes; before them
+// `562c9a98…c4e8`).
+const REFERENCE = '5b16aaa6972bca5664dce21b0c70ad9eee94b18e0768f9cdbb6fbd1719b8cc1a';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */

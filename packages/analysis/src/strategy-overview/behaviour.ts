@@ -22,5 +22,4 @@ export const STRATEGY_OVERVIEW_BEHAVIOUR: BehaviourTable<StrategyOverviewEffect>
   [sessionPhaseRaceSpans.machine]: ALL_PHASES,
   [carStatusSpans.machine]: { competing: { competing: true }, retired: { competing: false }, disqualified: { competing: false }, absent: { competing: false } },
   'car-driver': { ai: { stopRole: 'aiDriver' }, human: { stopRole: 'humanDriver' } },
-  'car-location': { track: {}, pitLane: { pitExit: true }, garage: { pitExit: true } },
 };

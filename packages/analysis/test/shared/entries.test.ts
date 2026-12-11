@@ -453,7 +453,8 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
         expect(d.field, e.key).toMatch(/^[A-Za-z]+(\.[A-Za-z]+)*$/);
         expect(d.field.split('.'), e.key).not.toContain('value');
         expect(TRACK_FILES.length).toBeGreaterThan(0);
-        for (const file of TRACK_FILES) expect(trackField(file, d.field), `${e.key}: track ${String(file.trackId)} ${d.field}`).not.toBe('missing');
+        // an entry with an `otherwise` reads it where a file lacks the field (R94); any other needs it in every file
+        if (d.otherwise === undefined) for (const file of TRACK_FILES) expect(trackField(file, d.field), `${e.key}: track ${String(file.trackId)} ${d.field}`).not.toBe('missing');
       } else {
         for (const file of RATINGS_FILES) for (const [id, driver] of Object.entries(file.drivers)) expect(Object.hasOwn(driver, d.field), `${e.key}: driver ${id}`).toBe(true);
         // the bare name of a `DriverRatings` field
