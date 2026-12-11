@@ -93,4 +93,9 @@ export type ForecastScoreReport = {
   breakdown: BreakdownRow[];
   coverage: CoverageRow[];
   pit: PitRow[];
+  /**
+   * Cases left out because their predict frame lies before a later snapshot-chosen, basis-chosen or association decision
+   * in the projection (simulator switch S1 ruling Q1 b: a job sees only the run inputs in force now, C39, C51). Absent: 0.
+   */
+  casesBeforeDecision?: number;
 };
