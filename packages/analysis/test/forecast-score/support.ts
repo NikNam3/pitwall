@@ -1,6 +1,6 @@
 // Shared setup of the `forecast-score` tests (SP4.3a spec 7.1, plan Task 19): a planned builder race (laps, stints,
 // stops, the car-driver and session-phase spans, every entry with its append frame), small generator races with their
-// append frames and track file, and the job's input from a view.
+// append frames, track file and declared run snapshot (simulator switch S1), and the job's input from a view.
 import {
   carId,
   known,
@@ -18,6 +18,7 @@ import {
 } from '@pitwall/domain';
 import type { EngineView, Projection } from '@pitwall/engine/readers';
 import { history, lap, neutralisation, RACE_PHASES } from '../../../../test-support/builders/index.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import type { BuilderRace } from '../../../../test-support/builders/long-race.ts';
 import { generateRace, GENERATOR_DEFAULTS, type GeneratorParams } from '../../../../test-support/race-generator/index.ts';
 import { zandvoortTrack } from '../../../../test-support/track.ts';
@@ -238,10 +239,14 @@ export const SMALL: GeneratorParams = {
 /** The generator race of `params` (seed 1). */
 export const generated = (params: GeneratorParams = SMALL, seed = 1): BuilderRace => generateRace(params, seed).race;
 
-/** The view after `frame` with its append frames and the track file, as the scheduler hands it to the job. */
+/**
+ * The view after `frame` with its append frames, the track file and the declared run snapshot (`withDeclaredProfiles`:
+ * every key its declared default, the start association from the race's slots; R92, simulator switch S1), as the
+ * scheduler hands it to the job.
+ */
 export function viewOf(race: BuilderRace, frame: FrameNumber = race.lastFrame): EngineView {
   const view = race.viewAt(frame);
-  return { ...view, history: withAppendFrames(view.history), track: TRACK };
+  return withDeclaredProfiles({ ...view, history: withAppendFrames(view.history), track: TRACK });
 }
 
 /** The job's input after `frame`, structured-cloned as the worker receives it (C51). */

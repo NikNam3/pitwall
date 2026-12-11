@@ -44,9 +44,11 @@ describe('forecast-score job', () => {
     const view = viewOf(race);
     const prepared = prepareScore(view);
     expect(structuredClone(prepared)).toEqual(prepared);
-    // only the declared lists' append frames are copied (C41; SP4.3b Task 20c port)
-    const declared = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'decisions', ...jobModule.SCORE_MACHINES.map((m) => `spans:${m}`)];
+    // only the declared lists' append frames are copied (C41; SP4.3b Task 20c port; S1: the declared tags, `crossings`'
+    // tag `miniSectors`)
+    const tags = new Set<string>(FORECAST_SCORE_JOB.reads.flatMap((r) => (typeof r === 'string' ? [r] : [])));
     const all = view.history.appendedAt as Record<string, unknown>;
+    const declared = Object.keys(all).filter((k) => tags.has(k === 'crossings' ? 'miniSectors' : k));
     expect(prepared.history.appendedAt).toEqual(Object.fromEntries(declared.filter((k) => k in all).map((k) => [k, all[k]])));
     expect(prepared.history.laps).toEqual(view.history.laps);
     expect(prepared.track).toEqual(view.track);
