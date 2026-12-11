@@ -52,7 +52,7 @@ import {
 import { driverRoleAt, type DeepReadonly, type Projection, type SessionSlice } from '@pitwall/engine/readers';
 import { neutralisedMsByKind, touchesNeutralisation } from '../../lap-classes/index.ts';
 import { DRIVER_LEVEL_ODDS, LEVEL_JITTER_MS, LEVEL_MS, LEVEL_ODDS } from '../../pit-stop/entries.ts';
-import { doubleStackWaitMs, stopCostOverLaps } from '../../stop-cost/index.ts';
+import { doubleStackWaitMs, meanStationaryMs, stopLapsMs, stopPartsMs, stopValuesOf } from '../../stop-cost/index.ts';
 import { FIELD_WINDOW_DEFAULT_MS, fieldReferences, type LapResidual } from '../field-reference/index.ts';
 import { fullResidualMs, lapFormulaMs, progressLapsIndexOfCurrent, warmupWindow, type LapState, type LapValues, type RaceStartValues } from '../lap-formula/index.ts';
 import { gridSlotsOf, neutralisationsOverlapping } from '../neutralised.ts';
@@ -426,14 +426,19 @@ export function closure(
       if (!wait.known) continue windows;
       const lapV = (outLap ?? inLap ?? first).v;
       // the stretch ends at the out-lap's first mini-sector boundary after pit exit (round 2 ruling Q1 b; design §8)
-      const over = stopCostOverLaps(cost.value, lapV, inLap?.v ?? lapV, outLap?.v ?? lapV, wait.value, pitExitBoundaryOf(source, s.stop));
-      if (!over.known) continue windows;
-      // the stop's parts, stop-cost's (C43); the out-lap's tyre part outside the stretch (its remainder) only on its
-      // green share (no tyre term acts on a neutralised lap, R83)
-      const { inLapLaneMs, outLapLaneMs, stationaryMs, remainderMs } = over.value;
+      const stretchEnd = pitExitBoundaryOf(source, s.stop);
+      const plain = stopValuesOf(cost.value);
+      if (plain === null || !stretchEnd.known) continue windows;
+      // the stop's laps, stop-cost's one owner (C43; reviews A1, B4): the in- and out-lap's modelled times are the bases;
+      // the out-lap's tyre part outside the stretch (its remainder) only on its green share (no tyre term acts on a
+      // neutralised lap, R83)
       const outShare = outAt < 0 ? 1 : (greenShare[outAt] as number);
-      if (inAt >= 0) modelledMs[inAt] = (modelledMs[inAt] as number) + over.value.inLapMs;
-      if (outAt >= 0) modelledMs[outAt] = (modelledMs[outAt] as number) + over.value.outLapMs - (1 - outShare) * remainderMs;
+      const newSet = outLap?.v ?? lapV;
+      const stationaryMean = meanStationaryMs(plain.stationary);
+      const laps = stopLapsMs(plain, (inAt >= 0 ? modelledMs[inAt] : 0) as Ms, (outAt >= 0 ? modelledMs[outAt] : 0) as Ms, outShare, lapV, newSet, stationaryMean, wait.value, stretchEnd.value);
+      if (inAt >= 0) modelledMs[inAt] = laps.inLapMs;
+      if (outAt >= 0) modelledMs[outAt] = laps.outLapMs;
+      const { inLapLaneMs, outLapLaneMs, stationaryMs, remainderMs } = stopPartsMs(plain, lapV, newSet, stationaryMean, wait.value, stretchEnd.value);
       // the detail as the row subtracted it: the lane loss and stationary time over the laps it holds, the remainder
       const lane = (inAt >= 0 ? inLapLaneMs : 0) + (outAt >= 0 ? outLapLaneMs : 0);
       const d = { laneMs: lane, stationaryMs: outAt >= 0 ? stationaryMs : 0, remainderMs: outAt >= 0 ? outShare * remainderMs : 0 };

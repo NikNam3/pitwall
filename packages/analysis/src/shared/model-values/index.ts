@@ -8,6 +8,7 @@ import {
   ActualCompound,
   actualCompoundFromCode,
   carId,
+  isDeferred,
   isPerRaceLength,
   known,
   profileKindOf,
@@ -104,8 +105,8 @@ export const MODEL_ESTIMATORS: readonly Estimator<unknown>[] = chainOrder([
   ...RACE_HAZARD_ESTIMATORS,
 ]);
 
-/** What a caller of `pointValuesOf` and `rolesOf` declares (C41): every model estimator's refined output, the decisions (profiles), the session (its setting, its sets), the car-driver spans. */
-export const modelReads: Dependency[] = [...MODEL_ESTIMATORS.map((e) => ({ calculator: refinedId(e.id) })), 'decisions', 'session', 'spans:car-driver'];
+/** What a caller of `pointValuesOf` and `rolesOf` declares (C41): every model estimator's refined output, the decisions (profiles), the session (its setting), the tyres (the sets naming the slick roles), the car-driver spans. */
+export const modelReads: Dependency[] = [...MODEL_ESTIMATORS.map((e) => ({ calculator: refinedId(e.id) })), 'decisions', 'session', 'tyres', 'spans:car-driver'];
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The point values
@@ -168,7 +169,26 @@ export function pointValuesOf(view: DeepReadonly<AsOfView>, roles: DeepReadonly<
       }
     }
   }
+  addDeferred(points, view.profiles.value as DeepReadonly<ProfilesView>, named, roles.raceLength);
   return known(points, 0);
+}
+
+/**
+ * The role profiles' deferred values (R31, R57; R92 as revised by review N6; Task B ruling Q1 a): a deferred key no model
+ * estimator's refined output holds (the inter's and the wet's track corrections) is read as a point at the run
+ * snapshot's value, its declared default (never moved, never drawn), so a car on inters always has a model.
+ */
+function addDeferred(points: PointValues, profiles: DeepReadonly<ProfilesView>, named: ReadonlySet<ProfileId>, rl: RaceLength | 'unknown'): void {
+  for (const profile of named) {
+    const values = Object.hasOwn(profiles.values, profile) ? profiles.values[profile] : undefined;
+    if (values === undefined) continue;
+    for (const [key, v] of Object.entries(values)) {
+      const ref: ValueRef = `${profile}|${key}`;
+      if (Object.hasOwn(points, ref) || !v.value.known || !atSetting(key, rl)) continue;
+      const e = entryOf(rootOf(key));
+      if (e !== undefined && isDeferred(e, profile, key)) points[ref] = v.value.value;
+    }
+  }
 }
 
 /** The ref a read of `key` at setting `rl` resolves to (R68): `<key>#<rl>` for a per-setting entry at a known setting, else the pooled key. */
@@ -182,10 +202,44 @@ const NONE = unknown('notApplicable');
 
 /** `valueAt` over plain data: the point of `<key>#<rl>` for a per-setting entry, else of the pooled key; a ref no point holds unknown (C3). */
 export function modelValuesOf(points: DeepReadonly<PointValues>): ModelValues {
+  let reads = READS.get(points);
+  if (reads === undefined) {
+    reads = new Map();
+    READS.set(points, reads);
+  }
+  return cachedValues(reads, (profile, key, rl) => {
+    const ref = refAt(profile, key, rl);
+    return Object.hasOwn(points, ref) ? known(points[ref] as number, 0) : NONE;
+  });
+}
+
+/** Resolved reads by setting, profile and key. */
+type Reads = Map<RaceLength | 'unknown', Map<ProfileId, Map<EntryKey, Known<number>>>>;
+
+/** The reads already resolved per point set: a point set never changes (plain, read-only) and every build over it reads it. */
+const READS = new WeakMap<object, Reads>();
+
+/** A source that resolves each (setting, profile, key) once by `resolve` and keeps it in `reads` (a model build reads the track's, a tyre's and a driver's values for every car and compound). */
+function cachedValues(reads: Reads, resolve: ModelValues['read']): ModelValues {
+  // the last (setting, profile)'s keys: a builder reads a profile's keys in a run
+  let lastRl: RaceLength | 'unknown' | undefined;
+  let lastProfile: ProfileId | undefined;
+  let lastKeys: Map<EntryKey, Known<number>> | undefined;
   return {
     read: (profile, key, rl) => {
-      const ref = refAt(profile, key, rl);
-      return Object.hasOwn(points, ref) ? known(points[ref] as number, 0) : NONE;
+      let byKey = lastKeys;
+      if (byKey === undefined || profile !== lastProfile || rl !== lastRl) {
+        let byProfile = reads.get(rl);
+        if (byProfile === undefined) reads.set(rl, (byProfile = new Map()));
+        byKey = byProfile.get(profile);
+        if (byKey === undefined) byProfile.set(profile, (byKey = new Map()));
+        lastRl = rl;
+        lastProfile = profile;
+        lastKeys = byKey;
+      }
+      let v = byKey.get(key);
+      if (v === undefined) byKey.set(key, (v = resolve(profile, key, rl)));
+      return v;
     },
   };
 }
@@ -195,12 +249,10 @@ export function drawnModelValues(points: DeepReadonly<PointValues>, refs: readon
   const drawn = new Map<ValueRef, number>();
   refs.forEach((r, i) => drawn.set(r, draw[i] as number));
   const base = modelValuesOf(points);
-  return {
-    read: (profile, key, rl) => {
-      const d = drawn.get(refAt(profile, key, rl));
-      return d === undefined ? base.read(profile, key, rl) : known(d, 0);
-    },
-  };
+  return cachedValues(new Map(), (profile, key, rl) => {
+    const d = drawn.get(refAt(profile, key, rl));
+    return d === undefined ? base.read(profile, key, rl) : known(d, 0);
+  });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -45,8 +45,10 @@ describe('the role now comes from driverRoleNow only (C39)', () => {
     expect(hits).toEqual([]);
   });
 
-  it.each(CALLERS)('%s reads the role now through driverRoleNow', (unit) => {
-    const calls = sourceFiles(join(ANALYSIS_SRC, unit)).some((file) => /\bdriverRoleNow\s*\(/.test(codeOf(readFileSync(file, 'utf8'))));
+  // Simulator switch B (ruling Q4 b): `rolesOf` (shared/model-values) is the one owner of a car's role and calls
+  // `driverRoleNow`; a caller may read the role through either.
+  it.each(CALLERS)('%s reads the role now through driverRoleNow or rolesOf', (unit) => {
+    const calls = sourceFiles(join(ANALYSIS_SRC, unit)).some((file) => /\b(?:driverRoleNow|rolesOf)\s*\(/.test(codeOf(readFileSync(file, 'utf8'))));
     expect(calls).toBe(true);
   });
 });
