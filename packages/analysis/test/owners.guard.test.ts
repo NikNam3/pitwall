@@ -248,7 +248,9 @@ const OWNERS: OwnerRow[] = [
     // race model E12 (math §2.2), E3 (math §3.2): `wear-factors` measures wear against the fitted set's 70 / usableLife,
     // `tyre-pace` the game's stated deltas of the sets (the race model's
     // replacement of tyre-model's rates; contract preface: the replaced code stays until the migration).
-    allowed: ['track-wetness', 'degradation', 'forecast-score', 'shared/tyre-prior.ts', 'wear-factors', 'tyre-pace'],
+    // Simulator switch A (ruling Q2 a): `shared/model-values`' `rolesOf` reads each set's visual and actual compound only, to
+    // name the tyre role behind soft, medium and hard (no rate, offset or availability).
+    allowed: ['track-wetness', 'degradation', 'forecast-score', 'shared/tyre-prior.ts', 'wear-factors', 'tyre-pace', 'shared/model-values'],
   },
   // SP4.3c Task 12 fix round 2 (C43): `degradation` reads the game's sets only through `shared/tyre-prior.ts`: it hands
   // a lap record's `tyreSets` over and names no field of a set (its usable life, its delta, the fitted index).

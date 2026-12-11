@@ -120,6 +120,9 @@ export * from './undercut/index.ts';
 export * from './pit-sweep/index.ts';
 export { FORECAST_FIELD_CONFIG } from './shared/forecast-field/config.ts';
 export { FORECAST_UNITS } from './shared/forecast-field/index.ts';
+export { wetParamsOf } from './shared/forecast-field/wet-params.ts';
+// The race model's one source of values (simulator switch Task A; math §12; R92, R93).
+export { drawnModelValues, MODEL_ESTIMATORS, MODEL_REFINED, modelReads, modelValuesOf, pointValuesOf, rolesOf, type ModelValues } from './shared/model-values/index.ts';
 export { planningInputFrom } from './shared/strategy-input/index.ts';
 // The race model's entry catalogue and the owner units' refined-output skeletons (Plan 1 F8, C62a).
 export { ALL_ENTRIES, entryOf, neutralOf, F1_25_TEAMS, ZERO_POINTS, type Neutral, type NeutralValues, type RefinedValues } from './shared/entries/index.ts';

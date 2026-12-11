@@ -1,6 +1,7 @@
 // The one lap formula (design §1, §8; math §2.1 stored form): every estimator and consumer predicts a lap through it.
-// Wet terms are absent: wet values are deferred (R31) and slick values learn from dry laps, where w = 0.
-import { currentLaps, type LapRecord, type LapValues, type LossCurveMs, type Ms, type RaceStartState, type RaceStartValues, type StintRecord, type TyreType } from '@pitwall/domain';
+// The wet term (R92): its values are config's (`wetParamsOf`) until the wet estimators exist (E19, E20); slick values
+// learn from dry laps, where w = 0 and the term is absent.
+import { currentLaps, type LapRecord, type LapValues, type LossCurveMs, type Ms, type RaceStartState, type RaceStartValues, type StintRecord, type TyreType, type WetParams } from '@pitwall/domain';
 import type { DeepReadonly } from '@pitwall/engine/readers';
 
 // The lap's values and the start's live in the domain (the race model's plain types, simulator switch P1); re-exported
@@ -71,12 +72,28 @@ const ownFraction = (v: LapValues, s: LapState): number =>
   v.car + v.driver + (s.difficulty === null ? 0 : v.difficulty * (s.difficulty - DIFFICULTY_CENTRE)) + (s.race ? v.raceMode : 0);
 
 /**
+ * The wet term (R92; math §2.1): a slick lap `1 · w` (its zero point, `slick-wet-1`), an inter or wet lap its dry offset
+ * against medium plus its slope · w, from `wet` (`wetParamsOf`, the one owner); 0 on a slick without wetness. An inter
+ * or wet lap without wet values is a bug (C3) and throws.
+ */
+export function wetTermMs(s: LapState, wet: WetParams | undefined): number {
+  const type = s.tyreType ?? 'slick';
+  const w = s.wetnessMs ?? 0;
+  if (type === 'slick') return w;
+  if (wet === undefined) throw new Error(`wetTermMs: a lap on ${type} needs the wet values (wetParamsOf)`);
+  return wet.offsetMs[type] + wet.slopePerMs[type] * w;
+}
+
+/**
  * T · (1 + fieldLevel + evolution · progressLaps + car + driver + difficulty · (D − 90)[AI] + raceMode[race] + freshOffset)
  * + lossScale · lossCurve(wear%) + warmup(setAge) + γ · fuel; on race lap 1 or 2 of a standing start the start term
- * (`raceStartTermMs`) instead of warm-up (R82).
+ * (`raceStartTermMs`) instead of warm-up (R82); on a wet track or on inters or wets the wet term (`wetTermMs`, R92), an
+ * inter's or wet's `v` the medium's (config's offsets are against medium). A dry slick lap is the formula without it.
  */
-export function lapFormulaMs(v: LapValues, s: LapState, start?: RaceStartValues): number {
-  return statePartMs(v, s) + v.baseMs * (v.fieldLevel + ownFraction(v, s)) + raceStartTermMs(s, start);
+export function lapFormulaMs(v: LapValues, s: LapState, start?: RaceStartValues, wet?: WetParams): number {
+  const dry = statePartMs(v, s) + v.baseMs * (v.fieldLevel + ownFraction(v, s)) + raceStartTermMs(s, start);
+  const slick = s.tyreType === undefined || s.tyreType === 'slick';
+  return slick && (s.wetnessMs === undefined || s.wetnessMs === 0) ? dry : dry + wetTermMs(s, wet);
 }
 
 /** The state part R42's residual subtracts: fuel, compound, set age and wear, evolution by session progress (no car, driver or level terms). */

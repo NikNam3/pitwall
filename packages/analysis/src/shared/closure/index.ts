@@ -55,7 +55,7 @@ import { DRIVER_LEVEL_ODDS, LEVEL_JITTER_MS, LEVEL_MS, LEVEL_ODDS } from '../../
 import { doubleStackWaitMs, stopCostOverLaps } from '../../stop-cost/index.ts';
 import { FIELD_WINDOW_DEFAULT_MS, fieldReferences, type LapResidual } from '../field-reference/index.ts';
 import { fullResidualMs, lapFormulaMs, progressLapsIndexOfCurrent, warmupWindow, type LapState, type LapValues, type RaceStartValues } from '../lap-formula/index.ts';
-import { neutralisationsOverlapping, startedFromPitLane } from '../neutralised.ts';
+import { gridSlotsOf, neutralisationsOverlapping } from '../neutralised.ts';
 import { mixedLapMs, queueStates, type NeutralisedValues, type QueueKnobs } from '../neutralised-lap/index.ts';
 import { queueKnobsOf } from '../../race-hazard/config.ts';
 import { cleanLap, stopCondition, type StopCondition } from '../slices/conditions.ts';
@@ -219,16 +219,6 @@ const meanCorner = (c: DeepReadonly<LapRecord>['wearAtStartPct']): number | null
   c.fl.known && c.fr.known && c.rl.known && c.rr.known ? (c.fl.value + c.fr.value + c.rl.value + c.rr.value) / 4 : null;
 
 /**
- * Each grid-slot starter's slot (R82, C26): the race's `grid` facts, a car in the pit lane at the frame its fact
- * describes (`startedFromPitLane`, the one owner, C43) a pit-lane starter (`null`).
- */
-function gridSlotsOf(projection: DeepReadonly<Projection>): Map<number, number | null> {
-  const out = new Map<number, number | null>();
-  for (const g of projection.grid) out.set(g.carId, startedFromPitLane({ history: projection }, g.carId, g.frame) ? null : g.slot);
-  return out;
-}
-
-/**
  * The frames a session's values are read as of (D6): frame 0 and, per lap number, the frame after the first car (the
  * leader) completed it, ascending. A window reads its values as of the last one at or before its start: only laps
  * before the window (out of sample), at most the laps the cars ahead completed since the leader's crossing fewer than a
@@ -277,7 +267,8 @@ export function closure(
   const race = slice.kind === 'race';
   const difficulty = slice.settings.aiDifficulty;
   const crossings = new Map<string, number>(current.map((l) => [lapKey(l.carId, l.lapNumber), l.completedAt]));
-  const slots = race ? gridSlotsOf(projection) : new Map<number, number | null>();
+  // each grid-slot starter's slot from the race's grid facts (R82; the one owner, C43): a stored race is past lights out
+  const slots: ReadonlyMap<number, number | null> = race ? gridSlotsOf({ history: projection }, null) : new Map<number, number | null>();
   const queues = queueStates(current, knobs);
 
   // each lap's as-of frame (D6): the session's last checkpoint at or before its window's start (its window's first lap's

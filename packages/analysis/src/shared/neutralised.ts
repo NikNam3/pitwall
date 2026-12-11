@@ -5,7 +5,7 @@
 // the time-loss exclusion every caller of `timeLossEvents` passes, and whether a car is in the pit lane at a frame (a
 // pit-lane starter, R82); no unit matches these span kinds or the car-location kinds itself.
 import type { CarId, MachineId, NeutralisedDetail, OpenSpan, Span } from '@pitwall/domain';
-import { coverageOf, spansOverlapping, type Coverage, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import { coverageOf, spansOverlapping, type AsOfView, type Coverage, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
 import type { TimeLossExcluded } from './time-loss/index.ts';
 
 /** The span kinds that are a neutralisation, by session-phase sub-machine; the readers declare each `spans:<machine>` (C41). */
@@ -139,6 +139,24 @@ const PIT_LANE = 'pitLane';
  */
 export function startedFromPitLane(source: ExclusionSource, carId: CarId, frame: number): boolean {
   return spansOverlapping(source, frame, frame + 1, CAR_LOCATION, carId).some((s) => s.kind === PIT_LANE);
+}
+
+/**
+ * Each car's grid slot (R82, R92; review B6; C43, the one owner): after lights out the race's `grid` facts, a car in
+ * the pit lane at the frame its fact describes (`startedFromPitLane`) a pit-lane starter (`null`); before them the
+ * place of each car in `grid`, the order the caller gives (from 1; `gridOf` in planning, the race's order on the grid
+ * live); with neither, no slot. Reads the projection's grid facts and car-location spans, and the open ones where the
+ * view holds a situation.
+ */
+export function gridSlotsOf(view: DeepReadonly<Pick<AsOfView, 'history'> & Partial<Pick<AsOfView, 'situation'>>>, grid: readonly CarId[] | null): Map<CarId, number | null> {
+  const out = new Map<CarId, number | null>();
+  const facts = view.history.grid;
+  if (facts.length > 0) {
+    for (const g of facts) out.set(g.carId, startedFromPitLane(view, g.carId, g.frame) ? null : g.slot);
+    return out;
+  }
+  (grid ?? []).forEach((car, i) => out.set(car, i + 1));
+  return out;
 }
 
 /**

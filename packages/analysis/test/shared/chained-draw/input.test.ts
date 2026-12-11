@@ -3,7 +3,7 @@
 // Values are the snapshot's at the race's setting, population values any of them reads included, in chain order; levels
 // are the refined outputs' `levels` (this session) or `nextLevels` (the next one, target 'new').
 import type { ProfileValue, ValueRef } from '@pitwall/domain';
-import type { DeepReadonly, EngineView, Estimator, ProfileValues } from '@pitwall/engine/readers';
+import { asOfNow, type DeepReadonly, type EngineView, type Estimator, type ProfileValues } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { chainedInput, type ChainedInput } from '../../../src/shared/chained-draw/index.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId, type LiveOutput } from '../../../src/shared/refine/index.ts';
@@ -38,8 +38,9 @@ const withOutputs = (e: AnyEstimator, view: EngineView): { view: EngineView; liv
   return { view: { ...withRound, outputs: new Map([...withRound.outputs, [refinedId(e.id), liveOut]]) }, live: liveOut.value };
 };
 
+/** `chainedInput` on the view as of now (`asOfNow`, review A17): the as-of form equals the engine view's at the same frame. */
 const inputOf = (view: EngineView, estimators: readonly AnyEstimator[], target: 'live' | 'next' = 'live'): ChainedInput => {
-  const k = chainedInput(view, estimators, target);
+  const k = chainedInput(asOfNow(view), estimators, target);
   if (!k.known) throw new Error(`chainedInput unknown: ${k.reason}`);
   return k.value;
 };
@@ -99,7 +100,7 @@ describe('chainedInput: population values are drawn (review C8; R60)', () => {
 
   it('without profiles in the view: unknown', () => {
     const none = { ...refineView({ kind: 'race', values }), profiles: { known: false, reason: 'notApplicable' } } as EngineView;
-    expect(chainedInput(none, [any(toyDriverPace())]).known).toBe(false);
+    expect(chainedInput(asOfNow(none), [any(toyDriverPace())]).known).toBe(false);
   });
 });
 
@@ -124,7 +125,7 @@ describe("chainedInput: the race's setting (R68; review L7, O3)", () => {
     'track:3': { ...fieldValues()['track:3'], 'wear-factors.trackCorrection.16': learned(1, 0.05) },
   };
 
-  it("in a short race the draw's mean wear factor is the #short value (review L7)", () => {
+  it("in a short race the draw's median wear factor is the #short value (review L7; R93: a log-scale level combines as v·exp(level/v̂), so v̂ is its median)", () => {
     const { view } = withOutputs(any(toyDriverWear()), refineView({ kind: 'race', raceLength: 'short', values }));
     const input = inputOf(view, [any(toyDriverWear())]);
     const short = ref('driver:ai:5', `${K}#short`);
@@ -136,7 +137,8 @@ describe("chainedInput: the race's setting (R68; review L7, O3)", () => {
     expect(input.levels.map((l) => l.ref)).toContain(short);
     expect(input.levels.some((l) => l.ref === ref('driver:ai:5', K))).toBe(false);
     const draws = of(drawMany(input, 20_000), short);
-    expect(Math.abs(mean(draws) - 1.2)).toBeLessThan(0.005);
+    const sorted = [...draws].sort((x, y) => x - y);
+    expect(Math.abs((sorted[sorted.length >> 1] ?? Number.NaN) - 1.2)).toBeLessThan(0.005);
   });
 });
 

@@ -102,7 +102,10 @@ export type StartingPoint = {
 };
 
 /** One learned value of the chained draw (math §8.1, §12): its value, own spread, degrees of freedom and sensitivities by `ValueRef`. */
-export type ChainedValue = { ref: ValueRef; value: number; own: number; df: number; sensitivities: Record<ValueRef, number>; block?: { id: string; covariance: Record<ValueRef, number> } };
+/** The scale a value is drawn on (R93): positive quantities on the log scale, shares on the logit, the rest linear. */
+export type DrawScale = 'log' | 'logit' | 'linear';
+/** `scale` absent: linear; `total` the value's linear total spread σ_lin (its `ProfileValue.total`), which R93's log and logit draws read. */
+export type ChainedValue = { ref: ValueRef; value: number; own: number; df: number; sensitivities: Record<ValueRef, number>; block?: { id: string; covariance: Record<ValueRef, number> }; scale?: DrawScale; total?: number };
 
 /**
  * One level of the chained draw (math §3.2, §12; R25, R43): drawn from its posterior given the values' draws; `target`
@@ -115,6 +118,8 @@ export type LevelDraw = {
   tauSession: number;
   nu: number;
   rate: boolean;
+  /** The scale of the value it moves (R93); absent: linear. */
+  scale?: DrawScale;
   observations: { session: string; value: number; variance: number; events?: number; exposure?: number; sensitivities: Record<ValueRef, number> }[];
   /**
    * The term's members (R45; math §12 as amended, R81): its level's own value first at `c` 1, then every kind-2 value
