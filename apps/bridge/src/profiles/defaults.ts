@@ -1,7 +1,8 @@
 // The default profiles and the declared defaults (C3, C62a, C62b): which profiles the bridge creates, which entries a
 // profile holds, and an entry's declared default in one profile: the declaration's own value, or, for a value a committed
 // file holds per thing, that thing's file's (a track's track file, an AI driver's ratings; the track population's: the
-// mean over the committed track files), `unknown('notApplicable')` where no file holds it. Never a parent's value: parents enter only through the owning estimator (C43).
+// mean over the committed track files), the entry's `otherwise` where no file holds it and one is declared (R94), else
+// `unknown('notApplicable')`. Never a parent's value: parents enter only through the owning estimator (C43).
 import { readdirSync } from 'node:fs';
 import {
   known, profileKindOf, unknown,
@@ -202,25 +203,33 @@ export function declaredValue(entry: EntryDeclaration, id: ProfileId, sources: D
   const { declared } = entry;
   const rating = entry.key === RATING_DEFAULT.key && profileKindOf(id) === 'aiDriver' ? ratingDefault(id, sources) : undefined;
   const orUnknown = (v: number | undefined): Known<number> => (v === undefined ? unknown('notApplicable') : known(v, 0));
+  const filed = 'file' in declared ? fileValue(declared, id, sources) : undefined;
+  // R94: a file-defaulted entry's `otherwise` where the file gives no value (the thing's file lacks the field; for the
+  // track population, no committed file holds it)
+  const otherwise = 'file' in declared && filed === undefined && rating === undefined ? declared.otherwise : undefined;
   const value: Known<number> =
     rating !== undefined
       ? known(rating, 0)
-      : 'file' in declared
-        ? orUnknown(fileValue(declared, id, sources))
-        : 'value' in declared
-          ? declared.value
-          : 'ratingsMean' in declared
-            ? orUnknown(ratingsMean(declared.ratingsMean, sources.ratings))
-            : orUnknown(ratingsSd(declared.ratingsSd, sources.ratings));
-  const spread = value.known ? declared.spread : 0;
+      : otherwise !== undefined
+        ? otherwise.value
+        : 'file' in declared
+          ? orUnknown(filed)
+          : 'value' in declared
+            ? declared.value
+            : 'ratingsMean' in declared
+              ? orUnknown(ratingsMean(declared.ratingsMean, sources.ratings))
+              : orUnknown(ratingsSd(declared.ratingsSd, sources.ratings));
+  const spread = value.known ? (otherwise?.spread ?? declared.spread) : 0;
   const populationMean = 'file' in declared && declared.file === 'track' && id === TRACK_POPULATION
     ? trackFilesMean(declared.field, sources.tracks)
     : undefined;
   const from = rating !== undefined
     ? `ratings file: ${RATING_DEFAULT.guess} × (ratings.pace − ratings.paceRef) of ${sources.ratings.version} (R70)`
-    : populationMean !== undefined && 'file' in declared
-      ? `track files: mean of ${declared.field} over ${populationMean.n} files`
-      : `${declared.from.kind}: ${declared.from.note}`;
+    : otherwise !== undefined
+      ? `${otherwise.from.kind}: ${otherwise.from.note}`
+      : populationMean !== undefined && 'file' in declared
+        ? `track files: mean of ${declared.field} over ${populationMean.n} files`
+        : `${declared.from.kind}: ${declared.from.note}`;
   return {
     value, total: spread, own: spread, df: 0, spreadKind: 'parameter', sensitivities: {},
     source: { kind: 'declared', from }, stale: false,

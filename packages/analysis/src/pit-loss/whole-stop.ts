@@ -6,28 +6,29 @@
 // Ruling Q1 b names `stop-cost` its owner (`wholeStopMs`): this module waits there until the supervisor moves it (the
 // worker's scope holds no `stop-cost`; see Task F's report).
 //
-// The pit-exit stretch's end (`stretchEndOf`): the share of the lap before the out-lap's first mini-sector boundary after
-// pit exit, `shared/pit-stretch`'s measurement (C43), the median over the session's stops that locate one; unknown before
-// one does (C3: never a stand-in). Which value a future stop reads is open (Task F's report, open question A).
+// The pit-exit stretch's end (`stretchEndFractionOf`, R94): the track's entry `pit-loss.stretchEnd`, its refined live
+// value (`pit-loss-refined`): the run snapshot's, moved by the pit exits this session showed, so known at lights out;
+// unknown only when the run snapshot holds it unknown (C3).
 import {
   known,
   NOISE_COMPOUNDS,
   unknown,
   type CarId,
+  type EntryKey,
   type Known,
   type ModelRoles,
   type Ms,
   type NoiseCompound,
+  type ProfileId,
   type StopCost,
   type StopValues,
 } from '@pitwall/domain';
-import { asOfNow, type DeepReadonly, type Dependency, type EngineView } from '@pitwall/engine/readers';
+import { asOfNow, profileFor, type DeepReadonly, type Dependency, type EngineView } from '@pitwall/engine/readers';
 import { lapValuesFrom, type SetValues } from '../lap-model/from-profiles.ts';
 import type { LapValues } from '../shared/lap-formula/index.ts';
 import { modelReads, modelValuesOf, pointValuesOf, rolesOf, type ModelValues } from '../shared/model-values/index.ts';
-import { lapSharesBefore, pitExitSegmentOf } from '../shared/pit-stretch/exit-boundary.ts';
-import { median } from '../shared/stats.ts';
 import { meanStationaryMs, STOP_COST, stopLapsMs, stopValuesOf, type StopCostOutput } from '../stop-cost/index.ts';
+import { PIT_LOSS_REFINED, type PitLossRefined } from './refined.ts';
 
 /** A whole stop against the green laps (ruling Q1 b): `stopLapsMs`'s in-lap + out-lap on base laps 0, the stationary time the mixture's mean. */
 export function wholeStopMs(stop: DeepReadonly<StopValues>, lap: Pick<LapValues, 'baseMs'>, newSet: SetValues, stretchEndFraction: number): Ms {
@@ -38,8 +39,14 @@ export function wholeStopMs(stop: DeepReadonly<StopValues>, lap: Pick<LapValues,
 /** A visual compound's noise compound (`soft` … `wet` map to themselves); none for any other. */
 export const noiseCompound = (c: string): NoiseCompound | undefined => ((NOISE_COMPOUNDS as readonly string[]).includes(c) ? (c as NoiseCompound) : undefined);
 
-/** What `wholeStopsOf` and `stretchEndOf` read (C41): `stop-cost`'s output, the race model's values and roles, the session's stops. */
-export const wholeStopReads: Dependency[] = [{ calculator: STOP_COST }, ...modelReads, 'pitStops', 'laps', 'miniSectors', 'spans:car-location'];
+/** What `stretchEndFractionOf` reads (C41): the unit's refined values, the run snapshot (`profiles`, with `decisions`). */
+export const stretchEndReads: Dependency[] = [{ calculator: PIT_LOSS_REFINED }, 'decisions'];
+
+/** What `wholeStopsOf` and `stretchEndFractionOf` read (C41): `stop-cost`'s output, the race model's values and roles, the refined stretch end. */
+export const wholeStopReads: Dependency[] = [{ calculator: STOP_COST }, ...modelReads, ...stretchEndReads];
+
+/** The entry of the pit-exit stretch's end (R94). */
+const STRETCH_END_KEY: EntryKey = 'pit-loss.stretchEnd';
 
 /** The first unknown of a stop cost's values (`stopValuesOf` gave none), with its reason (C3). */
 function firstUnknown(cost: DeepReadonly<StopCost>): Known<never> {
@@ -48,26 +55,21 @@ function firstUnknown(cost: DeepReadonly<StopCost>): Known<never> {
 }
 
 /**
- * The pit-exit stretch's end as a share of the lap: the median over the session's stops of the share before the
- * out-lap's first mini-sector boundary after pit exit (`pitExitSegmentOf`, `lapSharesBefore`: `shared/pit-stretch`'s
- * one rule); `insufficientData` before a stop locates one (C3).
+ * The pit-exit stretch's end as a share of the out-lap (R94): the track's refined live value of `pit-loss.stretchEnd`
+ * (`pit-loss-refined`, C43: its one owner); unknown with its reason without a run snapshot, a track role or a refined
+ * value, or when the value is unknown (C3).
  */
-export function stretchEndOf(view: DeepReadonly<EngineView>): Known<number> {
-  const stops = view.history.pitStops;
-  const segments: { segment: number; at: number }[] = [];
-  for (const stop of stops) {
-    const segment = pitExitSegmentOf(view, stop);
-    if (segment !== undefined) segments.push({ segment, at: stop.pitLaneExit });
-  }
-  if (segments.length === 0) return unknown('insufficientData');
-  const shares = lapSharesBefore(view.history.crossings, view.history.laps, new Set(segments.map((s) => s.segment)));
-  const measured = segments.flatMap((s) => {
-    const share = shares.get(s.segment);
-    return share === undefined ? [] : [{ share, at: s.at }];
-  });
-  const m = median(measured.map((s) => s.share));
-  if (m === undefined) return unknown('insufficientData');
-  return known(m, measured.reduce((t, s) => Math.max(t, s.at), 0));
+export function stretchEndFractionOf(view: DeepReadonly<EngineView>): Known<number> {
+  const profiles = view.profiles;
+  if (!profiles.known) return profiles;
+  const track: ProfileId | null = profileFor(profiles.value, { kind: 'track' });
+  if (track === null) return unknown('notApplicable');
+  const refined = view.outputs.get(PIT_LOSS_REFINED) as Known<DeepReadonly<PitLossRefined>> | undefined;
+  if (refined === undefined) return unknown('insufficientData');
+  if (!refined.known) return refined;
+  const v = refined.value.byProfile[track]?.[STRETCH_END_KEY];
+  if (v === undefined) return unknown('notApplicable');
+  return v.value.known ? known(v.value.value, refined.at) : v.value;
 }
 
 /**

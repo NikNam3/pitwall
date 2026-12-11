@@ -28,7 +28,7 @@ import {
 import type { EngineView, QuickCalculator } from '@pitwall/engine/readers';
 import { gapsToCar } from '../gaps/gaps.ts';
 import { GAPS, type GapsOutput } from '../gaps/index.ts';
-import { noiseCompound, stretchEndOf, wholeStopReads, wholeStopsOf } from '../pit-loss/whole-stop.ts';
+import { noiseCompound, stretchEndFractionOf, wholeStopReads, wholeStopsOf } from '../pit-loss/whole-stop.ts';
 import { RIVAL_STOPS } from '../rival-stops/index.ts';
 import { behaviourByCar } from '../shared/behaviour.ts';
 import { STRATEGY_OVERVIEW_BEHAVIOUR } from './behaviour.ts';
@@ -91,7 +91,7 @@ export const strategyOverviewCalculator: QuickCalculator<StrategyOverviewOutput>
     /** Our car's whole green stop onto its next compound (C3: unknown with its reason). */
     const lossOf = (car: CarId): Known<number> => {
       const compound = nextCompoundOf(view, car);
-      return compound === undefined ? INSUFFICIENT : wholeStop(car, compound, (stretchEnd ??= stretchEndOf(view)));
+      return compound === undefined ? INSUFFICIENT : wholeStop(car, compound, (stretchEnd ??= stretchEndFractionOf(view)));
     };
     const at = view.live.sessionTime;
     const rowsOfCar = behaviourByCar(CAR_ROWS, view);

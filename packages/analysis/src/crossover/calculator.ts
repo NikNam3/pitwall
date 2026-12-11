@@ -24,7 +24,7 @@ import {
 import { membershipOf, openSpansOf, type DeepReadonly, type EngineView, type QuickCalculator } from '@pitwall/engine/readers';
 import { isPaceLap, LAP_CLASSES_CONFIG, type LapClassOptions } from '../lap-classes/index.ts';
 import { laneSourceOf, laneSourceReads } from '../pit-loss/lane-source.ts';
-import { noiseCompound, stretchEndOf, wholeStopReads, wholeStopsOf } from '../pit-loss/whole-stop.ts';
+import { noiseCompound, stretchEndFractionOf, wholeStopReads, wholeStopsOf } from '../pit-loss/whole-stop.ts';
 import { TRACK_WETNESS } from '../track-wetness/index.ts';
 import { behaviourFor } from '../shared/behaviour.ts';
 import { median } from '../shared/stats.ts';
@@ -238,7 +238,7 @@ export const crossoverCalculator: QuickCalculator<CrossoverOutput> = {
     let source: EstimateSource | undefined;
     const payback: PaybackCtx = {
       wholeStop: wholeStopsOf(view),
-      stretchEnd: () => (stretchEnd ??= stretchEndOf(view)),
+      stretchEnd: () => (stretchEnd ??= stretchEndFractionOf(view)),
       source: () => (source ??= laneSourceOf(view, 'green')),
     };
     for (const car of cars) out[car] = crossoverOf(view, car, green, byLap, dryRefMs, line110, payback);
