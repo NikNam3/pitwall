@@ -609,7 +609,7 @@ Integrated over layer 1, a term's session value has exactly R35's starting point
   ```
   draw = v̂ · exp(w − ½ σ_w²),   w = (σ_w / σ_lin) · (Σ_j s_ij · δ_j + σ_own · z),   σ_w² = log(1 + (σ_lin / v̂)²),   z normal
   ```
-  `σ_lin` the value's linear total spread (the refined output's `total`): log-normal, moment-matched, mean v̂. A share by the same rule on the logit. `δ` handed on to later values and level members = draw − v̂, in the entry's unit. A log-scale value's round or session level combines as `v · exp(level / v̂)`, as count levels do, so no level takes it to 0 or below; a share's on the logit by the same rule. Additive values keep their Student-t.
+  `σ_lin` the value's linear total spread (the refined output's `total`): log-normal, moment-matched, mean v̂. A share on the logit by the delta-method slope: `draw = logistic(logit v̂ + x / (v̂(1 − v̂)))` with `x` the linear deviation, so v̂ is its median (the logit has no closed-form moment match; Task A ruling). A log-scale level makes v̂ the median too (`v · exp(level / v̂)`). `δ` handed on to later values and level members = draw − v̂, in the entry's unit. A log-scale value's round or session level combines as `v · exp(level / v̂)`, as count levels do, so no level takes it to 0 or below; a share's on the logit by the same rule. Additive values keep their Student-t.
 - **The drawn race model** (simulator switch): one drawn model per scenario, common to every candidate policy, built from the drawn values by the same builders as the point model (`raceModelOf`, C43). Deferred values (R31, R57) are never drawn: they enter as points at their declared defaults (R92).
 
 ## 13. Checking
