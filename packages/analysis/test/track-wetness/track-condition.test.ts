@@ -29,6 +29,7 @@ import { DEGRADATION } from '../../src/degradation/index.ts';
 import { trackWetnessCalculator } from '../../src/track-wetness/calculator.ts';
 import { TRACK_WETNESS_CONFIG, TRACK_WETNESS_PRIORS } from '../../src/track-wetness/index.ts';
 import { guardedQuick } from '../situated.ts';
+import { onModel } from './support.ts';
 
 const calc = guardedQuick(trackWetnessCalculator);
 const KEY = 'trackWetness.dryRefMs';
@@ -50,17 +51,20 @@ const aiCar = (paceMs: number, over: Partial<GeneratorCar> = {}): GeneratorCar =
 const field = (over: (i: number) => Partial<GeneratorCar> = () => ({})): GeneratorCar[] => Array.from({ length: 8 }, (_, i) => aiCar(90_000 + 150 * i, over(i)));
 const params = (cars: GeneratorCar[], over: Partial<GeneratorParams>): GeneratorParams => ({ ...GENERATOR_DEFAULTS, cars: cars.length, field: cars, ...over });
 
-/** The view after `frame` with `degradation`'s output on it; priors and config as given. */
+/**
+ * The view after `frame` with `degradation`'s output on it; priors and config as given; on the race model (`onModel`,
+ * simulator switch Task W: the slick scale's offsets are the refined outputs' point values).
+ */
 function viewOf(race: BuilderRace, frame: number, o: { priors?: EngineView['priors']; config?: EngineView['config']; laps?: (l: LapRecord) => LapRecord } = {}): EngineView {
   const outputs = new Map([[DEGRADATION, degradationCalculator.compute(race.viewAt(frame))]]);
   const view = race.viewAt(frame, { outputs });
   const laps = o.laps;
-  return {
+  return onModel({
     ...view,
     ...(o.priors !== undefined && { priors: o.priors }),
     ...(o.config !== undefined && { config: { ...view.config, ...o.config } }),
     ...(laps !== undefined && { history: { ...view.history, laps: view.history.laps.map((l) => laps(l as LapRecord)) } }),
-  } as EngineView;
+  } as EngineView);
 }
 
 const startOf = (race: BuilderRace, n: number): number => race.framesOfLap(n)[0]!;

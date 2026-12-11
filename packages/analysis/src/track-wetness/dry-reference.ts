@@ -9,7 +9,7 @@
 //
 // Without any dry reference (no slick lap anywhere), the game's slick delta is a wetness reading, never a second dry
 // reference (research 22 §1.9): the fresh slick's delta against the fitted inter or wet, on the slick scale.
-import { currentLaps, known, tyreTypeOf, unknown, type Known, type LapModelParams, type LapRecord, type Ms, type TyreSet, type TyreType, type VisualCompound } from '@pitwall/domain';
+import { currentLaps, known, tyreTypeOf, unknown, type Known, type LapModelParams, type LapRecord, type ModelRoles, type Ms, type TyreSet, type TyreType, type VisualCompound } from '@pitwall/domain';
 import { definePriors, type AsOfView, type CalculatorId, type DeepReadonly, type PriorDecl, type PriorsCtx, type StoredSource, type StoredSession } from '@pitwall/engine/readers';
 import { DEGRADATION_CONFIG, fitStint, phaseRow } from '../degradation/index.ts';
 import { fitLaps, fuelResolver, type FuelOf } from '../degradation/stint-fit.ts';
@@ -17,6 +17,7 @@ import { LAP_CLASSES_CONFIG, type LapClassOptions } from '../lap-classes/index.t
 import { PER_LAP_RATE_CONFIG } from '../per-lap-rate/index.ts';
 import { configOf } from '../shared/config-of.ts';
 import { lapModelParams } from '../shared/forecast-field/lap-model-params.ts';
+import type { ModelValues } from '../shared/model-values/index.ts';
 import { median } from '../shared/stats.ts';
 import { lapsByCar } from '../shared/stint-laps.ts';
 import { bestFreshSet } from '../shared/tyre-prior.ts';
@@ -33,6 +34,21 @@ export type SlickScale = {
   /** A tyre type's loss per ms of track wetness. */
   slope(type: TyreType): number;
 };
+
+// Type-only stubs of the simulator switch's Task W test phase: the implement phase replaces the declarations below with
+// their bodies.
+
+/** The slick compounds' dry offsets against medium (ms): absent for a compound whose values are unknown (C3). */
+export type SlickOffsets = Partial<Record<'soft' | 'medium' | 'hard', number>>;
+
+/**
+ * The race model's dry offsets against medium (Task W; R92; C43: the simulator's offsets): per slick compound `baseMs ·
+ * (freshOffset_k − freshOffset_medium)` through `lapValuesFrom` on a source of values and the session's roles.
+ */
+export declare function slickOffsetsFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>): SlickOffsets;
+
+/** The calibration path's prior offsets of soft and hard against medium (moved from `lap-model-params.ts`, review B12): the track file's (relative to its medium). */
+export declare function priorOffsets(view: Pick<AsOfView, 'track' | 'config'>): Record<'soft' | 'hard', number>;
 
 /** The slick scale of a lap model's parameters (O3: the lap model's terms, no offsets of `track-wetness`'s own). */
 export function slickScaleFrom(p: DeepReadonly<LapModelParams>): SlickScale {
