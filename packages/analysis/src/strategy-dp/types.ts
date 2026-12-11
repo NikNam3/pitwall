@@ -2,28 +2,34 @@
 // compounds to the flag, expected over the SC/VSC chances, per weather world. Structured-cloneable; typed arrays are
 // indexed by lap (index 0 = `fromLap`). Not in `domain`, whose types are JSON-safe; the plans are JSON-safe, the table
 // is not.
-import type { CarId, LapModelParams, NoiseCompound, StartingPoint } from '@pitwall/domain';
+import type { CarId, LapModelParams, ModelContext, NoiseCompound, RaceModel, StartingPoint } from '@pitwall/domain';
 
-/** The car's own lap-model inputs at `fromLap` (spec §6 Input), its tyre terms per compound (SP4.3c Task 12, B5). */
+/**
+ * The car's state at `fromLap` (spec §6 Input): the set it is on, that set's laps and mean wear (the race model's wear
+ * is the mean of four corners, math §2.2), its fuel. Every value of the car (its laps, wear, burn, stops, stint limit)
+ * is the point race model's (`DpInput.model`, simulator switch Task E).
+ */
 export type DpCarParams = {
   compound: NoiseCompound;
   /** Laps on the fitted set. */
   tyreAge: number;
+  /** The fitted set's mean wear, %. */
   wearPct: number;
   fuelKg: number;
-  /** kg per lap: the starting point's burn (`StartingPoint.fuelBurnKgPerLap`, `shared/fuel-burn.ts`, SP4.3c O15). */
-  fuelBurnKgPerLap: number;
-  paceMs: number;
-  /** ν per compound: the loss per lap of wear on that compound (`StartingPoint.tyre`). */
-  degMsPerLap: Record<NoiseCompound, number>;
-  /** Wear per lap by compound in %; `null` where the car's wear is hidden (age only, spec §6). */
-  wearRatePct: Record<NoiseCompound, number> | null;
-  /** A new set's laps to the 70 % limit per compound (`StartingPoint.tyre`); `null`: none known (SP4.3c §5.2). */
-  lapsToLimit: Record<NoiseCompound, number | null>;
-  /** The fitted set's laps left to the limit (0: at or past it; it still runs `fromLap`); `null`: none known. */
-  fittedLapsToLimit: number | null;
-  /** Whether a human drives the car (its stops are shorter, 4.3a). */
-  human: boolean;
+  /** @deprecated Test-phase stub (simulator switch Task E): the implement phase removes it; the model's burn. */
+  fuelBurnKgPerLap?: number;
+  /** @deprecated Test-phase stub: the implement phase removes it; the model's lap values. */
+  paceMs?: number;
+  /** @deprecated Test-phase stub: the implement phase removes it; the model's loss curve. */
+  degMsPerLap?: Record<NoiseCompound, number>;
+  /** @deprecated Test-phase stub: the implement phase removes it; the model's wear. */
+  wearRatePct?: Record<NoiseCompound, number> | null;
+  /** @deprecated Test-phase stub: the implement phase removes it; `lapsToLimitFrom`. */
+  lapsToLimit?: Record<NoiseCompound, number | null>;
+  /** @deprecated Test-phase stub: the implement phase removes it; `lapsToLimitFrom` at the wear now. */
+  fittedLapsToLimit?: number | null;
+  /** @deprecated Test-phase stub: the implement phase removes it; the model's role. */
+  human?: boolean;
 };
 
 /** One weather world (`weather-paths`' `weatherWorlds`, O3b): its `u`, weight and per lap its wetness and traffic. */
@@ -48,13 +54,23 @@ export type DpInput = {
   startCompound: NoiseCompound | null;
   fromLap: number;
   totalLaps: number;
-  lap: LapModelParams;
+  /**
+   * The point race model (math §12: the DP reads point values; simulator switch Task E, A12 a, B8, N7): the car's
+   * `model.cars[car]` gives its laps (`lapFormulaMs`, ε at 0), wear, burn, stops (`stopLapsMs` with the mean stationary
+   * time of its role's mixture) and stint limits (`lapsToLimitFrom`); `model.neutralised` the SC and VSC laps.
+   */
+  model: RaceModel;
+  /** The model's build context: the wear limit (`lapsToLimitFrom`) and the pit-exit stretch's end (`stopLapsMs`). */
+  context: ModelContext;
+  /** @deprecated Test-phase stub (simulator switch Task E): the implement phase removes it; `model` holds the laps. */
+  lap?: LapModelParams;
   carParams: DpCarParams;
   /** New sets left per compound. */
   sets: Record<NoiseCompound, number>;
   /** The compound rule: a second dry compound is still owed. */
   owesSecondCompound: boolean;
-  pitLossMs: StartingPoint['track']['pitLossMs'];
+  /** @deprecated Test-phase stub: the implement phase removes it; `model.cars[car].stop` holds the stops. */
+  pitLossMs?: StartingPoint['track']['pitLossMs'];
   /** Per lap the start chance of an SC (`byLap`) and a VSC; the duration pmfs (index 0 = 1 lap). */
   hazard: { byLap: Float64Array; vscByLap: Float64Array; scDur: Float64Array; vscDur: Float64Array };
   /** The neutralisation out now with the pmf of its laps left (index 0 = it ends this lap), else `null`. */

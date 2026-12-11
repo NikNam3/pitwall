@@ -1,8 +1,9 @@
-// `strategy-dp` (SP4.3b spec §6, plan 4.3b1 Task 18; SP4.3c spec §5.4, plan Task 19): one car's stops and compounds to
-// the flag by dynamic programming, expected over the SC/VSC chances of each lap, per weather world; a plan is a stop
-// list (SP4.3d spec §5.1) (C50); pure and without randomness (C2). `support.ts` states how these tests read the input
-// and the result, and holds the brute force and the deterministic enumeration the rows compare with.
-import type { LapModelParams, NoiseCompound } from '@pitwall/domain';
+// `strategy-dp` (SP4.3b spec §6, plan 4.3b1 Task 18; SP4.3c spec §5.4, plan Task 19; simulator switch Task E): one
+// car's stops and compounds to the flag by dynamic programming on the point race model, expected over the SC/VSC chances
+// of each lap, per weather world; a plan is a stop list (SP4.3d spec §5.1) (C50); pure and without randomness (C2).
+// `support.ts` states how these tests read the input and the result, and holds the brute force and the deterministic
+// enumeration the rows compare with.
+import type { NoiseCompound, StopTimeMixture } from '@pitwall/domain';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { solveDp, type DpInput, type DpPlan, type DpResult } from '../../src/strategy-dp/index.ts';
@@ -18,7 +19,6 @@ import {
   LAP,
   meetsLimit,
   meetsRule,
-  NO_LIMITS,
   NO_SETS,
   PACE_MS,
   plansBySequence,
@@ -28,6 +28,8 @@ import {
   stintsOf,
   WEAR_RATES,
   worldOf,
+  type DpSpec,
+  type LapSpec,
 } from './support.ts';
 
 const TOL_MS = 1e-6;
@@ -39,18 +41,19 @@ const pmfArb = fc.array(fc.integer({ min: 1, max: 10 }), { minLength: 1, maxLeng
   return w.map((x) => x / sum);
 });
 
-/** A lap model with every term drawn; neutralised laps wear and burn as green ones (support.ts). */
-const lapModelArb: fc.Arbitrary<LapModelParams> = fc
+/**
+ * A lap model with every term drawn; neutralised laps wear and burn as green ones (the brute force follows each path's
+ * own wear; the neutralised factors are pinned on certain neutralisations, `strategy-dp.model.test.ts`).
+ */
+const lapModelArb: fc.Arbitrary<LapSpec> = fc
   .record({
     offsets: fc.tuple(fc.integer({ min: -500, max: 800 }), fc.integer({ min: -500, max: 800 }), fc.integer({ min: -500, max: 800 })),
     fuelMsPerKg: fc.integer({ min: 0, max: 40 }),
     convexFromPct: fc.integer({ min: 0, max: 40 }),
     convexMsPerPct2: scaled(0, 20, 10),
     cold: fc.tuple(fc.integer({ min: 0, max: 1_500 }), fc.integer({ min: 0, max: 800 })),
-    coldTyreWetFactor: scaled(10, 20, 10),
     scPace: scaled(110, 160, 100),
     vscPace: scaled(110, 150, 100),
-    slick: scaled(0, 50, 100),
   })
   .map((r) => ({
     ...LAP,
@@ -59,10 +62,34 @@ const lapModelArb: fc.Arbitrary<LapModelParams> = fc
     convexFromPct: r.convexFromPct,
     convexMsPerPct2: r.convexMsPerPct2,
     coldTyreMs: r.cold,
-    coldTyreWetFactor: r.coldTyreWetFactor,
     neutralised: { sc: { paceFactor: r.scPace, wearFactor: 1, fuelFactor: 1 }, vsc: { paceFactor: r.vscPace, wearFactor: 1, fuelFactor: 1 } },
-    wetnessMsPerMs: { slick: r.slick, inter: 0, wet: 0 },
   }));
+
+/** A role's stop-level mixture (R87): three ascending levels, their chances, a jitter the DP never reads. */
+export const mixtureArb: fc.Arbitrary<StopTimeMixture> = fc
+  .record({
+    fast: fc.integer({ min: 1_800, max: 2_600 }),
+    slow: fc.integer({ min: 0, max: 2_000 }),
+    stuck: fc.integer({ min: 2_000, max: 10_000 }),
+    odds: fc.tuple(fc.integer({ min: 1, max: 20 }), fc.integer({ min: 0, max: 5 }), fc.integer({ min: 0, max: 2 })),
+  })
+  .map((r) => {
+    const sum = r.odds[0] + r.odds[1] + r.odds[2];
+    return { levelMs: [r.fast, r.fast + r.slow, r.fast + r.slow + r.stuck], probabilities: [r.odds[0] / sum, r.odds[1] / sum, r.odds[2] / sum], jitterMs: 300 };
+  });
+
+/** A wear limit (%; sometimes none) and the dry compounds' worst corner shares: the stint limits `lapsToLimitFrom` gives (R90). */
+const limitArb = fc.record({
+  limitPct: fc.option(fc.integer({ min: 4, max: 40 }), { nil: null }),
+  worst: fc.tuple(scaled(100, 150, 100), scaled(100, 150, 100), scaled(100, 150, 100)),
+});
+
+/** Per dry compound its corner shares: the front left the worst at `worst`, the rest 1 (R90). */
+const sharesOf = (worst: readonly [number, number, number]) => ({
+  soft: { fl: worst[0], fr: 1, rl: 1, rr: 1 },
+  medium: { fl: worst[1], fr: 1, rl: 1, rr: 1 },
+  hard: { fl: worst[2], fr: 1, rl: 1, rr: 1 },
+});
 
 const worldArb = fc.record({
   wetness: fc.array(fc.integer({ min: 0, max: 2_000 }), { minLength: 10, maxLength: 10 }),
@@ -82,11 +109,13 @@ const smallRaceArb: fc.Arbitrary<DpInput> = fc
     tyreAge: fc.integer({ min: 0, max: 10 }),
     rates: fc.tuple(scaled(0, 40, 10), scaled(0, 40, 10), scaled(0, 40, 10)),
     deg: fc.tuple(fc.integer({ min: 0, max: 80 }), fc.integer({ min: 0, max: 80 }), fc.integer({ min: 0, max: 80 })),
-    limits: fc.tuple(fc.option(fc.integer({ min: 2, max: 8 }), { nil: null }), fc.option(fc.integer({ min: 2, max: 8 }), { nil: null }), fc.option(fc.integer({ min: 2, max: 8 }), { nil: null })),
-    fittedLimit: fc.option(fc.integer({ min: 0, max: 10 }), { nil: null }),
+    limit: limitArb,
     paceMs: fc.integer({ min: 80_000, max: 100_000 }),
     fuelKg: fc.integer({ min: 0, max: 30 }),
-    human: fc.boolean(),
+    role: fc.constantFrom<'ai' | 'human'>('ai', 'human'),
+    stationary: mixtureArb,
+    difficulty: fc.option(fc.integer({ min: 70, max: 110 }), { nil: null }),
+    stretchEndFraction: scaled(0, 40, 100),
     sets: fc.array(dryArb, { maxLength: 2 }),
     owes: fc.boolean(),
     green: fc.integer({ min: 15_000, max: 30_000 }),
@@ -121,10 +150,14 @@ const smallRaceArb: fc.Arbitrary<DpInput> = fc
         paceMs: r.paceMs,
         degMsPerLap: { soft: r.deg[0], medium: r.deg[1], hard: r.deg[2] },
         wearRatePct: rates,
-        lapsToLimit: { soft: r.limits[0], medium: r.limits[1], hard: r.limits[2] },
-        fittedLapsToLimit: r.fittedLimit,
-        human: r.human,
+        cornerShare: sharesOf(r.limit.worst),
+        role: r.role,
+        stationary: r.stationary,
+        lap: { difficulty: 0.001 },
       },
+      ...(r.limit.limitPct !== null && { limitPct: r.limit.limitPct }),
+      difficulty: r.difficulty,
+      stretchEndFraction: r.stretchEndFraction,
       sets,
       owesSecondCompound: r.owes,
       pitLossMs: { green: r.green, vsc: r.green * r.vscShare, sc: r.green * r.scShare, inLapShare: 0.3 },
@@ -137,7 +170,7 @@ const smallRaceArb: fc.Arbitrary<DpInput> = fc
     });
   });
 
-/** A race of up to 30 laps and up to 3 stops, a hazard on every lap, the wear sometimes hidden. */
+/** A race of up to 30 laps and up to 3 stops, a hazard on every lap. */
 const raceArb: fc.Arbitrary<DpInput> = fc
   .record({
     laps: fc.integer({ min: 2, max: 30 }),
@@ -145,7 +178,6 @@ const raceArb: fc.Arbitrary<DpInput> = fc
     lap: lapModelArb,
     compound: dryArb,
     tyreAge: fc.integer({ min: 0, max: 20 }),
-    hidden: fc.boolean(),
     degMsPerLap: fc.integer({ min: 0, max: 80 }),
     sets: fc.tuple(fc.integer({ min: 0, max: 2 }), fc.integer({ min: 0, max: 2 }), fc.integer({ min: 0, max: 2 })),
     owes: fc.boolean(),
@@ -158,7 +190,7 @@ const raceArb: fc.Arbitrary<DpInput> = fc
       fromLap: r.fromLap,
       totalLaps: r.fromLap + r.laps - 1,
       lap: r.lap,
-      car: { compound: r.compound, tyreAge: r.tyreAge, wearPct: r.tyreAge * WEAR_RATES[r.compound], degMsPerLap: r.degMsPerLap, wearRatePct: r.hidden ? null : { ...WEAR_RATES } },
+      car: { compound: r.compound, tyreAge: r.tyreAge, wearPct: r.tyreAge * WEAR_RATES[r.compound], degMsPerLap: r.degMsPerLap },
       sets: { soft: r.sets[0], medium: r.sets[1], hard: r.sets[2] },
       owesSecondCompound: r.owes,
       scByLap: Array.from({ length: r.laps }, () => r.sc),
@@ -216,7 +248,8 @@ describe('strategy-dp: exactness', () => {
         cold: fc.tuple(fc.integer({ min: 0, max: 1_500 }), fc.integer({ min: 0, max: 800 })),
         sets: fc.tuple(fc.integer({ min: 0, max: 2 }), fc.integer({ min: 0, max: 2 }), fc.integer({ min: 0, max: 2 })),
         owes: fc.boolean(),
-        human: fc.boolean(),
+        role: fc.constantFrom<'ai' | 'human'>('ai', 'human'),
+        stationary: mixtureArb,
         green: fc.integer({ min: 15_000, max: 30_000 }),
         traffic: fc.array(fc.integer({ min: 0, max: 3_000 }), { minLength: 30, maxLength: 30 }),
       })
@@ -224,7 +257,7 @@ describe('strategy-dp: exactness', () => {
         dpInput({
           totalLaps: r.laps,
           lap: { ...LAP, compoundOffsetMs: { soft: r.offset, medium: r.offset, hard: r.offset, inter: r.offset, wet: r.offset }, coldTyreMs: r.cold, convexMsPerPct2: 1 },
-          car: { compound: r.compound, degMsPerLap: 60, wearRatePct: { soft: 0, medium: 0, hard: 0, inter: 0, wet: 0 }, human: r.human },
+          car: { compound: r.compound, degMsPerLap: 60, wearRatePct: { soft: 0, medium: 0, hard: 0, inter: 0, wet: 0 }, role: r.role, stationary: r.stationary },
           sets: { soft: r.sets[0], medium: r.sets[1], hard: r.sets[2] },
           owesSecondCompound: r.owes,
           pitLossMs: { green: r.green, vsc: 0.7 * r.green, sc: 0.5 * r.green, inLapShare: 0.3 },
@@ -327,8 +360,8 @@ describe('strategy-dp: base plans per stop count (SP4.3c Task 19, B5)', () => {
 
 describe('strategy-dp: the weather worlds (SP4.3c Task 19, O3b, §5.4a)', () => {
   // row 2: the Silverstone shape, synthetic. A car on inters; the wet world stays wet, the dry world's track dries
-  // within two laps. Slicks lose 0.5 ms per ms of wetness, inters 1.5 s on a dry track.
-  const lap: LapModelParams = { ...LAP, compoundOffsetMs: { soft: 0, medium: 0, hard: 0, inter: 1_500, wet: 3_000 }, wetnessMsPerMs: { slick: 0.5, inter: 0, wet: 0 } };
+  // within two laps. Slicks lose 1 ms per ms of wetness (the slick's zero point, R92), inters 1.5 s on a dry track.
+  const lap: LapSpec = { ...LAP, compoundOffsetMs: { soft: 0, medium: 0, hard: 0, inter: 1_500, wet: 3_000 } };
   const silverstone = (): DpInput =>
     dpInput({
       totalLaps: 30,
@@ -394,18 +427,21 @@ describe('strategy-dp: per-compound tyre terms (SP4.3c Task 19, B5, O1)', () => 
   });
 });
 
-describe('strategy-dp: the 70 % limit (SP4.3c Task 19, §5.2)', () => {
-  // row 6
+describe('strategy-dp: the wear limit (SP4.3c Task 19, §5.2; R90, review B8: lapsToLimitFrom)', () => {
+  // row 6: at a 72 % limit a new soft lasts 8 laps (9 %/lap), a medium 12 (6 %/lap), a hard 18 (4 %/lap); the fitted
+  // medium at 30 % has 7 left
   it('no plan holds a stint past its laps to the limit', () => {
-    const input = dpInput({
+    const spec: DpSpec = {
       totalLaps: 40,
       lap: { ...LAP, compoundOffsetMs: { soft: -300, medium: 0, hard: 300, inter: 0, wet: 0 } },
-      car: { compound: 'medium', tyreAge: 5, wearPct: 10, degMsPerLap: 10, lapsToLimit: { soft: 8, medium: 12, hard: 18 }, fittedLapsToLimit: 7 },
+      car: { compound: 'medium', tyreAge: 5, wearPct: 30, degMsPerLap: 10, wearRatePct: { soft: 9, medium: 6, hard: 4 } },
+      limitPct: 72,
       sets: { soft: 2, medium: 2, hard: 2 },
       owesSecondCompound: true,
       scByLap: Array.from({ length: 40 }, () => 0.04),
       scDur: [0.3, 0.4, 0.3],
-    });
+    };
+    const input = dpInput(spec);
     const r = solveDp(input);
     expect(r.plans.length, 'some plan meets the limit').toBeGreaterThan(0);
     for (const plan of everyPlan(r)) {
@@ -414,19 +450,20 @@ describe('strategy-dp: the 70 % limit (SP4.3c Task 19, §5.2)', () => {
     // the fitted set's 7 laps: every plan's first stop by the end of lap 7
     for (const plan of r.plans) expect(plan.stops[0]!.lap, sequenceOf(plan.stops)).toBeLessThanOrEqual(7);
     // without the limit the best plan would run a stint past it (the case)
-    const free: DpInput = { ...input, carParams: { ...input.carParams, lapsToLimit: { ...NO_LIMITS }, fittedLapsToLimit: null } };
+    const { limitPct: _limit, ...unlimited } = spec;
+    const free = dpInput(unlimited);
     expect(meetsLimit(input, solveDp(free).plans[0]!.stops), 'unlimited, the best plan passes the limit').toBe(false);
   });
 
-  it('a car at 74 % (laps to the limit 0) has only stop-now plans', () => {
-    const input = dpInput({ totalLaps: 30, fromLap: 12, car: { compound: 'medium', tyreAge: 37, wearPct: 74, degMsPerLap: 10, fittedLapsToLimit: 0 }, sets: { medium: 1, hard: 1 } });
+  it('a car at 74 % (at a 70 % limit: no lap left) has only stop-now plans', () => {
+    const input = dpInput({ totalLaps: 30, fromLap: 12, car: { compound: 'medium', tyreAge: 37, wearPct: 74, degMsPerLap: 10 }, limitPct: 70, sets: { medium: 1, hard: 1 } });
     const r = solveDp(input);
     expect(r.plans.length).toBeGreaterThan(0);
     for (const plan of r.plans) expect(plan.stops[0]?.lap, sequenceOf(plan.stops)).toBe(12);
     expect(r.boxThisLap).not.toBeNull();
     close(r.boxThisLap!.expectedMs, r.plans[0]!.expectedMs, 'boxThisLap is the best plan');
     // no set left: no plan at all, and none boxes
-    const stuck = solveDp(dpInput({ totalLaps: 30, fromLap: 12, car: { compound: 'medium', tyreAge: 37, wearPct: 74, fittedLapsToLimit: 0 }, sets: NO_SETS }));
+    const stuck = solveDp(dpInput({ totalLaps: 30, fromLap: 12, car: { compound: 'medium', tyreAge: 37, wearPct: 74 }, limitPct: 70, sets: NO_SETS }));
     expect(stuck.plans).toEqual([]);
     expect(stuck.boxThisLap).toBeNull();
   });

@@ -120,7 +120,7 @@ describe('strategy-dp bestWith', () => {
       vscByLap: [0, 0.05, 0.1, 0.05],
       scDur: [0.5, 0.5],
       vscDur: [1],
-      lap: { ...LAP, compoundOffsetMs: { soft: -300, medium: 0, hard: 250, inter: 0, wet: 0 }, convexMsPerPct2: 2, wetnessMsPerMs: { slick: 0.2, inter: 0, wet: 0 } },
+      lap: { ...LAP, compoundOffsetMs: { soft: -300, medium: 0, hard: 250, inter: 0, wet: 0 }, convexMsPerPct2: 2 },
       worlds: [{ u: 0.25, wetnessByLap: [0, 1_000, 2_000, 2_000, 2_000] }, { u: 0.75, trafficMsByLap: [0, 0, 1_500] }],
     });
     for (const w of [0, 1]) {

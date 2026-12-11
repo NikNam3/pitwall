@@ -42,11 +42,17 @@ export function worldOf(input: DpInput): DpWorld {
   return world;
 }
 
+/** Test-phase stub (simulator switch Task E): an old input field the implement phase removes; an input on the point model holds none. */
+function stubbed<T>(x: T | undefined, what: string): T {
+  if (x === undefined) throw new Error(`strategy-dp: the input holds no ${what} (test-phase stub, simulator switch Task E)`);
+  return x;
+}
+
 /** The laps a set may run (the 70 % limit): the fitted set's (`null`) from `fromLap`, at least 1; a new set's; `Infinity` unknown. */
 export function stintLimit(input: DpInput, tyre: NoiseCompound | null): number {
   const p = input.carParams;
-  if (tyre === null) return p.fittedLapsToLimit === null ? Infinity : Math.max(1, p.fittedLapsToLimit);
-  return p.lapsToLimit[tyre] ?? Infinity;
+  if (tyre === null) return p.fittedLapsToLimit === null ? Infinity : Math.max(1, stubbed(p.fittedLapsToLimit, 'fittedLapsToLimit'));
+  return stubbed(p.lapsToLimit, 'lapsToLimit')[tyre] ?? Infinity;
 }
 
 /** A node: the set on the car (`null` = the set the car is on at `fromLap`) and the stops it can make. */
@@ -166,7 +172,8 @@ function lapTable(input: DpInput, n: number, fuel: Float64Array, tyre: NoiseComp
   const compound = tyre ?? p.compound;
   const rate = p.wearRatePct?.[compound] ?? 0;
   const wetness = worldOf(input).wetnessByLap;
-  const lap: LapInput = { paceMs: p.paceMs, degMsPerLap: p.degMsPerLap[compound], wearPct: 0, fuelKg: 0, compound, lapOnSet: 1, neutralised: 'none', wetnessMs: 0, wet: false, scatterMs: 0, mistakeMs: 0 };
+  const lapModel = stubbed(input.lap, 'lap model');
+  const lap: LapInput = { paceMs: stubbed(p.paceMs, 'paceMs'), degMsPerLap: stubbed(p.degMsPerLap, 'degMsPerLap')[compound], wearPct: 0, fuelKg: 0, compound, lapOnSet: 1, neutralised: 'none', wetnessMs: 0, wet: false, scatterMs: 0, mistakeMs: 0 };
   const table = new Float64Array(CONDITIONS.length * n * n);
   for (let i = 0; i < n; i++) {
     lap.fuelKg = fuel[i] ?? 0;
@@ -177,7 +184,7 @@ function lapTable(input: DpInput, n: number, fuel: Float64Array, tyre: NoiseComp
       lap.lapOnSet = tyre === null ? p.tyreAge + i + 1 : j + 1;
       CONDITIONS.forEach((cond, c) => {
         lap.neutralised = cond;
-        table[(c * n + i) * n + j] = lapTimeMs(input.lap, lap);
+        table[(c * n + i) * n + j] = lapTimeMs(lapModel, lap);
       });
     }
   }
@@ -186,7 +193,7 @@ function lapTable(input: DpInput, n: number, fuel: Float64Array, tyre: NoiseComp
 
 /** Per lap offset the fuel at the lap's start: the car's green burn per lap (the starting point's, O15), never below 0. */
 function fuelByLap(input: DpInput, n: number): Float64Array {
-  const burn = input.carParams.fuelBurnKgPerLap;
+  const burn = stubbed(input.carParams.fuelBurnKgPerLap, 'fuelBurnKgPerLap');
   const fuel = new Float64Array(n);
   let kg = input.carParams.fuelKg;
   for (let i = 0; i < n; i++) {
@@ -199,7 +206,7 @@ function fuelByLap(input: DpInput, n: number): Float64Array {
 /** A stop at the end of lap offset i under condition `cond` (0 green, SC, VSC): the stop model's cost (`race-forecast`), plus the world's traffic. */
 export function stopCostMs(input: DpInput, cond: number, i: number): number {
   const condition = cond === COND_SC ? 'sc' : cond === COND_VSC ? 'vsc' : 'green';
-  return stopCostOf(input.pitLossMs, input.carParams.human, condition) + (worldOf(input).trafficMsByLap[i] ?? 0);
+  return stopCostOf(stubbed(input.pitLossMs, 'pitLossMs'), stubbed(input.carParams.human, 'human'), condition) + (worldOf(input).trafficMsByLap[i] ?? 0);
 }
 
 /** A neutralisation starting at a state: its expected value staying out and (where kept) boxing onto the best child. */

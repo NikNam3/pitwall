@@ -3,11 +3,11 @@
 // rule; every plan carries the `startCompound` it starts on. `support.ts` states how these tests read the input and
 // the result (the start compound: its last paragraph); the brute force is its closed-loop one, run per start compound
 // on `fixedStart`.
-import type { LapModelParams, NoiseCompound } from '@pitwall/domain';
+import type { NoiseCompound } from '@pitwall/domain';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { solveDp, type DpInput, type DpPlan, type DpResult } from '../../src/strategy-dp/index.ts';
-import { bruteForce, DRY, dpInput, fixedStart, LAP, plansOf, sequenceOf, startCompounds, WEAR_RATES } from './support.ts';
+import { bruteForce, DRY, dpInput, fixedStart, LAP, plansOf, sequenceOf, startCompounds, WEAR_RATES, type LapSpec } from './support.ts';
 
 const TOL_MS = 1e-6;
 
@@ -19,7 +19,7 @@ const pmfArb = fc.array(fc.integer({ min: 1, max: 10 }), { minLength: 1, maxLeng
 });
 
 /** A lap model with the compound offsets, fuel, convex and cold terms drawn (the brute-force harness's, ported). */
-const lapModelArb: fc.Arbitrary<LapModelParams> = fc
+const lapModelArb: fc.Arbitrary<LapSpec> = fc
   .record({
     offsets: fc.tuple(fc.integer({ min: -500, max: 800 }), fc.integer({ min: -500, max: 800 }), fc.integer({ min: -500, max: 800 })),
     fuelMsPerKg: fc.integer({ min: 0, max: 40 }),
@@ -28,7 +28,6 @@ const lapModelArb: fc.Arbitrary<LapModelParams> = fc
     cold: fc.tuple(fc.integer({ min: 0, max: 1_500 }), fc.integer({ min: 0, max: 800 })),
     scPace: scaled(110, 160, 100),
     vscPace: scaled(110, 150, 100),
-    slick: scaled(0, 50, 100),
   })
   .map((r) => ({
     ...LAP,
@@ -38,7 +37,6 @@ const lapModelArb: fc.Arbitrary<LapModelParams> = fc
     convexMsPerPct2: r.convexMsPerPct2,
     coldTyreMs: r.cold,
     neutralised: { sc: { paceFactor: r.scPace, wearFactor: 1, fuelFactor: 1 }, vsc: { paceFactor: r.vscPace, wearFactor: 1, fuelFactor: 1 } },
-    wetnessMsPerMs: { slick: r.slick, inter: 0, wet: 0 },
   }));
 
 const worldArb = fc.record({
@@ -59,11 +57,11 @@ const freeStartArb: fc.Arbitrary<DpInput> = fc
     tyreAge: fc.integer({ min: 0, max: 10 }),
     rates: fc.tuple(scaled(0, 40, 10), scaled(0, 40, 10), scaled(0, 40, 10)),
     deg: fc.tuple(fc.integer({ min: 0, max: 80 }), fc.integer({ min: 0, max: 80 }), fc.integer({ min: 0, max: 80 })),
-    limits: fc.tuple(fc.option(fc.integer({ min: 2, max: 8 }), { nil: null }), fc.option(fc.integer({ min: 2, max: 8 }), { nil: null }), fc.option(fc.integer({ min: 2, max: 8 }), { nil: null })),
-    fittedLimit: fc.option(fc.integer({ min: 0, max: 10 }), { nil: null }),
+    limitPct: fc.option(fc.integer({ min: 4, max: 40 }), { nil: null }),
+    fittedWearPct: fc.integer({ min: 0, max: 60 }),
     paceMs: fc.integer({ min: 80_000, max: 100_000 }),
     fuelKg: fc.integer({ min: 0, max: 30 }),
-    human: fc.boolean(),
+    role: fc.constantFrom<'ai' | 'human'>('ai', 'human'),
     sets: fc.array(dryArb, { minLength: 1, maxLength: 3 }),
     owes: fc.boolean(),
     green: fc.integer({ min: 15_000, max: 30_000 }),
@@ -93,15 +91,15 @@ const freeStartArb: fc.Arbitrary<DpInput> = fc
       car: {
         compound: r.compound,
         tyreAge: r.tyreAge,
-        wearPct: r.tyreAge * rates[r.compound],
+        // the fitted set's wear (a free start must not read it)
+        wearPct: r.fittedWearPct,
         fuelKg: r.fuelKg,
         paceMs: r.paceMs,
         degMsPerLap: { soft: r.deg[0], medium: r.deg[1], hard: r.deg[2] },
         wearRatePct: rates,
-        lapsToLimit: { soft: r.limits[0], medium: r.limits[1], hard: r.limits[2] },
-        fittedLapsToLimit: r.fittedLimit,
-        human: r.human,
+        role: r.role,
       },
+      ...(r.limitPct !== null && { limitPct: r.limitPct }),
       sets,
       owesSecondCompound: r.owes,
       pitLossMs: { green: r.green, vsc: r.green * r.vscShare, sc: r.green * r.scShare, inLapShare: 0.3 },

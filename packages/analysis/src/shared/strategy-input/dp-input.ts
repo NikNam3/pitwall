@@ -115,12 +115,17 @@ export function dpInputOn(field: StartingPoint, car: CarId, hazard: Hazard, worl
   const fitted = field.fittedLapsToLimit[car] ?? -1;
   const dpWorlds: DpWorld[] = worlds.map((w) => ({ u: w.u, weight: w.weight, wetnessByLap: shifted(w.path), trafficMsByLap: trafficOf(field, w.road, car, fromLap, trafficGapMs) }));
   const compound = NOISE_COMPOUNDS[field.compound[car] ?? 1] ?? 'medium';
+  // test-phase stub (simulator switch Task E): the implement phase reads the point model and its context
+  const { model, context } = field;
+  if (model === undefined || context === undefined) throw new Error('dp-input: the starting point holds no race model (test-phase stub, simulator switch Task E)');
   return {
     car,
     // the grid start's free compound (SP4.3d spec §7.2): the DP picks it; else the car is on its tyres
     startCompound: field.start?.freeCompound[car] === 1 ? null : compound,
     fromLap,
     totalLaps: field.lapsTotal,
+    model,
+    context,
     lap: field.lapModel,
     carParams: {
       compound,

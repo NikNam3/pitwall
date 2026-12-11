@@ -47,7 +47,7 @@ function fixedOn(input: DpInput, compound: NoiseCompound): DpInput {
   return {
     ...input,
     startCompound: compound,
-    carParams: { ...input.carParams, compound, tyreAge: 0, wearPct: 0, fittedLapsToLimit: input.carParams.lapsToLimit[compound] },
+    carParams: { ...input.carParams, compound, tyreAge: 0, wearPct: 0, fittedLapsToLimit: input.carParams.lapsToLimit?.[compound] ?? null },
     sets: { ...input.sets, [compound]: input.sets[compound] - 1 },
   };
 }
