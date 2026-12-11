@@ -1,22 +1,24 @@
 // The dry references `track-wetness`'s state is measured against (SP4.3b Task 19c, research 19's wetness spike: a stint's
 // own first laps read a race that starts wet as dry; SP4.3c O3: `track-wetness` owns the one dry reference). A reference
 // is a dry pace level on the medium's scale: a stint's fuel-corrected time at tyre age 0 (`ref` of its line `ref + ν ·
-// age`) minus its compound's offset against medium (the lap model's parameters, `lapModelParams`). Sources, in order: a
-// car's own dry slick laps this session; else the field's dry reference: the median of the cars' own references this
-// session, else the calibration set's priors entry `trackWetness.dryRefMs` (C62a), else the median of the cars' dry
-// slick stints in the weekend's earlier sessions (`view.basis`, C39, C62). A lap on inters or wets goes on the slick
-// scale through the lap model's inter and wet terms: w = (excess − offset) / slope.
+// age`) minus its compound's offset against medium (the race model's, `slickOffsetsFrom`; simulator switch Task W, R92).
+// Sources, in order: a car's own dry slick laps this session; else the field's dry reference: the median of the cars'
+// own references this session, else the calibration set's priors entry `trackWetness.dryRefMs` (C62a), else the median
+// of the cars' dry slick stints in the weekend's earlier sessions (`view.basis`, C39, C62). A lap on inters or wets goes
+// on the slick scale through the race model's inter and wet terms (`wetParamsOf`): w = (excess − offset) / slope.
 //
 // Without any dry reference (no slick lap anywhere), the game's slick delta is a wetness reading, never a second dry
 // reference (research 22 §1.9): the fresh slick's delta against the fitted inter or wet, on the slick scale.
-import { currentLaps, known, tyreTypeOf, unknown, type Known, type LapModelParams, type LapRecord, type ModelRoles, type Ms, type TyreSet, type TyreType, type VisualCompound } from '@pitwall/domain';
-import { definePriors, type AsOfView, type CalculatorId, type DeepReadonly, type PriorDecl, type PriorsCtx, type StoredSource, type StoredSession } from '@pitwall/engine/readers';
+import { currentLaps, known, tyreTypeOf, unknown, type Known, type LapRecord, type ModelRoles, type Ms, type TyreSet, type TyreType, type VisualCompound, type WetParams } from '@pitwall/domain';
+import { definePriors, type AsOfView, type DeepReadonly, type PriorDecl, type PriorsCtx, type StoredSource, type StoredSession } from '@pitwall/engine/readers';
 import { DEGRADATION_CONFIG, fitStint, phaseRow } from '../degradation/index.ts';
 import { fitLaps, fuelResolver, type FuelOf } from '../degradation/stint-fit.ts';
 import { LAP_CLASSES_CONFIG, type LapClassOptions } from '../lap-classes/index.ts';
 import { PER_LAP_RATE_CONFIG } from '../per-lap-rate/index.ts';
 import { configOf } from '../shared/config-of.ts';
-import { lapModelParams } from '../shared/forecast-field/lap-model-params.ts';
+import { tyreLapValuesFrom } from '../lap-model/from-profiles.ts';
+import { FORECAST_FIELD_CONFIG } from '../shared/forecast-field/config.ts';
+import { wetParamsOf } from '../shared/forecast-field/wet-params.ts';
 import type { ModelValues } from '../shared/model-values/index.ts';
 import { median } from '../shared/stats.ts';
 import { lapsByCar } from '../shared/stint-laps.ts';
@@ -27,39 +29,64 @@ type Lap = DeepReadonly<LapRecord>;
 /** The priors key of the dry reference (C62a). */
 export const DRY_REF_KEY = 'trackWetness.dryRefMs';
 
-/** The lap model's terms a lap is put on the slick scale with: per compound its dry offset against medium, per tyre type its slope. */
+/** The terms a lap is put on the slick scale with: per compound its dry offset against medium, per tyre type its slope. */
 export type SlickScale = {
-  /** A compound's dry offset against medium (ms); `undefined` for a compound the lap model has no term for. */
+  /** A compound's dry offset against medium (ms); `undefined` for a compound without one (C3). */
   offsetMs(visual: VisualCompound, type: TyreType): number | undefined;
   /** A tyre type's loss per ms of track wetness. */
   slope(type: TyreType): number;
 };
 
-// Type-only stubs of the simulator switch's Task W test phase: the implement phase replaces the declarations below with
-// their bodies.
-
 /** The slick compounds' dry offsets against medium (ms): absent for a compound whose values are unknown (C3). */
 export type SlickOffsets = Partial<Record<'soft' | 'medium' | 'hard', number>>;
 
+const SLICKS = ['soft', 'medium', 'hard'] as const;
+
 /**
- * The race model's dry offsets against medium (Task W; R92; C43: the simulator's offsets): per slick compound `baseMs ·
- * (freshOffset_k − freshOffset_medium)` through `lapValuesFrom` on a source of values and the session's roles.
+ * The race model's dry offsets against medium (simulator switch Task W; R92; C43: the simulator's offsets): per slick
+ * compound `baseMs · (freshOffset_k − freshOffset_medium)`, T the track's `session-levels.base` (`lapValuesFrom`'s
+ * `baseMs`), each fresh offset the compound's tyre part (`tyreLapValuesFrom`, `lapValuesFrom`'s). The medium is every
+ * offset's zero point: without its values, or without T, no compound has one (C3); a compound without its own values
+ * has none.
  */
-export declare function slickOffsetsFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>): SlickOffsets;
+export function slickOffsetsFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>): SlickOffsets {
+  const t = m.read(roles.track, 'session-levels.base', roles.raceLength);
+  const medium = tyreLapValuesFrom(m, roles, 'medium');
+  if (!t.known || !medium.known) return {};
+  const out: SlickOffsets = {};
+  for (const c of SLICKS) {
+    const v = c === 'medium' ? medium : tyreLapValuesFrom(m, roles, c);
+    if (v.known) out[c] = t.value * (v.value.freshOffset - medium.value.freshOffset);
+  }
+  return out;
+}
 
-/** The calibration path's prior offsets of soft and hard against medium (moved from `lap-model-params.ts`, review B12): the track file's (relative to its medium). */
-export declare function priorOffsets(view: Pick<AsOfView, 'track' | 'config'>): Record<'soft' | 'hard', number>;
+/**
+ * The calibration path's prior offsets of soft and hard against medium (moved here from `lap-model-params.ts`, review
+ * B12; calibration is Plan 3b): the track file's (relative to its medium), else forecast-field's config defaults (C47).
+ */
+export function priorOffsets(view: Pick<AsOfView, 'track' | 'config'>): Record<'soft' | 'hard', number> {
+  const track = view.track;
+  if (track.known && track.value.defaults.compoundOffsetsMs.known) {
+    const { soft, medium, hard } = track.value.defaults.compoundOffsetsMs.value.value;
+    return { soft: soft - medium, hard: hard - medium };
+  }
+  const c = configOf(FORECAST_FIELD_CONFIG, view);
+  return { soft: c.defaultSoftOffsetMs, hard: c.defaultHardOffsetMs };
+}
 
-/** The slick scale of a lap model's parameters (O3: the lap model's terms, no offsets of `track-wetness`'s own). */
-export function slickScaleFrom(p: DeepReadonly<LapModelParams>): SlickScale {
+/**
+ * The slick scale (R92; O3: no offsets of `track-wetness`'s own): a slick's offset from `offsets`, the inter's and the
+ * wet's offset and every slope from the wet values (`wetParamsOf`).
+ */
+export function slickScaleFrom(wet: DeepReadonly<WetParams>, offsets: SlickOffsets): SlickScale {
   return {
     offsetMs: (visual, type) => {
-      if (type === 'inter') return p.compoundOffsetMs.inter;
-      if (type === 'wet') return p.compoundOffsetMs.wet;
-      if (visual === 'soft' || visual === 'medium' || visual === 'hard') return p.compoundOffsetMs[visual];
+      if (type === 'inter' || type === 'wet') return wet.offsetMs[type];
+      if (visual === 'soft' || visual === 'medium' || visual === 'hard') return offsets[visual];
       return undefined;
     },
-    slope: (type) => p.wetnessMsPerMs[type],
+    slope: (type) => wet.slopePerMs[type],
   };
 }
 
@@ -140,13 +167,13 @@ export function calibrationReference(view: Pick<AsOfView, 'priors'>): { ms: numb
   return entry?.known === true ? { ms: entry.value, setName: snapshot.setName, sources: snapshot.sources } : undefined;
 }
 
-/** A calibration source's dry reference: its stint fitted with its session's rules, on the lap model's prior offsets. */
+/** A calibration source's dry reference: its stint fitted with its session's rules, on its own scale (`priorOffsets`, `wetParamsOf`; review B12). */
 function sourceReference(source: StoredSource, ctx: PriorsCtx): number | undefined {
   const ourCar = source.source.feedCar;
   const ourLaps = source.sessionLaps.filter((l) => l.carId === ourCar);
   const fit = runFitOf(ctx, phaseRow(source.phase.kind).isRace === true, ourCar, () => ourLaps);
-  // no session outputs between runs: the offsets are the lap model's priors (`lapModelParams` without fitted stints)
-  const scale = slickScaleFrom(lapModelParams({ config: ctx.config, track: source.track }, new Map<CalculatorId, unknown>()));
+  // no session outputs between runs: the slicks' offsets are the priors (the track file's, else config's)
+  const scale = slickScaleFrom(wetParamsOf({ config: ctx.config }), { ...priorOffsets({ config: ctx.config, track: source.track }), medium: 0 });
   const laps = [...source.laps].sort((a, b) => a.lapNumber - b.lapNumber);
   return runReference(laps, fit, scale);
 }

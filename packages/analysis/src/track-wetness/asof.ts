@@ -10,20 +10,21 @@
 //
 // The state is measured from dry (SP4.3b Task 19c): a slick stint with dry free-air laps against its own first dry ones;
 // every other stint against its car's own dry reference this session, else the field's (`dry-reference.ts`); each lap
-// on the slick scale through the lap model's terms. Without any dry reference the state is `insufficientData` (C3).
+// on the slick scale through the race model's terms (`dry-reference.ts`). Without any dry reference the state is `insufficientData` (C3).
 //
 // On the ended qualifying session's planning view (C62d, rulings R12, R13) the per-lap data stays over the session's own
 // laps and the state is the race's wetness at its start, from the race's forecast (`startState`).
-import { known, unknown, type CarId, type EstimateSource, type Known, type Ms, type TrackWetness, type TyreType, type Weather } from '@pitwall/domain';
+import { known, unknown, type CarId, type EstimateSource, type Known, type Ms, type TrackWetness, type TyreType, type Weather, type WetParams } from '@pitwall/domain';
 import type { AsOfView } from '@pitwall/engine/readers';
 import { tyreTypeOf } from '@pitwall/domain';
 import { DEGRADATION, DEGRADATION_CONFIG, fitStint, type DegradationOutput, type StintDegradation } from '../degradation/index.ts';
 import { DRIVER_NOISE_CONFIG } from '../driver-noise/config.ts';
-import { lapModelParams } from '../shared/forecast-field/lap-model-params.ts';
+import { wetParamsOf } from '../shared/forecast-field/wet-params.ts';
 import { freeAirLaps, type FreeAirLaps } from '../shared/free-air.ts';
+import { modelValuesOf, pointValuesOf, rolesOf } from '../shared/model-values/index.ts';
 import { median } from '../shared/stats.ts';
 import { sessionEffect } from './behaviour.ts';
-import { calibrationReference, slickDeltaReadings, slickScaleFrom, weekendFieldReference, type SlickScale } from './dry-reference.ts';
+import { calibrationReference, slickDeltaReadings, slickOffsetsFrom, slickScaleFrom, weekendFieldReference, type SlickOffsets, type SlickScale } from './dry-reference.ts';
 import { TRACK_WETNESS_CONFIG } from './config.ts';
 import { runWetnessFilter, type WetnessFilterConfig } from './kalman.ts';
 import { isWet } from './wet.ts';
@@ -273,11 +274,24 @@ function rainNowPct(view: AsOfView): number | undefined {
   return nearest?.rainPct;
 }
 
-/** What the session's laps measure: the common modes per lap, the state's measurement per lap, the dry reference and the lap model's terms. */
-type Measured = { byLap: TrackWetness['byLap']; measured: Measurement[]; dryRef: FieldReference | undefined; params: ReturnType<typeof lapModelParams> };
+/** What the session's laps measure: the common modes per lap, the state's measurement per lap, the dry reference and the wet values. */
+type Measured = { byLap: TrackWetness['byLap']; measured: Measurement[]; dryRef: FieldReference | undefined; wet: WetParams };
 
-/** The session's laps as of `view`'s frame, measured against `degradation`'s stints. */
-function measureLaps(view: AsOfView, degradation: DegradationOutput, config: Config): Measured {
+/**
+ * The slick compounds' dry offsets against medium on `view` (simulator switch Task W; R92; review B3): the race model's
+ * (`slickOffsetsFrom`) on the point values of the refined outputs in the as-of view (`live` in a race, `next` in
+ * planning); none without the roles or the point values (C3).
+ */
+function modelOffsets(view: AsOfView, target: 'live' | 'next'): SlickOffsets {
+  const roles = rolesOf(view);
+  if (!roles.known) return {};
+  const points = pointValuesOf(view, roles.value, target);
+  if (!points.known) return {};
+  return slickOffsetsFrom(modelValuesOf(points.value), roles.value);
+}
+
+/** The session's laps as of `view`'s frame, measured against `degradation`'s stints, on the race model's values of `target`. */
+function measureLaps(view: AsOfView, degradation: DegradationOutput, config: Config, target: 'live' | 'next'): Measured {
   const free = freeAirLaps(view.history, DRIVER_NOISE_CONFIG.read(view).freeAirGapMs);
 
   let leaderLap = 0;
@@ -290,16 +304,16 @@ function measureLaps(view: AsOfView, degradation: DegradationOutput, config: Con
   const nuOf = wet.size === 0 ? (s: Stint) => (s.fit.nuMsPerLap.known ? s.fit.nuMsPerLap.value : s.fit.startPrior.nuMsPerLap) : (s: Stint) => dryNu(s, wet, degradationConfig);
   const byLap = wet.size === 0 ? first : commonModes(stints, nuOf, leaderLap, config);
 
-  const params = lapModelParams(view, view.outputs);
-  const { measured, dryRef } = measurementsOf(view, stints, nuOf, wet, leaderLap, config, slickScaleFrom(params));
-  return { byLap, measured, dryRef, params };
+  const wetParams = wetParamsOf(view);
+  const { measured, dryRef } = measurementsOf(view, stints, nuOf, wet, leaderLap, config, slickScaleFrom(wetParams, modelOffsets(view, target)));
+  return { byLap, measured, dryRef, wet: wetParams };
 }
 
 /** The dry reference and the slick scale of `m`, as the output carries them. */
 const referenceFields = (m: Measured): Pick<TrackWetness, 'dryRefMs' | 'dryRefSource' | 'slickScale'> => ({
   dryRefMs: m.dryRef === undefined ? unknown('insufficientData') : known(Math.round(m.dryRef.ms), m.dryRef.at),
   dryRefSource: m.dryRef?.source ?? NO_DRY_REF,
-  slickScale: known(m.params.wetnessMsPerMs.slick, 0),
+  slickScale: known(m.wet.slopePerMs.slick, 0),
 });
 
 const RAIN: ReadonlySet<Weather> = new Set(['lightRain', 'heavyRain', 'storm']);
@@ -327,7 +341,8 @@ function planningOutput(view: AsOfView, config: Config): TrackWetness {
   const state = startState(view, config);
   const wet: TrackWetness['wet'] = state.known ? known(isWet(state.value.wetnessMs, state.value.sdMs, config.wetSigmas), state.at) : state;
   if (degradation === undefined) return { ...NOT_YET, state, wet };
-  const m = measureLaps(view, degradation, config);
+  // planning reads the next session's values (`'next'`, review A5)
+  const m = measureLaps(view, degradation, config, 'next');
   return { byLap: m.byLap, state, wet, ...referenceFields(m) };
 }
 
@@ -339,7 +354,7 @@ export function trackWetnessAsOf(view: AsOfView): TrackWetness {
   const degradation = view.outputs.get(DEGRADATION) as DegradationOutput | undefined;
   if (effect.started !== true || degradation === undefined) return NOT_YET;
   const config = TRACK_WETNESS_CONFIG.read(view);
-  const m = measureLaps(view, degradation, config);
+  const m = measureLaps(view, degradation, config, 'live');
   const newestAt = m.measured.reduce<Ms | undefined>((at, z) => (z === undefined ? at : Math.max(at ?? 0, z.at)), undefined);
   // the forecast enters the prediction step only (ruling R19): the wet-lap pass and the common modes never read it
   const filtered = runWetnessFilter(m.measured.map((z) => z?.value), config, rainNowPct(view));
