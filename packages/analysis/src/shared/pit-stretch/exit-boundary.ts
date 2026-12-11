@@ -6,7 +6,7 @@
 // lap's start) ÷ (completion − the lap's start), tyre-warmup's rule (E10 Q1 a), whose one owner this module is (C43).
 // Unknown when no crossing of the out-lap lies in the lane, none after it, or no clean lap measures the share (C3:
 // never a stand-in).
-import { currentCrossingPositions, currentCrossingTimes, currentLaps, known, unknown, type Known, type LapRecord, type MiniSectorCrossing, type PitStopRecord } from '@pitwall/domain';
+import { currentCrossingPositions, currentCrossingTimes, currentLaps, known, unknown, type CarId, type Known, type LapRecord, type MiniSectorCrossing, type PitStopRecord } from '@pitwall/domain';
 import type { DeepReadonly, MembershipSource } from '@pitwall/engine/readers';
 import { pitAwayCoverage } from '../neutralised.ts';
 import { cleanLap } from '../slices/conditions.ts';
@@ -85,6 +85,23 @@ export function lapSharesBefore(crossings: readonly Crossing[], laps: readonly L
   });
   return out;
 }
+
+/** An out-lap that leaves the pit lane (R94): its car and its lap number (a race stop's out-lap, a garage out-lap alike). */
+export type PitExit = { carId: CarId; lap: number };
+
+/**
+ * Simulator switch Task J, test phase (type-only stub; the implement phase defines it): the out-lap's first mini-sector
+ * boundary after the car leaves the pit lane, as the share of the lap's time before it, for any out-lap leaving the pit
+ * lane (R94: a race stop's out-lap and a practice or qualifying garage out-lap alike), the one owner `pitExitBoundaryOf`
+ * calls (C43); unknown when no crossing locates it or no clean lap measures its share (C3).
+ */
+export declare function exitBoundaryOf(source: MembershipSource, exit: DeepReadonly<PitExit>): Known<number>;
+
+/**
+ * Simulator switch Task J, test phase (type-only stub; the implement phase defines it): every out-lap of the session
+ * that leaves the pit lane, as the car-location spans show where a car left it (R94), in the order of the exits.
+ */
+export declare function pitExitsOf(source: MembershipSource): PitExit[];
 
 /**
  * The out-lap's (`stop.lap + 1`) first mini-sector boundary after pit exit, as the share of the lap's time before it;
