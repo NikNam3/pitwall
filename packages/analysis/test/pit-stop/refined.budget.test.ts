@@ -8,7 +8,8 @@ import { chainOrder, type EngineView, type Estimator, type StoredSession } from 
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { PIT_STOP_ESTIMATORS, refinedCalculator, refinedId, roundCalculator, roundId } from '../../src/index.ts';
-import { basisOf, learned, openDriverSpan, seatOf } from '../shared/refine/support.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
+import { basisOf, fromScratch, learned, openDriverSpan, seatOf } from '../shared/refine/support.ts';
 import { DRIVER_ODDS, JITTER_MS, LEVEL_MS, LEVEL_ODDS, merged, repairValues } from './mixture.ts';
 import { KEYS, LIVE, populationValues } from './support.ts';
 
@@ -101,14 +102,11 @@ describe('pit-stop refinement budgets', () => {
       const outputs = new Map<string, unknown>();
       const chain = chainOrder(PIT_STOP_ESTIMATORS as readonly Estimator<unknown>[]);
       for (const u of chain) outputs.set(roundId(u.id), roundCalculator(u).compute(viewAt(frames[0]!, outputs)));
-      for (const u of chain) if ((e.levelReads ?? []).includes(u.id)) outputs.set(refinedId(u.id), refinedCalculator(u, { live: LIVE }).compute(viewAt(frames[0]!, outputs)));
+      for (const u of chain) if ((e.levelReads ?? []).includes(u.id)) outputs.set(refinedId(u.id), fromScratch(refinedCalculator(u, { live: LIVE }), viewAt(frames[0]!, outputs)));
       const views = frames.map((f) => viewAt(f, outputs));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(e, { live: LIVE });
-      const ms =
-        best(() => {
-          for (const v of views) calc.compute(v);
-        }) / views.length;
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, outputs), views, PASSES) / views.length;
       console.info(`[pit-stop budget] refined:${e.id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);

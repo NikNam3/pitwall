@@ -10,7 +10,7 @@ import type { Known } from '@pitwall/domain';
 import type { DeepReadonly, EngineView, Estimator, ProfileValues } from '@pitwall/engine/readers';
 import { DRIVER_PACE_ESTIMATORS } from '../../../src/driver-pace/index.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId, type LiveOutput, type RoundOutput } from '../../../src/shared/refine/index.ts';
-import { association, driverSpan, fieldValues, laps, learned, num, refineView, stored, toyField, toyLevel, type ToyRead } from './support.ts';
+import { association, driverSpan, fieldValues, fromScratch, laps, learned, num, refineView, stored, toyField, toyLevel, type ToyRead } from './support.ts';
 
 type AnyEstimator = Estimator<unknown>;
 const any = <S>(e: Estimator<S>): AnyEstimator => e as unknown as AnyEstimator;
@@ -21,7 +21,7 @@ const value = <T>(k: Known<DeepReadonly<T>>): DeepReadonly<T> => {
 const runBoth = (e: AnyEstimator, view: EngineView) => {
   const roundOut = roundCalculator(e).compute(view);
   const withRound = { ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) };
-  const liveOut = refinedCalculator(e, { live: ['laps'] }).compute(withRound);
+  const liveOut = fromScratch(refinedCalculator(e, { live: ['laps'] }), withRound);
   const outputs = new Map([...withRound.outputs, [refinedId(e.id), liveOut]]);
   return { round: value<RoundOutput>(roundOut), live: value<LiveOutput>(liveOut), outputs };
 };

@@ -24,7 +24,7 @@ import {
 } from '../../src/index.ts';
 import { engineView } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
-import { learned, NU_NORMAL } from '../shared/refine/support.ts';
+import { fromScratch, learned, NU_NORMAL } from '../shared/refine/support.ts';
 import {
   AI_DRIVERS,
   AI_POPULATION,
@@ -110,7 +110,7 @@ const runUnit = (view: EngineView): DeepReadonly<RaceStartRefined> => {
   const outputs = new Map<string, unknown>(view.outputs);
   for (const e of ESTIMATORS()) {
     outputs.set(roundId(e.id), roundCalculator(e).compute({ ...view, outputs }));
-    outputs.set(refinedId(e.id), refinedCalculator(e, { live: RACE_START_LIVE }).compute({ ...view, outputs }));
+    outputs.set(refinedId(e.id), fromScratch(refinedCalculator(e, { live: RACE_START_LIVE }), { ...view, outputs }));
   }
   const out = raceStartRefinedCalculator.compute({ ...view, outputs });
   if (!out.known) throw new Error(`race-start-refined unknown: ${out.reason}`);
@@ -248,7 +248,7 @@ describe('race-start-refined (unitRefinedCalculator over lap1, lap2, driver)', (
     expect(RACE_START_LEVEL_CALCULATORS.filter((c) => c.id.startsWith('refined:')).length).toBe(3);
     for (const calc of RACE_START_LEVEL_CALCULATORS) {
       const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
-      const out = calc.compute(guarded) as { known: boolean };
+      const out = fromScratch(calc, guarded) as { known: boolean };
       expect(out.known, calc.id).toBe(true);
       outputs = new Map([...outputs, [calc.id, out]]);
     }

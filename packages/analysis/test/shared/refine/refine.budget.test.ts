@@ -8,7 +8,8 @@ import type { EngineView, Estimator } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../../src/shared/refine/index.ts';
-import { basisOf, driverSpan, driverValues, driverWearFieldValues, driverWearValues, fieldValues, merged, stored, toyDriverPace, toyDriverWear, toyDriverWearField, toyField } from './support.ts';
+import { bestPasses } from './budget-passes.ts';
+import { basisOf, driverSpan, driverValues, driverWearFieldValues, driverWearValues, fieldValues, fromScratch, merged, stored, toyDriverPace, toyDriverWear, toyDriverWearField, toyField } from './support.ts';
 
 const PASSES = 5;
 /** At most 2 ms per pass of a refined calculator (Global constraints). */
@@ -19,6 +20,7 @@ const ROUND_MS = 150;
 const EMPTY_REFINED_MS = 0.5;
 /** At most 0.6 ms per refined pass of a driver-role estimator with 20 moving values and an empty statistic (M8c). */
 const SHARED_REFINED_MS = 0.6;
+/** The driver role's stop odds (R87): S1's per-frame rebuild spent up to ~4 s a frame in it (simulator switch Task I). */
 
 const race = longRace();
 const finalLaps = race.viewAt(race.lastFrame).history.laps as readonly LapRecord[];
@@ -64,9 +66,7 @@ describe('refinement budgets', () => {
       const views = frames.map((f) => viewAt(f, new Map([[roundId(est.id), roundOut]])));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(est, { live: ['laps'] });
-      const ms = best(() => {
-        for (const v of views) calc.compute(v);
-      }) / views.length;
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, new Map([[roundId(est.id), roundOut]])), views) / views.length;
       console.info(`[refine budget] refined:${est.id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);
@@ -84,9 +84,7 @@ describe('refinement budgets', () => {
       expect(views.length).toBeGreaterThan(0);
       expect(views.every((v) => v.basis?.sessions.length === 3)).toBe(true);
       const calc = refinedCalculator(est, { live: ['laps'] });
-      const ms = best(() => {
-        for (const v of views) calc.compute(v);
-      }) / views.length;
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, new Map([[roundId(est.id), roundOut]])), views) / views.length;
       console.info(`[refine budget] refined:${est.id}, empty statistic: ${ms.toFixed(3)} ms per pass (target ${EMPTY_REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(EMPTY_REFINED_MS);
     }, 120_000);
@@ -105,11 +103,9 @@ describe('refinement budgets', () => {
     expect(views.length).toBeGreaterThan(0);
     expect(views.every((v) => v.basis?.sessions.length === 3)).toBe(true);
     const calc = refinedCalculator(est, { live: ['laps'] });
-    const first = calc.compute(views[0]!);
+    const first = fromScratch(calc, views[0]!);
     expect(first.known && Object.keys(first.value.levels).length).toBe(20);
-    const ms = best(() => {
-      for (const v of views) calc.compute(v);
-    }) / views.length;
+    const ms = bestPasses(calc, at(frames[0]! - 1, new Map([[roundId(est.id), roundOut]])), views) / views.length;
     console.info(`[refine budget] refined:${est.id}, 20 driver values, empty statistic: ${ms.toFixed(3)} ms per pass (target ${SHARED_REFINED_MS} ms)`);
     expect(ms).toBeLessThanOrEqual(SHARED_REFINED_MS);
   }, 120_000);
@@ -139,11 +135,9 @@ describe('refinement budgets', () => {
       for (const o of obs) expect(assoc.aiDriver.filter((x) => x !== d).every((x) => o.obs.sensitivities[`${x}|wear-factors.driver`] !== undefined)).toBe(true);
     }
     const calc = refinedCalculator(est, { live: ['laps'] });
-    const first = calc.compute(views[0]!);
+    const first = fromScratch(calc, views[0]!);
     expect(first.known && Object.keys(first.value.levels).length).toBe(20);
-    const ms = best(() => {
-      for (const v of views) calc.compute(v);
-    }) / views.length;
+    const ms = bestPasses(calc, at(frames[0]! - 1, new Map([[roundId(est.id), roundOut]])), views) / views.length;
     console.info(`[refine budget] refined:${est.id}, 20 driver values against the field, empty statistic: ${ms.toFixed(3)} ms per pass (target ${SHARED_REFINED_MS} ms)`);
     expect(ms).toBeLessThanOrEqual(SHARED_REFINED_MS);
   }, 120_000);

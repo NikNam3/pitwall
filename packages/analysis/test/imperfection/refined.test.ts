@@ -10,7 +10,7 @@ import { IMPERFECTION_ESTIMATORS, IMPERFECTION_LIVE } from '../../src/imperfecti
 import { imperfectionRefinedCalculator } from '../../src/imperfection/refined.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId, sessionValue, type LiveOutput, type RoundOutput } from '../../src/shared/refine/index.ts';
 import { chain, raceOf, runAt, viewAt, type Delay, type Race } from '../mistakes/race.ts';
-import { association, learned, NU_NORMAL, num } from '../shared/refine/support.ts';
+import { association, fromScratch, learned, NU_NORMAL, num } from '../shared/refine/support.ts';
 import { C3_CODE, DISTRIBUTION, dryView, estimatorOf, paceChainValues, SCALE_KEY, SHAPE_KEY, TYRE } from './support.ts';
 
 const est = (): Estimator<unknown> => estimatorOf(IMPERFECTION_ESTIMATORS, DISTRIBUTION);
@@ -80,7 +80,7 @@ const viewOf = (race: Race, t?: number, delta?: EngineView['delta']): EngineView
 const runBoth = (e: Estimator<unknown>, view: EngineView) => {
   const roundOut = roundCalculator(e).compute(view);
   const withRound = { ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) };
-  const liveOut = refinedCalculator(e, specOf()).compute(withRound);
+  const liveOut = fromScratch(refinedCalculator(e, specOf()), withRound);
   return { round: value<RoundOutput>(roundOut), live: value<LiveOutput>(liveOut), outputs: new Map([...withRound.outputs, [refinedId(e.id), liveOut]]) };
 };
 
@@ -119,7 +119,7 @@ describe('this session moves the driver levels (R35; C43: F6 through liveFrom)',
     const roundOut = roundCalculator(e).compute(view);
     const calc = refinedCalculator(e, specOf());
     const guarded = guardedView({ ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) }, calc.reads, { unit: calc.id });
-    expect(calc.compute(guarded).known).toBe(true);
+    expect(fromScratch(calc, guarded).known).toBe(true);
   });
 });
 

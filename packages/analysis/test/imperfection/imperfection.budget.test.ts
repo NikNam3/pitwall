@@ -10,6 +10,7 @@ import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { IMPERFECTION_ESTIMATORS, IMPERFECTION_LIVE } from '../../src/imperfection/estimators.ts';
 import { mistakesCalculator } from '../../src/mistakes/calculator.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
 import { learned } from '../shared/refine/support.ts';
 import { C3_CODE, DISTRIBUTION, DRY, dryView, estimatorOf, paceChainValues, SCALE_KEY, SHAPE_KEY, TYRE } from './support.ts';
 
@@ -105,10 +106,7 @@ describe('imperfection budgets', () => {
     });
     expect(views.length).toBeGreaterThan(0);
     const calc = refinedCalculator(e, spec);
-    const ms =
-      best(() => {
-        for (const v of views) calc.compute(v);
-      }) / views.length;
+    const ms = bestPasses(calc, viewAt((frames[0] as number) - 1, new Map([[roundId(DISTRIBUTION), roundOut]])), views, PASSES) / views.length;
     console.info(`[imperfection budget] refined:${DISTRIBUTION}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
     expect(ms).toBeLessThanOrEqual(REFINED_MS);
   }, 300_000);

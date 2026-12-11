@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 import type { Known, ProfileId, ValueRef } from '@pitwall/domain';
 import type { CategoricalObservation, DeepReadonly, EngineView, Estimator, ProfileValues } from '@pitwall/engine/readers';
 import { refinedCalculator, refinedId, roundCalculator, roundId, type LiveOutput, type RoundOutput } from '../../../src/shared/refine/index.ts';
-import { laps as lapsOf, learned, num, ref, refineView } from './support.ts';
+import { fromScratch, laps as lapsOf, learned, num, ref, refineView } from './support.ts';
 
 const TRACK: ProfileId = 'track:3';
 const ODDS = ['pit-stop.levelOdds.1', 'pit-stop.levelOdds.2'] as const;
@@ -99,7 +99,7 @@ const liveOf = (e: Estimator<unknown>, view: EngineView): DeepReadonly<LiveOutpu
   const roundOut = roundCalculator(e).compute(view);
   value<RoundOutput>(roundOut);
   const withRound = { ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) };
-  return value<LiveOutput>(refinedCalculator(e, { live: ['laps'] }).compute(withRound) as Known<DeepReadonly<LiveOutput>>);
+  return value<LiveOutput>(fromScratch(refinedCalculator(e, { live: ['laps'] }), withRound) as Known<DeepReadonly<LiveOutput>>);
 };
 
 /**

@@ -8,6 +8,7 @@ import type { EngineView, Estimator, StoredSession } from '@pitwall/engine/reade
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId, TRACK_EVOLUTION_ESTIMATORS } from '../../src/index.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
 import { basisOf, learned, openDriverSpan, seatOf } from '../shared/refine/support.ts';
 import { curveValues, declaredValues, lapNoiseValues, offsetValues, scaleValues, SLICKS, tyreOf, CODE } from '../tyre-pace/support.ts';
 import { EVOLUTION, FUEL_EFFECT, LIVE, LIVE_TRACK, merged, perSetting, RACE_LENGTHS } from './support.ts';
@@ -91,10 +92,7 @@ describe('track-evolution refinement budgets', () => {
       const views = frames.map((f) => viewAt(f, outputs));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(e, { live: LIVE });
-      const ms =
-        best(() => {
-          for (const v of views) calc.compute(v);
-        }) / views.length;
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, outputs), views, PASSES) / views.length;
       console.info(`[track-evolution budget] refined:${e.id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);

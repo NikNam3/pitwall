@@ -10,6 +10,7 @@ import { history } from '../../../../test-support/builders/index.ts';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { FUEL_ESTIMATORS } from '../../src/fuel/estimators.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
 import { basisOf, learned, stored } from '../shared/refine/support.ts';
 
 const PASSES = 5;
@@ -92,9 +93,7 @@ describe('fuel refinement budgets', () => {
       const views = frames.map((f) => viewAt(f, new Map([[roundId(id), roundOut]])));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(est(), { live: ['laps'] });
-      const ms = best(() => {
-        for (const v of views) calc.compute(v);
-      }) / views.length;
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, new Map([[roundId(id), roundOut]])), views, PASSES) / views.length;
       console.info(`[fuel budget] refined:${id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);
