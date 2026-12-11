@@ -206,13 +206,34 @@ const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key
 
 const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
 
-/** A learned value the estimator reads: it always exists (R33, R63: learning saves one without data as its parent ± spread; a run's snapshot holds every key). */
-const readNumber = (profile: ProfileId, key: EntryKey, read: ReadValue): { x: number; df: number } => {
-  const v = read(profile, key);
-  const x = numberOf(v);
-  if (v === undefined || x === undefined) throw new Error(`pit-loss: no learned ${key} for ${profile}`);
-  return { x, df: v.df };
-};
+/** A learned value an observation reads, as its number and degrees of freedom, or none. */
+type Reader = (profile: ProfileId, key: EntryKey) => { x: number; df: number } | null;
+
+/**
+ * Learning's reader: a value it reads always exists there (R33, R63: the chain order learns it first; learning saves one
+ * without data as its parent ± spread), so one missing or unknown is a bug.
+ */
+const strictReader =
+  (read: ReadValue): Reader =>
+  (profile, key) => {
+    const v = read(profile, key);
+    const x = numberOf(v);
+    if (v === undefined || x === undefined) throw new Error(`pit-loss: no learned ${key} for ${profile}`);
+    return { x, df: v.df };
+  };
+
+/**
+ * A run's reader (`observe`): a run snapshot holds `unknown('notApplicable')` for a declared default no source holds, and
+ * a key missing from it reads its declared default (C3, C62a, C62b); either gives none, so no observation of the entries
+ * that need it (never a stand-in).
+ */
+const runReader =
+  (read: ReadValue): Reader =>
+  (profile, key) => {
+    const v = read(profile, key);
+    const x = numberOf(v);
+    return v === undefined || x === undefined ? null : { x, df: v.df };
+  };
 
 /** Huber's tuning constant (95 % efficiency at the normal), as `robust`'s. */
 const HUBER_K = 1.345;
@@ -288,8 +309,8 @@ type Spec = {
   reads: readonly string[];
   /** The estimator's version (D16: bumped whenever its `measure` or an input of its observation changes). */
   version: number;
-  /** The session's own observation for its track (`read`: the learned values it applies), or none. */
-  own(s: SessionStops, read: ReadValue): Own | null;
+  /** The session's own observation for its track (`read`: the learned values it applies), or none (also when `read` gives none of a value it needs). */
+  own(s: SessionStops, read: Reader): Own | null;
   /** Every learned value `own` reads for this session. */
   readRefs(s: SessionStops): ValueRef[];
 };
@@ -299,10 +320,11 @@ type Spec = {
  * cutoff k · σ and the variance Σhσ²/(Σh)² from the track's learned lane noise σ (run5 revision §2.4; R71's σ_stop
  * superseded), its sensitivity to σ from the estimating equation.
  */
-const laneOwn = (c: StopCondition) => (s: SessionStops, read: ReadValue): Own | null => {
+const laneOwn = (c: StopCondition) => (s: SessionStops, read: Reader): Own | null => {
   const stops = s.stops.filter((x) => x.condition === c);
   if (stops.length === 0) return null;
-  const noise = readNumber(s.track, LANE_NOISE_KEY, read);
+  const noise = read(s.track, LANE_NOISE_KEY);
+  if (noise === null) return null;
   const r = centreOf(
     stops.map((x) => x.laneMs),
     stops.map(() => noise.x),
@@ -329,10 +351,16 @@ const laneNoiseOwn = (s: SessionStops): Own | null => {
 /** A session's routine stops with a part before the line, each with its share: that part over the track's learned lane loss of its condition (R44). */
 type Shares = { stops: readonly StopValues[]; lanes: ReadonlyMap<StopCondition, number>; shares: readonly number[] };
 
-const sharesOf = (s: SessionStops, read: ReadValue): Shares => {
+/** The session's shares, or none when `read` gives none of a lane loss they divide by. */
+const sharesOf = (s: SessionStops, read: Reader): Shares | null => {
   const stops = s.stops.filter((x) => x.inLapMs !== null);
   const lanes = new Map<StopCondition, number>();
-  for (const x of stops) if (!lanes.has(x.condition)) lanes.set(x.condition, readNumber(s.track, laneKey(x.condition), read).x);
+  for (const x of stops) {
+    if (lanes.has(x.condition)) continue;
+    const lane = read(s.track, laneKey(x.condition));
+    if (lane === null) return null;
+    lanes.set(x.condition, lane.x);
+  }
   return { stops, lanes, shares: stops.map((x) => (x.inLapMs as number) / (lanes.get(x.condition) as number)) };
 };
 
@@ -342,10 +370,12 @@ const sharesOf = (s: SessionStops, read: ReadValue): Shares => {
  * its cutoff), never the session's own scatter; its sensitivity to σ_share from the estimating equation (none while no
  * stop lies beyond its cutoff) and to each lane loss through the stops inside their cutoffs (dμ/dL = Σ_in dx_i/dL / n_in).
  */
-const shareOwn = (s: SessionStops, read: ReadValue): Own | null => {
-  const { stops, lanes, shares } = sharesOf(s, read);
-  if (shares.length === 0) return null;
-  const noise = readNumber(s.track, SHARE_NOISE_KEY, read);
+const shareOwn = (s: SessionStops, read: Reader): Own | null => {
+  const of = sharesOf(s, read);
+  if (of === null || of.shares.length === 0) return null;
+  const { stops, lanes, shares } = of;
+  const noise = read(s.track, SHARE_NOISE_KEY);
+  if (noise === null) return null;
   const r = centreOf(
     shares,
     shares.map(() => noise.x),
@@ -372,8 +402,10 @@ const shareOwn = (s: SessionStops, read: ReadValue): Own | null => {
  * sampling variance, n − 1 for the centre it is taken around; its sensitivity to each lane loss a central secant (the
  * spread scales as 1 / L with the shares of one condition).
  */
-const shareNoiseOwn = (s: SessionStops, read: ReadValue): Own | null => {
-  const { stops, lanes, shares } = sharesOf(s, read);
+const shareNoiseOwn = (s: SessionStops, read: Reader): Own | null => {
+  const of = sharesOf(s, read);
+  if (of === null) return null;
+  const { stops, lanes, shares } = of;
   const n = shares.length;
   const spread = huberSpread(shares);
   if (!(spread > 0)) return null;
@@ -538,9 +570,10 @@ type TrackData = { groups: Group[]; sessions: SessionRef[]; reads: Set<ValueRef>
 function trackData(spec: Spec, s: PitLossStat, read: ReadValue): { named: ProfileId[]; data: Map<ProfileId, TrackData> } {
   const named = new Set<ProfileId>();
   const data = new Map<ProfileId, TrackData>();
+  const reader = strictReader(read);
   for (const session of s) {
     named.add(session.track);
-    const own = spec.own(session, read);
+    const own = spec.own(session, reader);
     if (own === null || !(own.variance > 0) || !(session.weight > 0)) continue;
     const at = onScale(spec.key, own);
     if (at === null) continue;
@@ -769,8 +802,9 @@ function pitLossEstimator(spec: Spec): Estimator<PitLossStat> {
     fromValue: () => [],
     observe: (s, read) => {
       const values: Record<ValueRef, Observation> = {};
+      const reader = runReader(read);
       for (const session of s) {
-        const own = spec.own(session, read);
+        const own = spec.own(session, reader);
         if (own === null) continue;
         values[refOf(session.track, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: own.sensitivities };
       }

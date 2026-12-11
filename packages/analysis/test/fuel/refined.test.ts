@@ -10,6 +10,7 @@ import { FUEL_ESTIMATORS } from '../../src/fuel/estimators.ts';
 import { FUEL_REFINED, fuelRefinedCalculator } from '../../src/fuel/refined.ts';
 import { refinedCalculator, refinedId, roundCalculator, roundId, sessionValue, type LiveOutput, type RoundOutput } from '../../src/shared/refine/index.ts';
 import { history } from '../../../../test-support/builders/index.ts';
+import { pv } from '../../../engine/test/support/profile-values.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
 import { learned, refineView, stored } from '../shared/refine/support.ts';
 import { associationOf, lapsOf, num, spansOf, weatherOf, type FuelCar, type FuelSession } from './support.ts';
@@ -155,6 +156,25 @@ describe('this session and the basis move the levels (R24a, R30)', () => {
     const live = runBoth(byId('fuel.burn-factor'), fuelView({ ...RACE, cars: cars((i) => FACTOR(i) * (i === 1 ? 1.05 : 1)) })).live;
     expect(num(at(live.live, 'driver:ai:2', 'fuel.burnFactor'))).toBeGreaterThan(FACTOR(1) * 1.02);
     for (const [i, d] of DRIVERS.entries()) if (i !== 1) expect(Math.abs(num(at(live.live, d, 'fuel.burnFactor')) / FACTOR(i) - 1)).toBeLessThan(0.01);
+  });
+});
+
+describe("track 3's base burn unknown in the run snapshot (simulator switch, task K; C3, C62a)", () => {
+  // a declared default no source holds (C62b): unknown('notApplicable'), spreads 0
+  const values: ProfileValues = { ...VALUES, 'track:3': { ...VALUES['track:3'], 'fuel.base': pv(null, 0) } };
+  const s: FuelSession = { ...RACE, sc: { laps: [4, 5], factor: 0.6 }, vsc: { laps: [6], factor: 0.65 } };
+
+  it.each([
+    ['fuel.sc-burn', 'fuel.sc', 'track:3'],
+    ['fuel.vsc-burn', 'fuel.vsc', 'track:3'],
+    ['fuel.burn-factor', 'fuel.burnFactor', 'driver:ai:2'],
+  ] as const)("%s reads it: the race's laps observe nothing, its refined value is the one without them, no throw", (id, key, profile) => {
+    expect(() => runBoth(byId(id), fuelView(s, { values }))).not.toThrow();
+    expect(at(runBoth(byId(id), fuelView(s, { values })).live.live, profile, key)).toEqual(at(runBoth(byId(id), fuelView(s, { values, laps: 0 })).live.live, profile, key));
+  });
+
+  it('fuel.base itself: unknown in the snapshot stays unknown with laps observed (C3)', () => {
+    expect(at(runBoth(byId('fuel.base'), fuelView(s, { values })).live.live, 'track:3', 'fuel.base').value.known).toBe(false);
   });
 });
 

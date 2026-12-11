@@ -247,13 +247,24 @@ const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key
 
 const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
 
-/** A learned value the estimator reads, always present for a profile its roles name (R33, R63: learning saves one without data; a run's snapshot holds every key). */
-const readNumber = (read: ReadValue, profile: ProfileId, key: EntryKey): { x: number; df: number } => {
-  const v = read(profile, key);
-  const x = numberOf(v);
-  if (v === undefined || x === undefined) throw new Error(`fuel: no learned ${key} for ${profile}`);
-  return { x, df: v.df };
-};
+/** A learned value an observation needs, as its number and degrees of freedom, or none. */
+type Reader = (profile: ProfileId, key: EntryKey) => { x: number; df: number } | null;
+
+/**
+ * The reader of the values an observation needs. In learning (a stage) one always exists for a profile its roles name
+ * (R33, R63: the chain order learns it first; learning saves one without data), so one missing or unknown is a bug. In a
+ * run (`all`) a snapshot holds `unknown('notApplicable')` for a declared default no source holds, and a key missing from
+ * it reads its declared default (C3, C62a, C62b): either gives none, so no observation of what needs it (never a stand-in).
+ */
+const needOf =
+  (mode: Mode, read: ReadValue): Reader =>
+  (profile, key) => {
+    const v = read(profile, key);
+    const x = numberOf(v);
+    if (v !== undefined && x !== undefined) return { x, df: v.df };
+    if (mode.stage === 'all') return null;
+    throw new Error(`fuel: no learned ${key} for ${profile}`);
+  };
 
 /** A positive learned value, or none (a car with no learned values in the view leaves the reference, R49). */
 const positive = (read: ReadValue, profile: ProfileId, key: EntryKey): number | undefined => {
@@ -307,11 +318,12 @@ const meanOf = (xs: readonly Netted[]): { n: number; mean: number } => {
   return { n, mean: n === 0 ? 0 : sum / n };
 };
 
-/** A burn's observation from netted laps (logs): exp of their mean ± its learned scatter σ / √n (Q1 A); its sensitivities (math §8.1): d ȳ = −Σ n_d dg_d / n. */
-const burnOwn = (xs: readonly Netted[], noiseOf: () => { x: number; df: number }, noiseRef: ValueRef): Own | null => {
+/** A burn's observation from netted laps (logs): exp of their mean ± its learned scatter σ / √n (Q1 A), none without that scatter; its sensitivities (math §8.1): d ȳ = −Σ n_d dg_d / n. */
+const burnOwn = (xs: readonly Netted[], noiseOf: () => { x: number; df: number } | null, noiseRef: ValueRef): Own | null => {
   const { n, mean } = meanOf(xs);
   if (n === 0) return null;
   const noise = noiseOf();
+  if (noise === null) return null;
   const value = Math.exp(mean);
   const sensitivities: Record<ValueRef, number> = {};
   for (const { sums, dg } of xs) for (const [r, d] of Object.entries(dg) as [ValueRef, number][]) sensitivities[r] = (sensitivities[r] ?? 0) - (value * sums.n * d) / n;
@@ -355,7 +367,7 @@ type MixLap = { driver: ProfileId; f: number; y: number; s: number; t: number };
 /** A session's SC or VSC laps, with the learned values they are net of (the other factor read only where a lap has a share of it). */
 type MixData = { track: ProfileId; b: number; kOther: number | null; otherKey: EntryKey; laps: MixLap[] };
 
-/** The session's laps of neutralisation `cls` of the mode's roles (as `trackLaps`), net of the learned base and each driver's factor; none without such laps. */
+/** The session's laps of neutralisation `cls` of the mode's roles (as `trackLaps`), net of the learned base and each driver's factor; none without such laps, or in a run without a track value they are net of (`needOf`). */
 const mixData = (s: SessionFuel, mode: Mode, read: ReadValue, cls: 'sc' | 'vsc'): MixData | null => {
   const track = s.track as ProfileId;
   const factors = new Map<ProfileId, number | undefined>();
@@ -368,11 +380,19 @@ const mixData = (s: SessionFuel, mode: Mode, read: ReadValue, cls: 'sc' | 'vsc')
   }
   // a session without laps of its own reads nothing (its track may hold no learned values yet)
   if (kept.length === 0) return null;
-  const b = readNumber(read, track, BASE).x;
+  const need = needOf(mode, read);
+  const base = need(track, BASE);
+  if (base === null) return null;
+  const b = base.x;
   const otherKey = cls === 'sc' ? VSC : SC;
   const share = (l: FuelLap, k: 'sc' | 'vsc'): number => (k === 'sc' ? l.sc : l.vsc);
   const other = cls === 'sc' ? 'vsc' : 'sc';
-  const kOther = kept.some(({ l }) => share(l, other) > 0) ? readNumber(read, track, otherKey).x : null;
+  let kOther: number | null = null;
+  if (kept.some(({ l }) => share(l, other) > 0)) {
+    const k = need(track, otherKey);
+    if (k === null) return null;
+    kOther = k.x;
+  }
   const logB = Math.log(b);
   return { track, b, kOther, otherKey, laps: kept.map(({ l, f }) => ({ driver: l.driver, f, y: l.logBurn - logB - Math.log(f), s: share(l, cls), t: share(l, other) })) };
 };
@@ -496,14 +516,18 @@ const forTrack =
     return out;
   };
 
-/** A mixture estimator's observation: none without laps of its neutralisation. */
-const forMix = (cls: 'sc' | 'vsc', own: (d: MixData, read: ReadValue) => Own | null): OwnOf =>
+/** A mixture estimator's observation: none without laps of its neutralisation (`need`: the reader of the values it needs, `needOf`). */
+const forMix = (cls: 'sc' | 'vsc', own: (d: MixData, need: Reader) => Own | null): OwnOf =>
   forTrack((s, mode, read) => {
     const d = mixData(s, mode, read, cls);
-    return d === null ? null : own(d, read);
+    return d === null ? null : own(d, needOf(mode, read));
   });
 
-const noiseOf = (read: ReadValue, track: ProfileId, key: EntryKey) => readNumber(read, track, key);
+/** A mixture's burn observation at the track's learned scatter `noiseKey`; none without it (in a run, `needOf`). */
+const mixBurnAt = (noiseKey: EntryKey) => (d: MixData, need: Reader): Own | null => {
+  const noise = need(d.track, noiseKey);
+  return noise === null ? null : mixBurnOwn(d, noise, refOf(d.track, noiseKey));
+};
 
 /** ψ, the digamma function (recurrence to x ≥ 6, then its asymptotic series). */
 const digamma = (x: number): number => {
@@ -584,8 +608,10 @@ const driverNoiseOwn: OwnOf = (s, mode, read) => {
 const burnFactorOwn: OwnOf = (s, mode, read, field, ctx) => {
   const out = new Map<ProfileId, Own>();
   if (s.track === null || s.laps.length === 0) return out;
-  const b = readNumber(read, s.track, BASE).x;
-  const logB = Math.log(b);
+  // in a run without the track's base no driver observes (`needOf`)
+  const base = needOf(mode, read)(s.track, BASE);
+  if (base === null) return out;
+  const logB = Math.log(base.x);
   const residuals: LapResidual[] = [];
   const of: FuelLap[] = [];
   // each driver's learned factor (as a log), read once; a car's laps come together, so the last driver's is kept at hand
@@ -629,7 +655,11 @@ const burnFactorOwn: OwnOf = (s, mode, read, field, ctx) => {
   for (const [driver, { sum, fieldVar, n }] of acc) {
     // R84: the driver role's burn noise = the track's field noise × its factor (`driverBurnNoise`)
     const noise = driverBurnNoise(read, s.track, driver);
-    if (noise === undefined) throw new Error(`fuel: no learned burn noise for ${driver} on ${s.track}`);
+    if (noise === undefined) {
+      // in a run (C3, C62a): no observation of this driver; in learning the chain order guarantees it (`needOf`)
+      if (mode.stage === 'all') continue;
+      throw new Error(`fuel: no learned burn noise for ${driver} on ${s.track}`);
+    }
     const dfs = [read(s.track, FIELD_BURN_NOISE)?.df ?? 0, read(driver, DRIVER_BURN_NOISE)?.df ?? 0];
     const value = Math.exp(sum / n);
     const logVar = (noise.value * noise.value) / n + fieldVar / n;
@@ -720,7 +750,7 @@ const SPECS: readonly Spec[] = [
     isolatedBy: "the field's burn on green dry laps (lap-classes; AI-driven in learning, every car's in a run; lap 1 from the loaded fuel, the formation lap burns nothing), each net of its driver's learned burn factor (R44), in logs; its variance from the learned scatter",
     reads: [ID.baseNoise],
     subtracts: [BURN_FACTOR],
-    own: forTrack((s, mode, read) => burnOwn(trackLaps(s, mode, read), () => noiseOf(read, s.track as ProfileId, BASE_NOISE), refOf(s.track as ProfileId, BASE_NOISE))),
+    own: forTrack((s, mode, read) => burnOwn(trackLaps(s, mode, read), () => needOf(mode, read)(s.track as ProfileId, BASE_NOISE), refOf(s.track as ProfileId, BASE_NOISE))),
   },
   {
     id: ID.sc,
@@ -731,7 +761,7 @@ const SPECS: readonly Spec[] = [
     reads: [ID.base, ID.scNoise],
     subtracts: [BURN_FACTOR, VSC],
     perLap: true,
-    own: forMix('sc', (d, read) => mixBurnOwn(d, noiseOf(read, d.track, SC_NOISE), refOf(d.track, SC_NOISE))),
+    own: forMix('sc', mixBurnAt(SC_NOISE)),
   },
   {
     id: ID.vsc,
@@ -742,7 +772,7 @@ const SPECS: readonly Spec[] = [
     reads: [ID.base, ID.vscNoise],
     subtracts: [BURN_FACTOR, SC],
     perLap: true,
-    own: forMix('vsc', (d, read) => mixBurnOwn(d, noiseOf(read, d.track, VSC_NOISE), refOf(d.track, VSC_NOISE))),
+    own: forMix('vsc', mixBurnAt(VSC_NOISE)),
   },
   {
     id: ID.burnFactor,
