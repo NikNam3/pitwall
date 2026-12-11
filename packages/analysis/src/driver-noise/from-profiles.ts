@@ -2,8 +2,9 @@
 // small-mistake distribution's scale and shape, its big-mistake rate and size, its retirement rate per lap) from the
 // refined values of `imperfection` and `incident-rates` (their unit aggregates, C43), for the car's driver role through
 // `profileFor` (C39). The unit does not call it yet; Plan 3 switches it.
-import { known, unknown, valueAt, type CarId, type CarImperfection, type EntryKey, type Known, type ProfileId, type ProfileValue, type RaceLength } from '@pitwall/domain';
+import { known, unknown, valueAt, type CarId, type CarImperfection, type CarModel, type EntryKey, type Known, type ModelRoles, type ProfileId, type ProfileValue, type RaceLength } from '@pitwall/domain';
 import { driverRoleNow, profileFor, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import type { ModelValues } from '../shared/model-values/index.ts';
 import { IMPERFECTION_REFINED, type ImperfectionRefined } from '../imperfection/refined.ts';
 import { INCIDENT_RATES_REFINED, type IncidentRatesRefined } from '../incident-rates/refined.ts';
 
@@ -42,6 +43,13 @@ export function imperfectionFromProfiles(view: EngineView, car: CarId): Known<Ca
     view.live.sessionTime,
   );
 }
+
+/**
+ * Car `car`'s imperfection for the role `roles` names now, from a source of values (simulator switch Task B; math §2.7,
+ * R91): the gamma's scale and shape, `meanMs` its mean E[ε] at them, the big-mistake rate and size, the retirement rate.
+ * Type-only stub of the test phase.
+ */
+export declare function imperfectionFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, car: CarId): Known<CarModel['imperfection']>;
 
 /**
  * The profile car `car`'s driver role now names: the role of its open car-driver span (`driverRoleNow`, C39), its

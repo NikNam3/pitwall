@@ -24,6 +24,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import { engineView, history, RACING } from '../../../../test-support/builders/index.ts';
 import { passCurveFromProfiles } from '../../src/race-interaction/from-profiles.ts';
 import { passChance, RACE_INTERACTION_CONFIG, RACE_INTERACTION_REFINED, type RaceInteractionRefined } from '../../src/race-interaction/index.ts';
+import { withEstimatorOutputs } from '../shared/race-model/support.ts';
 
 const DIFFICULTY: EntryKey = 'race-interaction.passDifficulty';
 const RACECRAFT: EntryKey = 'race-interaction.racecraft';
@@ -109,7 +110,8 @@ const viewOf = ({
     situation: SITUATION,
     config,
     profiles: known(profiles, 0),
-    outputs: new Map(output === null ? [] : [[RACE_INTERACTION_REFINED, output]]),
+    // every model estimator's `refined:<id>` output beside the aggregate, as the scheduler holds both (simulator switch Task B)
+    outputs: withEstimatorOutputs(new Map(output === null ? [] : [[RACE_INTERACTION_REFINED, output]])),
   });
 };
 

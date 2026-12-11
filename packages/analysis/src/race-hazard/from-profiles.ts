@@ -8,8 +8,22 @@
 //   equals the refined rate (the rate's exposure is every race lap, lap 1 included);
 // - each duration pmf keeps the file's shape, its support shifted so its mean equals the refined mean duration (a
 //   fractional shift splits a lap's mass linearly between the two whole laps around it; mass below 1 lap moves to 1).
-import { isPerRaceLength, known, unknown, valueAt, type EntryKey, type Known, type ProfileValue, type RaceHazard, type TrackHazard } from '@pitwall/domain';
+import {
+  isPerRaceLength,
+  known,
+  unknown,
+  valueAt,
+  type EntryKey,
+  type Known,
+  type ModelContext,
+  type ModelRoles,
+  type ProfileValue,
+  type RaceHazard,
+  type RaceHazardTable,
+  type TrackHazard,
+} from '@pitwall/domain';
 import { profileFor, type AsOfView, type DeepReadonly } from '@pitwall/engine/readers';
+import type { ModelValues } from '../shared/model-values/index.ts';
 import { chancesOn, raceHazardWith } from './asof.ts';
 import { RACE_HAZARD_ENTRIES } from './entries.ts';
 import { RACE_HAZARD_REFINED, type RaceHazardRefined } from './refined.ts';
@@ -114,6 +128,13 @@ function tableOn(file: DeepReadonly<TrackHazard>, total: number, r: Refined): Kn
     0,
   );
 }
+
+/**
+ * The race's hazard table from a source of values (simulator switch Task B): today's table (`tableOn`) over
+ * `ctx.hazardFile` for a race of `ctx.lapsTotal` laps, per lap 1…lapsTotal its SC and VSC chance, the durations.
+ * Type-only stub of the test phase.
+ */
+export declare function hazardTableFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, ctx: DeepReadonly<ModelContext>): Known<RaceHazardTable>;
 
 /** The remaining race's hazard as of `view`'s frame, on the refined values of the track role's profile. */
 export function raceHazardFromProfiles(view: AsOfView): RaceHazard {

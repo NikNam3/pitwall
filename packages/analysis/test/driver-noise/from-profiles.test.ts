@@ -33,6 +33,7 @@ import { pv } from '../../../engine/test/support/profile-values.ts';
 import { imperfectionFromProfiles } from '../../src/driver-noise/from-profiles.ts';
 import { IMPERFECTION_REFINED } from '../../src/imperfection/index.ts';
 import { INCIDENT_RATES_REFINED } from '../../src/incident-rates/index.ts';
+import { withEstimatorOutputs } from '../shared/race-model/support.ts';
 
 const CAR_DRIVER = 'car-driver';
 
@@ -156,7 +157,8 @@ function viewOf(o: Over = {}): EngineView {
       weekendPhase: { kind: 'race', format: 'grandPrix' },
       byMachine: { [CAR_DRIVER]: o.open ?? OPEN_SPANS },
     } as unknown as EngineView['situation'],
-    outputs,
+    // every model estimator's `refined:<id>` output beside the aggregates, as the scheduler holds both (simulator switch Task B)
+    outputs: withEstimatorOutputs(outputs),
     profiles: o.profiles ?? known({ snapshot: 'A', association: o.association ?? ASSOCIATION, values: snapshotValues() }, 0),
   });
 }

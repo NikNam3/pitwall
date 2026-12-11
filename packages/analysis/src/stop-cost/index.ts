@@ -11,7 +11,25 @@
 //                 `pit-stop.driverLevelOdds.<i>` against level 3 (an unassigned human: `driver:defaults`, C62c);
 // - releaseGapMs  `pit-stop.releaseGapMs` of that profile.
 // `pit-stop.repairMs` enters no stop: none's policy says repair in Plan 2 (R41b).
-import { known, unknown, valueAt, type CarId, type EntryKey, type Known, type Ms, type PerStopLevel, type ProfileId, type ProfilesView, type ProfileValue, type StopCost, type StopCosts, type StopTimeMixture } from '@pitwall/domain';
+import {
+  known,
+  unknown,
+  valueAt,
+  type CarId,
+  type EntryKey,
+  type Known,
+  type ModelRoles,
+  type Ms,
+  type PerStopLevel,
+  type ProfileId,
+  type ProfilesView,
+  type ProfileValue,
+  type StopCost,
+  type StopCosts,
+  type StopTimeMixture,
+  type StopValues,
+} from '@pitwall/domain';
+import type { ModelValues } from '../shared/model-values/index.ts';
 import { driverRoleNow, profileFor, type CalculatorId, type DeepReadonly, type EngineView, type QuickCalculator } from '@pitwall/engine/readers';
 import { outLapRemainderMs, type SetValues } from '../lap-model/from-profiles.ts';
 import { PIT_LOSS_REFINED } from '../pit-loss/refined.ts';
@@ -94,8 +112,42 @@ function stationaryOf(stops: Refined, track: ProfileId | null, driver: ProfileId
   return known({ levelMs: levelMs as unknown as PerStopLevel<Ms>, probabilities: p as unknown as PerStopLevel<number>, jitterMs }, at);
 }
 
-/** A mixture's mean stationary time: Σ p_i · level_i. */
-const meanStationaryMs = (m: DeepReadonly<StopTimeMixture>): Ms => m.levelMs.reduce((sum, level, i) => sum + (m.probabilities[i] ?? 0) * level, 0) as Ms;
+/** A mixture's mean stationary time: Σ p_i · level_i (the one owner, R87; owners guard `MIXTURE_MEAN`). */
+export const meanStationaryMs = (m: DeepReadonly<StopTimeMixture>): Ms => m.levelMs.reduce((sum, level, i) => sum + (m.probabilities[i] ?? 0) * level, 0) as Ms;
+
+/**
+ * One drawn stationary time (R87; simulator switch Task B): the level whose cumulative probability first exceeds `u`
+ * (u in [0, 1)), plus `z · jitterMs`. Type-only stub of the test phase.
+ */
+export declare function drawStationaryMs(m: DeepReadonly<StopTimeMixture>, u: number, z: number): Ms;
+
+/** The loss to pit exit (review A15, B14): the lane loss + the mixture's mean stationary time. Type-only stub of the test phase. */
+export declare function rejoinLossMs(stop: DeepReadonly<StopValues>): Ms;
+
+/**
+ * Car `car`'s stop cost in `condition` for the role `roles` names now, from a source of values (simulator switch Task B;
+ * the calculator's body, moved). Type-only stub of the test phase.
+ */
+export declare function stopCostFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, car: CarId, condition: 'green' | 'vsc' | 'sc'): Known<StopCost>;
+
+/**
+ * One stop's in-lap and out-lap (reviews A1, B4; simulator switch Task B), the one owner the closure, the simulator and
+ * the DP call: the caller gives each base lap (the green formula without warm-up and fresh offset, or the neutralised or
+ * mixed lap under SC or VSC); the in-lap adds the lane loss's in-lap share, the out-lap the rest of it, `stationaryMs`,
+ * `waitMs` and the new set's tyre part outside the pit-exit stretch (`outLapRemainderMs`) on its green share
+ * `outGreenShare` only. Type-only stub of the test phase.
+ */
+export declare function stopLapsMs(
+  stop: DeepReadonly<StopValues>,
+  baseInMs: Ms,
+  baseOutMs: Ms,
+  outGreenShare: number,
+  lap: Pick<LapValues, 'baseMs'>,
+  newSet: SetValues,
+  stationaryMs: Ms,
+  waitMs: Ms,
+  stretchEndFraction: number,
+): { inLapMs: Ms; outLapMs: Ms };
 
 function compute(view: DeepReadonly<EngineView>): StopCostOutput {
   const profiles = view.profiles;

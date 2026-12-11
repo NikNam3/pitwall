@@ -14,6 +14,7 @@ import { wearRateFromProfiles } from '../../src/tyre-model/from-profiles.ts';
 import { WEAR_FACTORS_REFINED } from '../../src/wear-factors/index.ts';
 import { WEAR_TERMS_REFINED } from '../../src/wear-terms/index.ts';
 import { carState, engineView, history, lap } from '../../../../test-support/builders/index.ts';
+import { withEstimatorOutputs } from '../shared/race-model/support.ts';
 
 const CAR_DRIVER = 'car-driver';
 const C3 = 18;
@@ -173,6 +174,7 @@ const viewOf = (o: Over = {}): EngineView => {
   const wt = o.wearTerms === undefined ? known({ byProfile: wearTermsByProfile() }, 0) : o.wearTerms;
   if (wf !== null) outputs.set(WEAR_FACTORS_REFINED, wf);
   if (wt !== null) outputs.set(WEAR_TERMS_REFINED, wt);
+  // every model estimator's `refined:<id>` output beside the aggregates, as the scheduler holds both (simulator switch Task B)
   return engineView({
     cars: o.cars ?? [car(0), car(1), car(2)],
     session: { trackId: 3, settings: { raceLength: o.raceLength ?? 'unknown' } },
@@ -181,7 +183,7 @@ const viewOf = (o: Over = {}): EngineView => {
       weekendPhase: { kind: 'race', format: 'grandPrix' },
       byMachine: { [CAR_DRIVER]: [driverSpan(0, 0, 'ai', 0), driverSpan(1, 1, 'human', 500), driverSpan(2, 0, 'human', 0)] },
     } as unknown as EngineView['situation'],
-    outputs,
+    outputs: withEstimatorOutputs(outputs),
     profiles: o.profiles ?? known({ snapshot: 'A', association: ASSOCIATION, values: snapshotValues() }, 0),
   });
 };

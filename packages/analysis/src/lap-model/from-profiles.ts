@@ -11,7 +11,9 @@ import {
   type CarId,
   type EntryKey,
   type Known,
+  type ModelRoles,
   type Ms,
+  type NoiseCompound,
   type ProfileId,
   type ProfileRole,
   type ProfilesView,
@@ -23,6 +25,7 @@ import { CAR_PACE_REFINED } from '../car-pace/refined.ts';
 import { DRIVER_PACE_REFINED } from '../driver-pace/refined.ts';
 import { SESSION_LEVELS_REFINED } from '../session-levels/refined.ts';
 import type { RefinedValues } from '../shared/entries/refined.ts';
+import type { ModelValues } from '../shared/model-values/index.ts';
 import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, type LapState, type LapValues, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { TRACK_EVOLUTION_REFINED } from '../track-evolution/refined.ts';
 import { TYRE_PACE_REFINED } from '../tyre-pace/refined.ts';
@@ -135,6 +138,13 @@ export function lapValuesOf(view: DeepReadonly<EngineView>, car: CarId, role: Dr
     throw e;
   }
 }
+
+/**
+ * Car `car`'s lap values for driver role `role` on `compound` from a source of values (`ModelValues`: the point values or
+ * one race's draw) and the session's roles (simulator switch Task B); an inter or wet: the medium's slick values (R92).
+ * Type-only stub of the test phase.
+ */
+export declare function lapValuesFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, car: CarId, role: DriverRole, compound: NoiseCompound): Known<LapValues>;
 
 /** L1's `lapFormulaMs` on `lapValuesOf(view, car, role)`. */
 export function lapTimeOnProfiles(view: DeepReadonly<EngineView>, car: CarId, role: DriverRole, s: LapState): Known<Ms> {

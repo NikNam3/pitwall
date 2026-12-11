@@ -1,8 +1,26 @@
 // `tyre-model`'s path on the race model's profiles (race model Plan 2 C3; math §2.2; R31): a car's wear rate on an actual
 // compound from the refined values of `wear-factors` and `wear-terms` (their unit aggregates, C43), per role through
 // `profileFor` (C39). The unit does not call it yet; Plan 3 switches it.
-import { actualCompoundFromCode, known, unknown, valueAt, type CarId, type EntryKey, type Known, type ProfileId, type ProfileValue, type ChainedValue, type TyreSet, type ValueRef } from '@pitwall/domain';
-import { driverRoleNow, profileFor, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import {
+  actualCompoundFromCode,
+  known,
+  unknown,
+  valueAt,
+  type CarId,
+  type ChainedValue,
+  type Corners,
+  type EntryKey,
+  type Known,
+  type ModelContext,
+  type ModelRoles,
+  type NoiseCompound,
+  type ProfileId,
+  type ProfileValue,
+  type TyreSet,
+  type ValueRef,
+} from '@pitwall/domain';
+import { driverRoleNow, profileFor, type AsOfView, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import type { ModelValues } from '../shared/model-values/index.ts';
 import { chainCovariance } from '../shared/estimation/index.ts';
 import { WEAR_FACTORS_REFINED, type WearFactorsRefined } from '../wear-factors/index.ts';
 import { WEAR_TERMS_REFINED, type WearTermsRefined } from '../wear-terms/index.ts';
@@ -106,6 +124,32 @@ export function wearRateFromProfiles(view: EngineView, car: CarId, compound: num
   }
   return known({ ratePct, sd: ratePct * Math.sqrt(Math.max(0, varLog)) }, Math.max(life.at, factors.at, terms.known ? terms.at : 0));
 }
+
+/**
+ * Car `car`'s wear rate on `compound` from a source of values and the session's roles (simulator switch Task B; math
+ * §2.2, the mean of the four corners): `70 / ctx.usableLifeLaps[compound]` × the tyre's factor × the track's correction
+ * of the compound × the driver role's factor; the tyre's `wear-terms.neutralised.sc` and `.vsc` as the neutralised
+ * factors. Type-only stub of the test phase.
+ */
+export declare function wearRateFrom(
+  m: ModelValues,
+  roles: DeepReadonly<ModelRoles>,
+  ctx: DeepReadonly<ModelContext>,
+  car: CarId,
+  compound: NoiseCompound,
+): Known<{ ratePct: number; scFactor: number; vscFactor: number }>;
+
+/**
+ * The game's usable life of `compound` for car `car` (review B10): from any of the car's sets of it, used ones included
+ * (`fixed.setsNow` on an as-of view). Type-only stub of the test phase.
+ */
+export declare function usableLifeOf(view: DeepReadonly<AsOfView>, car: CarId, compound: NoiseCompound): Known<number>;
+
+/**
+ * Car `car`'s corner shares per compound (R90; user A19 b): a corner's observed share of a set's wear (corner wear /
+ * mean wear) on that compound, else the fitted set's, else 1. Type-only stub of the test phase.
+ */
+export declare function cornerShareOf(view: DeepReadonly<AsOfView>, car: CarId): Record<NoiseCompound, Corners<number>>;
 
 /** The chained values of `refs` and of every known value they read through their sensitivities, found in `sources`. */
 const chainOf = (refs: readonly ValueRef[], sources: readonly ByProfile[]): ChainedValue[] => {

@@ -1,8 +1,9 @@
 // The pass curve on the profiles (race model Plan 2, task C5; C39, C43, C62a; math §2.8): a pair's curve from the refined
 // values of `race-interaction`'s entries (its `race-interaction-refined` aggregate). The unit does not call it yet; Plan 3
 // does (and deletes `shrinkEpisodes`).
-import { known, unknown, type CarId, type EntryKey, type Known, type PassCurve, type ProfileId, type ProfilesView, type ProfileValue } from '@pitwall/domain';
+import { known, unknown, type CarId, type EntryKey, type Known, type ModelRoles, type PassCurve, type ProfileId, type ProfilesView, type ProfileValue } from '@pitwall/domain';
 import { driverRoleNow, profileFor, type DeepReadonly, type EngineView } from '@pitwall/engine/readers';
+import type { ModelValues } from '../shared/model-values/index.ts';
 import { configOf, defaultCurve } from './bands.ts';
 import { RACE_INTERACTION_REFINED, type RaceInteractionRefined } from './refined.ts';
 
@@ -34,6 +35,12 @@ function refinedValue(refined: Refined, profile: ProfileId | undefined, key: Ent
   const value: DeepReadonly<ProfileValue> | undefined = refined.byProfile[profile]?.[key];
   return value === undefined ? unknown('insufficientData') : value.value;
 }
+
+/**
+ * The track's pass difficulty and car `car`'s racecraft (the role `roles` names now) from a source of values (simulator
+ * switch Task B; math §2.8). Type-only stub of the test phase.
+ */
+export declare function passLevelFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, car: CarId): Known<{ passDifficulty: number; racecraft: number }>;
 
 /**
  * The pair's pass curve: level = −passDifficulty (the track's) + racecraft (the follower's driver role now; the leader's
