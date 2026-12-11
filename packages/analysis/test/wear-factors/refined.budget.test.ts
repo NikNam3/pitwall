@@ -13,6 +13,7 @@ import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
 import { WEAR_FACTORS_ESTIMATORS, WEAR_FACTORS_REFINED_SPEC } from '../../src/wear-factors/index.ts';
 import { WEAR_FACTORS_LIVE_ID, wearFactorsLiveCalculator } from '../../src/wear-factors/live.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
 import { basisOf, driverSpan, learned, stored } from '../shared/refine/support.ts';
 import { DRIVER_TAU, FIELD_TAU, K, merged, NOISE, NOISE_TAU, populationValues, SLICKS, tausOf, USABLE_LIFE, weatherOf } from './support.ts';
 
@@ -148,10 +149,14 @@ describe('wear-factors refinement budgets', () => {
       );
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(e, WEAR_FACTORS_REFINED_SPEC);
-      const ms =
-        best(() => {
-          for (const v of views) calc.compute(v);
-        }) / views.length;
+      const before = viewAt(
+        ((frames[0] as number) - 1) as FrameNumber,
+        new Map([
+          [roundId(e.id), roundOut],
+          [WEAR_FACTORS_LIVE_ID, liveAt(frames[0] as number)],
+        ]),
+      );
+      const ms = bestPasses(calc, before, views, PASSES) / views.length;
       console.info(`[wear-factors budget] refined:${e.id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);

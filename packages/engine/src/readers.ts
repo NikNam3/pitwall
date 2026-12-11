@@ -11,7 +11,7 @@ export { defineConfig, type ConfigKey, type ConfigShape, type ConfigValue } from
 export { definePriors, priorsOf, type FallbackCtx, type PriorDecl, type PriorsCtx, type PriorsDecl, type StoredSource } from './calc/priors.ts';
 export { defineProfiles, driversOf, type ProfileCtx, type ProfileEntryDecl, type ProfilesDecl, type StoredDriverSession } from './calc/profiles.ts';
 export type { BlockObservation, CategoricalObservation, Estimator, EstimatorCtx, EstimatorId, FrameRange, Observation, ProfileValues, ReadValue, SessionSlice } from './calc/estimator-types.ts';
-export { asOfEnded, asOfNow, asOfStored, runAsOf, situationAtEnd, type AsOfUnit, type AsOfView } from './calc/as-of.ts';
+export { asOfEnded, asOfNow, asOfStored, runAsOf, runAsOfSeries, situationAtEnd, type AsOfFold, type AsOfFrame, type AsOfUnit, type AsOfView } from './calc/as-of.ts';
 export { defineSimulator, type SimulatorMarker } from './calc/simulator.ts';
 export { openSpansOf } from './calc/situation.ts';
 export { InsightBook } from './calc/insight-book.ts';

@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 import pitLoss from '../../../src/features/pit-loss/register.ts';
 
 const IDS = PIT_LOSS_ESTIMATORS.map((e) => e.id);
+/** The stretch end's estimator (simulator switch Task J, R94): its exits are read from the crossings and the car-location spans. */
+const STRETCH_END = 'pit-loss.stretch-end';
 
 describe('pit-loss feature', () => {
   it('declares PIT_LOSS_ESTIMATORS', () => {
@@ -26,11 +28,13 @@ describe('pit-loss feature', () => {
     expect(pitLoss.priors ?? []).toEqual([]);
   });
 
-  it("each refined:<id> runs on the row's live tags, pitStops and miniSectors, and on profiles", () => {
+  it("each refined:<id> runs on the row's live tags, pitStops and miniSectors, and on profiles; the stretch end's on the crossings and the car-location spans its exits are read from (R94)", () => {
     for (const id of IDS) {
       const calc = pitLoss.calculators.find((c) => c.id === refinedId(id));
       const cadence = calc?.cadence;
-      expect(cadence !== undefined && typeof cadence === 'object' && 'onChange' in cadence ? [...cadence.onChange].sort() : cadence, id).toEqual(['miniSectors', 'pitStops', 'profiles']);
+      const tags = id === STRETCH_END ? ['miniSectors', 'profiles', 'spans:car-location'] : ['miniSectors', 'pitStops', 'profiles'];
+      expect(cadence !== undefined && typeof cadence === 'object' && 'onChange' in cadence ? [...cadence.onChange].sort() : cadence, id).toEqual(tags);
     }
+    expect(IDS).toContain(STRETCH_END);
   });
 });

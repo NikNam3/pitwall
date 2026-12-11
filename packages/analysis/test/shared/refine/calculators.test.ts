@@ -22,6 +22,7 @@ import {
   driverSpan,
   driverValues,
   fieldValues,
+  fromScratch,
   laps,
   learned,
   merged,
@@ -49,7 +50,7 @@ const T_REF = ref('track:3', 'session-levels.base');
 const runBoth = (e: AnyEstimator, view: EngineView, spec: Parameters<typeof refinedCalculator>[1] = { live: ['laps'] }) => {
   const roundOut = roundCalculator(e).compute(view);
   const withRound = { ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) };
-  const liveOut = refinedCalculator(e, spec).compute(withRound);
+  const liveOut = fromScratch(refinedCalculator(e, spec), withRound);
   const outputs = new Map([...withRound.outputs, [refinedId(e.id), liveOut]]);
   return { round: value<RoundOutput>(roundOut), live: value<LiveOutput>(liveOut), outputs };
 };
@@ -371,7 +372,7 @@ describe('liveFrom, the unit calculator, rewinds (C31, C41, C43)', () => {
     const planted = { 'track:3': { n: 4, sum: 4 * 100_600 } };
     const outputs = new Map<string, unknown>([[roundId(E.id), roundOut], ['mistakes', planted]]);
     const guarded = guardedView({ ...view, outputs }, calc.reads, { unit: calc.id });
-    const out = value<LiveOutput>(calc.compute(guarded));
+    const out = value<LiveOutput>(fromScratch(calc, guarded));
     expect(num(at(out.live, 'track:3', 'session-levels.base'))).toBeGreaterThan(100_300);
   });
 
@@ -390,7 +391,7 @@ describe('liveFrom, the unit calculator, rewinds (C31, C41, C43)', () => {
     const view = refineView({ laps: laps(0, 4, 100_600), open: [openDriverSpan(0, 'ai', 0)], values: fieldValues() });
     const roundOut = roundCalculator(E).compute(view);
     const guarded = guardedView({ ...view, outputs: new Map([[roundId(E.id), roundOut]]) }, calc.reads, { unit: calc.id });
-    const out = value<LiveOutput>(calc.compute(guarded));
+    const out = value<LiveOutput>(fromScratch(calc, guarded));
     expect(pitStopsSeen).toBe(0);
     expect(num(at(out.live, 'track:3', 'session-levels.base'))).toBeGreaterThan(100_300);
   });
@@ -422,7 +423,7 @@ describe('liveFrom, the unit calculator, rewinds (C31, C41, C43)', () => {
     const E = any(toyField());
     const view = { ...refineView({ values: fieldValues() }), profiles: { known: false, reason: 'notApplicable' } as EngineView['profiles'] };
     expect(roundCalculator(E).compute(view).known).toBe(false);
-    expect(refinedCalculator(E, { live: ['laps'] }).compute(view).known).toBe(false);
+    expect(fromScratch(refinedCalculator(E, { live: ['laps'] }), view).known).toBe(false);
   });
 });
 

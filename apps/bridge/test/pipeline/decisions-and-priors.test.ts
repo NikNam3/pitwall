@@ -14,8 +14,7 @@ import { known, sessionPhaseRaceSpans, sessionUidString, toSessionTime, unknown,
 import type { EngineView, QuickCalculator } from '@pitwall/engine';
 import { sessionConfigPath } from '../../src/feature-config.ts';
 import { defineFeature, type Feature } from '../../src/features/feature.ts';
-import pitLoss from '../../src/features/pit-loss/register.ts';
-import pitLosses from '../../src/features/pit-losses/register.ts';
+import degradation from '../../src/features/degradation/register.ts';
 import { TopicHub } from '../../src/hub/topic-hub.ts';
 import { PwrecSource } from '../../src/input/pwrec-source.ts';
 import { createLogger } from '../../src/log.ts';
@@ -47,15 +46,18 @@ const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'
 /** The decisions sidecar's entries; none when the run wrote no sidecar. */
 const decisionsOf = (file: string): unknown => (existsSync(decisionsSidecar(file)) ? readJson(decisionsSidecar(file)) : []);
 
-/** Pit-loss entries told apart by their values; `pit-loss` reads them, so `pitLosses.track` follows the priors. */
-const entries = (greenMs: number): PriorsEntries => ({
-  'pitLoss.ms.green': known(greenMs, toSessionTime(0)),
-  'pitLoss.ms.sc': known(greenMs - 9_000, toSessionTime(0)),
+/**
+ * Degradation entries told apart by their values: keys `degradation` registers through `definePriors` and reads (C62a;
+ * `pit-loss`'s went with the simulator switch, Task F).
+ */
+const entries = (nuMsPerLap: number): PriorsEntries => ({
+  'degradation.nuMsPerLap.medium': known(nuMsPerLap, toSessionTime(0)),
+  'degradation.nuMsPerLap.soft': known(nuMsPerLap + 20, toSessionTime(0)),
 });
 /** Two sets on `trackId`: `dry` (the fake's preselection) and `wet`. */
 const setsOn = (trackId: number): FakeSet[] => [
-  { trackId, id: 'dry', name: 'Dry', sources: 3, entries: entries(21_500) },
-  { trackId, id: 'wet', name: 'Wet', sources: 2, entries: entries(24_000) },
+  { trackId, id: 'dry', name: 'Dry', sources: 3, entries: entries(60) },
+  { trackId, id: 'wet', name: 'Wet', sources: 2, entries: entries(80) },
 ];
 
 /** What the probe saw on one frame: the race clock, the open session phase, `view.priors` and the decisions in the projection. */
@@ -99,7 +101,7 @@ type Run = { pipeline: FeedPipeline; seen: Seen[]; hash: string; values: Map<Top
 const HASH_PARAMS = { carId: 0, referenceCarId: 0, reference: { kind: 'leaderAverage' } };
 
 /**
- * Runs `path` through a pipeline of pit-loss, pit-losses and a probe, with one client subscribed, as `topicStreamHash`'s
+ * Runs `path` through a pipeline of degradation and a probe, with one client subscribed, as `topicStreamHash`'s
  * is, to every feed topic once: the hub's clock on the record times, a tick after every record. The client's messages
  * are hashed as `topicStreamHash` hashes them, and every value of each topic is kept. A pick happens between two
  * records, after the tick, as a user's click does.
@@ -143,7 +145,7 @@ async function run(path: string, o: RunOptions = {}): Promise<Run> {
     feedId: F,
     source,
     hub,
-    features: [pitLoss, pitLosses, probe.feature],
+    features: [degradation, probe.feature],
     log,
     ...(o.calibration && ({ calibration: o.calibration } satisfies Partial<FeedPipelineOptions>)),
     ...(o.recorded && ({ recorded: o.recorded } satisfies Partial<FeedPipelineOptions>)),
@@ -184,7 +186,7 @@ describe('a live run and the priors sidecar (C59, C62a)', () => {
 
 describe('a pick in a live run', () => {
   const cal = fakeCalibration(setsOn(ZANDVOORT));
-  const features = [pitLoss, pitLosses];
+  const features = [degradation];
   let dry: PriorsSnapshot;
   let wet: PriorsSnapshot;
   let live: Run;
@@ -233,7 +235,7 @@ describe('a pick in a live run', () => {
   }, 60_000);
 
   it('a set edited after the pick: the replay still sees the picked values', async () => {
-    cal.edit(ZANDVOORT, 'wet', entries(30_000));
+    cal.edit(ZANDVOORT, 'wet', entries(100));
     expect(cal.snapshotNow(ZANDVOORT, 'wet').fingerprint).not.toBe(wet.fingerprint);
     const replay = await run(live.file!, { recorded: recordingDecisions(live.file!) });
     expect(replay.seen[0]?.priors).toEqual(known(dry, 0));
@@ -317,7 +319,7 @@ describe('a flashback and a pick (C27a, C33)', () => {
     expect(withPick.seen.at(-1)).toMatchObject({ priors: known(dry, 0), decisions: 0 });
     // and the topics equal those of a run that never received the pick
     const without = await run(FLASHBACK, { calibration: fakeCalibration(setsOn(SINGAPORE)).store });
-    for (const topic of ['calibration.active', 'pitLosses.track'] as const) {
+    for (const topic of ['calibration.active'] as const) {
       expect(lastOf(withPick, topic), topic).toBeDefined();
       expect(lastOf(withPick, topic), topic).toEqual(lastOf(without, topic));
     }

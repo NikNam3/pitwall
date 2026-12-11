@@ -39,6 +39,7 @@ import {
   type Condition,
   type PlantedStop,
 } from './support.ts';
+import { STRETCH_END } from './stretch-support.ts';
 
 const CTX: EstimatorCtx = { config: {}, hyper: LEARN_HYPER_DEFAULTS };
 const TRACKS: readonly ProfileId[] = ['track:3', 'track:4', 'track:5', 'track:6'];
@@ -423,10 +424,11 @@ describe('pit-loss.in-lap-share-noise (round 2 ruling Q1 A; R62)', () => {
     expect(e.parents).toEqual(expectedParents(IN_LAP_SHARE_NOISE));
   });
 
-  it('chain order: the lane noise, then the lane losses, then the share noise, then the share', () => {
+  it('chain order: the lane noise, then the lane losses, then the share noise, then the share (the stretch end, reading nothing, anywhere: R94)', () => {
     const own = new Set(PIT_LOSS_ESTIMATORS.map((x) => x.id));
-    const order = chainOrder([...PIT_STOP_ESTIMATORS, ...PIT_LOSS_ESTIMATORS]).map((x) => x.id).filter((id) => own.has(id));
-    expect([...order].sort()).toEqual([LANE_NOISE, ...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE, IN_LAP_SHARE_NOISE].sort());
+    const all = chainOrder([...PIT_STOP_ESTIMATORS, ...PIT_LOSS_ESTIMATORS]).map((x) => x.id).filter((id) => own.has(id));
+    expect([...all].sort()).toEqual([LANE_NOISE, ...CONDITIONS.map(LANE_LOSS), IN_LAP_SHARE, IN_LAP_SHARE_NOISE, STRETCH_END].sort());
+    const order = all.filter((id) => id !== STRETCH_END);
     expect(order[0]).toBe(LANE_NOISE);
     for (const c of CONDITIONS) expect(order.indexOf(LANE_LOSS(c))).toBeLessThan(order.indexOf(IN_LAP_SHARE_NOISE));
     expect(order.indexOf(IN_LAP_SHARE_NOISE)).toBeLessThan(order.indexOf(IN_LAP_SHARE));

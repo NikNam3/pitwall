@@ -113,6 +113,27 @@ export const PIT_LOSS_ENTRIES: readonly EntryDeclaration[] = withTau([
     teaches: ['race'],
     conditions: [],
   },
+  {
+    // R94: where the pit-exit stretch ends (math §2.4, `outLapRemainderMs`), learned from every pit exit a session shows
+    key: 'pit-loss.stretchEnd',
+    type: 'track',
+    owner: 'pit-loss',
+    estimator: 'pit-loss.stretch-end',
+    unit: 'share',
+    range: [0, 1],
+    scope: 'each',
+    declared: {
+      file: 'track',
+      field: 'defaults.pitStretchEndFraction',
+      spread: 0.03,
+      from: { kind: 'file', note: 'track file `defaults.pitStretchEndFraction`: the share of the out-lap before its first mini-sector boundary after pit exit, measured outside pitwall from recordings (R94)' },
+      otherwise: { value: known(0.1, 0), spread: 0.08, from: { kind: 'research', note: 'research seed: the timing line lies in the pit lane, the exit shortly after it (R94)' } },
+    },
+    kind: 1,
+    between: true,
+    teaches: ['race', 'practice', 'qualifying'],
+    conditions: [],
+  },
 ]);
 
 /** R85 (run5 revision §3): a file value is an input like a rating, kept as filed; its `fileCorrection` starts neutral. */
@@ -125,4 +146,5 @@ export const PIT_LOSS_NEUTRAL: NeutralValues = neutralWithTau(PIT_LOSS_ENTRIES, 
   'pit-loss.laneMs.sc': FILE_STATED,
   'pit-loss.inLapShare': FILE_STATED,
   'pit-loss.inLapShare.noise': { value: 0.25, spread: 0.25, note: 'the middle of the range' },
+  'pit-loss.stretchEnd': FILE_STATED,
 });

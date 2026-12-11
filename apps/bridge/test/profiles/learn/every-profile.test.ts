@@ -93,8 +93,12 @@ describe("R85's file parent in the chain: a filed track's parent is its file val
     conditions: [],
   };
   const est = () => withParents(toy({ id: `toy-${key}`, key, who: 'track', log: [] }), key, { track: { file: true }, trackPopulation: null });
-  /** The declared defaults: `EMPTY`'s file value `file` (± the declared 80), the population's 400 ± 200, the layer's planted values. */
-  const declaredWith = (file: number | null): ReadValue => {
+  /** A value the track file states (its source naming the file, R85, ruling Q4 a). */
+  const filed = (value: number, total: number): ProfileValue => pv(value, total, total, { source: { kind: 'declared', from: 'track file', file: 'track' } });
+  /** `EMPTY`'s declared value: its file's `value`, none (`null`), or a known value no file states (an entry's `otherwise`, R94). */
+  type Declared = number | null | { otherwise: number };
+  /** The declared defaults: `EMPTY`'s (`Declared`, ± the declared 80), the population's 400 ± 200, the layer's planted values. */
+  const declaredWith = (file: Declared): ReadValue => {
     const base = declaredOf(withGenerated([decl]), {
       [ref(POP, key)]: pv(400, 200),
       [ref(POP, `${key}.tauBetween`)]: pv(60, 0),
@@ -102,13 +106,16 @@ describe("R85's file parent in the chain: a filed track's parent is its file val
       [ref(POP, `${key}.fileTauBetween`)]: pv(15, 0),
     });
     return (profile, k) => {
-      if (profile === EMPTY && k === key) return file === null ? { ...pv(0, 80), value: { known: false, reason: 'notApplicable' } } : pv(file, 80);
-      if (profile === TRACK && k === key) return pv(300, 80);
+      if (profile === EMPTY && k === key) {
+        if (file === null) return { ...pv(0, 80), value: { known: false, reason: 'notApplicable' } };
+        return typeof file === 'number' ? filed(file, 80) : pv(file.otherwise, 80, 80, { source: { kind: 'declared', from: 'research: toy otherwise' } });
+      }
+      if (profile === TRACK && k === key) return filed(300, 80);
       return base(profile, k);
     };
   };
   const sessions = [1, 2].map((uid) => toySession({ uid, kind: 'race', slots: one(6, 380, 2) }));
-  const runWith = (file: number | null) => runChain(chainInput({ estimators: [est()], sessions, entries: [decl], declared: declaredWith(file), profiles: [TRACK, EMPTY, POP] }));
+  const runWith = (file: Declared) => runChain(chainInput({ estimators: [est()], sessions, entries: [decl], declared: declaredWith(file), profiles: [TRACK, EMPTY, POP] }));
 
   it('a filed track without data: its file value × fileCorrection ± √(fileTauBetween² + (file · correction.total)²), noData', () => {
     const result = runWith(240);
@@ -135,6 +142,22 @@ describe("R85's file parent in the chain: a filed track's parent is its file val
     const pop = valueOf(result, POP, key) ?? pv(400, 200);
     expect(num(v)).toBeCloseTo(num(pop), 6);
     expect(v?.total).toBeCloseTo(Math.hypot(60, pop.total), 6);
+  });
+
+  it("a track whose declared value no file states (its entry's otherwise, R94): the population's path, as a track whose file lacks it (ruling Q4 a)", () => {
+    const result = runWith({ otherwise: 240 });
+    const v = valueOf(result, EMPTY, key);
+    expect(v).toBeDefined();
+    expect(result.noData).toContain(`${EMPTY}|${key}`);
+    const pop = valueOf(result, POP, key) ?? pv(400, 200);
+    expect(num(v)).toBeCloseTo(num(pop), 6);
+    expect(v?.total).toBeCloseTo(Math.hypot(60, pop.total), 6);
+    // it rests on no file value: its provenance records none of it
+    expect(Object.keys(v?.source.kind === 'learned' ? v.source.used : {})).not.toContain(ref(EMPTY, key));
+    // and equals the unfiled track's value exactly
+    const unfiled = valueOf(runWith(null), EMPTY, key);
+    expect(num(v)).toBeCloseTo(num(unfiled), 9);
+    expect(v?.total).toBeCloseTo(unfiled?.total ?? NaN, 9);
   });
 });
 

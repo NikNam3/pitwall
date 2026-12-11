@@ -20,9 +20,53 @@ import {
   type Span,
   type ValueRef,
 } from '@pitwall/domain';
-import type { BasisContext, DeepReadonly, EngineView, Estimator, EstimatorId, Observation, ProfileValues, ReadValue, SessionSlice, StoredSession } from '@pitwall/engine/readers';
+import type {
+  BasisContext,
+  Calculator,
+  DeepReadonly,
+  EngineView,
+  Estimator,
+  EstimatorId,
+  IncrementalCalculator,
+  Observation,
+  ProfileValues,
+  QuickCalculator,
+  ReadValue,
+  SessionSlice,
+  StoredSession,
+} from '@pitwall/engine/readers';
 import { engineView, history, lap } from '../../../../../test-support/builders/index.ts';
 import { pv } from '../../../../engine/test/support/profile-values.ts';
+
+/**
+ * A calculator's output computed from scratch on `view` (C31.3): an incremental one's `init` over the projection, then
+ * its `output`; a quick one's `compute`. How a test without a run reads a refined calculator's output.
+ */
+export function fromScratch<Out>(calc: QuickCalculator<Out> | IncrementalCalculator<unknown, Out>, view: EngineView): Out;
+export function fromScratch(calc: Calculator, view: EngineView): unknown;
+export function fromScratch(calc: Calculator, view: EngineView): unknown {
+  return calc.kind === 'quick' ? calc.compute(view) : calc.output(calc.init(view), view);
+}
+
+/**
+ * A run's passes of `calc` over `views` (in frame order, each view's delta from the one before) as the scheduler makes
+ * them, for a budget: an incremental calculator's accumulator is made by `init` on `before` when this is called (so
+ * outside the timer), each pass folds its view's delta (`update`) and gives its `output`; a quick one computes each view.
+ */
+export function passesFrom(calc: Calculator, before: EngineView, views: readonly EngineView[]): () => void {
+  if (calc.kind === 'quick') {
+    return () => {
+      for (const v of views) calc.compute(v);
+    };
+  }
+  let acc = calc.init(before);
+  return () => {
+    for (const v of views) {
+      acc = calc.update(acc, v.delta, v);
+      calc.output(acc, v);
+    }
+  };
+}
 
 /** The ν the tests record with every learned value and τ (R25a): large, so the Student-t is the normal to 0.1 %. */
 export const NU_NORMAL = 1000;

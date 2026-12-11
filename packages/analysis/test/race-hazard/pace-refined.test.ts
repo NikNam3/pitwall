@@ -13,7 +13,7 @@ import * as refinedModule from '../../src/race-hazard/refined.ts';
 import { RACE_HAZARD_REFINED, raceHazardRefinedCalculator, type RaceHazardRefined } from '../../src/race-hazard/refined.ts';
 import { engineView } from '../../../../test-support/builders/index.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
-import { learned, NU_NORMAL } from '../shared/refine/support.ts';
+import { fromScratch, learned, NU_NORMAL } from '../shared/refine/support.ts';
 import { pick } from './estimator-support.ts';
 import { GREEN_BEFORE, LEVELS_ID, levelsOutputs, PACE, PACE_IDS, PACE_KEYS, paceRace, paceValues, PLANTED, TRACK_POPULATION, type Pace, type PaceId } from './pace-support.ts';
 
@@ -79,7 +79,7 @@ const refined = (view: EngineView): DeepReadonly<RaceHazardRefined> => {
   for (const e of RACE_HAZARD_ESTIMATORS) {
     const round = (EXPORTED.get(roundId(e.id)) ?? roundCalculator(e)).compute({ ...view, outputs });
     outputs = new Map([...outputs, [roundId(e.id), round]]);
-    const live = (EXPORTED.get(refinedId(e.id)) ?? refinedCalculator(e, { live: ['laps'] })).compute({ ...view, outputs });
+    const live = fromScratch(EXPORTED.get(refinedId(e.id)) ?? refinedCalculator(e, { live: ['laps'] }), { ...view, outputs });
     outputs = new Map([...outputs, [refinedId(e.id), live]]);
   }
   const out = raceHazardRefinedCalculator.compute({ ...view, outputs });
@@ -188,14 +188,14 @@ describe('R83 in a run: the round and refined calculators (C62a "In a run")', ()
       // what it reads upstream: sc-delta reads sc-pace's outputs
       for (const up of RACE_HAZARD_ESTIMATORS.slice(0, RACE_HAZARD_ESTIMATORS.indexOf(e))) {
         outputs = new Map([...outputs, [roundId(up.id), registered(roundId(up.id)).compute({ ...view, outputs })]]);
-        outputs = new Map([...outputs, [refinedId(up.id), registered(refinedId(up.id)).compute({ ...view, outputs })]]);
+        outputs = new Map([...outputs, [refinedId(up.id), fromScratch(registered(refinedId(up.id)), { ...view, outputs })]]);
       }
       const round = registered(roundId(e.id));
       const roundOut = round.compute(guardedView({ ...view, outputs }, round.reads, { unit: round.id })) as { known: boolean };
       expect(roundOut.known, round.id).toBe(true);
       outputs = new Map([...outputs, [round.id, roundOut]]);
       const calc = registered(refinedId(e.id));
-      expect((calc.compute(guardedView({ ...view, outputs }, calc.reads, { unit: calc.id })) as { known: boolean }).known, calc.id).toBe(true);
+      expect((fromScratch(calc, guardedView({ ...view, outputs }, calc.reads, { unit: calc.id })) as { known: boolean }).known, calc.id).toBe(true);
     }
   });
 });

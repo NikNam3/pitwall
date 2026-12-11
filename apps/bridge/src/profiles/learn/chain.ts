@@ -29,6 +29,7 @@ import {
   termMembers,
   termVariance,
   ZERO_POINTS,
+  fileStatedNumber,
   type LapState,
   type RoundObservation,
   type TermSlot,
@@ -205,7 +206,8 @@ const numOf = (v: ProfileValue | undefined): number | undefined => (v?.value.kno
  * - `{ zeroPoint }`: the zero point's exact value ± τ_b;
  * - `{ rating }` (an AI driver): the shared `aiRatingDefault` β · (r − r_ref) ± √(τ_b² + ((r − r_ref) · β.total)²); unrated,
  *   the AI driver population's value of the key ± √(τ_b² + (sd · β)² + its total²);
- * - `{ file }` (R85's file layer, run5 revision §3): the profile's file value F (its declared default, `declared`)
+ * - `{ file }` (R85's file layer, run5 revision §3): the profile's file value F (its declared default, `declared`, where
+ *   its source names the file: `fileStatedNumber`, ruling Q4 a)
  *   corrected by `tauHolder`'s `<key>.fileCorrection` c ± `<key>.fileTauBetween` f_b: a `factor` correction
  *   F · c ± √(f_b² + (F · c.total)²), a `logOdds` one p = expit(logit(F) + c) ± √(f_b² + (p(1 − p) · c.total)²); no
  *   file value: `tauHolder`'s value of the key as a key in a profile.
@@ -260,7 +262,7 @@ function parentPrior(
     return { mean: a, sd: Math.hypot(tb, sd * b, pop.total), own: Math.hypot(tb, sd * b), sensitivities: { [refOf(RATING_PARENT.holder, key)]: 1 } };
   }
   if ('file' in ref) {
-    const f = numOf(declared(profile, key));
+    const f = fileStatedNumber(declared(profile, key));
     if (f === undefined) return inProfile(tauHolder, key);
     const corrKey = `${key}.fileCorrection`;
     const corr = read(tauHolder, corrKey);
@@ -280,7 +282,7 @@ function parentPrior(
   return inProfile(ref.profile === 'self' ? profile : ref.profile, ref.key);
 }
 
-/** Whether `e`'s value of `profile`'s `key` rests on its file value (R85: a file parent, the profile's file holding it). */
+/** Whether `e`'s value of `profile`'s `key` rests on its file value (R85: a file parent, the profile's file stating it, ruling Q4 a). */
 const restsOnFile = (e: Estimator<unknown>, root: EntryKey, profile: ProfileId, key: EntryKey, declared: ReadValue): boolean => {
   let ref;
   try {
@@ -288,7 +290,7 @@ const restsOnFile = (e: Estimator<unknown>, root: EntryKey, profile: ProfileId, 
   } catch {
     return false;
   }
-  return ref !== undefined && ref !== null && 'file' in ref && numOf(declared(profile, key)) !== undefined;
+  return ref !== undefined && ref !== null && 'file' in ref && fileStatedNumber(declared(profile, key)) !== undefined;
 };
 
 /** The population that holds a per-setting entry's `raceLengthBetween` and τ spreads in this stage (review N3). */

@@ -8,7 +8,7 @@ import { carId, carLocationSpans, MINI_SECTORS, type CarId, type LapRecord, type
 import type { MembershipSource } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { crossings, history, lap } from '../../../../../test-support/builders/index.ts';
-import { pitExitBoundaryOf } from '../../../src/shared/pit-stretch/exit-boundary.ts';
+import { exitBoundaryOf, pitExitBoundaryOf, pitExitsOf } from '../../../src/shared/pit-stretch/exit-boundary.ts';
 
 const LAP_MS = 100_000;
 const SEG_MS = LAP_MS / MINI_SECTORS;
@@ -101,5 +101,68 @@ describe('pitExitBoundaryOf', () => {
     const source = sourceOf(outLapCrossings(carId(0)), [location(carId(0), 'pitLane', ENTRY, OUT_START - 1)]);
     expect(pitExitBoundaryOf(source, stop).known).toBe(false);
     expect(pitExitBoundaryOf(sourceOf(outLapCrossings(carId(0)), []), stop).known).toBe(false);
+  });
+});
+
+// Simulator switch Task J (R94; C43): the boundary of any out-lap that leaves the pit lane, a race stop's and a practice
+// or qualifying garage out-lap's alike, through one owner (`exitBoundaryOf`) that `pitExitBoundaryOf` calls; the exits a
+// session shows (`pitExitsOf`) from the car-location spans. Car 0 stops (track → pit lane → track); car 1 leaves the
+// garage on the same lap number (garage → pit lane → track), its out-lap timed as car 0's, so both leave the pit lane at
+// the same point of the lap; car 2 leaves the garage and returns to it without leaving the pit lane.
+describe('exitBoundaryOf: any out-lap that leaves the pit lane (R94)', () => {
+  const STOPPER = carId(0);
+  const GARAGE = carId(1);
+  const STAYS = carId(2);
+  const EXIT = OUT_START + 7.5 * SEG_MS;
+  /** Cars 1 and 2 sit in the garage after their clean laps (laps 1–3) until they drive into the pit lane, shortly before their out-lap starts. */
+  const PARKED = 4 * LAP_MS;
+  const LEAVES = OUT_START - 2_000;
+  const END = OUT_START + 3 * LAP_MS;
+
+  const source = sourceOf(
+    [...outLapCrossings(STOPPER), ...outLapCrossings(GARAGE), ...outLapCrossings(STAYS)],
+    [
+      location(STOPPER, 'track', 0, ENTRY, 0),
+      location(STOPPER, 'pitLane', ENTRY, EXIT, 1),
+      location(STOPPER, 'track', EXIT, END, 2),
+      location(GARAGE, 'garage', PARKED, LEAVES, 0),
+      location(GARAGE, 'pitLane', LEAVES, EXIT, 1),
+      location(GARAGE, 'track', EXIT, END, 2),
+      // car 2 runs its whole out-lap in the pit lane and goes back into the garage
+      location(STAYS, 'garage', PARKED, LEAVES, 0),
+      location(STAYS, 'pitLane', LEAVES, OUT_START + LAP_MS + 1, 1),
+      location(STAYS, 'garage', OUT_START + LAP_MS + 1, END, 2),
+    ],
+  );
+
+  it("a race stop's out-lap and a garage out-lap leaving the pit lane at the same point give the same share", () => {
+    const stopShare = valueOf(exitBoundaryOf(source, { carId: STOPPER, lap: OUT_LAP }));
+    expect(stopShare).toBeCloseTo(8 / MINI_SECTORS, 12);
+    expect(valueOf(exitBoundaryOf(source, { carId: GARAGE, lap: OUT_LAP }))).toBeCloseTo(stopShare, 12);
+  });
+
+  it('an out-lap that never leaves the pit lane gives none (C3)', () => {
+    expect(exitBoundaryOf(source, { carId: STAYS, lap: OUT_LAP }).known).toBe(false);
+  });
+
+  it('pitExitBoundaryOf of a stop equals the generalised boundary of its out-lap', () => {
+    expect(pitExitBoundaryOf(source, stop)).toEqual(exitBoundaryOf(source, { carId: STOPPER, lap: IN_LAP + 1 }));
+    // also where it is unknown
+    const noLane = sourceOf(outLapCrossings(STOPPER), []);
+    expect(pitExitBoundaryOf(noLane, stop)).toEqual(exitBoundaryOf(noLane, { carId: STOPPER, lap: IN_LAP + 1 }));
+  });
+
+  it('the exits the session shows: the stop and the garage out-lap, each by its car and out-lap; none for the car that stays in the pit lane', () => {
+    const exits = pitExitsOf(source);
+    expect(exits).toEqual(expect.arrayContaining([
+      { carId: STOPPER, lap: OUT_LAP },
+      { carId: GARAGE, lap: OUT_LAP },
+    ]));
+    expect(exits.filter((e) => e.carId === STAYS)).toEqual([]);
+    expect(exits).toHaveLength(2);
+  });
+
+  it('no car-location span leaves the pit lane: no exit', () => {
+    expect(pitExitsOf(sourceOf(outLapCrossings(STOPPER), []))).toEqual([]);
   });
 });

@@ -11,6 +11,7 @@ import type { EstimatorCtx, ProfileValues, ReadValue } from '@pitwall/engine/rea
 import { describe, expect, it } from 'vitest';
 import { createRng } from '../../../engine/src/util/rng.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
+import { fileLayerOf } from '../../src/pit-loss/file-layer.ts';
 import { estimatorOf, gauss, IN_LAP_SHARE, LANE_LOSS, laneKey, laneNoiseValues, merged, populationValues, raceSlice, SHARE_KEY, SHARE_NOISE_KEY, type PlantedStop } from './support.ts';
 
 const CTX: EstimatorCtx = { config: {}, hyper: LEARN_HYPER_DEFAULTS };
@@ -50,12 +51,22 @@ const races = (tracks: readonly { track: ProfileId; lane: number }[], seed: numb
 
 /** The values the estimate reads (the population's catalogue values, every track's lane noise) and its prior (plus the tracks' file values). */
 const READ: ProfileValues = merged({ [POP]: populationValues(LANE_LOSS('green'), { value: 17_000, spread: 3000 }) }, laneNoiseValues(300));
-const priorWith = (files: readonly { track: ProfileId; file: number | null }[]): ReadValue => {
-  const values = merged(READ, Object.fromEntries(files.flatMap(({ track, file }) => (file === null ? [] : [[track, { [KEY]: pv(file, 1000) }]]))));
+/** A value the track file states, as the snapshot resolves it: its source names the file (R85: only a file's value takes the file layer, ruling Q4 a). */
+const filedValue = (value: number, total: number): ProfileValue => pv(value, total, total, { source: { kind: 'declared', from: 'track file', file: 'track' } });
+/** A declared value no file states (an entry's `otherwise`, R94): known, its source naming no file. */
+const otherwiseValue = (value: number, total: number): ProfileValue => pv(value, total, total, { source: { kind: 'declared', from: 'research: otherwise' } });
+
+/** A track's declared value: its file's (a number), none (`null`), or a known value no file states (`{ otherwise }`). */
+type Declared = number | null | { otherwise: number };
+const priorWith = (files: readonly { track: ProfileId; file: Declared }[]): ReadValue => {
+  const values = merged(
+    READ,
+    Object.fromEntries(files.flatMap(({ track, file }) => (file === null ? [] : [[track, { [KEY]: typeof file === 'number' ? filedValue(file, 1000) : otherwiseValue(file.otherwise, 1000) }]]))),
+  );
   return lookup(values);
 };
 
-const estimate = (sessions: ReturnType<typeof races>, files: readonly { track: ProfileId; file: number | null }[], extra: readonly ReturnType<typeof raceSlice>[] = []) => {
+const estimate = (sessions: ReturnType<typeof races>, files: readonly { track: ProfileId; file: Declared }[], extra: readonly ReturnType<typeof raceSlice>[] = []) => {
   const e = estimatorOf(LANE_LOSS('green'));
   const stat = [...sessions, ...extra].reduce((acc, s) => e.combine(acc, e.measure(s, CTX)), e.empty);
   return e.estimate(stat, priorWith(files), lookup(READ), CTX);
@@ -101,11 +112,27 @@ describe('the file layer in pit-loss.lane-loss-green (R85)', () => {
     expect(v?.total).toBeCloseTo(Math.hypot(tb, pop.total), 3);
   });
 
+  it("a track whose declared value no file states (an entry's otherwise, R94): no filed track, the population's path; it never moves the correction (ruling Q4 a)", () => {
+    const layer = fileLayerOf(KEY, ['track:3', 'track:8'], () => new Map(), priorWith([{ track: 'track:3', file: 14_000 }, { track: 'track:8', file: { otherwise: 25_000 } }]), CTX);
+    expect(layer.filed('track:3')).toEqual({ file: 14_000 });
+    expect(layer.filed('track:8')).toBeUndefined();
+    // in the estimate: as a track whose file lacks the value
+    const unfiled: ProfileId = 'track:8';
+    const withIt = estimate(planted, [...FILED, { track: unfiled, file: { otherwise: 25_000 } }], races([{ track: unfiled, lane: 30_000 }], 8502));
+    const without = estimate(planted, FILED);
+    expect(num(withIt[POP]?.[CORRECTION])).toBeCloseTo(num(without[POP]?.[CORRECTION]), 6);
+    const asOtherwise = estimate(planted, [...FILED, { track: 'track:9', file: { otherwise: 25_000 } }], [noData('track:9')]);
+    const asNone = estimate(planted, [...FILED, { track: 'track:9', file: null }], [noData('track:9')]);
+    const v = asOtherwise['track:9']?.[KEY];
+    expect(num(v)).toBeCloseTo(num(asNone['track:9']?.[KEY]), 6);
+    expect(v?.total).toBeCloseTo(asNone['track:9']?.[KEY]?.total ?? NaN, 6);
+  });
+
   it("from neutral: the file values kept, the correction started at 1 ± 0.375, the planted 1.2× is still found", () => {
     const neutral = merged(READ, { [POP]: { [CORRECTION]: pv(1, 0.375) } });
     const e = estimatorOf(LANE_LOSS('green'));
     const stat = planted.reduce((acc, s) => e.combine(acc, e.measure(s, CTX)), e.empty);
-    const files = merged(neutral, Object.fromEntries(FILED.map((t) => [t.track, { [KEY]: pv(t.file, 1000) }])));
+    const files = merged(neutral, Object.fromEntries(FILED.map((t) => [t.track, { [KEY]: filedValue(t.file, 1000) }])));
     const out = e.estimate(stat, lookup(files), lookup(neutral), CTX);
     expect(Math.abs(num(out[POP]?.[CORRECTION]) - PLANTED_CORRECTION)).toBeLessThan(0.05);
   });
@@ -133,7 +160,7 @@ describe('the file layer in pit-loss.in-lap-share: an added log-odds (R85)', () 
       { [POP]: { ...populationValues(IN_LAP_SHARE, { value: 0.4, spread: 0.2 }), ...populationValues(LANE_LOSS('green'), { value: 17_000, spread: 3000 }) } },
       Object.fromEntries(TRACKS.map((track) => [track, { [KEY]: pv(17_000, 300), [SHARE_NOISE_KEY]: pv(0.02, 0.002) }])),
     );
-    const prior = merged(read, Object.fromEntries(TRACKS.map((track, t) => [track, { [SHARE_KEY]: pv(FILES[t] as number, 0.25) }])));
+    const prior = merged(read, Object.fromEntries(TRACKS.map((track, t) => [track, { [SHARE_KEY]: filedValue(FILES[t] as number, 0.25) }])));
     const out = e.estimate(stat, lookup(prior), lookup(read), CTX);
     const c = out[POP]?.[`${SHARE_KEY}.fileCorrection`];
     expect(c, 'the population holds the share\'s fileCorrection').toBeDefined();

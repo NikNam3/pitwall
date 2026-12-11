@@ -328,7 +328,7 @@ describe('crossover calculator', () => {
     expect(() => calc.compute(view([...DRY_REF_LAPS(), OUR_LAP_12(), L(7, 12, 97_000, 'inter')], { spans: [neutralisation()] }))).not.toThrow();
   });
 
-  it('holds its behaviour table (C44): session-phase-race suspended excluded, every other kind {}; weekend-phase race computed, the rest notApplicable', async () => {
+  it('holds its behaviour table (C44): session-phase-race suspended excluded, every other kind {}; weekend-phase race computed, the rest notApplicable; the whole stop by driver role and pit exit', async () => {
     // `pending` is no weekend-phase kind (no span yet, C14): it has no row and reads as the race (row 11)
     const index = (await import('../../src/crossover/index.ts')) as Record<string, unknown>;
     const kinds = SPAN_DECLARATIONS.find((d) => d.machine === 'session-phase-race')!.kinds;
@@ -341,6 +341,10 @@ describe('crossover calculator', () => {
         qualifying: { isRace: false, notApplicable: true },
         none: { isRace: false, notApplicable: true },
       },
+      // the payback's whole stop (simulator switch Task F): the stop of the car's driver role (C62c), and a crossing in
+      // the pit lane or the garage lies before pit exit
+      'car-driver': { ai: { stopRole: 'aiDriver' }, human: { stopRole: 'humanDriver' } },
+      'car-location': { track: {}, pitLane: { pitExit: true }, garage: { pitExit: true } },
     });
   });
 

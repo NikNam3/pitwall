@@ -1,6 +1,8 @@
 // `crossover` (spec 3.4, B8, B9): for each of our cars, the field's green-lap medians per tyre type and lap number, the
 // dry reference, the 110 % line, our %, the first car on another type faster than us in a sector, and the laps a switch
-// takes to pay back. Quick (C31). Race only (C14): in every other weekend phase every field is `notApplicable`.
+// takes to pay back: our whole green stop (simulator switch Task F; C43: `stop-cost`'s values through `stopLapsMs`
+// against the green laps) over the lap gain. Quick (C31). Race only (C14): in every other weekend phase every field is
+// `notApplicable`.
 import {
   currentLaps,
   known,
@@ -10,17 +12,19 @@ import {
   type CarId,
   type Crossover,
   type CrossoverLap,
+  type EstimateSource,
   type FirstFaster,
   type Known,
   type LapRecord,
   type Ms,
-  type PitLosses,
+  type NoiseCompound,
   type TrackWetness,
   type TyreType,
 } from '@pitwall/domain';
 import { membershipOf, openSpansOf, type DeepReadonly, type EngineView, type QuickCalculator } from '@pitwall/engine/readers';
 import { isPaceLap, LAP_CLASSES_CONFIG, type LapClassOptions } from '../lap-classes/index.ts';
-import { PIT_LOSS } from '../pit-loss/index.ts';
+import { laneSourceOf, laneSourceReads } from '../pit-loss/lane-source.ts';
+import { noiseCompound, stretchEndFractionOf, wholeStopReads, wholeStopsOf } from '../pit-loss/whole-stop.ts';
 import { TRACK_WETNESS } from '../track-wetness/index.ts';
 import { behaviourFor } from '../shared/behaviour.ts';
 import { median } from '../shared/stats.ts';
@@ -106,10 +110,30 @@ function byLapOf(green: readonly TypedLap[], minCars: number): CrossoverLap[] {
     }));
 }
 
-/** A type's latest known median: the one of the highest lap number that has it. */
-function latestMedianOf(byLap: readonly CrossoverLap[], type: TyreType): Known<Ms> | undefined {
-  for (const row of [...byLap].reverse()) if (row.medianMs[type].known) return row.medianMs[type];
+/** A type's latest known median with its lap number: the one of the highest lap number that has it. */
+function latestMedianOf(byLap: readonly CrossoverLap[], type: TyreType): { lapNumber: number; medianMs: Extract<Known<Ms>, { known: true }> } | undefined {
+  for (const row of [...byLap].reverse()) {
+    const m = row.medianMs[type];
+    if (m.known) return { lapNumber: row.lapNumber, medianMs: m };
+  }
   return undefined;
+}
+
+/**
+ * The compound a switch to `type` fits (the whole stop's new set): the compound most of the type's green laps of lap
+ * `lapNumber` (the ones its median is of) ran, the first of them in completion order on a tie; an inter or wet type is
+ * its own compound.
+ */
+function targetCompoundOf(green: readonly TypedLap[], type: TyreType, lapNumber: number): NoiseCompound | undefined {
+  const counts = new Map<NoiseCompound, number>();
+  for (const { lap, type: t } of green) {
+    if (t !== type || lap.lapNumber !== lapNumber) continue;
+    const c = noiseCompound(lap.visualCompound);
+    if (c !== undefined) counts.set(c, (counts.get(c) ?? 0) + 1);
+  }
+  let best: NoiseCompound | undefined;
+  for (const [c, n] of counts) if (best === undefined || n > (counts.get(best) ?? 0)) best = c;
+  return best;
 }
 
 /**
@@ -133,7 +157,7 @@ function firstFasterOf(car: CarId, ourType: TyreType, green: readonly TypedLap[]
 }
 
 /** Our car's crossover from the session's green laps and medians. */
-function crossoverOf(view: EngineView, car: CarId, green: readonly TypedLap[], byLap: CrossoverLap[], dryRefMs: Known<Ms>, line110: number): Crossover {
+function crossoverOf(view: EngineView, car: CarId, green: readonly TypedLap[], byLap: CrossoverLap[], dryRefMs: Known<Ms>, line110: number, payback: PaybackCtx): Crossover {
   const ownLaps = currentLaps(view.history.laps as LapRecord[])
     .filter((l) => l.carId === car)
     .sort(byCompletion);
@@ -158,31 +182,38 @@ function crossoverOf(view: EngineView, car: CarId, green: readonly TypedLap[], b
 
   const firstFaster: Known<FirstFaster> = ourType.known ? firstFasterOf(car, ourType.value, green) : unknown('insufficientData');
 
-  return { ourType, byLap, dryRefMs, line110Ms, ourPct, firstFaster, payback: paybackOf(view, ourType, latest, byLap) };
+  return { ourType, byLap, dryRefMs, line110Ms, ourPct, firstFaster, payback: paybackOf(car, ourType, latest, green, byLap, payback) };
 }
 
-/** Green pit loss over (our latest green lap − the fastest other type's latest median); `notApplicable` if none is faster. */
-function paybackOf(view: EngineView, ourType: Known<TyreType>, latest: Lap | undefined, byLap: readonly CrossoverLap[]): Crossover['payback'] {
+/** What the payback reads besides the laps: our cars' whole green stops and the stretch's end, each read once a frame. */
+type PaybackCtx = { wholeStop: ReturnType<typeof wholeStopsOf>; stretchEnd: () => Known<number>; source: () => EstimateSource };
+
+/**
+ * Our whole green stop onto the faster type (simulator switch Task F; ruling Q1 b; C43: `stop-cost`'s values through
+ * `stopLapsMs` against the green laps, its new set a fresh one of the target compound) over (our latest green lap − the
+ * fastest other type's latest median); its source the green lane value's (review A15). `notApplicable` if none is faster.
+ */
+function paybackOf(car: CarId, ourType: Known<TyreType>, latest: Lap | undefined, green: readonly TypedLap[], byLap: readonly CrossoverLap[], ctx: PaybackCtx): Crossover['payback'] {
   if (!ourType.known || latest === undefined) return unknown('insufficientData');
-  let fastest: Known<Ms> | undefined;
+  let fastest: { type: TyreType; lapNumber: number; medianMs: Extract<Known<Ms>, { known: true }> } | undefined;
   for (const type of TYPES) {
     if (type === ourType.value) continue;
     const m = latestMedianOf(byLap, type);
-    if (m?.known && (fastest === undefined || (fastest.known && m.value < fastest.value))) fastest = m;
+    if (m !== undefined && (fastest === undefined || m.medianMs.value < fastest.medianMs.value)) fastest = { type, ...m };
   }
-  if (fastest === undefined || !fastest.known || fastest.value >= latest.lapTimeMs) return unknown('notApplicable');
-  const losses = view.outputs.get(PIT_LOSS) as PitLosses | undefined;
-  if (losses === undefined) return unknown('insufficientData');
-  const { lossMs, source } = losses.conditions.green;
+  if (fastest === undefined || fastest.medianMs.value >= latest.lapTimeMs) return unknown('notApplicable');
+  const compound = targetCompoundOf(green, fastest.type, fastest.lapNumber);
+  if (compound === undefined) return unknown('insufficientData');
+  const lossMs = ctx.wholeStop(car, compound, ctx.stretchEnd());
   if (!lossMs.known) return lossMs;
-  const at = Math.max(lossMs.at, latest.completedAt, fastest.at);
-  return known({ laps: lossMs.value / (latest.lapTimeMs - fastest.value), lossSource: source }, at);
+  const at = Math.max(lossMs.at, latest.completedAt, fastest.medianMs.at);
+  return known({ laps: lossMs.value / (latest.lapTimeMs - fastest.medianMs.value), lossSource: ctx.source() }, at);
 }
 
 export const crossoverCalculator: QuickCalculator<CrossoverOutput> = {
   id: CROSSOVER,
   kind: 'quick',
-  reads: ['laps', 'identity', { calculator: PIT_LOSS }, { calculator: TRACK_WETNESS }, 'spans:weekend-phase', 'spans:session-phase-race'],
+  reads: ['laps', 'identity', ...wholeStopReads, ...laneSourceReads, { calculator: TRACK_WETNESS }, 'spans:weekend-phase', 'spans:session-phase-race'],
   cadence: 'frame',
   compute: (view): CrossoverOutput => {
     // the session's row (the weekend phase), over the grid's (C14: a pending phase reads as the race)
@@ -202,7 +233,15 @@ export const crossoverCalculator: QuickCalculator<CrossoverOutput> = {
     const byLap = byLapOf(green, minCars);
     // the one dry reference is track-wetness's (O3, B3); without its output there is none yet (C3)
     const dryRefMs = (view.outputs.get(TRACK_WETNESS) as DeepReadonly<TrackWetness> | undefined)?.dryRefMs ?? unknown('insufficientData');
-    for (const car of cars) out[car] = crossoverOf(view, car, green, byLap, dryRefMs, line110);
+    // the whole stop's parts, each read once a frame and only when a payback needs them
+    let stretchEnd: Known<number> | undefined;
+    let source: EstimateSource | undefined;
+    const payback: PaybackCtx = {
+      wholeStop: wholeStopsOf(view),
+      stretchEnd: () => (stretchEnd ??= stretchEndFractionOf(view)),
+      source: () => (source ??= laneSourceOf(view, 'green')),
+    };
+    for (const car of cars) out[car] = crossoverOf(view, car, green, byLap, dryRefMs, line110, payback);
     return out;
   },
 };

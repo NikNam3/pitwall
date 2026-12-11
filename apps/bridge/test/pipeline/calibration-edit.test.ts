@@ -17,8 +17,7 @@ import type { EngineView, QuickCalculator } from '@pitwall/engine';
 import { CalibrationStore } from '../../src/calibration/store.ts';
 import { effectiveConfig } from '../../src/feature-config.ts';
 import { defineFeature, type Feature } from '../../src/features/feature.ts';
-import pitLoss from '../../src/features/pit-loss/register.ts';
-import pitLosses from '../../src/features/pit-losses/register.ts';
+import degradation from '../../src/features/degradation/register.ts';
 import { TopicHub } from '../../src/hub/topic-hub.ts';
 import { PwrecSource } from '../../src/input/pwrec-source.ts';
 import { createLogger } from '../../src/log.ts';
@@ -51,15 +50,19 @@ const recordIndexOf = (file: string): number => (decisionsOf(file) as Array<{ re
 /** The pipeline with the method an edit reaches it through (Task a1). */
 type EditablePipeline = FeedPipeline & { calibrationEdited(setId: string): void };
 
-/** Pit-loss entries told apart by their values; `pit-loss` reads them, so `pitLosses.track` follows the priors. */
-const entries = (greenMs: number): PriorsEntries => ({
-  'pitLoss.ms.green': known(greenMs, toSessionTime(0)),
-  'pitLoss.ms.sc': known(greenMs - 9_000, toSessionTime(0)),
+/**
+ * Degradation entries told apart by their values: keys `degradation` registers through `definePriors` and reads (C62a;
+ * `pit-loss`'s went with the simulator switch, Task F).
+ */
+const KEY = 'degradation.nuMsPerLap.medium';
+const entries = (nuMsPerLap: number): PriorsEntries => ({
+  [KEY]: known(nuMsPerLap, toSessionTime(0)),
+  'degradation.nuMsPerLap.soft': known(nuMsPerLap + 20, toSessionTime(0)),
 });
 /** Two sets on `trackId`: `dry` (the fake's preselection) and `wet`. */
 const setsOn = (trackId: number): FakeSet[] => [
-  { trackId, id: 'dry', name: 'Dry', sources: 3, entries: entries(21_500) },
-  { trackId, id: 'wet', name: 'Wet', sources: 2, entries: entries(24_000) },
+  { trackId, id: 'dry', name: 'Dry', sources: 3, entries: entries(60) },
+  { trackId, id: 'wet', name: 'Wet', sources: 2, entries: entries(80) },
 ];
 
 /** What the probe saw on one frame: the race clock, `view.priors` and the decisions in the projection. */
@@ -93,7 +96,7 @@ type Run = { pipeline: EditablePipeline; seen: Seen[]; hash: string; values: Map
 const HASH_PARAMS = { carId: 0, referenceCarId: 0, reference: { kind: 'leaderAverage' } };
 
 /**
- * Runs `path` through a pipeline of pit-loss, pit-losses and a probe, with one client subscribed, as `topicStreamHash`'s
+ * Runs `path` through a pipeline of degradation and a probe, with one client subscribed, as `topicStreamHash`'s
  * is, to every feed topic once: the hub's clock on the record times, a tick after every record, then the steps due.
  * The client's messages are hashed as `topicStreamHash` hashes them, and every value of each topic is kept.
  */
@@ -138,7 +141,7 @@ async function run(path: string, o: RunOptions = {}): Promise<Run> {
     feedId: F,
     source,
     hub,
-    features: [pitLoss, pitLosses, probe.feature],
+    features: [degradation, probe.feature],
     log,
     ...(o.calibration && ({ calibration: o.calibration } satisfies Partial<FeedPipelineOptions>)),
     ...(o.recorded && ({ recorded: o.recorded } satisfies Partial<FeedPipelineOptions>)),
@@ -183,7 +186,7 @@ describe('an edit of the set in use commits a decision (C62a, C76)', () => {
       steps: [{
         at: EDIT_AT - 1,
         act: (pipeline) => {
-          cal.edit(ZANDVOORT, 'dry', entries(30_000));
+          cal.edit(ZANDVOORT, 'dry', entries(100));
           edited = cal.snapshotNow(ZANDVOORT, 'dry');
           pipeline.calibrationEdited('dry');
         },
@@ -212,13 +215,13 @@ describe('an edit of the set in use commits a decision (C62a, C76)', () => {
 
   it('a replay of a session with an edit decision switches at the same frame as the live run', async () => {
     // the store has moved on since: the replay reads both sidecars, never the store (C38)
-    cal.edit(ZANDVOORT, 'dry', entries(40_000));
+    cal.edit(ZANDVOORT, 'dry', entries(140));
     const replay = await run(live.file!, { recorded: recordingDecisions(live.file!) });
     expect(switchOf(replay.seen)).toBe(switchOf(live.seen));
     expect(replay.seen[switchOf(replay.seen)]?.at).toBe(live.seen[switchOf(live.seen)]?.at);
     expect(replay.seen).toEqual(live.seen);
     // and the whole topic stream equals the live one
-    expect(await topicStreamHash(live.file!, { features: [pitLoss, pitLosses] })).toBe(live.hash);
+    expect(await topicStreamHash(live.file!, { features: [degradation] })).toBe(live.hash);
   }, 60_000);
 });
 
@@ -246,7 +249,7 @@ describe('edits that commit nothing (C62a, ruling R29)', () => {
     const onDry = await run(LAP10, {
       calibration: other.store,
       record: true,
-      steps: [{ at: EDIT_AT - 1, act: (pipeline) => { other.edit(ZANDVOORT, 'wet', entries(33_000)); pipeline.calibrationEdited('wet'); } }],
+      steps: [{ at: EDIT_AT - 1, act: (pipeline) => { other.edit(ZANDVOORT, 'wet', entries(110)); pipeline.calibrationEdited('wet'); } }],
     });
     expectNothingCommitted(onDry, dry);
 
@@ -257,7 +260,7 @@ describe('edits that commit nothing (C62a, ruling R29)', () => {
       record: true,
       steps: [
         { at: EDIT_AT - 1, act: (pipeline) => pipeline.commitDecision(null) },
-        { at: LATER, act: (pipeline) => { cal.edit(ZANDVOORT, 'dry', entries(30_000)); pipeline.calibrationEdited('dry'); } },
+        { at: LATER, act: (pipeline) => { cal.edit(ZANDVOORT, 'dry', entries(100)); pipeline.calibrationEdited('dry'); } },
       ],
     });
     expect(decisionsOf(onDefaults.file!)).toEqual([{ recordIndex: expect.any(Number), decision: { kind: 'calibrationChosen', setId: null, snapshot: null } }]);
@@ -267,7 +270,7 @@ describe('edits that commit nothing (C62a, ruling R29)', () => {
 
     // a feed without a running session: the run above has ended, and a pipeline that never started has none
     const priorsBefore = readJson(priorsSidecar(onDry.file!));
-    other.edit(ZANDVOORT, 'dry', entries(35_000));
+    other.edit(ZANDVOORT, 'dry', entries(120));
     onDry.pipeline.calibrationEdited('dry');
     expect(decisionsOf(onDry.file!)).toEqual([]);
     expect(readJson(priorsSidecar(onDry.file!))).toEqual(priorsBefore);
@@ -300,12 +303,12 @@ describe('a prefer during a session (SP4.3b2 Task 10)', () => {
     };
     const base = { trackId: ZANDVOORT, createdAt: '2026-10-01T20:00:00.000Z', sources: [], preferred: false };
     // `dry` is the run's by 4.1a's rule (the newest use); `wet` is the other set of the track.
-    setFile({ ...base, id: 'dry', name: 'Dry', overrides: { 'pitLoss.ms.green': 21_500 }, lastUsedAt: '2026-10-02T20:00:00.000Z' });
-    setFile({ ...base, id: 'wet', name: 'Wet', overrides: { 'pitLoss.ms.green': 24_000 } });
+    setFile({ ...base, id: 'dry', name: 'Dry', overrides: { [KEY]: 60 }, lastUsedAt: '2026-10-02T20:00:00.000Z' });
+    setFile({ ...base, id: 'wet', name: 'Wet', overrides: { [KEY]: 80 } });
     const store = CalibrationStore.open(dataDir, {
-      features: [pitLoss],
+      features: [degradation],
       repo: { sessionsOnTrack: () => [], newestTrackId: () => null },
-      config: effectiveConfig([pitLoss]),
+      config: effectiveConfig([degradation]),
       hub: { publishGlobal: vi.fn() },
       log,
       rebuild: async () => {},
@@ -348,9 +351,9 @@ describe('a pick before any session on the feed (F5, C73)', () => {
     writeSetFile(dataDir, set(ZANDVOORT, 'dry'));
     writeSetFile(dataDir, set(SINGAPORE, 'wet'));
     const store = CalibrationStore.open(dataDir, {
-      features: [pitLoss],
+      features: [degradation],
       repo: { sessionsOnTrack: () => [], newestTrackId: () => null },
-      config: effectiveConfig([pitLoss]),
+      config: effectiveConfig([degradation]),
       hub: { publishGlobal: vi.fn() },
       log,
       rebuild: async () => {},

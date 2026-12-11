@@ -147,10 +147,11 @@ describe('strategy-overview analysis', () => {
     expect(strategyOverviewCalculator.reads).not.toContainEqual({ calculator: PIT_LOSS });
   });
 
-  it('exports its behaviour table over session-phase-race and car-status (C44)', async () => {
+  it('exports its behaviour table over session-phase-race, car-status, and car-driver and car-location for the whole stop (C44)', async () => {
     const folder = (await loadUnitFolders()).find((f) => f.unit === STRATEGY_OVERVIEW);
     expect(folder?.table).toBeDefined();
-    expect(Object.keys(folder?.table ?? {}).sort()).toEqual(['car-status', 'session-phase-race']);
+    // the loss's whole stop (simulator switch Task F): the stop of the car's driver role (C62c), the pit-exit stretch
+    expect(Object.keys(folder?.table ?? {}).sort()).toEqual(['car-driver', 'car-location', 'car-status', 'session-phase-race']);
   });
 
   it('gives each of our cars an overview with its whole green stop', () => {

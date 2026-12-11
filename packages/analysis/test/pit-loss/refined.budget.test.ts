@@ -8,6 +8,7 @@ import type { EngineView, StoredSession } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { refinedCalculator, roundCalculator, roundId } from '../../src/shared/refine/index.ts';
+import { bestPasses } from '../shared/refine/budget-passes.ts';
 import { basisOf, learned, stored } from '../shared/refine/support.ts';
 import { CONDITIONS, estimatorOf, IN_LAP_SHARE, IN_LAP_SHARE_NOISE, LANE_LOSS, LANE_NOISE, LANE_NOISE_KEY, laneKey, populationValues, SHARE_KEY, SHARE_NOISE_KEY } from './support.ts';
 
@@ -84,9 +85,7 @@ describe('pit-loss refinement budgets', () => {
       const views = frames.map((f) => viewAt(f, new Map([[roundId(id), roundOut]])));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(e, { live: ['pitStops', 'miniSectors'] });
-      const ms = best(() => {
-        for (const v of views) calc.compute(v);
-      }) / views.length;
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, new Map([[roundId(id), roundOut]])), views, PASSES) / views.length;
       console.info(`[pit-loss budget] refined:${id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);

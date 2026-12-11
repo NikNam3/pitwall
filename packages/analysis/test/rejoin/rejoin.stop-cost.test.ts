@@ -63,8 +63,16 @@ describe("rejoin: the loss is the loss to pit exit of our car's stop (review A15
   });
 
   it("a human and an AI car differ by their stop mixtures' means", () => {
-    // the same lane loss for both of our cars; ours (a person) its quick mixture, the teammate (an AI) the default one
-    const out = outputOf({ teammate: TEAMMATE, stops: { [US]: { mixture: PERSON }, [TEAMMATE]: { mixture: MIXTURE } } }, { [US]: 'human', [TEAMMATE]: 'ai' });
+    // one lane loss for both of our cars (every car's: `LOSSES` less `MIXTURE`'s mean); ours (a person) its quick
+    // mixture, the teammate (an AI) the default one: only the mixtures differ
+    const field = rejoinCase().view.live.cars.map((c) => c.id as number);
+    const all = valueOf(stopCosts(field));
+    const person = (cost: StopCost): StopCost => ({ ...cost, stationary: known(PERSON, 0) });
+    const ourCost = all[carId(US)];
+    if (ourCost === undefined) throw new Error('our car has a stop cost');
+    const costs: StopCosts = { ...all, [carId(US)]: { green: person(ourCost.green), vsc: person(ourCost.vsc), sc: person(ourCost.sc) } };
+    for (const c of CONDITIONS) expect(valueOf(costs[carId(US)]![c].laneMs), c).toBe(valueOf(costs[carId(TEAMMATE)]![c].laneMs));
+    const out = calc.compute(withDrivers(rejoinCase({ teammate: TEAMMATE, stopCost: known(costs, 0) }).view, { [US]: 'human', [TEAMMATE]: 'ai' }));
     for (const c of CONDITIONS) {
       const ours = valueOf(conditionOf(out, c, US).lossMs);
       const theirs = valueOf(conditionOf(out, c, TEAMMATE).lossMs);

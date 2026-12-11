@@ -125,12 +125,13 @@ describe('captureMoment', () => {
 describe('captureMoment and the recording\'s sidecars', () => {
   /** The record of LAP10 before which the recorded pick is handed to the run. */
   const PICK_AT = 800;
-  const snapshot = (setId: string, setName: string, greenMs: number): PriorsSnapshot => ({
+  /** A snapshot of keys `degradation` registers through `definePriors` (`pit-loss`'s went with the simulator switch, Task F). */
+  const snapshot = (setId: string, setName: string, nuMsPerLap: number): PriorsSnapshot => ({
     fingerprint: `fp-${setId}`, setId, setName, sources: 2,
-    entries: { 'pitLoss.ms.green': known(greenMs, 0), 'pitLoss.ms.sc': known(greenMs - 9_000, 0) },
+    entries: { 'degradation.nuMsPerLap.medium': known(nuMsPerLap, 0), 'degradation.nuMsPerLap.soft': known(nuMsPerLap + 20, 0) },
   });
-  const dry = snapshot('dry', 'Dry', 21_500);
-  const wet = snapshot('wet', 'Wet', 24_000);
+  const dry = snapshot('dry', 'Dry', 60);
+  const wet = snapshot('wet', 'Wet', 80);
 
   /** A copy of LAP10 with a priors sidecar (the run started on `dry`, picked `wet`) and the pick in its decisions sidecar. */
   function recordingWithPick(): string {

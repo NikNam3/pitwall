@@ -1,7 +1,8 @@
 // `pit-loss`'s refinement (race model Plan 1 F8, Plan 2 E2 on M8; C41, C43, C62a): per estimator M8's round calculator
 // (`round:<id>`, the basis) and refined calculator (`refined:<id>`, this session; live tags the estimator table's row:
-// the stops and the crossings), and `pit-loss-refined`, the one owner of the unit's refined values: the union of the
-// six `refined:<id>` outputs (the lane noise's first, run5 revision §2.4) (M8's `unitRefinedCalculator`); `unknown` without profiles (C3).
+// the stops and the crossings; the stretch end's, R94, the crossings and the car-location spans), and `pit-loss-refined`,
+// the one owner of the unit's refined values: the union of the seven `refined:<id>` outputs (the lane noise's first, run5
+// revision §2.4) (M8's `unitRefinedCalculator`); `unknown` without profiles (C3).
 import type { EntryKey, Known, ProfileId, ProfileValue } from '@pitwall/domain';
 import type { ChangeTag, ChangeTrigger, DeepReadonly, Estimator, QuickCalculator } from '@pitwall/engine/readers';
 import { refinedCalculator, roundCalculator, unitRefinedCalculator, type LiveOutput, type RoundOutput } from '../shared/refine/index.ts';
@@ -46,6 +47,12 @@ export const pitLossInLapShareNoiseRefinedCalculator = refined('pit-loss.in-lap-
 export const pitLossInLapShareRoundCalculator = round('pit-loss.in-lap-share');
 export const pitLossInLapShareRefinedCalculator = refined('pit-loss.in-lap-share');
 
+/** The stretch end's live tags (R94): the crossings and the car-location spans its pit exits are read from. */
+export const STRETCH_END_LIVE: readonly ChangeTrigger[] = ['miniSectors', 'spans:car-location'];
+
+export const pitLossStretchEndRoundCalculator = round('pit-loss.stretch-end');
+export const pitLossStretchEndRefinedCalculator: QuickCalculator<Known<DeepReadonly<LiveOutput>>> = refinedCalculator(estimator('pit-loss.stretch-end'), { live: STRETCH_END_LIVE });
+
 /** Every round and refined calculator of the unit, in chain order: what its feature registers. */
 export const PIT_LOSS_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [
   pitLossLaneNoiseRoundCalculator,
@@ -60,6 +67,8 @@ export const PIT_LOSS_LEVEL_CALCULATORS: readonly QuickCalculator<unknown>[] = [
   pitLossInLapShareNoiseRefinedCalculator,
   pitLossInLapShareRoundCalculator,
   pitLossInLapShareRefinedCalculator,
+  pitLossStretchEndRoundCalculator,
+  pitLossStretchEndRefinedCalculator,
 ];
 
 export const pitLossRefinedCalculator: QuickCalculator<Known<DeepReadonly<PitLossRefined>>> = unitRefinedCalculator<PitLossRefined>(PIT_LOSS_REFINED, PIT_LOSS_ESTIMATORS);

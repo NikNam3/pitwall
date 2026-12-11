@@ -12,7 +12,7 @@ import { refinedCalculator, refinedId, roundCalculator, roundId, sessionValue, t
 import { history } from '../../../../test-support/builders/index.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { guardedView } from '../../../engine/test/support/scheduler.ts';
-import { learned, refineView, stored } from '../shared/refine/support.ts';
+import { fromScratch, learned, refineView, stored } from '../shared/refine/support.ts';
 import { associationOf, lapsOf, num, spansOf, weatherOf, type FuelCar, type FuelSession } from './support.ts';
 
 const byId = (id: string): Estimator<unknown> => {
@@ -73,7 +73,7 @@ const basisOf = (s: FuelSession): StoredSession => {
 const runBoth = (e: Estimator<unknown>, view: EngineView) => {
   const roundOut = roundCalculator(e).compute(view);
   const withRound = { ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) };
-  const liveOut = refinedCalculator(e, { live: ['laps'] }).compute(withRound);
+  const liveOut = fromScratch(refinedCalculator(e, { live: ['laps'] }), withRound);
   return { round: value<RoundOutput>(roundOut), live: value<LiveOutput>(liveOut), outputs: new Map([...withRound.outputs, [refinedId(e.id), liveOut]]) };
 };
 
@@ -187,7 +187,7 @@ describe('declared reads (C41; batch-5 lesson 2: the guarded view run WITH profi
       const roundOut = roundCalculator(e).compute(view);
       const calc = refinedCalculator(e, { live: ['laps', 'weather'] });
       const guarded = guardedView({ ...view, outputs: new Map([...view.outputs, [roundId(id), roundOut]]) }, calc.reads, { unit: calc.id });
-      expect(calc.compute(guarded).known).toBe(true);
+      expect(fromScratch(calc, guarded).known).toBe(true);
     });
   }
 });

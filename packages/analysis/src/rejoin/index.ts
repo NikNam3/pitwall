@@ -9,8 +9,18 @@ export { REJOIN_BEHAVIOUR, type RejoinEffect } from './behaviour.ts';
 /** The analysis id. */
 export const REJOIN = 'rejoin';
 
-/** What `ghostLinesOf` needs to build `rejoin.ghostLines` for a reference: the gaps, our losses, our cars. */
-export type GhostLinesInput = { gaps: GapsOutput; losses: Record<PitCondition, Known<Ms>>; ourCars: CarId[]; ghostLaps: number };
+/**
+ * What `ghostLinesOf` needs to build `rejoin.ghostLines` for a reference: the gaps, our losses, our cars. `losses` is the
+ * loss to pit exit per condition of the player car's stop; `lossesByCar`, where given, each of our cars' own (its
+ * driver role's stop, simulator switch Task F), which a car's line reads first.
+ */
+export type GhostLinesInput = {
+  gaps: GapsOutput;
+  losses: Record<PitCondition, Known<Ms>>;
+  lossesByCar?: Record<CarId, Record<PitCondition, Known<Ms>>>;
+  ourCars: CarId[];
+  ghostLaps: number;
+};
 
 /** The output: per our car its `rejoin.car` value (a rival or a car in the pit lane is absent), and the ghost lines' input. */
 export type RejoinOutput = { cars: Record<CarId, Rejoin>; ghost: GhostLinesInput };

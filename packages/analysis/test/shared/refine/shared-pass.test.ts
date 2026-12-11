@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { Known, ProfileId } from '@pitwall/domain';
 import type { DeepReadonly, EngineView, Estimator, ProfileValues } from '@pitwall/engine/readers';
 import { refinedCalculator, refinedId, roundCalculator, roundId, type LiveOutput, type RoundOutput } from '../../../src/shared/refine/index.ts';
-import { association, driverSpan, driverWearValues, fieldValues, laps, merged, openDriverSpan, ref, refineView, stored, toyDriverWear, WEAR_TYRE_REF } from './support.ts';
+import { association, driverSpan, driverWearValues, fieldValues, fromScratch, laps, merged, openDriverSpan, ref, refineView, stored, toyDriverWear, WEAR_TYRE_REF } from './support.ts';
 
 type AnyEstimator = Estimator<unknown>;
 const value = <T>(k: Known<DeepReadonly<T>>): DeepReadonly<T> => {
@@ -36,7 +36,7 @@ const viewOf = (values: ProfileValues, kind: 'practice' | 'race'): EngineView =>
 const runBoth = (e: AnyEstimator, view: EngineView) => {
   const roundOut = roundCalculator(e).compute(view);
   const withRound = { ...view, outputs: new Map([...view.outputs, [roundId(e.id), roundOut]]) };
-  const liveOut = refinedCalculator(e, { live: ['laps'] }).compute(withRound);
+  const liveOut = fromScratch(refinedCalculator(e, { live: ['laps'] }), withRound);
   return { round: value<RoundOutput>(roundOut), live: value<LiveOutput>(liveOut), id: refinedId(e.id) };
 };
 
