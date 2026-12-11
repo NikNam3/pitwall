@@ -76,13 +76,19 @@ const offsetIn = (out: ProfileValues, car: ProfileId): number => num(out[car]?.[
 const meanOverTeams = (out: ProfileValues): number => TEAMS.reduce((m, t) => m + offsetIn(out, t), 0) / TEAMS.length;
 
 /** A value's number and spreads (what learning moves). */
-const core = (v: DeepReadonly<ProfileValue> | undefined) => (v === undefined ? undefined : { value: v.value, total: v.total, own: v.own });
+const core = (v: DeepReadonly<ProfileValue> | undefined, total = true) =>
+  v === undefined ? undefined : total ? { value: v.value, total: v.total, own: v.own } : { value: v.value, own: v.own };
 
-/** Every car's value and spreads in `a` equal `b`'s (to `tol` relative, numbers near 0 absolute), both holding the same cars. */
-const sameCars = (a: ProfileValues, b: ProfileValues, tol = 1e-9): void => {
+/**
+ * Every car's value and spreads in `a` equal `b`'s (to `tol` relative, numbers near 0 absolute), both holding the same
+ * cars; with `total: false` the value and own spread only (a total carries β's share through the drivers' ratings,
+ * math §8.1).
+ */
+const sameCars = (a: ProfileValues, b: ProfileValues, tol = 1e-9, o: { total?: boolean } = {}): void => {
   const cars = [...TEAMS, MY_TEAM].filter((c) => a[c]?.[KEY] !== undefined || b[c]?.[KEY] !== undefined);
   expect(cars.length).toBeGreaterThan(0);
-  for (const c of cars) expect(closeTo(core(a[c]?.[KEY]), core(b[c]?.[KEY]), tol), `${c}: ${JSON.stringify(core(a[c]?.[KEY]))} vs ${JSON.stringify(core(b[c]?.[KEY]))}`).toBe(true);
+  const t = o.total ?? true;
+  for (const c of cars) expect(closeTo(core(a[c]?.[KEY], t), core(b[c]?.[KEY], t), tol), `${c}: ${JSON.stringify(core(a[c]?.[KEY], t))} vs ${JSON.stringify(core(b[c]?.[KEY], t))}`).toBe(true);
 };
 
 /** Every car's value in `a` within `tol` (pctLap) of `b`'s. */
@@ -263,8 +269,9 @@ describe('car-pace estimator: the AI drivers’ rating terms at the learned β (
     const atRef = (d: ProfileId): number => (team3.has(d) ? R_REF : ratingOf(d));
     const high = estimateOf(pushes(33, offsets, { rating: rated }), carValues({ rating: rated }));
     const ref = estimateOf(pushes(33, offsets, { rating: atRef }), carValues({ rating: atRef }));
-    // 1e-5: laps are whole ms (E7 Q2 a); a learned default would move it far more
-    sameCars(high, ref, 1e-5);
+    // 1e-5: laps are whole ms (E7 Q2 a); a learned default would move it far more. Value and own spread only: each
+    // total carries β's share by the drivers' ratings (math §8.1), which differ between the two setups
+    sameCars(high, ref, 1e-5, { total: false });
   });
 
   it('the subtracted term is the rating term, never the learned push pace: snapshot values of team 3’s driver-pace.offset far from their defaults move no car', () => {

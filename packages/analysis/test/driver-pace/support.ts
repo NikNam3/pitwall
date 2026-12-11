@@ -12,7 +12,7 @@ import type { DeepReadonly, ProfileValues, Rng, SessionSlice } from '@pitwall/en
 import type { RatingParent, Simulated } from '../../../engine/test/support/estimator-properties.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { ALL_ENTRIES, sliceOf } from '../../src/index.ts';
-import { AI_DRIVERS, aiDriverOf, BETA, carOfSlot, carValues, defaultOf, LAP_NOISE_MS, plantedOffsets, pushSession, R_REF, ratingOf, TEAMS } from '../car-pace/support.ts';
+import { AI_DRIVERS, aiDriverOf, BETA, carOfSlot, carValues, defaultOf, LAP_NOISE_MS, plantedOffsets, pushSession, R_REF, ratingOf, ratingValues, TEAMS } from '../car-pace/support.ts';
 import { CTX, declaredValues, lapNoiseValues, merged, normal, TRACKS } from '../tyre-pace/support.ts';
 
 export { CTX, docParents, merged, normal, statistics } from '../tyre-pace/support.ts';
@@ -226,6 +226,8 @@ export const driverValues = (
     Object.fromEntries(AI_DRIVERS.map((d) => [d, { [KEY]: pv(defaultOf(rating(d), beta), 0.015) }])),
     { [AI_POPULATION]: { ...taus, 'ratings.paceSd': pv(RATINGS_SD, 0) }, [DRIVER_DEFAULTS]: taus }, // the run snapshot declares ratings.paceSd (RATSD)
     { [NEW_RATED_AI]: { 'ratings.pace': pv(R_REF + 7, 0) } },
+    // a given `beta` wins on the AI driver population: the persons' declared driver-pace values above write β_guess back
+    o.beta === undefined ? {} : { [AI_POPULATION]: { [RATING_GUESS]: ratingValues({ beta: o.beta })[AI_POPULATION]?.[RATING_GUESS] as ProfileValue } },
   );
 };
 

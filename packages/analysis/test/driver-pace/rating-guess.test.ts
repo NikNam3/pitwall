@@ -164,10 +164,20 @@ const sessionsOf = (
 const valuesOf = (wd: World, o: { persons?: readonly ProfileId[] } = {}): ProfileValues =>
   driverValues({ cars: wd.offsets, rating: wd.rating, ...(o.persons !== undefined && { persons: o.persons }) });
 
-/** A planted β, this file's own: between −0.0008 and −0.0003 per point. */
-const plantedBeta = (rng: Rng): number => -0.0003 - 0.0005 * rng.next();
+/** β's declared spread (the catalogue's): the parent's own spread about β_guess, an input. */
+const BETA_SPREAD: number = (() => {
+  const d = ALL_ENTRIES.find((x) => x.key === KEY)?.declared;
+  if (d === undefined || !(d.spread > 0)) throw new Error(`${KEY} has no declared spread`);
+  return d.spread;
+})();
 
-/** A `checkEstimator` draw: a world at a planted β, its sessions with every driver level; plants β on the AI driver population. */
+/**
+ * A planted β drawn from its parent's own distribution, β_guess ± its declared spread (what the snapshot's prior
+ * states): the recovery then checks the calibration of an honest posterior that shrinks toward that parent (C86).
+ */
+const plantedBeta = (rng: Rng): number => BETA + BETA_SPREAD * normal(rng);
+
+/** A `checkEstimator` draw: a world at a planted β (`plantedBeta`), its sessions with every driver level; plants β on the AI driver population. */
 const simulateBeta = (rng: Rng): Simulated => {
   const wd = worldOf(rng, plantedBeta(rng));
   return { truth: { [AI_POPULATION]: { [KEY]: wd.beta } }, sessions: sessionsOf(rng, wd, { levels: true }), values: valuesOf(wd) };
