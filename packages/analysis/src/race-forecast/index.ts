@@ -7,7 +7,7 @@
 // a held, faster car passes by the pass curve on its pace advantage. Interaction is only between neighbours in race
 // order, so a lapped car never holds a faster one (blue flags). Stops, retirements and neutralisations are events at
 // the points; the lap's time comes from `lap-model`.
-import type { ForecastResult, Policy, Scenario, StartingPoint } from '@pitwall/domain';
+import type { ForecastResult, Policy, RaceModel, Scenario, StartingPoint } from '@pitwall/domain';
 import { defineSimulator, type Rng } from '@pitwall/engine/readers';
 import { passChance, sessionCurve, type PassContext } from '../race-interaction/pass-chance.ts';
 import { DOUBLE_STACK_MS, MEDIAN_PASS_HAZARD, PASS_MARGIN_MS, PLAIN_PASS_MIN_ADVANTAGE_MS } from './constants.ts';
@@ -93,9 +93,11 @@ function tAt(r: Run, c: number, g: number): number {
 /**
  * The field at the flag (or at `opts.toLap`) under `scenario`, each car following its policy (by car slot).
  * `opts.draws`: the caller's table of the scenario's draws (`scenarioDrawsTable`), so the scenario's forecasts draw
- * each value once; the result is the same with or without it.
+ * each value once; the result is the same with or without it. `opts.model`: the race model the race runs on (one
+ * scenario's drawn model, `scenarioModel`), else `start.model` (simulator switch Task C; the test phase declares the
+ * option only).
  */
-export function raceForecast(start: StartingPoint, policies: readonly Policy[], scenario: Scenario, rng: Rng, opts?: { trace?: boolean; toLap?: number; draws?: ScenarioDraws }): ForecastResult {
+export function raceForecast(start: StartingPoint, policies: readonly Policy[], scenario: Scenario, rng: Rng, opts?: { trace?: boolean; toLap?: number; draws?: ScenarioDraws; model?: RaceModel }): ForecastResult {
   const pts = lapPointsOf(start.track.brakingZones, start.track.drsZones);
   const P = pts.fraction.length;
   const toLap = opts?.toLap;

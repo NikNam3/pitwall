@@ -3,7 +3,9 @@
 // (`./planning-support.ts`), the race's laps entered as 70, five prepared slots per car (A, B, C, G1, G2, each with a
 // start compound; A active), each car's part at the config's `maxScenarioPolicies` within the strategy job's per-part
 // budget (`JOB_MS` of `strategy.budget.test.ts`, 7 s; ruling R29) single thread. The cap is
-// a count (C2): a miss lowers the count, never raises the budget. Best of warm passes (docs/testing.md).
+// a count (C2): a miss lowers the count, never raises the budget. Best of warm passes (docs/testing.md). Since the
+// simulator switch (Task C, review A13) the qualifying's view carries the empty run snapshot (`./support.ts`'
+// `viewAtFrame`, through `withDeclaredProfiles`), so the starting point is snapshot-sized; the numbers hold.
 import { IMPORTED, type CarId, type Policy, type Slot } from '@pitwall/domain';
 import { createRng } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';

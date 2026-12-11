@@ -22,6 +22,7 @@ import * as constants from '../../src/race-forecast/constants.ts';
 import { raceForecast } from '../../src/race-forecast/index.ts';
 import { RACE_INTERACTION_CONFIG } from '../../src/race-interaction/config.ts';
 import { PIT_LOSS_CONFIG } from '../../src/pit-loss/index.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
 import { generated, materialised, PARAMS, plainNoise, TRACK, upstreamOf, type Generated } from '../shared/forecast-field/support.ts';
 import { interaction, noStops, PACE_MS, PLAIN, startingPoint, traceAt } from './start.ts';
@@ -48,9 +49,12 @@ function valueOf(sp: Known<StartingPoint>, what: string): StartingPoint {
   return sp.value;
 }
 
-/** forecast-field's live build at `view` with `config` on top of the view's. */
+/**
+ * forecast-field's live build at `view` with `config` on top of the view's; the view carries the empty run snapshot
+ * (`withDeclaredProfiles`; ported in the simulator switch Task C, review B2, R92), so the build has a race model.
+ */
 function buildAt(now: EngineView, config: AsOfView['config'] = {}): StartingPoint {
-  const base = materialised(asOfNow(now));
+  const base = materialised(asOfNow(withDeclaredProfiles(now)));
   const view = { ...base, config: { ...base.config, ...config } };
   return valueOf(buildStartingPoint(view, upstreamOf(view, plainNoise(PARAMS.cars, HUMANS, view.at))), 'build');
 }

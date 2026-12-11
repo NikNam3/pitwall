@@ -5,8 +5,7 @@ import type { LapModelParams, Policy, StartingPoint } from '@pitwall/domain';
 import { createRng } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { raceMonteCarlo, scoreAll } from '../../src/race-monte-carlo/index.ts';
-import { DOUBLE_STACK_MS } from '../../src/race-forecast/constants.ts';
-import { LAP_MODEL, NOISY, startingPoint, type CarSpec } from '../race-forecast/start.ts';
+import { DOUBLE_STACK_WAIT_MS, LAP_MODEL, NOISY, startingPoint, type CarSpec } from '../race-forecast/start.ts';
 import { candidate, carOf, hazard, mcInput, rowOf, stopAt, NO_STOP, type Row } from './support.ts';
 
 /** The compounds a few tenths apart; worn tyres cost 30 ms per % wear. */
@@ -14,7 +13,8 @@ const LAP: LapModelParams = { ...LAP_MODEL, compoundOffsetMs: { soft: 0, medium:
 
 /** The 5-lap, 6-car test race: our car (slot 2) on worn mediums, a cheap stop, so stopping and staying out are close. */
 function testRace(o: { mistakes?: boolean; ours?: number[] } = {}): StartingPoint {
-  const quietMistakes = o.mistakes === false ? { mistakeRate: 0, bigEventRate: 0 } : {};
+  // without mistakes (ported, simulator switch Task C: the mistake process is the imperfection, R91): no scatter, no big event
+  const quietMistakes: CarSpec = o.mistakes === false ? { imperfection: { scale: 0, shape: 1, meanMs: 0 }, bigEventRate: 0 } : {};
   const cars: CarSpec[] = Array.from({ length: 6 }, (_, i) => ({ ...NOISY, ...quietMistakes, retireRate: 0, gapMs: 1_500 * i, paceMs: 90_000 + 50 * i, degMsPerLap: 30 }));
   cars[2] = { ...cars[2], wearPct: 50, tyreAge: 12 };
   return startingPoint({ lapsTotal: 5, cars, ours: o.ours ?? [2], lapModel: LAP, pitLossMs: { green: 6_000, vsc: 4_000, sc: 3_000, inLapShare: 0.3 } });
@@ -71,7 +71,8 @@ describe('race-monte-carlo: selection', () => {
     const stack = stopAt(3);
     const split = stopAt(4);
     const rows = carOf(scoreAll(mcInput(quiet, { 0: [stack, split], 1: [candidate(committed, 'committed')] }, { committed: { 1: committed } }), createRng(101), 50), 0).rows;
-    expect(Math.abs(rowOf(rows, stack).meanMs - rowOf(rows, split).meanMs - (DOUBLE_STACK_MS - 2_000))).toBeLessThanOrEqual(5);
+    // the wait (ported, simulator switch Task C; R41): the first car's stationary time + the release gap − the entry gap
+    expect(Math.abs(rowOf(rows, stack).meanMs - rowOf(rows, split).meanMs - (DOUBLE_STACK_WAIT_MS - 2_000))).toBeLessThanOrEqual(5);
 
     // noisy: our cars side by side (slots 2 and 3), slot 3 committed to lap 3; slot 2 splits or stacks
     const ranked = (mistakes: boolean): Row[] => {
