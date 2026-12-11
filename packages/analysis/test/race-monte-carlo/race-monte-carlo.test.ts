@@ -8,35 +8,14 @@ import * as mc from '../../src/race-monte-carlo/index.ts';
 import { fieldPositions, raceMonteCarlo, scoreAll, SIMULATOR, type FieldInput } from '../../src/race-monte-carlo/index.ts';
 import { raceForecast } from '../../src/race-forecast/index.ts';
 import { drawNeutralisations, scenarioDraws } from '../../src/race-monte-carlo/scenarios.ts';
-import { drawn, interaction, NOISY, PLAIN, startingPoint, type CarSpec } from '../race-forecast/start.ts';
+import { drawn, NOISY, PLAIN, startingPoint, type CarSpec } from '../race-forecast/start.ts';
 import { byCar, candidate, carOf, hazard, mcInput, NO_STOP, pmfOf, RIVAL_RULES, rowOf, rowsOf, shareSe, stopAt, type Row } from './support.ts';
-
-/** The standard normal CDF (Abramowitz and Stegun 7.1.26, error below 1.5e-7). */
-function phi(z: number): number {
-  const x = Math.abs(z) / Math.SQRT2;
-  const t = 1 / (1 + 0.3275911 * x);
-  const erf = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
-  return z >= 0 ? (1 + erf) / 2 : (1 - erf) / 2;
-}
 
 /** A function the unit exports that the stubs of Task 3 do not declare yet (preconditions 4–5 of the 4.3b2 plan). */
 function exported<F>(name: string): F {
   const f = (mc as Record<string, unknown>)[name];
   if (typeof f !== 'function') throw new Error(`race-monte-carlo/index.ts exports no ${name}`);
   return f as F;
-}
-
-/** Two cars on the line together, only their pace levels drawn; every pass at the next braking zone is certain. */
-function paceDuel(): { start: StartingPoint; pAhead: number } {
-  const cars: CarSpec[] = [
-    { gapMs: 0, paceMs: 90_000, paceSdMs: 100 },
-    { gapMs: 0, paceMs: 90_100, paceSdMs: 200 },
-  ];
-  const brakingZones = Array.from({ length: 20 }, (_, i) => (i + 0.5) / 20);
-  const start = startingPoint({ lapsTotal: 5, cars, ours: [0], brakingZones, interaction: interaction({ minGapMs: 0, drsStraightGainMs: 0, curve: { level: 30, slopePerMs: 0, cap: 1 } }) });
-  // P(car 0 ahead) = P(its pace level below car 1's)
-  const pAhead = phi((90_100 - 90_000) / Math.sqrt(100 ** 2 + 200 ** 2));
-  return { start, pAhead };
 }
 
 /** A six-car field with the AI field's noise and no retirements; our cars `ours` (default slot 2). */
@@ -87,35 +66,8 @@ describe('race-monte-carlo: scenarios (spec §7.1)', () => {
     expect(Math.abs(rowOf(rows, NO_STOP).meanMs - mean)).toBeLessThanOrEqual(3 * Math.sqrt(variance / n));
   });
 
-  // row 2
-  it('two cars with known spreads give the analytic chance of finishing ahead', () => {
-    const { start, pAhead } = paceDuel();
-    const n = 4_000;
-    const row = carOf(scoreAll(mcInput(start, { 0: [NO_STOP] }), createRng(3), n), 0).rows[0]!;
-    expect(Math.abs(row.positionPmf[0]! - pAhead)).toBeLessThanOrEqual(3 * shareSe(pAhead, n));
-    expect(row.positionPmf[0]! + row.positionPmf[1]!).toBeCloseTo(1, 9);
-  });
-
-  // row 3
-  it('the E[pos] error falls as 1/√N', () => {
-    const { start, pAhead } = paceDuel();
-    const truth = 2 - pAhead;
-    const sd = Math.sqrt(pAhead * (1 - pAhead));
-    const seeds = 16;
-    const rms = (n: number): number => {
-      let s = 0;
-      for (let seed = 1; seed <= seeds; seed++) s += (carOf(scoreAll(mcInput(start, { 0: [NO_STOP] }), createRng(1_000 * n + seed), n), 0).rows[0]!.ePos - truth) ** 2;
-      return Math.sqrt(s / seeds);
-    };
-    const errors = [250, 1_000, 4_000].map((n) => ({ n, rms: rms(n) }));
-    for (const { n, rms: e } of errors) {
-      // the error times √N over the position's SD: 1, within the spread of 16 seeds' RMS
-      const ratio = (e * Math.sqrt(n)) / sd;
-      expect(ratio).toBeGreaterThan(0.55);
-      expect(ratio).toBeLessThan(1.6);
-    }
-    expect(errors[0]!.rms).toBeGreaterThan(2 * errors[2]!.rms);
-  });
+  // rows 2 and 3 moved to `pace-duel.test.ts` (simulator switch Task C): a scenario's pace levels are its drawn race
+  // model's, which that file plants
 
   // row 4
   it('a committed policy is followed in every scenario', () => {

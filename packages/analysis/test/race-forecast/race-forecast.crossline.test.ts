@@ -14,9 +14,10 @@ import type { Policy, StartingPoint } from '@pitwall/domain';
 import { asOfNow, createRng, type EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { raceForecast } from '../../src/race-forecast/index.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
 import { generated, materialised, PARAMS, plainNoise, TRACK, upstreamOf } from '../shared/forecast-field/support.ts';
-import { drawn, interaction, LAP_MODEL, noStops, PACE_MS, PLAIN, startingPoint, traceAt, withLapsLeftBurn, type CarSpec } from './start.ts';
+import { drawn, interaction, LAP_MODEL, noStops, PACE_MS, PLAIN, startingPoint, STATIONARY_MS, traceAt, withLapsLeftBurn, type CarSpec } from './start.ts';
 
 const run = (start: StartingPoint, policies: readonly Policy[], scenario = PLAIN) => raceForecast(start, policies, scenario, createRng(42), { trace: true });
 
@@ -32,10 +33,13 @@ function field(cars: CarSpec[], fractions: number[], o: Partial<Parameters<typeo
   return withLapsLeftBurn({ ...start, lapFraction: Float64Array.from(fractions) });
 }
 
-/** Row 2's loss and share (as the F2 rows: 5,590 ms on the in-lap, 15,910 ms on the out-lap). */
+/**
+ * Row 2's loss and share (as the F2 rows): the in-lap carries the share of the lane loss, the loss less the stationary
+ * time (math §2.4, B's `stopLapsMs`; ported in the simulator switch Task C test-fix round, ruling Q1 a).
+ */
 const LOSS_MS = 21_500;
 const SHARE = 0.26;
-const IN_LAP_MS = SHARE * LOSS_MS;
+const IN_LAP_MS = SHARE * (LOSS_MS - STATIONARY_MS);
 const PIT_LOSS = { green: LOSS_MS, vsc: 13_000, sc: 11_000, inLapShare: SHARE };
 
 const stopAtEndOf = (lap: number): Policy => ({ stops: [{ lap, compound: 'hard' }] });
@@ -60,8 +64,9 @@ describe('race-forecast: a car just past its line (SP4.3b Task 11a, F8 cause 1)'
     for (let lap = LAP; lap <= LAPS_TOTAL; lap++) expect(Math.abs(traceAt(r, lap).lapTimeMs[0]! - traceAt(ref, lap).lapTimeMs[0]!)).toBeLessThanOrEqual(1);
     expect(Math.abs(r.raceTimeMs[0]! - ref.raceTimeMs[0]!)).toBeLessThanOrEqual(1);
 
-    // its lap 10 is not restarted: a drawn scenario's first lap keeps its stationary scatter (the run alone's draws)
-    const noisy: CarSpec = { ...leader, sigmaMs: 300, rho: 0.5 };
+    // its lap 10 is not restarted: a drawn scenario's first lap keeps its scatter (the run alone's draws; ported in the
+    // simulator switch Task C: the scatter is the imperfection's, R91)
+    const noisy: CarSpec = { ...leader, imperfection: { scale: 600, shape: 0.75, meanMs: 450 } };
     const drawnWith = field([noisy, { gapMs: 2_000 }], [JUST_PAST, 1 - 2_000 / PACE_MS], { lapModel });
     const drawnAlone = field([noisy], [JUST_PAST], { lapModel });
     for (const id of [1, 2, 3]) {
@@ -108,12 +113,14 @@ describe('race-forecast: a car just past its line (SP4.3b Task 11a, F8 cause 1)'
 });
 
 describe('race-forecast: a car just past its line, rewind (SP4.3b Task 11a R1)', () => {
+  // ported (simulator switch Task C; review B2; R92): the views carry the empty run snapshot (`withDeclaredProfiles`),
+  // so the build has a race model to forecast on
   it('rewind: output equals a run without the undone frames (C33)', () => {
     // forecast-field's build at lap 8's first frame (the leader just past its line), after a rewind from lap 11
     const g = generated();
     const target = g.race.framesOfLap(8)[0]!;
     const undone = g.race.framesOfLap(11)[0]!;
-    const rewoundView: EngineView = { ...g.race.viewAt(target, { from: undone }), track: TRACK };
+    const rewoundView: EngineView = withDeclaredProfiles({ ...g.race.viewAt(target, { from: undone }), track: TRACK });
     expect(rewoundView.delta.rewound).toBeDefined();
     const build = (now: EngineView): StartingPoint => {
       const view = materialised(asOfNow(now));
@@ -122,7 +129,7 @@ describe('race-forecast: a car just past its line, rewind (SP4.3b Task 11a R1)',
       return sp.value;
     };
     const rewound = build(rewoundView);
-    const fresh = build(g.viewAt(target));
+    const fresh = build(withDeclaredProfiles(g.viewAt(target)));
     expect(rewound).toEqual(fresh);
     // every car stops at the end of lap 8: its in-lap is the lap the forecast starts on
     const policies: Policy[] = Array.from({ length: rewound.cars }, () => stopAtEndOf(8));

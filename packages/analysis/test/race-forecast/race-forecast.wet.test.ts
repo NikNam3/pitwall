@@ -17,7 +17,9 @@ const CURVE: Partial<PassCurve> = { level: -1, slopePerMs: 0.002, cap: 0.7, drsF
 
 /** Two cars, B 1.5 s a lap faster 600 ms behind, over 12 laps; the curve's `wetFactor` and the track's wetness as given. */
 function battle(wetFactor: number, wetness: { wetnessMs: number; sdMs: number; wet: boolean }): StartingPoint {
-  const start = startingPoint({ lap: 1, lapsTotal: 12, cars: [{ gapMs: 0, paceMs: PACE_MS, sigmaMs: 150 }, { gapMs: 600, paceMs: PACE_MS - 1_500, sigmaMs: 150 }], interaction: interaction({ curve: { ...CURVE, wetFactor } }) });
+  // ported (simulator switch Task C): the drawn scatter is the imperfection's (R91)
+  const scatter = { scale: 200, shape: 0.75, meanMs: 150 };
+  const start = startingPoint({ lap: 1, lapsTotal: 12, cars: [{ gapMs: 0, paceMs: PACE_MS, imperfection: scatter }, { gapMs: 600, paceMs: PACE_MS - 1_500, imperfection: scatter }], interaction: interaction({ curve: { ...CURVE, wetFactor } }) });
   start.wetness = wetness as StartingPoint['wetness'];
   return start;
 }
