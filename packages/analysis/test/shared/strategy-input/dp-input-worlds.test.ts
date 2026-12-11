@@ -1,10 +1,8 @@
-// SP4.3c Task 19 (B5, O1, O3b; C43, C47, C50): the DP's input per car carries the weather worlds of `weather-paths`
+// SP4.3c Task 19 (B5, O3b; C43, C47, C50): the DP's input per car carries the weather worlds of `weather-paths`
 // (`weatherWorlds(field, worlds)`, `worlds` from `strategy-dp`'s config, default 2): each world's `u`, weight and wetness
 // per lap from the car's `fromLap` (the path of `weatherWorlds`, index 0 at `start.lap`), and its own traffic; the
-// constant fill of today's wetness on every lap is gone. Each compound carries its own tyre terms from
-// `StartingPoint.tyre` (`tyreIndex(car, compound)`), and its laps to the 70 % limit (`-1`: none known → `null`), the
-// fitted set its own (`StartingPoint.fittedLapsToLimit`).
-import { carId, known, NOISE_COMPOUNDS, tyreIndex, unknown, type StartingPoint } from '@pitwall/domain';
+// constant fill of today's wetness on every lap is gone. (The tyre terms now come from the race model: Task E.)
+import { carId, known, unknown, type StartingPoint } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import { startLapOf } from '../../../src/race-forecast/index.ts';
 import { toDpInput, type StrategyInput } from '../../../src/shared/strategy-input/index.ts';
@@ -93,30 +91,5 @@ describe("the DP input's weather worlds (SP4.3c Task 19, B5, O3b)", () => {
     const dp = toDpInput(inputOf(start, { [STRATEGY_DP_CONFIG.key]: { worlds: 4 } }), CAR);
     expect(dp.worlds.map((w) => w.u)).toEqual(weatherWorlds(start, 4).map((w) => w.u));
     expect(dp.worlds).toHaveLength(4);
-  });
-});
-
-describe("the DP input's tyre terms per compound and the 70 % limit (SP4.3c Task 19, O1, §5.2)", () => {
-  it("each compound its own wear rate and ν from StartingPoint.tyre; its laps to the limit; the fitted set's own", () => {
-    const start = field();
-    const dp = toDpInput(inputOf(start), CAR);
-    NOISE_COMPOUNDS.forEach((c, i) => {
-      const t = tyreIndex(CAR, i);
-      expect(dp.carParams.wearRatePct?.[c], `${c}: wear rate`).toBe(start.tyre.wearRatePct[t]);
-      expect(dp.carParams.degMsPerLap[c], `${c}: ν`).toBe(start.tyre.degMsPerLap[t]);
-      const limit = start.tyre.lapsToLimit[t]!;
-      expect(dp.carParams.lapsToLimit[c], `${c}: laps to the limit`).toBe(limit < 0 ? null : limit);
-    });
-    expect(dp.carParams.degMsPerLap).toMatchObject({ soft: 40, medium: 25, hard: 12 });
-    expect(dp.carParams.lapsToLimit).toMatchObject({ soft: 23, medium: 35, hard: null });
-    expect(dp.carParams.fittedLapsToLimit).toBe(9);
-  });
-
-  it('a set at or past the limit: laps to it 0; none known: null', () => {
-    const start = field();
-    start.fittedLapsToLimit[CAR] = 0;
-    expect(toDpInput(inputOf(start), CAR).carParams.fittedLapsToLimit).toBe(0);
-    start.fittedLapsToLimit[CAR] = -1;
-    expect(toDpInput(inputOf(start), CAR).carParams.fittedLapsToLimit).toBeNull();
   });
 });
