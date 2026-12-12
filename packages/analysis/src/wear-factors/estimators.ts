@@ -27,6 +27,7 @@
 import { isDeferred, known, type EntryDeclaration, type EntryKey, type ParentRef, type ProfileId, type ProfileKind, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { compoundObs, driverNoiseObs, driverObs, fieldNoiseObs, overallObs, refOf, swingObs, tyreObs, type SessionObs, type Stage } from './observations.ts';
 import {
@@ -532,10 +533,9 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
     const p = pulled(o, parent.value);
     const sensitivities: Record<ValueRef, number> = {};
     let variance = p.sd * p.sd;
-    // the sensitivities (math §8.1): central secants, each step the read value's own spread
+    // the sensitivities (math §8.1, R18): the one helper's secants over the read value's own spread within its range
     if (parent.ref !== null) {
-      const h = parent.own > 0 ? parent.own : 1e-6 * Math.max(1, Math.abs(parent.value));
-      const sens = (pulled(o, parent.value + h).value - pulled(o, parent.value - h).value) / (2 * h);
+      const sens = secantOf((by) => pulled(o, parent.value + by).value, parent.value, parent.own, splitRef(parent.ref)[1], p.value);
       sensitivities[parent.ref] = sens;
       variance += (sens * parent.total) ** 2;
     }
@@ -550,9 +550,8 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
       const rv = read(rp, rk);
       const x = numberOf(rv);
       if (rv === undefined || x === undefined) continue;
-      const h = rv.own > 0 ? rv.own : 1e-6 * Math.max(1, Math.abs(x));
       const f = (by: number): number => pulled(glsValue(shifted(d.groups, r, by), at), parent.value).value;
-      const sens = (f(h) - f(-h)) / (2 * h);
+      const sens = secantOf(f, x, rv.own, rk);
       if (sens === 0) continue;
       sensitivities[r] = sens;
       variance += (sens * rv.total) ** 2;
@@ -562,10 +561,9 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
       const rv = read(rp, rk);
       const x = numberOf(rv);
       if (rv === undefined || x === undefined) continue;
-      const h = rv.own > 0 ? rv.own : 1e-6 * Math.max(1, Math.abs(x));
       const moved = (by: number) => (rk.endsWith('.tauRound') ? { ...at, round: Math.max(0, at.round + by) } : { ...at, session: Math.max(0, at.session + by) });
       const f = (by: number): number => pulled(glsValue(d.groups, moved(by)), parent.value).value;
-      const sens = (f(h) - f(-h)) / (2 * h);
+      const sens = secantOf(f, x, rv.own, rk);
       if (sens === 0) continue;
       sensitivities[r] = sens;
       variance += (sens * rv.total) ** 2;

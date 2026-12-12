@@ -50,6 +50,7 @@ import { cleanLap } from '../shared/slices/conditions.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
 import { aiRatingDefault } from '../shared/rating-default.ts';
+import { rangeOf, secantPoints } from '../shared/refine/secant.ts';
 import { driverLapNoiseMs } from '../tyre-pace/lap-noise.ts';
 import { CAR_PACE_CONFIG } from './config.ts';
 
@@ -514,8 +515,9 @@ function pooledCars(stat: CarStat, prior: ReadValue, read: ReadValue, ctx: Estim
 }
 
 /**
- * The car block (`estimateAt`) with each car's sensitivity to the learned β (R89) as the central secant of the whole
- * estimate, step β's own spread (math §8.1; ruling R Q1 a): β moves every lap's rating term, the field references, the
+ * The car block (`estimateAt`) with each car's sensitivity to the learned β (R89) as the secant of the whole estimate
+ * over β's own spread, one-sided at its declared range (math §8.1, R18; ruling R Q1 a; the one helper's points,
+ * simulator switch IM): β moves every lap's rating term, the field references, the
  * between spread and the penalised solve together, which the linear gain of the other reads does not follow. Its part
  * of each car's total is the secant × β's total.
  */
@@ -526,20 +528,22 @@ function estimateCars(stat: CarStat, prior: ReadValue, read: ReadValue, ctx: Est
   const ref = refOf(AI_POPULATION, RATING_GUESS);
   const named = Object.values(out).some((byKey) => (byKey[OFFSET]?.sensitivities[ref] ?? 0) !== 0);
   if (betaV === undefined || b === undefined || !named) return out;
-  const h = betaV.own > 0 ? betaV.own : 1e-6 * Math.max(1, Math.abs(b));
   const at = (x: number): ProfileValues => {
     const moved = { ...betaV, value: known(x, 0) } as ProfileValue;
     return estimateAt(stat, prior, (p, k, s) => (p === AI_POPULATION && k === RATING_GUESS ? moved : read(p, k, s)), ctx);
   };
-  const up = at(b + h);
-  const down = at(b - h);
+  // the two estimates at β's §8.1 points (the one helper's rule); a point at β itself is the estimate already made
+  const [from, to] = secantPoints(b, betaV.own, rangeOf(RATING_GUESS));
+  const offsets = (x: ProfileValues): Map<ProfileId, number | undefined> => new Map(Object.entries(x).map(([car, byKey]) => [car, numberOf(byKey[OFFSET])]));
+  const lo = offsets(from === 0 ? out : at(b + from));
+  const hi = offsets(to === 0 ? out : at(b + to));
   for (const [car, byKey] of Object.entries(out)) {
     const v = byKey[OFFSET];
-    const u = numberOf(up[car]?.[OFFSET]);
-    const d = numberOf(down[car]?.[OFFSET]);
+    const u = hi.get(car);
+    const d = lo.get(car);
     if (v === undefined || v.source.kind !== 'learned' || v.source.noData === true || u === undefined || d === undefined) continue;
     const linear = v.sensitivities[ref] ?? 0;
-    const secant = (u - d) / (2 * h);
+    const secant = (u - d) / (to - from);
     const { [ref]: _, ...rest } = v.sensitivities;
     const variance = Math.max(0, v.total * v.total - (linear * betaV.total) ** 2) + (secant * betaV.total) ** 2;
     out[car] = { ...byKey, [OFFSET]: { ...v, total: Math.sqrt(variance), sensitivities: secant === 0 ? rest : { ...rest, [ref]: secant } } };

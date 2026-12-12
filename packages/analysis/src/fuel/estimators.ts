@@ -52,6 +52,7 @@ import { isNeutralisedLap, LAP_CLASSES_CONFIG, neutralisedMsByKind, type LapClas
 import { entryOf } from '../shared/entries/index.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { fieldReferences, type LapResidual } from '../shared/field-reference/index.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 // the batch form (one pass per session); `dryLap` is one lap of it
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
@@ -1033,26 +1034,23 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
     }
     const d = data.get(id) as ProfileData;
     const p = pulled(o, population.value);
-    // the sensitivities (math §8.1): central secants, step the read's own spread; a zero point (exact) has none
+    // the sensitivities (math §8.1, R18): the one helper's secants over the read's own spread within its range; a zero
+    // point (exact) has none
     const sensitivities: Record<ValueRef, number> = {};
-    if (zero === undefined) {
-      const h = population.sd > 0 ? population.sd : 1e-6 * Math.max(1, Math.abs(population.value));
-      sensitivities[popRef] = (pulled(o, population.value + h).value - pulled(o, population.value - h).value) / (2 * h);
-    }
+    if (zero === undefined) sensitivities[popRef] = secantOf((by) => pulled(o, population.value + by).value, population.value, population.sd, key, p.value);
     let readVar = 0;
     for (const ref of [...d.reads].sort()) {
       const [profile, rk] = [ref.slice(0, ref.indexOf('|')), ref.slice(ref.indexOf('|') + 1)];
       const rv = read(profile, rk);
       const x = numberOf(rv);
       if (rv === undefined || x === undefined) continue;
-      const step = rv.own > 0 ? Math.min(rv.own, 0.5 * Math.abs(x) || rv.own) : 1e-6 * Math.max(1, Math.abs(x));
       const at = (by: number): number => {
         const moved: ReadValue = (pp, kk, at) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : read(pp, kk, at));
         const again = stageData(spec, s, stage, moved, field, ctx, id).get(id);
         if (again === undefined) return p.value;
         return pulled(ownValue(again.groups, tauPriors(tausOf(id)), nu), population.value).value;
       };
-      const sens = (at(step) - at(-step)) / (2 * step);
+      const sens = secantOf(at, x, rv.own, rk);
       if (sens === 0) continue;
       sensitivities[ref] = sens;
       readVar += (sens * rv.total) ** 2;
@@ -1065,8 +1063,16 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
 /** The stages of `spec` in order: a driver estimator's persons after the AI drivers, reading the AI stage's factors (the cut). */
 const stagesOf = (spec: Spec): readonly Stage[] => (spec.type === 'track' ? ['track'] : ['ai', 'human']);
 
-/** The field's burn factors a driver stage reads: the prior's in the AI stage; the AI stage's own in the persons' (R44, R49). */
-const fieldFor = (stage: Stage, prior: ReadValue, out: ProfileValues): ReadValue => (stage === 'human' ? (p, k) => out[p]?.[k] ?? prior(p, k) : prior);
+/**
+ * The field's burn factors a driver stage reads: the prior's in the AI stage; the AI stage's own in the persons', fixed
+ * as the stage starts (R44, R49): a person's value written during the stage moves no other person's field, so each
+ * person's secants pass through the value it was estimated at (math §8.1).
+ */
+const fieldFor = (stage: Stage, prior: ReadValue, out: ProfileValues): ReadValue => {
+  if (stage !== 'human') return prior;
+  const fixed: ProfileValues = { ...out };
+  return (p, k) => fixed[p]?.[k] ?? prior(p, k);
+};
 
 /** The estimator of `spec` (C62a): parents per entry-keys §3; every population a root on its declared default. */
 function fuelEstimator(spec: Spec): Estimator<FuelStat> {
