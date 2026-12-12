@@ -5,14 +5,14 @@
 // the car's driver role as given; the standing start's values (R82) and the neutralised lap's (R83) from the same values
 // (FIXRUN5 D14). What `read` gives decides the levels: the bridge's closure reads a held session's levels as of each
 // window's start (D6, R88). A diagnostic: stores and publishes nothing (C47).
-import { isPerRaceLength, known, unknown, valueAt, type ActualCompound, type CarId, type EntryKey, type Known, type ModelRoles, type ProfileId, type ProfileValue, type RaceLength, type StopCost } from '@pitwall/domain';
+import { ActualCompound, currentLaps, isPerRaceLength, known, unknown, valueAt, type CarId, type EntryKey, type Known, type LapRecord, type ModelRoles, type ProfileId, type ProfileValue, type RaceLength, type StopCost, type TyreSet } from '@pitwall/domain';
 import type { DeepReadonly, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { lapValuesFrom } from '../../lap-model/from-profiles.ts';
 import { raceStartFrom } from '../../race-start/from-profiles.ts';
 import { stopCostFrom } from '../../stop-cost/index.ts';
 import { entryOf } from '../entries/index.ts';
 import type { RaceStartValues } from '../lap-formula/index.ts';
-import type { ModelValues } from '../model-values/index.ts';
+import { slickCompoundsOf, type ModelValues } from '../model-values/index.ts';
 import type { NeutralisedValues } from '../neutralised-lap/index.ts';
 import { tyreCodeOf, withTyreRole } from '../race-model/roles.ts';
 import type { StopCondition } from '../slices/conditions.ts';
@@ -65,7 +65,8 @@ export type AsOfReads = { refs: readonly (readonly [ProfileId, EntryKey])[]; rea
  */
 export function learnedModel(slice: DeepReadonly<SessionSlice>, read: ReadValue, keys: readonly EntryKey[], asOf?: AsOfReads): ClosureModel {
   const base = modelValuesOf(slice, read, keys);
-  const plain = modelOn(slice, base);
+  const tyres = tyreRolesOf(slice);
+  const plain = modelOn(slice, tyres, base);
   if (asOf === undefined || asOf.refs.length === 0) return plain;
   const models = new Map<number | undefined, ClosureModel>();
   const modelAt = (frame: number | undefined): ClosureModel => {
@@ -81,7 +82,7 @@ export function learnedModel(slice: DeepReadonly<SessionSlice>, read: ReadValue,
       }
       const byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> = { ...base };
       for (const [profile, byKey] of over) byProfile[profile] = layered(base[profile] as Record<EntryKey, ProfileValue>, byKey);
-      m = modelOn(slice, byProfile);
+      m = modelOn(slice, tyres, byProfile);
       models.set(frame, m);
     }
     return m;
@@ -128,20 +129,39 @@ function modelValuesOf(slice: DeepReadonly<SessionSlice>, read: ReadValue, keys:
   return byProfile;
 }
 
-/** The closure's model of `slice` on the values `byProfile` holds (`modelValuesOf`'s, or those with some replaced). */
-function modelOn(slice: DeepReadonly<SessionSlice>, byProfile: Readonly<Record<ProfileId, Readonly<Record<EntryKey, ProfileValue>>>>): ClosureModel {
+/**
+ * The session's tyre roles (C62c), as `rolesOf` names them: each slick by `slickCompoundsOf` over the sets the cars hold
+ * at the session's end (ruling Q1 d: each car's newest lap with known `tyreSets`, C23; cars in slot order, each car's sets
+ * in the game's order: the list `setsNow` gives at the end), the inter and the wet by their own compound; each the tyre
+ * profile the association names for that compound, `null` where none. An inter or wet lap reads the medium's (R92).
+ */
+function tyreRolesOf(slice: DeepReadonly<SessionSlice>): ModelRoles['tyres'] {
+  const newest = new Map<CarId, readonly TyreSet[]>();
+  for (const l of currentLaps(slice.projection.laps as readonly LapRecord[])) if (l.tyreSets.known) newest.set(l.carId, l.tyreSets.value);
+  const sets = [...newest].sort(([a], [b]) => a - b).flatMap(([, s]) => s);
+  const slick = slickCompoundsOf(sets);
+  const tyre = slice.association.tyre;
+  const tyreOf = (compound: ActualCompound | undefined): ProfileId | null => {
+    const code = compound === undefined ? undefined : tyreCodeOf(compound);
+    return code === undefined ? null : (tyre[code] ?? null);
+  };
+  return { soft: tyreOf(slick.soft), medium: tyreOf(slick.medium), hard: tyreOf(slick.hard), inter: tyreOf(ActualCompound.inter), wet: tyreOf(ActualCompound.wet) };
+}
+
+/** The closure's model of `slice` with tyre roles `tyres` on the values `byProfile` holds (`modelValuesOf`'s, or those with some replaced). */
+function modelOn(slice: DeepReadonly<SessionSlice>, tyres: ModelRoles['tyres'], byProfile: Readonly<Record<ProfileId, Readonly<Record<EntryKey, ProfileValue>>>>): ClosureModel {
   const a = slice.association;
   const rl = slice.settings.raceLength;
   // the values as a source the builders read (`lapValuesFrom`, `stopCostFrom`; C43), each at its setting (R68)
   const m: ModelValues = { read: (profile, key, at) => numberAt(byProfile, profile, key, at) };
-  // car `car`'s roles with `role` driving (an unassigned human: `driver:defaults`, C62c); no tyre role yet (`withTyreRole`)
+  // car `car`'s roles with `role` driving (an unassigned human: `driver:defaults`, C62c) and the session's tyre roles
   const rolesFor = (car: CarId, role: DriverRole): ModelRoles => {
     const carProfile = a.car[car] ?? null;
     const slot = carProfile === null ? null : { car: carProfile, ai: a.aiDriver[car] ?? null, human: a.humanDriver[car] ?? DRIVER_DEFAULTS, role };
     return {
       track: a.track,
       cars: Array.from({ length: car + 1 }, (_, s) => (s === car ? slot : null)),
-      tyres: { soft: null, medium: null, hard: null, inter: null, wet: null },
+      tyres,
       raceLength: rl,
     };
   };

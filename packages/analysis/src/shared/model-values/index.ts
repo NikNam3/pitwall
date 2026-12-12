@@ -22,6 +22,7 @@ import {
   type ProfileKind,
   type ProfilesView,
   type RaceLength,
+  type TyreSet,
   type ValueRef,
 } from '@pitwall/domain';
 import { chainOrder, driverRoleNow, profileFor, type AsOfView, type CalculatorId, type DeepReadonly, type Dependency, type Estimator } from '@pitwall/engine/readers';
@@ -264,24 +265,27 @@ const CODE_OF: ReadonlyMap<ActualCompound, number> = new Map(
 );
 
 /** A slick's visual compound. */
-type Slick = 'soft' | 'medium' | 'hard';
+export type Slick = 'soft' | 'medium' | 'hard';
 
 /**
- * The actual compound each slick (soft, medium, hard) is this session (ruling Q2 a): from the as-of view's sets
- * (`fixed.setsNow`, in planning the qualifying's at its end, R92), the first set of that visual compound any car holds;
- * none where no car holds one.
+ * The actual compound each slick (soft, medium, hard) is in a session whose cars hold `sets` (cars in slot order, each
+ * car's sets in the game's order; ruling Q2 a): the first set of that visual compound; none where no set is one.
  */
-const slickCompounds = (view: DeepReadonly<AsOfView>): Partial<Record<Slick, ActualCompound>> => {
+export function slickCompoundsOf(sets: readonly DeepReadonly<Pick<TyreSet, 'visualCompound' | 'actualCompound'>>[]): Partial<Record<Slick, ActualCompound>> {
   const out: Partial<Record<Slick, ActualCompound>> = {};
-  for (const sets of view.fixed.setsNow ?? []) {
-    if (!sets.known) continue;
-    for (const s of sets.value.sets) {
-      const visual = s.visualCompound;
-      if ((visual === 'soft' || visual === 'medium' || visual === 'hard') && out[visual] === undefined && s.actualCompound !== ActualCompound.unknown) out[visual] = s.actualCompound;
-    }
+  for (const s of sets) {
+    const visual = s.visualCompound;
+    if ((visual === 'soft' || visual === 'medium' || visual === 'hard') && out[visual] === undefined && s.actualCompound !== ActualCompound.unknown) out[visual] = s.actualCompound;
   }
   return out;
-};
+}
+
+/**
+ * The actual compound each slick is this session: `slickCompoundsOf` the as-of view's sets (`fixed.setsNow`, in planning
+ * the qualifying's at its end, R92).
+ */
+const slickCompounds = (view: DeepReadonly<AsOfView>): Partial<Record<Slick, ActualCompound>> =>
+  slickCompoundsOf((view.fixed.setsNow ?? []).flatMap((sets) => (sets.known ? sets.value.sets : [])));
 
 /**
  * The profile each role names per car slot (C62c, R55; review A18): the track; per slot its car (`null`: no car role),
