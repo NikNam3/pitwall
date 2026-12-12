@@ -12,7 +12,11 @@
 //    `strategy.plans`,
 //    `strategy.car` (the plan board's race data) and `scCall.car` (the SC card) subscribed for the player car. The
 //    recording is held back while a job's run is under way, so the session's end never cancels it (as `pitwall strategy`
-//    holds it, `cli/job-gate.ts`). The newest result of each is a forecast: ranked rows, known expected positions.
+//    holds it, `cli/job-gate.ts`). The newest result of each is published for the player car. Ported in Task TU (the
+//    user's ruling 2026-12-12, answer (a); C3): the player holds medium and hard sets whose tyre types the race model
+//    holds no values for in this segment (no tyre role names them), so the best plan might use a set it cannot value:
+//    the strategy rows, the plan board's table and every SC-card option are `unknown('notReceived')`, with that reason,
+//    never a plan without those sets.
 //  - the entry: the committed segment `race-zandvoort-uid-reuse-start` (no context packets in front: frames run before
 //    Participants names the slots) replayed twice through the same wiring with a probe that keeps `view.profiles` per
 //    frame. The snapshot is in force from the first frame with the slots known on, never before; its association is the
@@ -22,7 +26,7 @@
 // Small caps through the effective config (C47), as `cli/strategy.test.ts`, so a job run takes milliseconds. Reads only
 // committed files; writes nothing (C84).
 import type { Computed, ServerMessage, TopicName } from '@pitwall/contracts';
-import { carId, type Association, type CarId, type ProfileValue, type ScCallBlocks, type StrategyCar, type StrategyOutput } from '@pitwall/domain';
+import { carId, unknown, type Association, type CarId, type ProfileValue, type ScCallBlocks, type StrategyCar, type StrategyOutput } from '@pitwall/domain';
 import type { EngineView, Job, QuickCalculator } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
@@ -203,7 +207,7 @@ async function replayProbed(path: string): Promise<Seen[]> {
 }
 
 describe('a recording without a snapshot sidecar (R92; C62a, C62c)', { timeout: 300_000 }, () => {
-  it('a fixture segment without a snapshot sidecar: strategy, SC card and plan board publish forecasts', async () => {
+  it("a fixture segment without a snapshot sidecar: strategy, SC card and plan board publish unknown('notReceived') while the player's sets' types have no values", async () => {
     expect(recordingSnapshot(FULL_LAP, log)).toBeNull();
     const car = { carId: PLAYER };
     const values = await replayWatching(FULL_LAP, [
@@ -211,23 +215,23 @@ describe('a recording without a snapshot sidecar (R92; C62a, C62c)', { timeout: 
       { topic: 'strategy.car', params: car },
       { topic: 'scCall.car', params: car, job: 'sc-call' },
     ]);
+    const notReceived = unknown('notReceived');
 
-    // strategy: the player car's ranked rows
+    // strategy: the player car's rows unknown, with the reason
     const plans = newest<StrategyOutput>(values, 'strategy.plans')[PLAYER];
-    expect(plans?.known, JSON.stringify(plans)).toBe(true);
-    if (plans?.known === true) expect(plans.value.rows.length).toBeGreaterThan(0);
+    expect(plans).toEqual(notReceived);
     // the plan board's race data: the same car's table
     const board = newest<StrategyCar>(values, 'strategy.car');
-    expect(board.known, JSON.stringify(board)).toBe(true);
-    if (board.known) expect(board.value.rows.length).toBeGreaterThan(0);
-    // the SC card: a known expected position for staying out and for a stop, in every block it shows
+    expect(board).toEqual(notReceived);
+    // the SC card: every option of every block it shows unknown, with the reason
     const call = newest<ScCallBlocks>(values, 'scCall.car');
     expect(call.carId).toBe(PLAYER as CarId);
     expect(call.blocks.length).toBeGreaterThan(0);
     for (const block of call.blocks) {
-      const known = block.options.filter((o) => o.ePos.known).map((o) => o.answer);
-      expect(known, `${block.condition}: ${JSON.stringify(block.options)}`).toContain('stay');
-      expect(known.some((a) => a !== 'stay'), `${block.condition}: a stop with a known expected position`).toBe(true);
+      for (const option of block.options) {
+        const { answer, ...knowns } = option;
+        for (const [field, value] of Object.entries(knowns)) expect(value, `${block.condition}: ${answer}.${field}`).toEqual(notReceived);
+      }
     }
   });
 

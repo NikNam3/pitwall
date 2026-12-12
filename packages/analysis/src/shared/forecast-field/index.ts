@@ -62,7 +62,7 @@ import { worstWearRate } from '../../tyre-model/index.ts';
 import { WEEKEND_PACE, weekendPaceAsOf, weekendPaceCalculator } from '../../weekend-pace/index.ts';
 import { carId, IMPORTED, ourCars, type ModelContext, type ModelRoles, type PointValues, type RaceModel, type TrackHazard } from '@pitwall/domain';
 import { configOf as interactionConfigOf, defaultCurve } from '../../race-interaction/bands.ts';
-import { holdsCompound, startLapOf } from '../../race-forecast/index.ts';
+import { hasCompoundValues, startLapOf } from '../../race-forecast/index.ts';
 import { chainedInput } from '../chained-draw/index.ts';
 import { configOf } from '../config-of.ts';
 import { burnPerLapKg, planBurnKgPerLap } from '../fuel-burn.ts';
@@ -214,32 +214,16 @@ function modelWearOf(model: DeepReadonly<RaceModel>, k: number, compound: NoiseC
 }
 
 /**
- * Whether a running car's model reads its compound now (C3; review A8): its model, and its lap values on `compound`
- * where the compound is known (a drawn or free one is the policy's or the draw's to offer).
+ * Why a running car's model cannot read its compound now, `null` where it can (C3): without its model
+ * `insufficientData`; without the values of its known compound (no tyre role names it yet) `notReceived` (the user's
+ * ruling 2026-12-12). A drawn or free compound is the draw's or the policy's: its values are checked where a job needs
+ * them. The starting point drops nothing for a compound without values: our cars' sets are `tyre-model`'s and the
+ * rivals' odds `rival-stops`' (C43).
  */
-const modelled = (model: DeepReadonly<RaceModel>, k: number, compound: NoiseCompound | undefined): boolean => {
+function unmodelled(model: DeepReadonly<RaceModel>, k: number, compound: NoiseCompound | undefined): UnknownReason | null {
   const car = model.cars[k];
-  return car !== null && car !== undefined && (compound === undefined || holdsCompound(model, k, compound));
-};
-
-/**
- * The compounds the starting point offers, only those the race model holds (review A8; C3; group {C, D, T} fix round
- * ruling C a): our cars' sets of a compound their model holds no values for are left out (the DP's and the plans' one
- * set rule read them), and each rival's next-compound odds name none (a compound without values has no chance; odds
- * left with none are unknown, null, so the compound rule decides among the held ones, `rivalNextCompound`).
- */
-function offerHeld(sp: StartingPoint, model: DeepReadonly<RaceModel>): void {
-  const sets: StartingPoint['sets'] = {};
-  for (const [car, own] of Object.entries(sp.sets)) {
-    if (own !== undefined) sets[Number(car) as CarId] = own.filter((s) => modelled(model, Number(car), s.compound));
-  }
-  sp.sets = sets;
-  for (let k = 0; k < sp.cars; k++) {
-    const odds = sp.nextOdds[k];
-    if (odds === null || odds === undefined) continue;
-    const held = Object.entries(odds).filter(([c]) => isNoiseCompound(c) && modelled(model, k, c));
-    sp.nextOdds[k] = held.some(([, p]) => p !== undefined && p > 0) ? Object.fromEntries(held) : null;
-  }
+  if (car === null || car === undefined) return 'insufficientData';
+  return compound === undefined || hasCompoundValues(model, k, compound) ? null : 'notReceived';
 }
 
 /**
@@ -345,7 +329,8 @@ export function buildStartingPoint(view: AsOfView, outputs: ReadonlyMap<Calculat
     const compound: NoiseCompound = isNoiseCompound(lap.visualCompound) ? lap.visualCompound : unknownCompound;
     sp.compound[k] = NOISE_COMPOUNDS.indexOf(compound);
     // a running car's model reads its compound now (C3; review A8)
-    if (retired[k] === 0 && !modelled(race.model, k, isNoiseCompound(lap.visualCompound) ? compound : undefined)) need.of(unknown('insufficientData'));
+    const missing = retired[k] === 0 ? unmodelled(race.model, k, isNoiseCompound(lap.visualCompound) ? compound : undefined) : null;
+    if (missing !== null) need.of(unknown(missing));
     const tyreAge = stopped ? 0 : own === undefined ? lap.tyreAgeAtStart : lap.tyreAgeAtStart + 1;
     sp.tyreAge[k] = tyreAge;
 
@@ -429,7 +414,6 @@ export function buildStartingPoint(view: AsOfView, outputs: ReadonlyMap<Calculat
   }
 
   sp.sets = setsOf(view, tyreModel, cars);
-  offerHeld(sp, race.model);
   const w = view.fixed.weatherNow;
   sp.weather = weatherOf(w?.forecast, w?.forecastAccuracy, view.at, sp.lap, lapsTotal, sp.lapFraction[leader] ?? 0, lapMs[leader] ?? 0);
   return known(sp, at);
@@ -530,15 +514,14 @@ export function buildGridStart(view: AsOfView, outputs: ReadonlyMap<CalculatorId
     if (fitted === 'free') freeCompound[k] = 1;
     else if (fitted.known) compound = fitted.value;
     else {
-      const options = startOptionsOf(oddsConfig, model, stop, lapsTotal, (c) => modelled(race.model, k, c));
+      const options = startOptionsOf(oddsConfig, model, stop, lapsTotal);
       odds[k] = options;
-      // no dry compound the race model holds: the car's start cannot be modelled (C3; review A8)
-      if (options.length === 0) need.of(unknown('insufficientData'));
-      else compound = options.reduce((best, o) => (o.p > best.p ? o : best), options[0] as StartOption).compound;
+      compound = options.reduce((best, o) => (o.p > best.p ? o : best), options[0] as StartOption).compound;
     }
     sp.compound[k] = NOISE_COMPOUNDS.indexOf(compound);
     // a grid car's model reads its fitted compound (C3; review A8); a free or drawn one is the policy's or the draw's
-    if (!modelled(race.model, k, fitted !== 'free' && fitted.known ? compound : undefined)) need.of(unknown('insufficientData'));
+    const missing = unmodelled(race.model, k, fitted !== 'free' && fitted.known ? compound : undefined);
+    if (missing !== null) need.of(unknown(missing));
 
     const carNoise = noise.cars[id] as DeepReadonly<CarNoise> | undefined;
     const driver = carNoise?.driver ?? 'unknown';
@@ -573,7 +556,6 @@ export function buildGridStart(view: AsOfView, outputs: ReadonlyMap<CalculatorId
   // where the cars are: every car at the line (gap 0, lap fraction 0), so the forecast plays each car's laps 1 … laps
 
   sp.sets = raceSetsOf(view, tyreModel, cars, opts.race);
-  offerHeld(sp, race.model);
   // the race's forecast: in qualifying the next session's samples (spec §7.3), on the race's grid its own
   const w = view.fixed.weatherNow;
   const samples = view.situation.weekendPhase.kind === 'race' ? w?.forecast : w?.nextForecast;
@@ -592,25 +574,23 @@ function windowOn(stop: DeepReadonly<RivalStop> | undefined, compound: NoiseComp
  * A rival's start options on the grid: the config's chances (`odds`) of the compounds it has a fresh set of, where
  * `tyre-model` shows its sets (a compound whose count is unknown is kept); without any, the compounds it has a fresh set
  * of, evenly; without those, the config's chances as they are. Each option with its first stop's window on it
- * (`windowOn`; the uninformative one from lap 2 to the flag without either). The chances sum to 1. Only compounds
- * `held` (the race model's, review A8); none where it holds no dry compound.
+ * (`windowOn`; the uninformative one from lap 2 to the flag without either). The chances sum to 1. Decided without the
+ * race model's values (the user's ruling 2026-12-12; Q2 a): an option on a compound without values is missing data,
+ * `unknown('notReceived')` where a job needs it (`rivalCompounds`).
  */
 function startOptionsOf(
   odds: Record<(typeof START_COMPOUNDS)[number], number>,
   model: DeepReadonly<TyreModelCar> | undefined,
   stop: DeepReadonly<RivalStop> | undefined,
   lapsTotal: number,
-  held: (c: NoiseCompound) => boolean,
 ): StartOption[] {
   const fresh = model?.freshSets;
   const hasSet = (c: NoiseCompound): boolean => fresh === undefined || !fresh[c].known || fresh[c].value > 0;
   const visibleSet = (c: NoiseCompound): boolean => fresh !== undefined && fresh[c].known && fresh[c].value > 0;
-  // only the compounds the race model holds (review A8): none other is offered
-  const compounds = START_COMPOUNDS.filter(held);
-  let chances = compounds.filter((c) => odds[c] > 0 && hasSet(c)).map((c) => [c, odds[c]] as const);
-  if (chances.length === 0) chances = compounds.filter(visibleSet).map((c) => [c, 1] as const);
-  if (chances.length === 0) chances = compounds.filter((c) => odds[c] > 0).map((c) => [c, odds[c]] as const);
-  if (chances.length === 0) chances = compounds.map((c) => [c, 1] as const);
+  let chances = START_COMPOUNDS.filter((c) => odds[c] > 0 && hasSet(c)).map((c) => [c, odds[c]] as const);
+  if (chances.length === 0) chances = START_COMPOUNDS.filter(visibleSet).map((c) => [c, 1] as const);
+  if (chances.length === 0) chances = START_COMPOUNDS.filter((c) => odds[c] > 0).map((c) => [c, odds[c]] as const);
+  if (chances.length === 0) chances = START_COMPOUNDS.map((c) => [c, 1] as const);
   const total = chances.reduce((s, [, p]) => s + p, 0);
   return chances.map(([compound, p]) => {
     const w = windowOn(stop, compound) ?? (stop === undefined ? { lowLap: lapsTotal, midLap: lapsTotal, highLap: lapsTotal } : openWindow(1, lapsTotal));

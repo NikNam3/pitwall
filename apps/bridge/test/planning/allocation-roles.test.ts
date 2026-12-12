@@ -35,12 +35,16 @@ const SOFT = 17;
 const MEDIUM = 18;
 const HARD = 19;
 
-/** The qualifying's final association as the round names it: only the fitted soft's tyre profile. */
+/**
+ * The qualifying's final association as the round names it: only the fitted soft's tyre profile; each AI-driven slot's
+ * AI driver (C62c: the start association names each AI driver's one profile; the synthetic session's AI driver ids are
+ * the slots', `ScenarioBuilder`), the player's human-driven slot none (unassigned: driver defaults).
+ */
 const softOnly = (): Association => ({
   track: `track:${TRACK}`,
   car: QUALIFYING_CARS.map((c) => `car:${c.teamId}`),
   tyre: { [SOFT]: `tyre:${SOFT}` },
-  aiDriver: QUALIFYING_CARS.map(() => null),
+  aiDriver: QUALIFYING_CARS.map((_, slot) => (slot === PLAYER ? null : `driver:ai:${slot}`)),
   humanDriver: QUALIFYING_CARS.map(() => null),
 });
 

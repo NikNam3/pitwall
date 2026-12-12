@@ -279,9 +279,9 @@ export const lineIndex = (f: Field, car: number, lap: number): number => car * (
 /**
  * Every car's stops by lap (`lineIndex`): the compound index of its policy's first stop at the end of that lap, -1 for
  * none (never at or after the flag). Built once, so a lap's start reads one entry instead of walking the policy. A stop
- * onto a compound the car's race model holds no values for is not made (review A8; C3): no builder offers one, and a
- * policy that still names one (a committed or saved plan) races without it, the car keeping its set, as the one set
- * rule drops a stop onto a compound without a set left.
+ * onto a compound the car's race model holds no values for is not made (review A8; C3: an expected problem, never an
+ * exception), the car keeping its set. The jobs never reach it: whatever needs such values is
+ * `unknown('notReceived')` before a forecast runs (the user's ruling 2026-12-12; `notPlannedWhy`).
  */
 function fillStopTable(table: Int8Array, start: StartingPoint, model: RaceModel, policies: readonly Policy[], laps: number): void {
   table.fill(-1);
@@ -289,7 +289,7 @@ function fillStopTable(table: Int8Array, start: StartingPoint, model: RaceModel,
     const modelled = model.cars[c] != null;
     for (const stop of policies[c]?.stops ?? []) {
       if (!Number.isInteger(stop.lap) || stop.lap < 0 || stop.lap >= start.lapsTotal) continue;
-      if (modelled && !holdsCompound(model, c, stop.compound)) continue;
+      if (modelled && !hasCompoundValues(model, c, stop.compound)) continue;
       const at = c * laps + stop.lap;
       if (table[at] === -1) table[at] = NOISE_COMPOUNDS.indexOf(stop.compound);
     }
@@ -297,11 +297,12 @@ function fillStopTable(table: Int8Array, start: StartingPoint, model: RaceModel,
 }
 
 /**
- * Whether car slot `k`'s race model holds `compound` (review A8; C3): its lap values and its wear, what a car on it reads
- * every lap; a compound without either is never offered (the one rule the builder, the rivals and the stops read).
- * Without a model for the slot: false; without a model at all (`undefined`): true (nothing to read).
+ * Whether car slot `k`'s race model holds values of `compound` (C3; the user's ruling 2026-12-12): its lap values and
+ * its wear, what a car on it reads every lap. A check of values only, never of sets: a car holds a set whatever the model
+ * holds, and whatever needs values it lacks is `unknown('notReceived')`. Without a model for the slot: false; without a
+ * model at all (`undefined`): true (nothing to read).
  */
-export function holdsCompound(model: { readonly cars: readonly (Pick<CarModel, 'lap' | 'wear'> | null)[] } | undefined, k: number, compound: NoiseCompound): boolean {
+export function hasCompoundValues(model: { readonly cars: readonly (Pick<CarModel, 'lap' | 'wear'> | null)[] } | undefined, k: number, compound: NoiseCompound): boolean {
   if (model === undefined) return true;
   const car = model.cars[k];
   return car !== null && car !== undefined && car.lap[compound] !== null && car.wear[compound] !== null;
@@ -310,7 +311,7 @@ export function holdsCompound(model: { readonly cars: readonly (Pick<CarModel, '
 /** Car `c`'s stop at the end of lap `lap`: its compound index, -1 for none. */
 export const stopAt = (f: Field, c: number, lap: number): number => f.stopCompound[lineIndex(f, c, lap)] ?? -1;
 
-/** Car model `m`'s lap values on compound index `k`; a compound without them is never offered (review A8), so a stop onto one is a bug (C3). */
+/** Car model `m`'s lap values on compound index `k`; a stop onto a compound without them is not made (`fillStopTable`), so a car on one is a bug (C3). */
 function lapValuesOf(m: CarModel, k: number): NonNullable<CarModel['lap'][NoiseCompound]> {
   const compound = compounds[k] ?? 'medium';
   const v = m.lap[compound];
