@@ -279,9 +279,9 @@ export const lineIndex = (f: Field, car: number, lap: number): number => car * (
 /**
  * Every car's stops by lap (`lineIndex`): the compound index of its policy's first stop at the end of that lap, -1 for
  * none (never at or after the flag). Built once, so a lap's start reads one entry instead of walking the policy. A stop
- * onto a compound the car's race model holds no values for is not made (review A8; C3: an expected problem, never an
- * exception), the car keeping its set. The jobs never reach it: whatever needs such values is
- * `unknown('notReceived')` before a forecast runs (the user's ruling 2026-12-12; `notPlannedWhy`).
+ * of a modelled car onto a compound its race model holds no values for is a caller's bug and throws (C3: exception =
+ * bug): whatever needs such values is `unknown('notReceived')` before a forecast runs (the user's ruling 2026-12-12;
+ * `notPlannedWhy`, `rivalCompounds` with `hasCompoundValues`).
  */
 function fillStopTable(table: Int8Array, start: StartingPoint, model: RaceModel, policies: readonly Policy[], laps: number): void {
   table.fill(-1);
@@ -289,7 +289,9 @@ function fillStopTable(table: Int8Array, start: StartingPoint, model: RaceModel,
     const modelled = model.cars[c] != null;
     for (const stop of policies[c]?.stops ?? []) {
       if (!Number.isInteger(stop.lap) || stop.lap < 0 || stop.lap >= start.lapsTotal) continue;
-      if (modelled && !hasCompoundValues(model, c, stop.compound)) continue;
+      if (modelled && !hasCompoundValues(model, c, stop.compound)) {
+        throw new Error(`race-forecast: car slot ${c}'s policy stops onto ${stop.compound} on lap ${stop.lap}, whose values the race model does not hold`);
+      }
       const at = c * laps + stop.lap;
       if (table[at] === -1) table[at] = NOISE_COMPOUNDS.indexOf(stop.compound);
     }
@@ -311,7 +313,7 @@ export function hasCompoundValues(model: { readonly cars: readonly (Pick<CarMode
 /** Car `c`'s stop at the end of lap `lap`: its compound index, -1 for none. */
 export const stopAt = (f: Field, c: number, lap: number): number => f.stopCompound[lineIndex(f, c, lap)] ?? -1;
 
-/** Car model `m`'s lap values on compound index `k`; a stop onto a compound without them is not made (`fillStopTable`), so a car on one is a bug (C3). */
+/** Car model `m`'s lap values on compound index `k`; a stop onto a compound without them throws (`fillStopTable`), so a car on one is a bug (C3). */
 function lapValuesOf(m: CarModel, k: number): NonNullable<CarModel['lap'][NoiseCompound]> {
   const compound = compounds[k] ?? 'medium';
   const v = m.lap[compound];

@@ -2,7 +2,8 @@
 // plain forecast from the leader's crossing of lap L is scored against at lap L + h, beside the "gaps stay" baseline.
 import type { CarId, FrameNumber, LapRecord, Ms, Policy, SessionTime, StartingPoint } from '@pitwall/domain';
 import type { DeepReadonly, Projection } from '@pitwall/engine/readers';
-import { rivalPlainPolicy } from '../race-monte-carlo/rivals.ts';
+import { hasCompoundValues } from '../race-forecast/index.ts';
+import { rivalCompounds, rivalPlainPolicy } from '../race-monte-carlo/rivals.ts';
 import { FORECAST_SCORE_CONFIG } from './config.ts';
 import { raceLaps } from './laps.ts';
 
@@ -93,4 +94,20 @@ export function forecastCases(
  */
 export function forecastPolicies(start: StartingPoint): Policy[] {
   return Array.from({ length: start.cars }, (_, k): Policy => rivalPlainPolicy(start, k, null));
+}
+
+/**
+ * Whether a forecast from `start` needs values of a tyre type the race model holds none of for a car (no tyre role names
+ * it yet; the user's ruling 2026-12-12, answer (a); C3): a car the forecast models as a rival (`rival`) may fit one
+ * (`rivalCompounds`, the check the jobs make), or another modelled car's policy (`policies`) stops onto one before the
+ * flag. Such a case is `unknown('notReceived')`: left out of the score, never forecast with the stop dropped.
+ */
+export function needsMissingValues(start: StartingPoint, policies: readonly Policy[], rival: (k: number) => boolean): boolean {
+  const model = start.model;
+  for (let k = 0; k < start.cars; k++) {
+    if (rival(k)) {
+      if (rivalCompounds(start, k).some((c) => !hasCompoundValues(model, k, c))) return true;
+    } else if (model?.cars[k] != null && (policies[k]?.stops ?? []).some((s) => s.lap < start.lapsTotal && !hasCompoundValues(model, k, s.compound))) return true;
+  }
+  return false;
 }

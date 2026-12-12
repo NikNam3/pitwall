@@ -18,7 +18,8 @@
 // SC or VSC factor; exact for a certain neutralisation; supervisor ruling Q1 a), so the state space holds no wear. A
 // solve is of one weather world (`worlds[0]` of its input, `solve.ts`): its wetness and traffic per lap. The stint limit
 // (R90, B8): no lap starts on a set past its laps to the limit (`lapsToLimitFrom`, the worst corner; the fitted set at
-// least `fromLap`). A compound the model holds no values of is never fitted (review A8). Pure, no randomness (C2).
+// least `fromLap`). A set of a compound the model holds no values of is a caller's bug (`assertSetsHeld`; the user's
+// ruling 2026-12-12; C3). Pure, no randomness (C2).
 import { NOISE_COMPOUNDS, tyreTypeOf, type CarModel, type LapValues, type NoiseCompound } from '@pitwall/domain';
 import { lapFormulaMs, type LapState } from '../shared/lap-formula/index.ts';
 import { neutralisedLapMs } from '../shared/neutralised-lap/index.ts';
@@ -57,13 +58,18 @@ export function carModelOf(input: DpInput): CarModel {
   return m;
 }
 
-/** Whether the car's model holds `compound`'s lap values and wear: only such a compound is fitted (review A8). */
-export const offered = (input: DpInput, compound: NoiseCompound): boolean => {
+/**
+ * Throws where the car holds a set of a compound its model holds no lap values or wear of: a caller's bug (C3: exception
+ * = bug; the user's ruling 2026-12-12): `dp-input` plans no such car (`notPlannedWhy`: `unknown('notReceived')`).
+ */
+export function assertSetsHeld(input: DpInput): void {
   const m = carModelOf(input);
-  return m.lap[compound] !== null && m.wear[compound] !== null;
-};
+  for (const c of NOISE_COMPOUNDS) {
+    if (input.sets[c] >= 1 && (m.lap[c] === null || m.wear[c] === null)) throw new Error(`strategy-dp: car ${input.car} holds a set of ${c}, whose values the race model does not hold`);
+  }
+}
 
-/** The car's lap values on `compound`; none is a bug (C3: the car's compound is modelled, no other is offered). */
+/** The car's lap values on `compound`; none is a bug (C3: the car's compound and every set's are modelled, `assertSetsHeld`). */
 function lapValuesOf(m: CarModel, compound: NoiseCompound): LapValues {
   const v = m.lap[compound];
   if (v === null) throw new Error(`strategy-dp: the race model holds no lap values of ${compound}`);
@@ -128,8 +134,7 @@ const countOf = (fitted: readonly NoiseCompound[], c: NoiseCompound): number => 
 export function adaptiveGraph(input: DpInput, rule: boolean): DpNode[] {
   const nodes: DpNode[] = [];
   const byKey = new Map<string, number>();
-  const compounds = NOISE_COMPOUNDS.filter((c) => offered(input, c));
-  const visit = (tyre: NoiseCompound | null, fitted: NoiseCompound[]): number => {
+  const visit =(tyre: NoiseCompound | null, fitted: NoiseCompound[]): number => {
     const key = `${tyre ?? ''}|${NOISE_COMPOUNDS.map((c) => countOf(fitted, c)).join(',')}`;
     const seen = byKey.get(key);
     if (seen !== undefined) return seen;
@@ -138,7 +143,7 @@ export function adaptiveGraph(input: DpInput, rule: boolean): DpNode[] {
     nodes.push(node);
     byKey.set(key, index);
     if (fitted.length < MAX_STOPS) {
-      for (const c of compounds) {
+      for (const c of NOISE_COMPOUNDS) {
         if (input.sets[c] - countOf(fitted, c) > 0) node.children.push({ compound: c, node: visit(c, [...fitted, c]) });
       }
     }
@@ -148,15 +153,14 @@ export function adaptiveGraph(input: DpInput, rule: boolean): DpNode[] {
   return nodes;
 }
 
-/** Every compound sequence of at most `MAX_STOPS` stops within the sets, onto offered compounds, that meets the rule. */
+/** Every compound sequence of at most `MAX_STOPS` stops within the sets that meets the rule. */
 export function feasibleSequences(input: DpInput): NoiseCompound[][] {
   const out: NoiseCompound[][] = [];
   const left = { ...input.sets };
-  const compounds = NOISE_COMPOUNDS.filter((c) => offered(input, c));
   const walk = (acc: NoiseCompound[]): void => {
     if (ruleMet(input, acc)) out.push([...acc]);
     if (acc.length === MAX_STOPS) return;
-    for (const c of compounds) {
+    for (const c of NOISE_COMPOUNDS) {
       if (left[c] <= 0) continue;
       left[c]--;
       acc.push(c);
