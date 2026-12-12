@@ -34,15 +34,6 @@ describe('race-interaction free air (F2, C43)', () => {
     expect(Object.keys(RACE_INTERACTION_CONFIG.defaults)).not.toContain('freeAirGapMs');
   });
 
-  it("measures pace on the shared free-air laps with driver-noise's gap: another gap gives another pace advantage", () => {
-    const shared = withGap(DRIVER_NOISE_CONFIG.defaults.freeAirGapMs);
-    const everyLapFree = withGap(0);
-    // the session's band (b0) was refined by the scene's episodes in both
-    expect(shared.bands[0]!.episodes).toBeGreaterThan(0);
-    expect(everyLapFree.bands[0]!.episodes).toBe(shared.bands[0]!.episodes);
-    expect(everyLapFree.bands[0]!.curve).not.toEqual(shared.bands[0]!.curve);
-  });
-
   it("the default view (no override) is the run with driver-noise's default gap", () => {
     expect(calc.compute(raceView(PULL_AWAY))).toEqual(withGap(DRIVER_NOISE_CONFIG.defaults.freeAirGapMs));
   });

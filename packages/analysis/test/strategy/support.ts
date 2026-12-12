@@ -29,12 +29,13 @@ import {
   type RaceHazard,
   type TyreSet,
 } from '@pitwall/domain';
-import type { EngineView, Projection } from '@pitwall/engine/readers';
+import { asOfNow, runAsOf, type EngineView, type Projection } from '@pitwall/engine/readers';
+import { raceHazardFromProfiles } from '../../src/race-hazard/from-profiles.ts';
+import { REFINED_AS_OF } from '../../src/shared/refine/as-of.ts';
 import type { BuilderRace } from '../../../../test-support/builders/long-race.ts';
 import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { generateRace, GENERATOR_DEFAULTS, type GeneratorParams } from '../../../../test-support/race-generator/index.ts';
 import { zandvoortTrack } from '../../../../test-support/track.ts';
-import { raceHazardCalculator } from '../../src/race-hazard/index.ts';
 import { withGaps } from '../gaps/output.ts';
 import type { McInput } from '../../src/race-monte-carlo/index.ts';
 import { STRATEGY_JOB } from '../../src/strategy/index.ts';
@@ -71,6 +72,12 @@ export const RACE = once(() => generated());
 
 /** The fact lists of the projection (the log's `FACT_LISTS`). */
 const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock'] as const;
+
+/** `race-hazard`'s output on `view` (Task H): its form on the profiles at the current frame, over the refined outputs as of the view. */
+function hazardOn(view: EngineView): RaceHazard {
+  const asOf = asOfNow(withGaps({ ...view, outputs: new Map() }));
+  return raceHazardFromProfiles({ ...asOf, outputs: runAsOf(REFINED_AS_OF, asOf) }, 'live');
+}
 
 /** `p` with the append frame of every entry (a fact on the frame it describes, a confirmed lap on the frame after its provisional's crossing, a closed span on its end frame). */
 export function withAppendFrames(p: Projection): Projection {
@@ -188,12 +195,14 @@ export function viewAtFrame(race: BuilderRace, frame: FrameNumber, spec: ViewSpe
     config: { strategy: { maxScenarioPolicies: TEST_CAP, ...spec.config } },
     outputs: new Map(),
   };
-  // `race-hazard` reads `gaps`' leader progress (SP4.3c Task 6): `gaps` over the same view first
-  const hazard = spec.hazard ?? raceHazardCalculator.compute(withGaps(base));
   // the run snapshot (simulator switch Task C; review B2; R92): the empty one, every key its declared default and the
   // start association from the view's slots, as a replay without a snapshot sidecar enters it; the forecast's race
   // model is built from it
-  return withDeclaredProfiles({ ...base, outputs: new Map([['race-hazard', hazard]]) });
+  const profiled = withDeclaredProfiles(base);
+  // `race-hazard` as the scheduler computes it since Task H (ported at the group merge, as sc-call's support): its form
+  // on the profiles over the refined outputs as of the view, with `gaps`' leader progress (SP4.3c Task 6)
+  const hazard = spec.hazard ?? hazardOn(profiled);
+  return { ...profiled, outputs: new Map([['race-hazard', hazard]]) };
 }
 
 /** `race-hazard`'s output as unknown (no track table). */

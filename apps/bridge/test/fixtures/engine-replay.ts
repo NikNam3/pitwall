@@ -8,6 +8,7 @@ import {
   SessionRunner,
   situationOf,
   type Calculator,
+  type CalculatorId,
   type DeepReadonly,
   type EngineState,
   type EngineView,
@@ -17,6 +18,7 @@ import {
 } from '@pitwall/engine';
 import { IDLE_FEED, NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../test-support/builders/index.ts';
 import { trackFile } from './replay.ts';
+import { FEATURES } from '../../src/features/index.generated.ts';
 
 /**
  * The cars in the session after a step: the slots whose car-status span is open and not `absent` (C43), in slot order.
@@ -38,6 +40,27 @@ export async function replayRunner(path: string, onResult: (r: StepResult, f: Fr
   if (!box.runner) throw new Error(`${path}: no frame carried a session`);
   box.runner.end(onResult);
   return box.runner;
+}
+
+/**
+ * `calculators` and every calculator they read, transitively, as the shipped features register them (one per id): a
+ * replay's list need not track what a unit's reads grew to (e.g. battle's pass curve on the refined values, Task H).
+ */
+export function withTheirReads(calculators: readonly Calculator[]): Calculator[] {
+  const byId = new Map<CalculatorId, Calculator>();
+  for (const f of FEATURES) for (const c of f.calculators) if (!byId.has(c.id)) byId.set(c.id, c);
+  for (const c of calculators) byId.set(c.id, c);
+  const out = new Map<CalculatorId, Calculator>();
+  const queue: CalculatorId[] = calculators.map((c) => c.id);
+  while (queue.length > 0) {
+    const id = queue.pop()!;
+    if (out.has(id)) continue;
+    const calc = byId.get(id);
+    if (calc === undefined) throw new Error(`no shipped feature registers the calculator ${id}`);
+    out.set(id, calc);
+    queue.push(...calc.reads.flatMap((r) => (typeof r === 'object' ? [r.calculator] : [])));
+  }
+  return [...out.values()];
 }
 
 /**

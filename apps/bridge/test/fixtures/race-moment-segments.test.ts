@@ -25,7 +25,7 @@ import {
 } from '@pitwall/analysis';
 import type { NeutralisedDetail } from '@pitwall/domain';
 import { situationOf } from '@pitwall/engine';
-import { replayScheduled } from './engine-replay.ts';
+import { replayScheduled, withTheirReads } from './engine-replay.ts';
 import { segmentPath } from './replay.ts';
 
 const CALCULATORS = [
@@ -67,7 +67,7 @@ type MomentRun = { moment: RaceMomentOutput; phase: { kind: string; start: numbe
 /** Every run of race-moment over the segment, in order; no unit fails on any step. */
 async function momentRuns(file: string): Promise<MomentRun[]> {
   const runs: MomentRun[] = [];
-  await replayScheduled(segmentPath(file), CALCULATORS, ({ state }, scheduled) => {
+  await replayScheduled(segmentPath(file), withTheirReads(CALCULATORS), ({ state }, scheduled) => {
     // no unit fails: race-moment reads the incidents output as it is (`.feed`), so a reader of the old shape throws here
     expect(scheduled.errors).toEqual([]);
     if (!scheduled.ran.includes(RACE_MOMENT)) return;

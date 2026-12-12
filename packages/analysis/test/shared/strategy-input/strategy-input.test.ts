@@ -19,7 +19,7 @@ import { SC_CALL_JOB } from '../../../src/sc-call/index.ts';
 import { chainedInput } from '../../../src/shared/chained-draw/index.ts';
 import { MODEL_ESTIMATORS, pointValuesOf, rolesOf } from '../../../src/shared/model-values/index.ts';
 import { REFINED_AS_OF } from '../../../src/shared/refine/as-of.ts';
-import { mcSettingsFrom, STRATEGY_INPUT_READS, strategyInputFrom, toMcHazard } from '../../../src/shared/strategy-input/index.ts';
+import { mcSettingsFrom, STRATEGY_INPUT_READS, strategyInputFrom } from '../../../src/shared/strategy-input/index.ts';
 import { STRATEGY_JOB } from '../../../src/strategy/index.ts';
 import { gapsOf, withGaps } from '../../gaps/output.ts';
 import { STRATEGY_CONFIG } from '../../../src/strategy/config.ts';
@@ -28,7 +28,7 @@ import { RACE, viewAt, viewAtFrame } from '../../strategy/support.ts';
 import { guardedView } from '../../../../engine/test/support/scheduler.ts';
 import { withDeclaredProfiles } from '../../../../../test-support/builders/declared-profiles.ts';
 import FORMER from './former-values.json' with { type: 'json' };
-import { plainValue, SNAPSHOT_LAP } from './former.ts';
+import { SNAPSHOT_LAP } from './former.ts';
 import { movedRefined, refinedOutputsOf } from './model-support.ts';
 
 type Former = {
@@ -52,10 +52,11 @@ const startOf = (start: Known<StartingPoint>, what: string): StartingPoint => va
 
 describe('shared strategy input', () => {
   // row 2 (ported, see the header): the hazard and the settings as the move left them
-  it("toMcHazard and mcSettingsFrom give strategy's former values on the builder race; our cars as before", () => {
+  // ported at the group merge: the former hazard came from race-hazard's old fit over the history, deleted by Task H (its
+  // form on the profiles now, C82); our cars and the settings stay
+  it("mcSettingsFrom gives strategy's former settings on the builder race; our cars as before", () => {
     const input = structuredClone(strategyInputFrom(raceView()));
     expect(former.cars.map((c) => c.car)).toEqual(input.ourCars);
-    expect(plainValue(toMcHazard(input.hazard))).toEqual(former.hazard);
     expect(mcSettingsFrom(input.config)).toEqual(former.settings);
   });
 

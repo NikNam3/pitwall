@@ -11,7 +11,9 @@ export type DrsBehaviour = { drs: 'enabled' | 'disabled' };
  * counts it).
  */
 export type SegmentBehaviour = { segment: 'counts' | 'skipped' };
-export type BattleBehaviour = PhaseBehaviour | DrsBehaviour | SegmentBehaviour;
+/** Whose pass curve a pair reads (Task H): the profile of the role driving the car now (C62c, C39's one reader). */
+export type DriverBehaviour = { passRole: 'aiDriver' | 'humanDriver' };
+export type BattleBehaviour = PhaseBehaviour | DrsBehaviour | SegmentBehaviour | DriverBehaviour;
 
 const COUNTS = { segment: 'counts' } as const;
 const SKIPPED = { segment: 'skipped' } as const;
@@ -29,6 +31,7 @@ export const BATTLE_BEHAVIOUR = {
     drsOff: { drs: 'disabled' },
   },
   'car-location': { track: COUNTS, pitLane: SKIPPED, garage: SKIPPED },
+  'car-driver': { ai: { passRole: 'aiDriver' }, human: { passRole: 'humanDriver' } },
   'session-phase-race': {
     grid: COUNTS,
     formation: COUNTS,
