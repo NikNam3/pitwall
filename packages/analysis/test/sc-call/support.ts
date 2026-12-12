@@ -22,6 +22,7 @@ import {
   type Ms,
   type OpenSpan,
   type PitCondition,
+  type RaceHazard,
   type Rejoin,
   type RejoinAt,
   type ScCallAnswer,
@@ -29,7 +30,11 @@ import {
   type ScCallBlocks,
   type ScCallOption,
 } from '@pitwall/domain';
-import type { EngineView } from '@pitwall/engine/readers';
+import { asOfNow, runAsOf, type EngineView } from '@pitwall/engine/readers';
+import { RACE_HAZARD } from '../../src/race-hazard/id.ts';
+import { raceHazardFromProfiles } from '../../src/race-hazard/from-profiles.ts';
+import { REFINED_AS_OF } from '../../src/shared/refine/as-of.ts';
+import { withGaps } from '../gaps/output.ts';
 import type { BuilderRace } from '../../../../test-support/builders/long-race.ts';
 import { REJOIN, type RejoinOutput } from '../../src/rejoin/index.ts';
 import { SC_CALL_CONFIG } from '../../src/sc-call/index.ts';
@@ -94,12 +99,24 @@ export type ScViewSpec = ViewSpec & {
 };
 
 /**
+ * `race-hazard`'s output on `view` as the scheduler computes it (Task H): its form on the profiles at the current frame,
+ * over the refined outputs as of the view (`REFINED_AS_OF`) and `gaps`' leader progress.
+ */
+function hazardOn(view: EngineView): RaceHazard {
+  const asOf = asOfNow(withGaps({ ...view, outputs: new Map() }));
+  return raceHazardFromProfiles({ ...asOf, outputs: runAsOf(REFINED_AS_OF, asOf) }, 'live');
+}
+
+/**
  * `view` with `rejoin`'s output, `sc-call`'s config and the weekend phase of `spec`; ported in the simulator switch (Task
  * D; R92): with the empty run snapshot (`withDeclaredProfiles`), so the starting point carries its race model.
  */
 export function withScCall(given: EngineView, spec: ScViewSpec = {}): EngineView {
   const view = withDeclaredProfiles(given);
   const outputs = new Map(view.outputs);
+  // ported at the group merge (simulator switch GM, Task H): `race-hazard` is computed on the profiles and its own refined
+  // outputs (`raceHazardFromProfiles`), so the view's own output (made before the run snapshot) is made again on them
+  if (spec.hazard === undefined) outputs.set(RACE_HAZARD, hazardOn(view));
   outputs.set(REJOIN, spec.rejoin ?? rejoinOutput());
   const config = { ...view.config, [SC_CALL_CONFIG.key]: { maxScenarioPolicies: CAP, ...spec.scConfig } };
   if (spec.phase === undefined) return { ...view, outputs, config };

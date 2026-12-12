@@ -5,15 +5,13 @@
 // another car's predicted stop, leave the case in. The natural experiments are unchanged, and after a flashback the
 // report equals a run without the undone frames (C33).
 import type { Policy } from '@pitwall/domain';
-import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
-import { asOfNow, createRng, projectionAsOf, runAsOf, type AsOfView } from '@pitwall/engine/readers';
+import { createRng } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { actualStops, naturalExperiments } from '../../src/forecast-score/experiments.ts';
 import { forecastCases, forecastPolicies, type ForecastCase, type Horizon } from '../../src/forecast-score/forecasts.ts';
-import { prepareScore, run, type ScoreInput } from '../../src/forecast-score/job.ts';
+import { caseFrames, prepareScore, run, type ScoreInput } from '../../src/forecast-score/job.ts';
 import { raceLaps } from '../../src/forecast-score/laps.ts';
-import { buildStartingPoint, FORECAST_UNITS } from '../../src/shared/forecast-field/index.ts';
-import { withGameSets } from '../tyre-model/support.ts';
+import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
 import { CONFIG, generated, inputAt, SMALL, viewOf } from './support.ts';
 
 const HORIZONS: readonly Horizon[] = [1, 3, 5, 10];
@@ -30,15 +28,6 @@ const once = <T>(f: () => T): (() => T) => {
   return () => (v ??= { value: f() }).value;
 };
 const inputOnce = once(() => inputAt(race));
-/**
- * The race's empty run snapshot (R92): every key its declared default, the start association from its slots and its
- * cars' sets (the game's, `withGameSets`: every compound of the allocation, as a live race's start association names
- * them), on Zandvoort, the track of its track file (its role profile names its committed file, C62c).
- */
-const profilesOnce = once(() => {
-  const v = viewOf(race);
-  return withDeclaredProfiles(withGameSets({ ...v, live: { ...v.live, session: { ...v.live.session, trackId: 26 } } })).profiles;
-});
 const reportOnce = once(() => run(inputOnce(), createRng(0)));
 
 /**
@@ -47,19 +36,16 @@ const reportOnce = once(() => run(inputOnce(), createRng(0)));
  * actual stops, as the job forecasts.
  */
 function predictedStops(input: ScoreInput): Map<number, number[][]> {
-  const { history, situation } = input;
+  const { history } = input;
   const laps = raceLaps(history);
   const out = new Map<number, number[][]>();
+  // ported at the group merge (simulator switch GM): each predict frame's view and outputs are the job's own as-of
+  // rebuild (`caseFrames`, Task S1: the input's run snapshot, the units as of the frame), so the policies are the ones
+  // the job forecasts
+  const frames = caseFrames(input);
   for (const c of forecastCases(history, HORIZONS)) {
     if (out.has(c.lap)) continue;
-    const cut = projectionAsOf({ history, situation }, c.predictFrame);
-    // ported in the simulator switch (Task D; R92): the race's empty run snapshot (`withDeclaredProfiles`), so the
-    // starting point carries its race model (the job's own as-of rebuild reads its run snapshot, Task S1); the cars'
-    // current sets at the predict frame (`setsNow`), as a live race's view carries them (the generator's cars hold
-    // none: the game's, `withGameSets`)
-    const setsNow = asOfNow(withGameSets(race.viewAt(c.predictFrame))).fixed.setsNow;
-    const asOf: AsOfView = { ...input, fixed: { ...input.fixed, setsNow }, profiles: profilesOnce(), history: cut.history, situation: cut.situation, frame: c.predictFrame, at: c.predictAt, outputs: new Map() };
-    const outputs = runAsOf(FORECAST_UNITS, asOf);
+    const { view: asOf, outputs } = frames.at(c.predictFrame, c.predictAt);
     const start = buildStartingPoint(asOf, outputs);
     if (!start.known) continue;
     const cars = start.value.cars;

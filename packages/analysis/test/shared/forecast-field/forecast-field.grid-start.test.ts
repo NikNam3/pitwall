@@ -193,7 +193,9 @@ function qualifyingView(o: { nextForecast?: ForecastSample[]; weatherNow?: null 
       playerCar: known(carId(PLAYER), 0),
       teammateCar: known(carId(TEAMMATE), 0),
       aiDifficulty: known(90, 0),
-      safetyCar: unknown('notReceived'),
+      // ported at the group merge (simulator switch GM, Task H): the lobby's setting a real session has; a setting not
+      // received leaves the lobby factor and so the race model unknown (C3)
+      safetyCar: known('standard', 0),
       raceLength: 'unknown',
       carKeys: known(Array.from({ length: CARS }, (_, k) => ({ teamId: k, raceNumber: k + 1 })), 0),
       session: { sessionUid: '1' as SessionUid, weekendId: '0' },
