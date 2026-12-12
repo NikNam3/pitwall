@@ -32,8 +32,6 @@ import { PER_LAP_RATE_CONFIG } from '../../../src/per-lap-rate/index.ts';
 import { RACE_INTERACTION } from '../../../src/race-interaction/index.ts';
 import { createRun, forecast, policiesIn, scenarioOf } from '../../../src/race-monte-carlo/scenarios.ts';
 import { scoreAll } from '../../../src/race-monte-carlo/index.ts';
-import { fittedStart } from '../../../src/race-monte-carlo/start.ts';
-import { raceForecast } from '../../../src/race-forecast/index.ts';
 import { RIVAL_STOPS } from '../../../src/rival-stops/index.ts';
 import { buildGridStart, buildStartingPoint, FORECAST_FIELD_CONFIG } from '../../../src/shared/forecast-field/index.ts';
 import { burnPerLapKg } from '../../../src/shared/fuel-burn.ts';
@@ -360,8 +358,10 @@ describe('the grid start (SP4.3d2 Task 7)', () => {
       }
       // the race time is the sum of its laps (each rounded to the ms)
       expect(Math.abs(r.raceTimeMs[PLAYER]! - played.reduce((s, ms) => s + ms, 0)), `scenario ${id}: the sum of its laps`).toBeLessThanOrEqual(LAPS);
-      // the same scenario (its weather, the same policies) on the point model, plain: the drawn race lies near it
-      const point = raceForecast(fittedStart(run.start, policies, sp.model!), policies, { ...scenario, plain: true }, createRng(0)).raceTimeMs[PLAYER]!;
+      // the same scenario (its weather, the same policies, its drawn model) played plain: the drawn race lies near it
+      // (ported at the group merge: the base level here has no observation, so a drawn model may lie ±30 % from the
+      // point model by its declared spread; the race's noise is what this bound checks)
+      const point = forecast(run, policies, { ...scenario, plain: true }).raceTimeMs[PLAYER]!;
       pointRaces.push(point);
       expect(r.raceTimeMs[PLAYER], `scenario ${id}`).toBeGreaterThan(0.9 * point);
       expect(r.raceTimeMs[PLAYER], `scenario ${id}`).toBeLessThan(1.2 * point);
