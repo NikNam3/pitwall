@@ -5,7 +5,7 @@
 // owner of logistic fitting), every known part of a zone's log-odds its fixed offset.
 //  - The pass difficulty of a session: the level over the AI-driven followers' zones (human-driven ones never enter,
 //    the cut, R60), each offset by its follower's learned racecraft (R44: `subtracts`), negated; its sensitivity to a
-//    follower's racecraft the level's derivative in that follower's zones' offsets (they sum to about 1).
+//    follower's racecraft the caller's §8.1 secant (two fits at the read's points).
 //  - A driver role's racecraft in a session: the level over its own zones, plus the session's pass difficulty (read);
 //    its sensitivity to that difficulty 1.
 import type { EngineView } from '@pitwall/engine/readers';
@@ -28,21 +28,15 @@ const knownPart = (row: ZoneRow, curve: FixedCurve): number => curve.slopePerMs 
 export type SessionFit = { value: number; variance: number; zones: number };
 
 /**
- * The session's pass difficulty from the AI-driven followers' `rows` (each `racecraft(profile)` its offset), with its
- * sensitivity to each follower's racecraft; undefined without a zone.
+ * The session's pass difficulty from the AI-driven followers' `rows` (each `racecraft(profile)` its offset), with the
+ * followers whose racecraft it subtracted; undefined without a zone.
  */
-export function difficultyFit(rows: readonly ZoneRow[], curve: FixedCurve, racecraft: (profile: string) => number): (SessionFit & { shares: Map<string, number> }) | undefined {
+export function difficultyFit(rows: readonly ZoneRow[], curve: FixedCurve, racecraft: (profile: string) => number): (SessionFit & { followers: ReadonlySet<string> }) | undefined {
   const ai = rows.filter((r) => r.role === 'ai');
   const stat: LogisticRow[] = ai.map((r) => ({ x: r.advantageMs, passed: r.passed, w: 1, offset: knownPart(r, curve) + racecraft(r.profile) }));
   const fit = logistic.level(stat, { cap: curve.cap });
   if (fit === undefined) return undefined;
-  // the difficulty is −level, each follower's racecraft +1 in its zones' offsets: its sensitivity −Σ ∂level/∂offset
-  const shares = new Map<string, number>();
-  stat.forEach((row, i) => {
-    const p = (ai[i] as ZoneRow).profile;
-    shares.set(p, (shares.get(p) ?? 0) - fit.dLevel(row));
-  });
-  return { value: -fit.level, variance: 1 / fit.information, zones: ai.length, shares };
+  return { value: -fit.level, variance: 1 / fit.information, zones: ai.length, followers: new Set(ai.map((r) => r.profile)) };
 }
 
 /** A driver role's racecraft in the session from its own `rows`, at the session's pass difficulty `difficulty`; undefined without a zone. */

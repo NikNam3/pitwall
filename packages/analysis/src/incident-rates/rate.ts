@@ -14,6 +14,7 @@ import { levelState, nestedLaplace, thetaLogLik, type LevelObs, type LevelRounds
 import { profileTaus } from '../shared/estimation/profile-taus.ts';
 import { logNormal, logStudent } from '../shared/estimation/quadrature.ts';
 import type { RateSession } from '../shared/estimation/rate-level.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 import type { Counts, SessionCounts } from './counts.ts';
 import {
   combineSessions,
@@ -159,17 +160,15 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
   }
   const mu = momentsOf(ms, muMarg, Math.exp);
   const tb = tbFixed ? { mean: tb0.value, sd: tb0.total } : momentsOf(bs, tbMarg, Math.exp);
-  // 3. each member's rate given the population (own: the population fixed; its sensitivity a secant at μ's spread)
+  // 3. each member's rate given the population (own: the population fixed; its sensitivity the §8.1 secant over μ's
+  //    own spread within the entry's range)
   const work = new Float64Array(THETA_POINTS);
-  const step = Math.max(mu.sd, 1e-9 * mu.mean);
   const fits = new Map<ProfileId, MemberFit>();
   members.forEach((m, n) => {
     if (m.id === population) return;
     const lik = liks[n] as Float64Array;
     const at = memberRate(lik, mu.mean, tb.mean, nu, work);
-    const up = memberRate(lik, mu.mean + step, tb.mean, nu, work).mean;
-    const down = memberRate(lik, Math.max(MU_FLOOR, mu.mean - step), tb.mean, nu, work).mean;
-    const sensitivity = (up - down) / (mu.mean + step - Math.max(MU_FLOOR, mu.mean - step));
+    const sensitivity = secantOf((by) => memberRate(lik, mu.mean + by, tb.mean, nu, work).mean, mu.mean, mu.sd, key, at.mean);
     fits.set(m.id, {
       value: { value: at.mean, own: at.sd, total: Math.hypot(at.sd, sensitivity * mu.sd), sensitivity },
       tau: taus.byProfile[m.id] as MemberFit['tau'],

@@ -14,6 +14,7 @@ import { noDataTauValue, perSessionPooled, profileTaus, storedTau, tauValue, tSh
 import { logNormal } from '../shared/estimation/quadrature.ts';
 import { tMarginal } from '../shared/estimation/student.ts';
 import { tauLogLik } from '../shared/estimation/tau.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 
 /** A value and its total spread. */
 export type Scalar = { value: number; total: number };
@@ -178,14 +179,14 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
   }
   const mu = fixedMu ? { mean: parent.value, sd: 0 } : momentsOf(ms, muMarg);
   const tb = tbFixed ? { mean: tb0.value, sd: tb0.total } : momentsOf(bs, tbMarg, Math.exp);
-  // 4. each profile's value pulled toward the parent (R65); its sensitivity to the population's value a secant at μ's spread (none under a zero point)
-  const step = Math.max(mu.sd, 1e-9 * Math.abs(mu.mean), 1e-9);
+  // 4. each profile's value pulled toward the parent (R65); its sensitivity to the population's value the §8.1 secant
+  //    over μ's own spread within the entry's range (none under a zero point)
   const fits = new Map<ProfileId, MemberFit>();
   members.forEach((m, n) => {
     if (m.id === population) return;
     const o = owns[n] as Centre;
     const at = tShrink(o, { mean: mu.mean, tauBetween: tb.mean }, nu);
-    const sensitivity = fixedMu ? 0 : (tShrink(o, { mean: mu.mean + step, tauBetween: tb.mean }, nu).value - tShrink(o, { mean: mu.mean - step, tauBetween: tb.mean }, nu).value) / (2 * step);
+    const sensitivity = fixedMu ? 0 : secantOf((by) => tShrink(o, { mean: mu.mean + by, tauBetween: tb.mean }, nu).value, mu.mean, mu.sd, key, at.value);
     const t = taus.byProfile[m.id] as { round: TauPosterior; session: TauPosterior };
     fits.set(m.id, {
       value: { value: at.value, own: at.sd, total: Math.hypot(at.sd, sensitivity * mu.sd), sensitivity },
