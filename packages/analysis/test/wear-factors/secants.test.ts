@@ -9,7 +9,7 @@ import type { EntryKey, ProfileId, ProfileValue } from '@pitwall/domain';
 import { createRng, type DeepReadonly, type Estimator, type ProfileValues, type SessionSlice } from '@pitwall/engine/readers';
 import { WEAR_FACTORS_ESTIMATORS } from '../../src/wear-factors/index.ts';
 import { learned } from '../shared/refine/support.ts';
-import { edgeReadOf, expectEdgeSecant, expectSecants, movedPastEdge, resetSecants } from '../shared/refine/secant-spy.ts';
+import { edgeReadOf, expectEdgeSecant, expectSecants, type Fitted, movedPastEdge, resetSecants } from '../shared/refine/secant-spy.ts';
 import { aiCars, CTX, DRIVER_TAU, FIELD_TAU, IDS, K, merged, NOISE, plant, populationValues, readOf, type PlantCar } from './support.ts';
 
 vi.mock('../../src/shared/refine/secant.ts', async (original) => (await import('../shared/refine/secant-spy.ts')).spiedSecant(await original()));
@@ -72,10 +72,22 @@ const sessions = (): DeepReadonly<SessionSlice>[] =>
     driverTau: DRIVER_TAU,
   }).sessions;
 
-/** Each case with a sensitivity its secants must include (the site its data reaches): a read τ (D8), the person's pull toward driver defaults. */
-const CASES: readonly { id: string; key: EntryKey; profiles: readonly ProfileId[]; reaches: { profile: ProfileId; ref: (r: string) => boolean; what: string } }[] = [
+/** The population profiles (the parents a profile is pulled toward). */
+const POPULATIONS = new Set(Object.keys(populationValues()));
+
+/**
+ * A driver's own value reads the other drivers' factors (the field reference, R44/R46) at their read values: only the
+ * parent it is pulled toward (a population, fitted in the same estimate) is taken at the estimate's fitted value.
+ */
+const parentFitted: Fitted = (ref) => POPULATIONS.has(ref.slice(0, ref.indexOf('|')));
+
+/**
+ * Each case with a sensitivity its secants must include (the site its data reaches): a read τ (D8), the person's pull
+ * toward driver defaults; and which reads it takes at the estimate's fitted value (default: every one it wrote).
+ */
+const CASES: readonly { id: string; key: EntryKey; profiles: readonly ProfileId[]; reaches: { profile: ProfileId; ref: (r: string) => boolean; what: string }; fitted?: Fitted }[] = [
   { id: IDS.compound(16), key: K.compound(16), profiles: TRACKS.map((t) => `track:${t}`), reaches: { profile: 'track:3', ref: (r) => r.endsWith('.tauRound') || r.endsWith('.tauSession'), what: 'a read τ (D8)' } },
-  { id: IDS.driver, key: K.driver, profiles: CARS.map((c) => c.driver), reaches: { profile: PERSON, ref: (r) => r === `driver:defaults|${K.driver}`, what: "the person's pull toward driver defaults" } },
+  { id: IDS.driver, key: K.driver, profiles: CARS.map((c) => c.driver), reaches: { profile: PERSON, ref: (r) => r === `driver:defaults|${K.driver}`, what: "the person's pull toward driver defaults" }, fitted: parentFitted },
 ];
 
 describe('wear-factors: a pulled value’s sensitivities are §8.1 secants (R18; simulator switch IM)', () => {
@@ -83,7 +95,7 @@ describe('wear-factors: a pulled value’s sensitivities are §8.1 secants (R18;
     it(`${c.id}: to its parent, each read value and each read τ, over the read's own spread within its range`, () => {
       const out = estimateOver(est(c.id), sessions(), VALUES);
       expect(Object.keys(out[c.reaches.profile]?.[c.key]?.sensitivities ?? {}).some(c.reaches.ref), c.reaches.what).toBe(true);
-      expect(expectSecants(out, readOf(VALUES), c.profiles, [c.key])).toBeGreaterThan(0);
+      expect(expectSecants(out, readOf(VALUES), c.profiles, [c.key], c.fitted)).toBeGreaterThan(0);
     }, 300_000);
 
     it(`${c.id}: a read whose own spread passes its range's edge gives the one-sided secant`, () => {

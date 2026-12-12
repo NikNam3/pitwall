@@ -43,13 +43,18 @@ const splitRef = (ref: ValueRef): [ProfileId, EntryKey] => [ref.slice(0, ref.ind
 
 const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
 
+/** Which read values a case takes at the estimate's fitted value (`readOf`); by default every one the estimate wrote. */
+export type Fitted = (ref: ValueRef) => boolean;
+
+const everyWritten: Fitted = () => true;
+
 /**
- * The read value a sensitivity names: the estimate's own value of it where the estimate wrote one (a population value
- * the profiles pull toward), else `read`'s.
+ * The read value a sensitivity names: the estimate's own value of it where the estimate wrote one and `fitted` takes it
+ * (a population value the profiles pull toward), else `read`'s.
  */
-export function readOf(ref: ValueRef, out: ProfileValues, read: ReadValue): Read | undefined {
+export function readOf(ref: ValueRef, out: ProfileValues, read: ReadValue, fitted: Fitted = everyWritten): Read | undefined {
   const [profile, key] = splitRef(ref);
-  const v = out[profile]?.[key] ?? read(profile, key);
+  const v = (fitted(ref) ? out[profile]?.[key] : undefined) ?? read(profile, key);
   const x = numberOf(v);
   return v === undefined || x === undefined ? undefined : { key, x, own: v.own };
 }
@@ -77,16 +82,16 @@ export function expectSecant(got: number, r: Read, label: string): void {
 
 /**
  * Every sensitivity of every value of `profiles` in `out` that rests on data (no `noData` flag) checked by `expectSecant`;
- * the number checked.
+ * the number checked. `fitted`: which reads are taken at the estimate's fitted value (`readOf`).
  */
-export function expectSecants(out: ProfileValues, read: ReadValue, profiles: readonly ProfileId[], keys: readonly EntryKey[]): number {
+export function expectSecants(out: ProfileValues, read: ReadValue, profiles: readonly ProfileId[], keys: readonly EntryKey[], fitted: Fitted = everyWritten): number {
   let checked = 0;
   for (const p of profiles) {
     for (const k of keys) {
       const v = out[p]?.[k];
       if (v === undefined || v.source.kind !== 'learned' || v.source.noData === true) continue;
       for (const [ref, s] of Object.entries(v.sensitivities) as [ValueRef, number][]) {
-        const r = readOf(ref, out, read);
+        const r = readOf(ref, out, read, fitted);
         expect(r, `${p} ${k}: the read ${ref}`).toBeDefined();
         expectSecant(s, r as Read, `${p} ${k} ← ${ref}`);
         checked += 1;
@@ -137,12 +142,21 @@ export const movedPastEdge = (values: ProfileValues, e: EdgeRead): ProfileValues
   return { ...values, [e.holder]: { ...values[e.holder], [e.readKey]: withOwn(v, e.edge.own) } };
 };
 
-/** In `out` (estimated with the read past its edge), the value's sensitivity to it is the one-sided (or shrunk) §8.1 secant. */
+/**
+ * In `out` (estimated with the read past its edge), the value's sensitivity to it is the one-sided (or shrunk) §8.1
+ * secant: of the recorded calls at that read (its key and value) with the moved own spread (other profiles may read the
+ * same key at the same value with their own, unmoved spread), at least one, the secant matched among them.
+ */
 export function expectEdgeSecant(out: ProfileValues, e: EdgeRead): void {
   expect(oneSided(e.edge), `${e.ref}: its points one-sided`).toBe(true);
   const got = out[e.profile]?.[e.key]?.sensitivities[e.ref];
   expect(got, `${e.profile} ${e.key} ← ${e.ref}`).toBeDefined();
-  expectSecant(got as number, e.edge, `${e.profile} ${e.key} ← ${e.ref} (past its edge)`);
+  const label = `${e.profile} ${e.key} ← ${e.ref} (past its edge)`;
+  const calls = SECANT_CALLS.filter((c) => c.key === e.edge.key && c.x === e.edge.x && c.own === e.edge.own);
+  expect(calls.length, `${label}: a secant of the one helper at ${e.edge.key} = ${e.edge.x} over the moved spread ${e.edge.own}`).toBeGreaterThan(0);
+  const tried = calls.map((c) => secantAt(c.f, e.edge));
+  const match = tried.some((t) => Math.abs((got as number) * (t.points[1] - t.points[0]) - t.rise) <= 1e-9 * t.scale);
+  expect(match, `${label}: ${got} against the secants ${tried.map((t) => t.secant).join(', ')}`).toBe(true);
 }
 
 /** `v` with own spread `own` (its total at least that). */
