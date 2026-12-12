@@ -70,8 +70,9 @@ describe('battle', () => {
     expect(battleCalculator.reads).not.toContain('events');
   });
 
-  it('exports a behaviour table covering car location, the session phases, race control and the weekend phase (C44)', () => {
+  it('exports a behaviour table covering car location, the car driver (the pass curve, Task H), the session phases, race control and the weekend phase (C44)', () => {
     expect(Object.keys(BATTLE_BEHAVIOUR).sort()).toEqual([
+      'car-driver',
       'car-location',
       'race-control-race',
       'session-phase-practice',
