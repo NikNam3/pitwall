@@ -11,8 +11,15 @@ export const rangeOf = (key: EntryKey): readonly [number, number] => {
   return e.range;
 };
 
-/** The secant's two points of a read `x ± own` of `key`, as shifts from `x` (math §8.1). */
+/**
+ * The secant's two points of a read `x ± own` of `key`, as shifts from `x` (math §8.1). A read without an own spread:
+ * the secant's limit, the derivative, by a central step small against the value (1e-4 · max(1, |x|)).
+ */
 export const secantPoints = (x: number, own: number, key: EntryKey): [from: number, to: number] => {
+  if (!(own > 0)) {
+    const h = 1e-4 * Math.max(1, Math.abs(x));
+    return [-h, h];
+  }
   const [lo, hi] = rangeOf(key);
   const down = x - own >= lo;
   const up = x + own <= hi;
