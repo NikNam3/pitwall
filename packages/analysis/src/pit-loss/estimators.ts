@@ -172,7 +172,8 @@ function measureStops(slice: DeepReadonly<SessionSlice>): PitLossStat {
     if (l.carId <= maxCar && l.lapNumber <= maxLap && stopLaps[l.carId * stride + l.lapNumber] === 1) ownLaps.push(l);
   }
   const boxes = (projection.spans[ACTIVITY] ?? []).filter((s) => isBoxStop(s.kind));
-  const source = { history: { ...projection, laps: ownLaps, spans: { [ACTIVITY]: boxes } } };
+  // only the lists `stopClasses` reads (C41: no spread of the projection, which would read every list)
+  const source = { history: { laps: ownLaps, pitStops: projection.pitStops, spans: { [ACTIVITY]: boxes } } };
   const classes = stopClasses(source, teamOf);
   const routine = classes.routine;
   // each stop's box side of its line crossing from `stopClasses` (the box's one owner, C43), through the readers (C26);

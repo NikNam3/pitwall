@@ -5,16 +5,18 @@
 //
 // Rows (plan Task 6 Step 1): 1 no basis, 2 grid start, 3 no qualifying evidence.
 import { carId, IMPORTED, unknown, type CarId, type WeekendPace } from '@pitwall/domain';
-import { asOfNow, type CalculatorId } from '@pitwall/engine/readers';
+import { asOfNow, runAsOf, type CalculatorId } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { DEGRADATION, WEEKEND_PACE, WEEKEND_PACE_CONFIG } from '../../src/index.ts';
 import { DRIVER_NOISE } from '../../src/driver-noise/index.ts';
 import { RACE_INTERACTION } from '../../src/race-interaction/index.ts';
 import { buildGridStart } from '../../src/shared/forecast-field/index.ts';
+import { REFINED_AS_OF } from '../../src/shared/refine/as-of.ts';
 import { stintLaps, stintRecord } from '../degradation/support.ts';
-import { plainInteraction, plainNoise } from '../shared/forecast-field/support.ts';
+import { GENERATED_TRACK_ID, plainInteraction, plainNoise, TRACK } from '../shared/forecast-field/support.ts';
 import { PRACTICE } from '../situated.ts';
 import { basisOf, calc, INSUFFICIENT, seats, stored, valueOf, viewOf } from './support.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 
 const CARS = 6;
 
@@ -33,14 +35,21 @@ describe('weekend-pace without a basis (SP4.3e Task 6)', () => {
   it("2. grid start: buildGridStart on the no-basis weekend-pace returns unknown('insufficientData'), no throw", () => {
     const view = viewOf({ seats: seats(CARS), basis: basisOf([]) });
     const pace = calc.compute(view);
+    // ported in the simulator switch (group {C, D, T} fix round): the grid start now builds the race model first, so the
+    // view has what every build has, and the pace alone is missing: the race on a track with its committed file, the
+    // run snapshot every run now has (the empty one, R92; C62a), and the refined outputs the units give the builder
+    // (`REFINED_AS_OF`, as `FORECAST_UNITS` runs them). Without them the race model is unknown first (`notApplicable`).
+    const onTrack = withDeclaredProfiles({ ...view, live: { ...view.live, session: { ...view.live.session, trackId: GENERATED_TRACK_ID } }, track: TRACK });
+    const asOf = asOfNow(onTrack);
     const outputs = new Map<CalculatorId, unknown>([
+      ...runAsOf(REFINED_AS_OF, asOf),
       [DRIVER_NOISE, plainNoise(CARS)],
       [RACE_INTERACTION, plainInteraction()],
       [DEGRADATION, view.outputs.get(DEGRADATION)],
       [WEEKEND_PACE, pace],
     ]);
     const grid = Array.from({ length: CARS }, (_, k) => carId(k));
-    const build = () => buildGridStart(asOfNow(view), outputs, { laps: 30, grid, fittedCompound: (_: CarId) => unknown('notApplicable'), race: { laps: 30, raceLength: 'unknown', sets: 'carried', conditions: IMPORTED } });
+    const build = () => buildGridStart(asOf, outputs, { laps: 30, grid, fittedCompound: (_: CarId) => unknown('notApplicable'), race: { laps: 30, raceLength: 'unknown', sets: 'carried', conditions: IMPORTED } });
     expect(build).not.toThrow();
     expect(build()).toEqual(INSUFFICIENT);
   });

@@ -3,10 +3,11 @@
 // the grid is `gridOf`'s (the one grid, C43), the race's start `buildGridStart`'s (the one builder, C50) for the entered
 // laps with our cars' start compounds free (the DP chooses them) and every rival's drawn; per our car its active
 // prepared policy committed and its prepared slots; positions the grid places; our cars planned. Pure (C2);
-// structured-cloneable (C51).
+// structured-cloneable (C51). Simulator switch Task D (review A5): the starting point's race model reads the next
+// session's values (`buildGridStart` on a qualifying view), the hazard the profiles' (`raceHazardFromProfiles`).
 import { known, ourCars, unknown, type CarId, type Known, type Policy, type RaceAssumptions, type Slot } from '@pitwall/domain';
 import { runAsOf, type AsOfView } from '@pitwall/engine/readers';
-import { raceHazardAsOf } from '../../race-hazard/asof.ts';
+import { raceHazardFromProfiles } from '../../race-hazard/from-profiles.ts';
 import { buildGridStart, FORECAST_UNITS } from '../forecast-field/index.ts';
 import { gridOf } from '../grid.ts';
 import type { StrategyInput } from './input.ts';
@@ -35,6 +36,9 @@ export function planningInputFrom(asOf: AsOfView, round: PlanningRound): Strateg
   // calculators the forecast units read; review O1); none copied from elsewhere (C41)
   const view: AsOfView = { ...asOf, outputs: new Map(asOf.outputs) };
   const outputs = runAsOf(FORECAST_UNITS, view);
+  // the race model reads the next session's values (`buildGridStart` on a qualifying view: `'next'`, review A5); the
+  // hazard is the profiles' over the track file's shape (`raceHazardFromProfiles`, on the outputs the units gave)
+  const withOutputs: AsOfView = { ...view, outputs };
   const grid = gridOf(view);
   const start = grid.known
     ? buildGridStart(view, outputs, { laps: round.laps, grid: grid.value, fittedCompound: (car) => (ours.has(car) ? 'free' : unknown('notReceived')), race: round.race })
@@ -54,7 +58,7 @@ export function planningInputFrom(asOf: AsOfView, round: PlanningRound): Strateg
   }
   return {
     start,
-    hazard: raceHazardAsOf(view),
+    hazard: raceHazardFromProfiles(withOutputs, 'next'),
     ourCars: cars,
     planned: cars,
     committed,

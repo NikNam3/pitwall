@@ -31,6 +31,7 @@ import {
 } from '@pitwall/domain';
 import type { EngineView, Projection } from '@pitwall/engine/readers';
 import type { BuilderRace } from '../../../../test-support/builders/long-race.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { generateRace, GENERATOR_DEFAULTS, type GeneratorParams } from '../../../../test-support/race-generator/index.ts';
 import { zandvoortTrack } from '../../../../test-support/track.ts';
 import { raceHazardCalculator } from '../../src/race-hazard/index.ts';
@@ -179,7 +180,8 @@ export function viewAtFrame(race: BuilderRace, frame: FrameNumber, spec: ViewSpe
   } as EngineView['situation'];
   const base: EngineView = {
     ...raw,
-    live: { ...raw.live, playerCar: player, ...(teammate === null ? { teammateCar: undefined } : { teammateCar: teammate }), cars } as EngineView['live'],
+    // the race runs on the committed track `TRACK` is (Zandvoort, 26): the run snapshot's track profile and its file defaults (Task D gap 1)
+    live: { ...raw.live, session: { ...raw.live.session, trackId: 26 }, playerCar: player, ...(teammate === null ? { teammateCar: undefined } : { teammateCar: teammate }), cars } as EngineView['live'],
     situation,
     history,
     track: spec.track ?? TRACK,
@@ -188,7 +190,10 @@ export function viewAtFrame(race: BuilderRace, frame: FrameNumber, spec: ViewSpe
   };
   // `race-hazard` reads `gaps`' leader progress (SP4.3c Task 6): `gaps` over the same view first
   const hazard = spec.hazard ?? raceHazardCalculator.compute(withGaps(base));
-  return { ...base, outputs: new Map([['race-hazard', hazard]]) };
+  // the run snapshot (simulator switch Task C; review B2; R92): the empty one, every key its declared default and the
+  // start association from the view's slots, as a replay without a snapshot sidecar enters it; the forecast's race
+  // model is built from it
+  return withDeclaredProfiles({ ...base, outputs: new Map([['race-hazard', hazard]]) });
 }
 
 /** `race-hazard`'s output as unknown (no track table). */

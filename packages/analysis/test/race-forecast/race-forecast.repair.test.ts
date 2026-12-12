@@ -22,9 +22,10 @@ import * as constants from '../../src/race-forecast/constants.ts';
 import { raceForecast } from '../../src/race-forecast/index.ts';
 import { RACE_INTERACTION_CONFIG } from '../../src/race-interaction/config.ts';
 import { PIT_LOSS_CONFIG } from '../../src/pit-loss/index.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
-import { generated, materialised, PARAMS, plainNoise, TRACK, upstreamOf, type Generated } from '../shared/forecast-field/support.ts';
-import { interaction, noStops, PACE_MS, PLAIN, startingPoint, traceAt } from './start.ts';
+import { generated, materialised, PARAMS, plainNoise, upstreamOf, type Generated } from '../shared/forecast-field/support.ts';
+import { interaction, noStops, PACE_MS, PLAIN, startingPoint, STATIONARY_MS, traceAt } from './start.ts';
 
 const run = (start: StartingPoint, policies: readonly Policy[], toLap?: number) =>
   raceForecast(start, policies, PLAIN, createRng(42), { trace: true, ...(toLap !== undefined && { toLap }) });
@@ -32,8 +33,14 @@ const run = (start: StartingPoint, policies: readonly Policy[], toLap?: number) 
 /** Row 1's loss and share: F1 25's green stop, about 5.5 s on the in-lap and 16 s on the out-lap (research 12 §5). */
 const LOSS_MS = 21_500;
 const SHARE = 0.26;
-const IN_LAP_MS = SHARE * LOSS_MS; // 5,590
-const OUT_LAP_MS = LOSS_MS - IN_LAP_MS; // 15,910
+/**
+ * The in-lap carries the share of the lane loss only (math §2.4, B's `stopLapsMs`; ported in the simulator switch Task C
+ * test-fix round, ruling Q1 a): the lane loss is the loss less the stationary time (`start.ts`'s `STATIONARY_MS`); the
+ * out-lap carries the rest of the lane loss and the stationary time, so the total stays the loss.
+ */
+const LANE_MS = LOSS_MS - STATIONARY_MS;
+const IN_LAP_MS = SHARE * LANE_MS;
+const OUT_LAP_MS = LOSS_MS - IN_LAP_MS;
 const PIT_LOSS = { green: LOSS_MS, vsc: 13_000, sc: 11_000, inLapShare: SHARE };
 
 // ---- forecast-field builds on the generator race (built once, on first use) ----
@@ -48,9 +55,12 @@ function valueOf(sp: Known<StartingPoint>, what: string): StartingPoint {
   return sp.value;
 }
 
-/** forecast-field's live build at `view` with `config` on top of the view's. */
+/**
+ * forecast-field's live build at `view` with `config` on top of the view's; the view carries the empty run snapshot
+ * (`withDeclaredProfiles`; ported in the simulator switch Task C, review B2, R92), so the build has a race model.
+ */
 function buildAt(now: EngineView, config: AsOfView['config'] = {}): StartingPoint {
-  const base = materialised(asOfNow(now));
+  const base = materialised(asOfNow(withDeclaredProfiles(now)));
   const view = { ...base, config: { ...base.config, ...config } };
   return valueOf(buildStartingPoint(view, upstreamOf(view, plainNoise(PARAMS.cars, HUMANS, view.at))), 'build');
 }
@@ -60,7 +70,7 @@ const buildAtLap6 = (config: AsOfView['config'] = {}): StartingPoint => buildAt(
 
 describe('race-forecast: the pit loss split (SP4.3b F2)', () => {
   // row 1
-  it('a stop puts inLapShare of the loss on the in-lap and the rest on the out-lap; the total is unchanged', () => {
+  it('a stop puts inLapShare of the lane loss on the in-lap and the rest on the out-lap; the total is unchanged', () => {
     // forecast-field fills the share from pit-loss's, before any measured stop its config's prior (0.26 by default; an
     // override is followed). Ported in SP4.3b Task 11c: the override was forecast-field's `inLapLossShare`.
     expect(buildAtLap6().track.pitLossMs.inLapShare).toBeCloseTo(SHARE, 9);
@@ -134,7 +144,9 @@ describe('race-forecast and forecast-field: rewind (SP4.3b R1)', () => {
     const g = gen();
     const target = g.race.framesOfLap(8)[0]!;
     const undone = g.race.framesOfLap(11)[0]!;
-    const rewoundView: EngineView = { ...g.race.viewAt(target, { from: undone }), track: TRACK };
+    // the rewound view dressed as the fresh one (the track's id and file, the game's sets, the empty run snapshot): the
+    // two differ only by the undone frames (C33; ported in the group {C, D, T} fix round: it lacked the track's id and sets)
+    const rewoundView: EngineView = g.viewAt(target, { from: undone });
     expect(rewoundView.delta.rewound).toBeDefined();
     // ported in SP4.3b Task 11c: the share's override was forecast-field's `inLapLossShare`, now pit-loss's prior
     const config = { [PIT_LOSS_CONFIG.key]: { inLapShare: 0.3 }, [RACE_INTERACTION_CONFIG.key]: { drsRangeMs: 800 } };

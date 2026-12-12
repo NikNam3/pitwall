@@ -2,7 +2,7 @@
 // plain forecasts and the natural experiments against what happened, AI and human apart. Topic `forecastScore.report`.
 import type { ForecastScoreReport } from '@pitwall/domain';
 import type { Job } from '@pitwall/engine/readers';
-import { prepareScore, type ScoreInput } from './job.ts';
+import { prepareScore, SCORE_READS, type ScoreInput } from './job.ts';
 
 export { FORECAST_SCORE_BEHAVIOUR, type ForecastScoreEffect } from './behaviour.ts';
 export * from './config.ts';
@@ -20,12 +20,9 @@ export type ForecastScoreOutput = ForecastScoreReport;
 export const FORECAST_SCORE_JOB: Job<ScoreInput, ForecastScoreReport> = {
   kind: 'job',
   id: FORECAST_SCORE,
-  // the brief's reads (`crossings` is the change tag `miniSectors`), the session's fixed values `prepare` takes
-  // (`session`, `identity`), and the spans the forecast units read as of a frame (`car-status`, `compound-rule`)
-  reads: [
-    'laps', 'stints', 'pitStops', 'miniSectors', 'events', 'decisions', 'drivers', 'session', 'identity',
-    'spans:car-driver', 'spans:session-phase-race', 'spans:weekend-phase', 'spans:car-status', 'spans:compound-rule',
-  ],
+  // the lists and spans the job reads (`crossings` is the change tag `miniSectors`), the session's fixed values `prepare`
+  // takes (`session`, `identity`), and what the forecast units and the refined values read as of a frame (S1, C41)
+  reads: SCORE_READS,
   trigger: 'leaderLap',
   prepare: (view) => prepareScore(view),
   module: new URL('./job.ts', import.meta.url),

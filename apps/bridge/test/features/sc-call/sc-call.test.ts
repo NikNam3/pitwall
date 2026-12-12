@@ -11,20 +11,23 @@
 //    `scCall.car` is subscribed (C49);
 //  - the trigger is `strategy`'s (`ourLap`, a line crossing of ours): a mini-sector crossing alone does not run it.
 // SP4.3d1 Task 6 (C82): ported to `ScCallBlocks` (per condition SC, VSC, GREEN six options).
+// Simulator switch Task T (review B2, R92; C82: ported, not dropped): the job forecasts on the race model, so the
+// scheduler gets the run snapshot a recording without a snapshot sidecar enters (`declaredProfilesOf`: every key its
+// declared default, the association of the slots) and every calculator the feature reads (`calculatorsFor`: the refined
+// outputs, `rejoin`, `race-hazard` and what they read), in place of the hand-kept upstream features.
 import type { TopicName } from '@pitwall/contracts';
 import type { CarId, FrameNumber, ScCallBlocks as ScCall } from '@pitwall/domain';
 import { createRng, type EngineView } from '@pitwall/engine/readers';
 import { CalculatorRegistry, projectionLengths, Scheduler, type SchedulerInput } from '@pitwall/engine';
 import { SC_CALL_JOB, STRATEGY_TRIGGER, type ScCallInput } from '@pitwall/analysis';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Feature } from '../../../src/features/feature.ts';
-import { FEATURES } from '../../../src/features/index.generated.ts';
 import { FeedJobs, jobCalculatorId } from '../../../src/jobs/feed-jobs.ts';
 import { jobSeed, type JobResult } from '../../../src/jobs/job-runner.ts';
 import { demandOf } from '../../../src/pipeline/demand.ts';
-import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../../test-support/builders/index.ts';
+import { NO_DRIVERS, NO_PRIORS } from '../../../../../test-support/builders/index.ts';
 import { generated, OURS, PARAMS } from '../../../../../packages/analysis/test/strategy/support.ts';
 import { ALL_NOT_APPLICABLE, blockOf, knownsOf, optionOf, optionsOf, scViewAtFrame, type ScViewSpec } from '../../../../../packages/analysis/test/sc-call/support.ts';
+import { calculatorsFor, declaredProfilesOf, featureOf } from '../strategy/support.ts';
 
 const TOPIC: TopicName = 'scCall.car';
 const TRIGGER = jobCalculatorId('sc-call');
@@ -33,12 +36,6 @@ const open: FeedJobs[] = [];
 
 /** A short race: the small generator field, 6 laps, one stop each on lap 3 or 4. */
 const RACE = generated({ ...PARAMS, laps: 6, field: PARAMS.field.map((car, i) => ({ ...car, stops: [{ lap: 3 + (i % 2), compound: 'hard' as const }] })) });
-
-function featureOf(name: string): Feature {
-  const f = FEATURES.find((x) => x.name === name);
-  if (f === undefined) throw new Error(`no ${name} feature in the generated feature index`);
-  return f;
-}
 
 /** The fact lists and the change tag each sets when it grows. */
 const LIST_TAGS = { laps: 'laps', stints: 'stints', pitStops: 'pitStops', crossings: 'miniSectors', events: 'events', penalties: 'penalties', decisions: 'decisions', clock: 'clock' } as const;
@@ -62,12 +59,15 @@ function changedOf(prev: EngineView | undefined, cur: EngineView): Set<string> {
 /** The view after `frame` with `spec`; the scheduler computes every output itself. */
 const viewOf = (frame: FrameNumber, spec: ScViewSpec = {}): EngineView => scViewAtFrame(RACE, frame, spec);
 
-/** The scheduler's input after `frame`, its change tags from the frame before, its delta optionally replaced. */
+/**
+ * The scheduler's input after `frame`, its change tags from the frame before, its delta optionally replaced: the run
+ * snapshot a recording without a snapshot sidecar enters (R92).
+ */
 function inputOf(frame: FrameNumber, spec: ScViewSpec = {}, delta?: SchedulerInput['delta']): SchedulerInput {
   const cur = viewOf(frame, spec);
   const prev = frame > 1 ? viewOf((frame - 1) as FrameNumber, spec) : undefined;
-  const { outputs: _outputs, priors: _priors, drivers: _drivers, ...view } = cur;
-  return { ...view, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES, changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
+  const { outputs: _outputs, priors: _priors, drivers: _drivers, profiles: _profiles, ...view } = cur;
+  return { ...view, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: declaredProfilesOf(cur), changed: changedOf(prev, cur) as SchedulerInput['changed'], ...(delta && { delta }) };
 }
 
 /** Per frame after the first: whether one of our cars got a lap record, and the change tags. */
@@ -90,21 +90,21 @@ const triggerFrames = (spec: ScViewSpec = {}): FrameNumber[] =>
     .filter((x) => x.ourLap || x.tags.has('pitStops') || x.tags.has('spans:session-phase-race') || x.tags.has('decisions'))
     .map((x) => x.frame);
 
-/** One feed's job wiring: the scheduler with the features' demand for `subscribed`, the trigger's inputs and the job results as they arrive. */
+/**
+ * One feed's job wiring: the scheduler with every calculator the feature reads and its demand for `subscribed`, the
+ * trigger's inputs and the job results as they arrive.
+ */
 function feed(subscribed: TopicName[]) {
   const scCall = featureOf('sc-call');
-  // every other feature's calculators (the registry, no fixed list): the race model's inputs reach across units; the
-  // demand below runs only what sc-call needs (C49)
-  const upstream = FEATURES.filter((f) => f !== scCall);
   const results: JobResult[] = [];
   const waiting: Array<() => void> = [];
   const jobs = new FeedJobs([scCall], (r) => {
     results.push(r);
     waiting.splice(0).forEach((w) => w());
   });
-  const registry = CalculatorRegistry.build([...upstream.flatMap((f) => f.calculators), ...scCall.calculators, ...jobs.calculators]);
+  const registry = CalculatorRegistry.build([...calculatorsFor(scCall), ...jobs.calculators]);
   const scheduler = new Scheduler(registry);
-  scheduler.setNeeded(demandOf([scCall, ...upstream], registry)(new Set(subscribed)));
+  scheduler.setNeeded(demandOf([scCall], registry)(new Set(subscribed)));
   const triggered: FrameNumber[] = [];
   const inputs = new Map<number, ScCallInput>();
   /** One pass on `input`; a job whose trigger ran goes to the worker, computed for `frameId`. */

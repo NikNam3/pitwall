@@ -62,7 +62,14 @@ function damageOf(inLap: DeepReadonly<LapRecord> | undefined, outLap: DeepReadon
  * decided in this order: penalty, unclassified, repair, second car of a double stack, routine; the first car of a
  * double stack is routine unless an earlier class takes it.
  */
-export function stopClasses(source: MembershipSource, teamOf: (car: CarId) => number | null): StopClasses {
+/** What `stopClasses` reads: the pit stops, the laps, the car-activity spans (closed, and open where a situation is given). */
+export type StopSource = {
+  history: Pick<MembershipSource['history'], 'pitStops' | 'laps' | 'spans'>;
+  situation?: NonNullable<MembershipSource['situation']>;
+};
+
+/** `source`: only the lists it reads (C41: a caller passes no more than its unit declares). */
+export function stopClasses(source: StopSource, teamOf: (car: CarId) => number | null): StopClasses {
   const stops = [...(source.history.pitStops as readonly PitStopRecord[])].sort((a, b) => a.frame - b.frame);
   const laps = currentLaps(source.history.laps as readonly LapRecord[]);
   const lapOf = new Map<string, LapRecord>();

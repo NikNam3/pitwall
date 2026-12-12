@@ -36,6 +36,8 @@ export const UNDERCUT_BEHAVIOUR: BehaviourTable<UndercutEffect> = {
   // the driver changes the stop's length (the starting point's `human`), never a case
   'car-driver': { ai: 'compute', human: 'compute' },
   'car-location': { track: 'compute', pitLane: 'compute', garage: 'compute' },
+  // the race model's refined values read `mistakes`, which reads the zones' flags (simulator switch)
+  'zone-flags': { noFlag: 'compute', green: 'compute', blue: 'compute', yellow: 'compute', unknown: 'compute' },
   // the rule is the DP's (`owesStop`) and the rivals' next compound (`rivalNextCompound`, C43), never a case
   'compound-rule': { required: 'compute', waived: 'compute' },
 };

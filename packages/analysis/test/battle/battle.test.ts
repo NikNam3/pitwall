@@ -1,15 +1,18 @@
 // `battle` (timing spec 6.3, live polish spec 3.1): our cars against the car ahead and behind. The neighbours and the gaps
 // are `gaps.intervals`'; PACE Δ comes from the mini-sector crossings (pace-window.test.ts holds its window); `lapsToDrs`
-// comes from PACE Δ, `passChance` from PACE Δ and the gap by race-interaction's pass curve (SP4.3c Task 15); DRS from race control's spans. Every number is positive when it is good for our car.
+// comes from PACE Δ, `passChance` from PACE Δ and the gap by the simulator's pass curve for the pair
+// (`passCurveFromProfiles`, simulator switch Task H; SP4.3c Task 15); DRS from race control's spans. Every number is
+// positive when it is good for our car.
 import { known, unknown, type BattleCard, type DrsStatus, type Known, type Ms, type PassCurve } from '@pitwall/domain';
 import type { EngineView } from '@pitwall/engine';
 import { describe, expect, it } from 'vitest';
 import { BATTLE, BATTLE_BEHAVIOUR, BATTLE_CONFIG } from '../../src/battle/index.ts';
 import { battleCalculator } from '../../src/battle/calculator.ts';
+import { passCurveFromProfiles } from '../../src/race-interaction/from-profiles.ts';
 import { followingEpisodes, passChance, RACE_INTERACTION_CONFIG, type PassContext } from '../../src/race-interaction/index.ts';
 import { laps, projectionOf, scene, TRACK } from '../race-interaction/scene.ts';
 import { NEUTRALISATION_READS } from '../../src/shared/neutralised.ts';
-import { cardOf, cardsOf, closedDrs, crossingAt, DEFAULT_CURVE, deltaOf, guarded, id, interactionOf, viewOf, type Neutralised, type Run, type Scene } from './race.ts';
+import { cardOf, cardsOf, closedDrs, crossingAt, deltaOf, guarded, id, PASS_DIFFICULTY, RACECRAFT, viewOf, type Neutralised, type Run, type Scene } from './race.ts';
 
 const NA = unknown('notApplicable');
 
@@ -48,14 +51,18 @@ const value = (k: Known<number>): number => {
 const BASE_LAPS_TO_DRS = [expect.objectContaining({ known: true, value: 1.2 }), expect.objectContaining({ known: true, value: 2.4 })];
 
 describe('battle', () => {
-  it('is the incremental calculator battle, run every frame, reading gaps, race-interaction, track-wetness, the mini-sectors, car location, the neutralisations, tyres, energy, identity, race control and the weekend phase', () => {
+  it('is the incremental calculator battle, run every frame, reading gaps, track-wetness, the mini-sectors, car location, the neutralisations, tyres, energy, identity, race control, the weekend phase and the profiles', () => {
     expect(battleCalculator.id).toBe(BATTLE);
     expect(battleCalculator.kind).toBe('incremental');
     expect(battleCalculator.cadence).toBe('frame');
-    // SP4.3c Task 15 (O13): the pass curve is race-interaction's, the wet rule track-wetness's
-    const reads = [{ calculator: 'gaps' }, { calculator: 'race-interaction' }, { calculator: 'track-wetness' }, 'miniSectors', 'spans:car-location', ...NEUTRALISATION_READS, 'tyres', 'energy', 'identity', 'spans:race-control-race', 'spans:weekend-phase'];
+    // the wet rule track-wetness's (O13); the pass curve the profiles' (Task H): `decisions` with them (C39, C41), and
+    // whatever else the curve reads (the guarded view throws on any undeclared read in every pass-chance test below)
+    const reads = [{ calculator: 'gaps' }, { calculator: 'track-wetness' }, 'miniSectors', 'spans:car-location', ...NEUTRALISATION_READS, 'tyres', 'energy', 'identity', 'spans:race-control-race', 'spans:weekend-phase', 'decisions'];
     expect(battleCalculator.reads).toEqual(expect.arrayContaining(reads));
-    expect(battleCalculator.reads).toHaveLength(reads.length);
+  });
+
+  it("no longer reads race-interaction's output: its banded session curve is not the simulator's (Task H)", () => {
+    expect(battleCalculator.reads).not.toContainEqual({ calculator: 'race-interaction' });
   });
 
   it('no longer reads pace, nor events (spec 3.1)', () => {
@@ -93,46 +100,69 @@ describe('battle', () => {
     expect(behind.paceDeltaMs).toMatchObject({ known: true, value: -500 });
   });
 
-  // SP4.3c Task 15 (O13, C43): the fixed 1,000 ms margin is gone; each side carries the pass chance at its gap from
-  // `race-interaction`'s one pass curve (`passChance(deltaMs, gapMs, ctx)`, which `race-forecast` calls too): ahead our
-  // chance to pass (our edge, PACE Δ), behind theirs to pass us (their edge, −PACE Δ). The context: the session's curve
-  // (`sessionCurve` of race-interaction's output), track-wetness's one wet rule (unknown or no output: dry, as the
-  // starting point reads it), race control's DRS (`BattleCard.drs`) and the one DRS range (`drsRangeMs`).
-  const chanceCtx = (over: Partial<PassContext> = {}): PassContext => ({ curve: DEFAULT_CURVE, wet: false, drs: true, drsRangeMs: RACE_INTERACTION_CONFIG.defaults.drsRangeMs, ...over });
+  // SP4.3c Task 15 (O13, C43) and simulator switch Task H: each side carries the pass chance at its gap from the one
+  // pass chance (`passChance(deltaMs, gapMs, ctx)`, which the simulator calls too) on the simulator's curve for the
+  // pair (`passCurveFromProfiles(view, { follower, leader })`, math §2.8: −passDifficulty + the follower's racecraft):
+  // ahead our chance to pass (we follow, our edge, PACE Δ), behind theirs to pass us (it follows, its edge, −PACE Δ).
+  // The rest of the context: track-wetness's one wet rule (unknown or no output: dry, as the starting point reads it),
+  // race control's DRS (`BattleCard.drs`) and the one DRS range (`drsRangeMs`).
 
-  it("the pass chance is race-interaction's at the side's gap: ahead ours on our edge, behind theirs on their edge", () => {
+  /** The simulator's curve for `follower` attacking `leader` in scene `s` (the unguarded view: the expectation, not battle's read). */
+  const curveOf = (s: Scene, follower: number, leader: number): PassCurve => {
+    const curve = passCurveFromProfiles(viewOf(s), { follower: id(follower), leader: id(leader) });
+    if (!curve.known) throw new Error(`the scene's pass curve is unknown: ${curve.reason}`);
+    return curve.value;
+  };
+  /** Ahead: we (car 0) follow car 1. Behind: car 3 follows us. */
+  const AHEAD = curveOf(base(), 0, 1);
+  const BEHIND = curveOf(base(), 3, 0);
+  const chanceCtx = (curve: PassCurve, over: Partial<PassContext> = {}): PassContext => ({ curve, wet: false, drs: true, drsRangeMs: RACE_INTERACTION_CONFIG.defaults.drsRangeMs, ...over });
+
+  it("battle's pass chance equals the simulator's curve for the pair: ahead ours on our edge, behind theirs on their edge", () => {
     const { ahead, behind } = sides(cardOf(base()));
     // ahead: 500 ms a lap faster, 1.6 s behind (outside DRS range); behind: it is 500 ms a lap faster, 2.2 s back
-    expect(value(ahead.passChance)).toBeCloseTo(passChance(500 as Ms, 1600 as Ms, chanceCtx()), 12);
-    expect(value(behind.passChance)).toBeCloseTo(passChance(500 as Ms, 2200 as Ms, chanceCtx()), 12);
+    expect(value(ahead.passChance)).toBeCloseTo(passChance(500 as Ms, 1600 as Ms, chanceCtx(AHEAD)), 12);
+    expect(value(behind.passChance)).toBeCloseTo(passChance(500 as Ms, 2200 as Ms, chanceCtx(BEHIND)), 12);
     expect(value(ahead.passChance)).toBeGreaterThan(0);
     expect(value(ahead.passChance)).toBeLessThan(1);
     // 2.5 s a lap faster on the car ahead; the car behind 1.5 s faster on us
     const fast = sides(cardOf(base({ runs: { 1: run(0, 1850), 0: US, 3: run(14_000, 1770) } })));
-    expect(value(fast.ahead.passChance)).toBeCloseTo(passChance(2500 as Ms, 1600 as Ms, chanceCtx()), 12);
-    expect(value(fast.behind.passChance)).toBeCloseTo(passChance(1500 as Ms, 2200 as Ms, chanceCtx()), 12);
+    expect(value(fast.ahead.passChance)).toBeCloseTo(passChance(2500 as Ms, 1600 as Ms, chanceCtx(AHEAD)), 12);
+    expect(value(fast.behind.passChance)).toBeCloseTo(passChance(1500 as Ms, 2200 as Ms, chanceCtx(BEHIND)), 12);
     expect(value(fast.ahead.passChance)).toBeGreaterThan(value(ahead.passChance));
+  });
+
+  it("the pair's curve is the profiles': −the track's pass difficulty + the follower's racecraft, the leader's never entering", () => {
+    // the scene's planted values reach the curve (no config level, no banded session curve)
+    expect(AHEAD.level).toBeCloseTo(-PASS_DIFFICULTY + RACECRAFT[0]!, 12);
+    expect(BEHIND.level).toBeCloseTo(-PASS_DIFFICULTY + RACECRAFT[3]!, 12);
+    expect(AHEAD.level).not.toBeCloseTo(RACE_INTERACTION_CONFIG.defaults.passLevel, 6);
+    const chanceAhead = (s: Scene) => value(sides(cardOf(s)).ahead.passChance);
+    const chanceBehind = (s: Scene) => value(sides(cardOf(s)).behind.passChance);
+    // a better follower passes more easily: our racecraft up, our chance ahead up; car 3's up, its chance behind up
+    expect(chanceAhead(base({ racecraft: { 0: 1.3 } }))).toBeGreaterThan(chanceAhead(base()));
+    expect(chanceBehind(base({ racecraft: { 3: 0.6 } }))).toBeGreaterThan(chanceBehind(base()));
+    // a harder track: both chances down
+    expect(chanceAhead(base({ passDifficulty: 3.2 }))).toBeLessThan(chanceAhead(base()));
+    expect(chanceBehind(base({ passDifficulty: 3.2 }))).toBeLessThan(chanceBehind(base()));
+    // the leader's racecraft changes nothing: car 1's for the chance ahead, ours for the chance behind
+    expect(chanceAhead(base({ racecraft: { 1: -2 } }))).toBeCloseTo(chanceAhead(base()), 12);
+    expect(chanceBehind(base({ racecraft: { 0: -2 } }))).toBeCloseTo(chanceBehind(base()), 12);
   });
 
   it('inside the DRS range the DRS term counts; with race control’s DRS off it does not', () => {
     const close = (over: Partial<Scene> = {}) => sides(cardOf(base({ gaps: { 0: { toAheadMs: known(800, NOW) } }, ...over }))).ahead;
-    expect(value(close().passChance)).toBeCloseTo(passChance(500 as Ms, 800 as Ms, chanceCtx()), 12);
-    expect(value(close().passChance)).toBeGreaterThan(passChance(500 as Ms, 800 as Ms, chanceCtx({ drs: false })));
-    expect(value(close({ drs: { off: 'safetyCar' } }).passChance)).toBeCloseTo(passChance(500 as Ms, 800 as Ms, chanceCtx({ drs: false })), 12);
+    expect(value(close().passChance)).toBeCloseTo(passChance(500 as Ms, 800 as Ms, chanceCtx(AHEAD)), 12);
+    expect(value(close().passChance)).toBeGreaterThan(passChance(500 as Ms, 800 as Ms, chanceCtx(AHEAD, { drs: false })));
+    expect(value(close({ drs: { off: 'safetyCar' } }).passChance)).toBeCloseTo(passChance(500 as Ms, 800 as Ms, chanceCtx(AHEAD, { drs: false })), 12);
     // the one DRS range: race-interaction's drsRangeMs
     const ranged = close({ config: { [RACE_INTERACTION_CONFIG.key]: { drsRangeMs: 700 } } });
-    expect(value(ranged.passChance)).toBeCloseTo(passChance(500 as Ms, 800 as Ms, chanceCtx({ drsRangeMs: 700 })), 12);
-  });
-
-  it("the session's curve: its band's, from race-interaction's output (this race's fit included)", () => {
-    const steep: PassCurve = { ...DEFAULT_CURVE, level: -1, slopePerMs: 0.003 };
-    const { ahead } = sides(cardOf(base({ interaction: interactionOf([DEFAULT_CURVE, steep], known(1, 0)) })));
-    expect(value(ahead.passChance)).toBeCloseTo(passChance(500 as Ms, 1600 as Ms, chanceCtx({ curve: steep })), 12);
+    expect(value(ranged.passChance)).toBeCloseTo(passChance(500 as Ms, 800 as Ms, chanceCtx(AHEAD, { drsRangeMs: 700 })), 12);
   });
 
   it("wet by track-wetness's one rule: the chance × the curve's wet factor; an unknown verdict or no output reads dry", () => {
     const dry = value(sides(cardOf(base())).ahead.passChance);
-    expect(value(sides(cardOf(base({ wet: known(true, 0) }))).ahead.passChance)).toBeCloseTo(DEFAULT_CURVE.wetFactor * dry, 12);
+    expect(value(sides(cardOf(base({ wet: known(true, 0) }))).ahead.passChance)).toBeCloseTo(AHEAD.wetFactor * dry, 12);
     expect(value(sides(cardOf(base({ wet: unknown('insufficientData') }))).ahead.passChance)).toBeCloseTo(dry, 12);
     expect(value(sides(cardOf(base({ wet: 'none' }))).ahead.passChance)).toBeCloseTo(dry, 12);
   });
@@ -143,11 +173,13 @@ describe('battle', () => {
     expect(sides(cardOf(withPace(3, 1810))).behind.passChance).toMatchObject({ known: true, value: 0 });
   });
 
-  it("without race-interaction's output the chance is notReceived; without a band insufficientData; an unknown gap gives its reason", () => {
-    const none = sides(cardOf(base({ interaction: 'none' })));
-    expect(none.ahead.passChance).toEqual(unknown('notReceived'));
-    expect(none.behind.passChance).toEqual(unknown('notReceived'));
-    expect(sides(cardOf(base({ interaction: interactionOf([]) }))).ahead.passChance).toEqual(unknown('insufficientData'));
+  it('without the refined values the chance is unknown, the rest of the side known; an unknown gap gives its reason (C3)', () => {
+    const none = sides(cardOf(base({ refined: 'none' })));
+    for (const side of [none.ahead, none.behind]) {
+      expect(side.passChance.known).toBe(false);
+      expect(side.gapMs.known).toBe(true);
+      expect(side.paceDeltaMs.known).toBe(true);
+    }
     expect(sides(cardOf(base({ gaps: { 0: { toAheadMs: unknown('notReceived') } } }))).ahead.passChance).toEqual(unknown('notReceived'));
   });
 

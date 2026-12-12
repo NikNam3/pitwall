@@ -1,6 +1,6 @@
 // Shared setup of the `forecast-score` tests (SP4.3a spec 7.1, plan Task 19): a planned builder race (laps, stints,
 // stops, the car-driver and session-phase spans, every entry with its append frame), small generator races with their
-// append frames and track file, and the job's input from a view.
+// append frames, track file and declared run snapshot (simulator switch S1), and the job's input from a view.
 import {
   carId,
   known,
@@ -18,12 +18,14 @@ import {
 } from '@pitwall/domain';
 import type { EngineView, Projection } from '@pitwall/engine/readers';
 import { history, lap, neutralisation, RACE_PHASES } from '../../../../test-support/builders/index.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import type { BuilderRace } from '../../../../test-support/builders/long-race.ts';
 import { generateRace, GENERATOR_DEFAULTS, type GeneratorParams } from '../../../../test-support/race-generator/index.ts';
 import { zandvoortTrack } from '../../../../test-support/track.ts';
 import { FORECAST_SCORE_CONFIG } from '../../src/forecast-score/config.ts';
 import { prepareScore, type ScoreInput } from '../../src/forecast-score/job.ts';
 import { RACE_INTERACTION_CONFIG } from '../../src/race-interaction/config.ts';
+import { withGameSets } from '../tyre-model/support.ts';
 
 /**
  * The natural experiments' config: the defaults of `forecast-score` (1–5 laps, ±3 places, 6 s repair, 2 settle laps)
@@ -33,6 +35,9 @@ export const CONFIG = { ...FORECAST_SCORE_CONFIG.defaults, closeGapMs: RACE_INTE
 
 /** The track file of every generator view here: braking zones, DRS zones and pit-loss defaults. */
 export const TRACK: EngineView['track'] = known(zandvoortTrack(), 0);
+
+/** The track id of `TRACK` (Zandvoort): the generator races run on it, so the track role names its committed file (C62c). */
+const TRACK_ID = 26;
 
 /** The fact lists of the projection (the log's `FACT_LISTS`). */
 const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock'] as const;
@@ -238,10 +243,18 @@ export const SMALL: GeneratorParams = {
 /** The generator race of `params` (seed 1). */
 export const generated = (params: GeneratorParams = SMALL, seed = 1): BuilderRace => generateRace(params, seed).race;
 
-/** The view after `frame` with its append frames and the track file, as the scheduler hands it to the job. */
+/**
+ * The view after `frame` with its append frames, the track file and the declared run snapshot (`withDeclaredProfiles`:
+ * every key its declared default, the start association from the race's slots; R92, simulator switch S1), as the
+ * scheduler hands it to the job. Ported at the group merge (simulator switch GM): as a live race's view, on Zandvoort
+ * (the track of `TRACK`, so its role names the committed file, C62c) and with the cars' game sets (`withGameSets`, as
+ * forecast-field's generated views: the start association names every compound of the allocation, as a live race's
+ * does; a compound the race model holds no values of is never run, group {C, D, T} fix round).
+ */
 export function viewOf(race: BuilderRace, frame: FrameNumber = race.lastFrame): EngineView {
   const view = race.viewAt(frame);
-  return { ...view, history: withAppendFrames(view.history), track: TRACK };
+  const live = { ...view.live, session: { ...view.live.session, trackId: TRACK_ID } };
+  return withDeclaredProfiles(withGameSets({ ...view, live, history: withAppendFrames(view.history), track: TRACK }));
 }
 
 /** The job's input after `frame`, structured-cloned as the worker receives it (C51). */

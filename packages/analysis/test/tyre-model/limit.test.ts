@@ -2,7 +2,10 @@
 // the rate and the limit, and every reader (`tyre-life`, `pit-window`, `forecast-field`) shows the same laps to it, run
 // as a chain on one builder view: tyre-model → tyre-life → pit-window, and the starting point from tyre-model's output.
 import { carId, known, NOISE_COMPOUNDS, tyreIndex, type MiniSectorCrossing, type PitWindow, type StartingPoint } from '@pitwall/domain';
-import { asOfNow, type EngineView } from '@pitwall/engine/readers';
+import { asOfNow, runAsOf, type EngineView } from '@pitwall/engine/readers';
+import { lapsToLimitFrom } from '../../src/shared/race-model/index.ts';
+import { REFINED_AS_OF } from '../../src/shared/refine/as-of.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { describe, expect, it } from 'vitest';
 import { pitWindowCalculator } from '../../src/pit-window/calculator.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
@@ -14,7 +17,7 @@ import { TYRE_LIFE } from '../../src/tyre-life/index.ts';
 import { tyreLifeCalculator } from '../../src/tyre-life/calculator.ts';
 import { TYRE_MODEL, tyreModelCalculator } from '../../src/tyre-model/index.ts';
 import { crossings } from '../../../../test-support/builders/index.ts';
-import { materialised, plainInteraction, plainNoise, TRACK } from '../shared/forecast-field/support.ts';
+import { GENERATED_TRACK_ID, materialised, plainInteraction, plainNoise, TRACK } from '../shared/forecast-field/support.ts';
 import { guardedQuick, openSpan } from '../situated.ts';
 import { CORNERS, gainLaps, LAP_MS, liveSets, modelView, tyreSet, valueOf } from './support.ts';
 
@@ -80,14 +83,20 @@ describe('row 7: wear 50 %, rate 4 → 5 laps to the limit in every reader', () 
     expect(pw.sets.map((s) => s.compound)).toEqual(['hard']);
   });
 
-  it("forecast-field: the starting point's wear and rate on the fitted compound give the same 5 laps; a fresh set's laps to the limit 17", () => {
+  // ported in the simulator switch (Task D; P1; R90; review B8; C43): the starting point's limits are the one owner's,
+  // `lapsToLimitFrom` on its race model (the worst corner by the corner shares), its rate the model's mean rate; the wear
+  // now is the car's own (50 %), so the fitted set's laps left are the owner's from 50 %
+  it("forecast-field: the starting point's wear is the car's 50 %; its rate the model's, its fitted set's laps left and a fresh set's laps to the limit lapsToLimitFrom's", () => {
     const { tm } = chain(view);
     // crossings of every lap so the leader is placed (lap 13 started)
     const lines: MiniSectorCrossing[] = [];
     for (let n = 1; n <= 12; n++) lines.push(...crossings(carId(0), n, LAP_MS, (n - 1) * LAP_MS));
     lines.push({ carId: carId(0), lap: 13, segment: 0, at: 12 * LAP_MS, frame: 12 * LAP_MS });
-    const asOf = materialised(asOfNow({ ...view, history: { ...view.history, crossings: lines }, track: TRACK }));
+    // on Zandvoort, the track of `TRACK` (its role profile names its committed file, C62c)
+    const onTrack: EngineView = { ...view, live: { ...view.live, session: { ...view.live.session, trackId: GENERATED_TRACK_ID } }, history: { ...view.history, crossings: lines }, track: TRACK };
+    const asOf = materialised(asOfNow(withDeclaredProfiles(onTrack)));
     const outputs = new Map<string, unknown>([
+      ...runAsOf(REFINED_AS_OF, { ...asOf, outputs: new Map() }),
       [TYRE_MODEL, tm],
       [DEGRADATION, degradationAsOf(asOf)],
       [DRIVER_NOISE, plainNoise(1, [], asOf.at)],
@@ -96,15 +105,21 @@ describe('row 7: wear 50 %, rate 4 → 5 laps to the limit in every reader', () 
     const built = buildStartingPoint(asOf, outputs);
     if (!built.known) throw new Error(`the starting point is unknown: ${built.reason}`);
     const sp: StartingPoint = built.value;
+    const model = sp.model;
+    const ctx = sp.context;
+    expect(model && ctx, 'the starting point carries its model and context').toBeTruthy();
     const medium = NOISE_COMPOUNDS.indexOf('medium');
     const t = tyreIndex(0, medium);
     expect(sp.compound[0]).toBe(medium);
     expect(sp.wearPct[0]).toBeCloseTo(50, 9);
-    expect(sp.tyre.wearRatePct[t]).toBeCloseTo(4, 9);
-    expect((70 - sp.wearPct[0]!) / sp.tyre.wearRatePct[t]!).toBeCloseTo(5, 9);
-    expect(sp.tyre.lapsToLimit[t]).toBe(17);
-    // each compound its own terms (B5): the hard's are its prior, 0.86 × 70 / 40
-    expect(sp.tyre.wearRatePct[tyreIndex(0, NOISE_COMPOUNDS.indexOf('hard'))]).toBeCloseTo((0.86 * 70) / 40, 9);
+    expect(ctx!.limitPct, "tyre-model's limit").toBe(70);
+    expect(sp.tyre.wearRatePct[t], "the model's rate").toBeCloseTo(model!.cars[0]!.wear.medium!.ratePct, 9);
+    expect(sp.fittedLapsToLimit[0], "the fitted set's laps left").toBe(Math.max(0, Math.floor(lapsToLimitFrom(model!, ctx!, 0, 'medium', 50))));
+    // each compound its own (B5): a fresh set's laps to the limit per compound the model knows
+    for (const c of ['medium', 'hard'] as const) {
+      if (model!.cars[0]!.wear[c] === null) continue;
+      expect(sp.tyre.lapsToLimit[tyreIndex(0, NOISE_COMPOUNDS.indexOf(c))], `a fresh ${c}`).toBe(Math.floor(lapsToLimitFrom(model!, ctx!, 0, c, 0)));
+    }
   });
 });
 

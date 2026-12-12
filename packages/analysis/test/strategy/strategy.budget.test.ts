@@ -2,7 +2,10 @@
 // builder (70 laps, 20 cars) at lap 1 (the first frame the starting point is known: the leader has completed lap 1),
 // `prepare` under 20 ms and one car's part (SP4.3b Q4 D: one part per our car, each at the config's
 // `maxScenarioPolicies`, one worker each) within 7 s single thread (Task 28, Q7 A: zDrop 3.2, cap 8,000). The cap is a
-// count (C2): a miss lowers the count, never raises the budget. Best of warm passes (docs/testing.md).
+// count (C2): a miss lowers the count, never raises the budget. Best of warm passes (docs/testing.md). Since the
+// simulator switch (Task C, review A13) the views carry the empty run snapshot (`./support.ts`' `viewAtFrame`, through
+// `withDeclaredProfiles`), so the starting point is snapshot-sized: every role profile of the 20-car race, every key,
+// its race model and the draw's inputs; the numbers hold.
 //
 // Good selection (spec §7.4; plan 4.3b1 Task 20b, ported in Task 25; judged over seeds since Task 28, Q7 A): each car's
 // final call as the reference holds it (`strategyReferenceInputs()`: the part's final-call input, the teammate fixed by

@@ -24,7 +24,7 @@ import {
 import { membershipOf, openSpansOf, type DeepReadonly, type EngineView, type QuickCalculator } from '@pitwall/engine/readers';
 import { isPaceLap, LAP_CLASSES_CONFIG, type LapClassOptions } from '../lap-classes/index.ts';
 import { laneSourceOf, laneSourceReads } from '../pit-loss/lane-source.ts';
-import { noiseCompound, stretchEndFractionOf, wholeStopReads, wholeStopsOf } from '../pit-loss/whole-stop.ts';
+import { noiseCompound, stretchEndFractionOf, wholeStopReads, wholeStopsOf } from '../stop-cost/whole-stop.ts';
 import { TRACK_WETNESS } from '../track-wetness/index.ts';
 import { behaviourFor } from '../shared/behaviour.ts';
 import { median } from '../shared/stats.ts';

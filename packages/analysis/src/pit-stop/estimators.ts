@@ -116,7 +116,7 @@ function measureStops(slice: DeepReadonly<SessionSlice>): PitStopStat {
   }
   const laps = slice.projection.laps.filter((l) => stopLaps.has(l.carId * 100_000 + l.lapNumber));
   const boxes = (slice.projection.spans[ACTIVITY] ?? []).filter((s) => isBoxStop(s.kind));
-  const classes = stopClasses({ history: { ...slice.projection, laps, spans: { [ACTIVITY]: boxes } } }, teamOf);
+  const classes = stopClasses({ history: { laps, pitStops: slice.projection.pitStops, spans: { [ACTIVITY]: boxes } } }, teamOf);
   const byRole = new Map<string, { profile: ProfileId; role: Role; routine: number[]; repair: number[]; stackedAfter: number[] }>();
   const roleAt = (car: CarId, frame: number): { profile: ProfileId; role: Role } | null => {
     const frames = slice.roleFrames.find((r) => r.car === car);

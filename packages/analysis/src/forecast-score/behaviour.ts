@@ -39,4 +39,17 @@ export const FORECAST_SCORE_BEHAVIOUR: BehaviourTable<ForecastScoreEffect> = {
   },
   'car-status': { competing: AS_OF, retired: AS_OF, disqualified: AS_OF, absent: AS_OF },
   'compound-rule': { required: AS_OF, waived: AS_OF },
+  // read by the refined values as of a case frame (simulator switch S1, `refinedAsOfReads`)
+  'car-activity-race': {
+    racingLap: AS_OF,
+    inLap: AS_OF,
+    boxStop: AS_OF,
+    servingPenalty: AS_OF,
+    outLap: AS_OF,
+    finished: AS_OF,
+    coolDown: AS_OF,
+    notCompeting: AS_OF,
+  },
+  'car-location': { garage: AS_OF, pitLane: AS_OF, track: AS_OF },
+  'zone-flags': { noFlag: AS_OF, green: AS_OF, blue: AS_OF, yellow: AS_OF, unknown: AS_OF },
 };

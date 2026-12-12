@@ -200,9 +200,11 @@ describe('strategy: the job', () => {
 
   // row 10
   it('no plan possible: one or two rows, no throw', () => {
-    // the last lap, no set left: no stop can be made
+    // the last lap, no set left: no stop can be made; the fitted set is the hard every car runs there (the game lists the
+    // set a car runs; a compound with no set nor lap in view has no tyre role, GX ruling C)
     const last = RACE().laps;
-    const out = planned({ sets: { [PLAYER]: NO_SETS_LEFT, [TEAMMATE]: NO_SETS_LEFT } }, last);
+    const onHard = [{ ...NO_SETS_LEFT[0]!, visualCompound: 'hard' as const, actualCompound: 'C1' as const }];
+    const out = planned({ sets: { [PLAYER]: onHard, [TEAMMATE]: onHard } }, last);
     for (const car of [PLAYER, TEAMMATE]) {
       const { rows } = rowsOf(out, car);
       expect(rows.length, `car ${car}`).toBeGreaterThanOrEqual(1);

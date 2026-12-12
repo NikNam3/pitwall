@@ -8,7 +8,7 @@ import type { AsOfView, DeepReadonly } from '@pitwall/engine/readers';
 import { GAPS, leaderLapAt, type GapsOutput } from '../gaps/index.ts';
 import { isEnding, lastNeutralisation, openNeutralisation } from '../shared/neutralised.ts';
 import { rowOf, type RaceHazardEffect } from './behaviour.ts';
-import { RACE_HAZARD_CONFIG } from './config.ts';
+import { lobbyFactorAt } from './lobby.ts';
 
 const PHASES: MachineId = 'session-phase-race';
 
@@ -63,18 +63,13 @@ function leaderLaps(
   return { done, doneAtStart, doneBeforeEnd };
 }
 
-/** The remaining race's SC and VSC chances per lap, their durations and the one out now, as of `view`'s frame. */
-export function raceHazardAsOf(view: AsOfView): RaceHazard {
-  return raceHazardWith(view, (file) => known(file, 0));
-}
-
 /**
- * The hazard table the remaining race uses, from the track file's (`file`) of a `total`-lap race: the file's own
- * (`raceHazardAsOf`), or one on the profiles (`raceHazardFromProfiles`, Plan 2 task C4); unknown → the output unknown.
+ * The hazard table the remaining race uses, from the track file's (`file`) of a `total`-lap race: one on the profiles
+ * (`raceHazardFromProfiles`, Plan 2 task C4); unknown → the output unknown.
  */
 export type HazardTable = (file: DeepReadonly<TrackHazard>, total: number) => Known<DeepReadonly<TrackHazard>>;
 
-/** `raceHazardAsOf`'s rule over the hazard table `table` makes of the track file's. */
+/** The remaining race's SC and VSC chances per lap as of `view`'s frame, over the hazard table `table` makes of the track file's. */
 export function raceHazardWith(view: AsOfView, table: HazardTable): RaceHazard {
   const notApplicable = unknown('notApplicable');
   const weekendPhase = view.situation.weekendPhase.kind;
@@ -96,10 +91,10 @@ export function raceHazardWith(view: AsOfView, table: HazardTable): RaceHazard {
   const chosen = table(file, total);
   if (!chosen.known) return chosen;
   const hazard = chosen.value;
-  const lobby = view.fixed.safetyCar ?? unknown('notReceived');
+  // the lobby's factor from its one owner (C43, C47); a setting not received leaves the hazard unknown (C3)
+  const lobby = lobbyFactorAt(view);
   if (!lobby.known) return unknown('insufficientData');
-  const config = RACE_HAZARD_CONFIG.read(view);
-  const lobbyFactor = { off: 0, reduced: config.reducedFactor, standard: 1, increased: config.increasedFactor }[lobby.value];
+  const lobbyFactor = lobby.value;
 
   // the last closed SC or VSC, confirmed only (C18, C20: closed spans in the projection); qualifying's row reads no
   // session phase, its race has had none yet (C41, C62d)

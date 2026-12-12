@@ -6,7 +6,9 @@ import { asOfNow } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { buildStartingPoint } from '../../../src/shared/forecast-field/index.ts';
 import { longRace } from '../../../../../test-support/builders/long-race.ts';
-import { materialised, plainNoise, TRACK, upstreamOf } from './support.ts';
+import { withDeclaredProfiles } from '../../../../../test-support/builders/declared-profiles.ts';
+import { withGameSets } from '../../tyre-model/support.ts';
+import { GENERATED_TRACK_ID, materialised, plainNoise, TRACK, upstreamOf } from './support.ts';
 
 const WARM = 5;
 const PASSES = 25;
@@ -16,10 +18,16 @@ describe('forecast-field budget', () => {
   it(`budget: one build under ${TARGET_MS} ms on the long race at lap 70`, () => {
     const race = longRace();
     const frame = race.framesOfLap(70)[0]!;
-    const view = materialised(asOfNow({ ...race.viewAt(frame), track: TRACK }));
+    // ported in the simulator switch (Task D; R92): the empty run snapshot, so the build carries its race model; the
+    // cars' current sets (`setsNow`, the game's: the builder's cars hold none), as a live race's view carries them; on
+    // Zandvoort, the track of `TRACK` (its role profile names its committed file)
+    const v = race.viewAt(frame);
+    const onTrack = { ...v, live: { ...v.live, session: { ...v.live.session, trackId: GENERATED_TRACK_ID } }, track: TRACK };
+    const view = materialised(asOfNow(withDeclaredProfiles(withGameSets(onTrack))));
     const outputs = upstreamOf(view, plainNoise(race.cars, [], view.at));
     const sp = buildStartingPoint(view, outputs);
     expect(sp.known).toBe(true);
+    expect(sp.known && sp.value.model, 'the build carries its race model').toBeTruthy();
     for (let k = 0; k < WARM; k++) buildStartingPoint(view, outputs);
     let best = Infinity;
     for (let k = 0; k < PASSES; k++) {

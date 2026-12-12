@@ -33,6 +33,7 @@ import { sweepViewAt } from '../../pit-sweep/support.ts';
 import { scViewAt } from '../../sc-call/support.ts';
 import { json, PLAYER, RACE, SETS, TEAMMATE, viewAt, type ViewSpec } from '../../strategy/support.ts';
 import { undercutView } from '../../undercut/support.ts';
+import { withDeclaredProfiles } from '../../../../../test-support/builders/declared-profiles.ts';
 
 type JobName = 'strategy' | 'pit-sweep' | 'undercut' | 'sc-call';
 const JOBS: readonly JobName[] = ['strategy', 'pit-sweep', 'undercut', 'sc-call'];
@@ -74,10 +75,11 @@ function runJob(job: JobName, spec: ViewSpec): void {
   const s: ViewSpec = { ...spec, config: { maxScenarioPolicies: STRATEGY_CAP, ...spec.config } };
   rec.job = job;
   const rng = createRng(SEED);
-  if (job === 'strategy') runStrategy(structuredClone(prepareStrategy(viewAt(RACE(), LAP, s))), rng);
-  else if (job === 'pit-sweep') runPitSweep(structuredClone(PIT_SWEEP_JOB.prepare(sweepViewAt(RACE(), LAP, s))), rng);
-  else if (job === 'undercut') runUndercut(structuredClone(UNDERCUT_JOB.prepare(undercutView(LAP, s))), rng);
-  else runScCall(structuredClone(SC_CALL_JOB.prepare(scViewAt(RACE(), LAP, s))), rng);
+  // ported in the simulator switch (Task D; R92): each job's view carries the empty run snapshot (`withDeclaredProfiles`)
+  if (job === 'strategy') runStrategy(structuredClone(prepareStrategy(withDeclaredProfiles(viewAt(RACE(), LAP, s)))), rng);
+  else if (job === 'pit-sweep') runPitSweep(structuredClone(PIT_SWEEP_JOB.prepare(withDeclaredProfiles(sweepViewAt(RACE(), LAP, s)))), rng);
+  else if (job === 'undercut') runUndercut(structuredClone(UNDERCUT_JOB.prepare(withDeclaredProfiles(undercutView(LAP, s)))), rng);
+  else runScCall(structuredClone(SC_CALL_JOB.prepare(withDeclaredProfiles(scViewAt(RACE(), LAP, s)))), rng);
   rec.job = '';
 }
 
@@ -101,7 +103,7 @@ function mateInEveryJob(spec: ViewSpec): Record<JobName, Mate[]> {
 
 /** The strategy input on the view of `spec` (its starting point known). */
 function strategyInput(spec: ViewSpec = {}): StrategyInput {
-  return structuredClone(strategyInputFrom(viewAt(RACE(), LAP, spec)));
+  return structuredClone(strategyInputFrom(withDeclaredProfiles(viewAt(RACE(), LAP, spec))));
 }
 
 /** `TEAMMATE`'s lap the DP and the calls play from (`startLapOf` on the starting point). */

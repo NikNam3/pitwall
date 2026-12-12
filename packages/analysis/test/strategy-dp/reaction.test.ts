@@ -106,8 +106,10 @@ describe('strategy-dp: the reaction table (SP4.3d1 Task 4, spec §5.2)', () => {
     expect(none).not.toContain('medium');
     expect(none, 'it still boxes onto the hards it has').toContain('hard');
 
-    // three stops made by lap 9: no box move on any later lap, whatever the condition
-    const s = solveWorld(dpInput({ totalLaps: LAPS, car: { compound: 'soft', degMsPerLap: 80 }, sets: { soft: 2, medium: 2, hard: 2 }, ...HAZARD }), 0);
+    // three stops made by lap 9: no box move on any later lap, whatever the condition. An SC lasts one lap here: on the
+    // race model an SC lap has no tyre term (R83), so under a longer SC boxing at its last lap beats its first; with one
+    // lap, boxing at its start is the SC stop (simulator switch Task E, supervisor port)
+    const s = solveWorld(dpInput({ totalLaps: LAPS, car: { compound: 'soft', degMsPerLap: 80 }, sets: { soft: 2, medium: 2, hard: 2 }, ...HAZARD, scDur: [1] }), 0);
     const t = reactionTable(s);
     const three: Policy = { stops: [{ lap: 3, compound: 'soft' }, { lap: 6, compound: 'medium' }, { lap: 9, compound: 'hard' }] };
     const before = reactAt(t, { lap: 6, node: nodeAlong(t, three, 6), tyreAge: 2, condition: 'sc' });

@@ -6,7 +6,7 @@
 // is battle.test.ts'). Running them on every frame of the 79 s lap would take the test past its time budget.
 import { describe, expect, it } from 'vitest';
 import { currentCrossings, feedId, MINI_SECTORS, unknown, type CarId, type MiniSectorCrossing } from '@pitwall/domain';
-import { CalculatorRegistry, Scheduler, SessionRunner, SessionTracker, situationOf, type DeepReadonly, type EngineState, type StepResult } from '@pitwall/engine';
+import { CalculatorRegistry, Scheduler, SessionRunner, SessionTracker, situationOf, type Calculator, type DeepReadonly, type EngineState, type StepResult } from '@pitwall/engine';
 import { guarded } from '../../../engine/test/support/scheduler.ts';
 import { IDLE_FEED, NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../test-support/builders/index.ts';
 import { segmentPackets } from '../../../../test-support/segments.ts';
@@ -37,9 +37,13 @@ async function lastRun(file: string): Promise<LastRun> {
   for (const f of frames.slice(frames.indexOf(first))) runner.apply(f, onResult);
   runner.end(onResult);
   if (last === undefined) throw new Error(`${file}: no frame applied`);
-  // battle reads race-interaction's pass curve and track-wetness's wet rule (SP4.3c Task 15, O13); track-wetness reads degradation
-  const units = [gapsCalculator, raceInteractionCalculator, degradationCalculator, trackWetnessCalculator, battleCalculator];
-  const scheduler = new Scheduler(CalculatorRegistry.build(units.map((u) => guarded(u))), { freezeOutputs: true });
+  // battle reads track-wetness's wet rule (SP4.3c Task 15, O13); track-wetness reads degradation. The pass curve's
+  // refined outputs (Task H) stand in unknown: the segment has no run snapshot, and this test checks PACE Δ only.
+  const units: Calculator[] = [gapsCalculator, raceInteractionCalculator, degradationCalculator, trackWetnessCalculator, battleCalculator];
+  const ids = new Set(units.map((u) => u.id));
+  const missing = battleCalculator.reads.flatMap((r) => (typeof r === 'object' && !ids.has(r.calculator) ? [r.calculator] : []));
+  const stand: Calculator[] = missing.map((id) => ({ id, kind: 'quick', reads: [], cadence: 'frame', compute: () => unknown('notApplicable') }));
+  const scheduler = new Scheduler(CalculatorRegistry.build([...stand, ...units].map((u) => guarded(u))), { freezeOutputs: true });
   scheduler.setNeeded([BATTLE]);
   const { state, changed, delta } = last;
   const scheduled = scheduler.run({ live: state, situation: situationOf(state), history: state.history, changed, delta, basis: state.basis, feed: IDLE_FEED, config: {}, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: NO_PROFILES, track: unknown('notApplicable') });

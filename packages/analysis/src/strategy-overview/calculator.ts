@@ -28,7 +28,7 @@ import {
 import type { EngineView, QuickCalculator } from '@pitwall/engine/readers';
 import { gapsToCar } from '../gaps/gaps.ts';
 import { GAPS, type GapsOutput } from '../gaps/index.ts';
-import { noiseCompound, stretchEndFractionOf, wholeStopReads, wholeStopsOf } from '../pit-loss/whole-stop.ts';
+import { noiseCompound, stretchEndFractionOf, wholeStopReads, wholeStopsOf } from '../stop-cost/whole-stop.ts';
 import { RIVAL_STOPS } from '../rival-stops/index.ts';
 import { behaviourByCar } from '../shared/behaviour.ts';
 import { STRATEGY_OVERVIEW_BEHAVIOUR } from './behaviour.ts';

@@ -34,8 +34,10 @@ const tableA = (): ReactionTable =>
   reactionTable(solveWorld(dpInput({ totalLaps: LAPS, car: { compound: 'medium', degMsPerLap: { soft: 80, medium: 80, hard: 10 } }, sets: { hard: 1, medium: 1 }, ...DP_HAZARD }), 0));
 
 /** A milder fade: under an SC its table stays out on laps 1–3 and boxes onto hards on laps 4–10. */
+// ported at the group merge (Task E: an SC lap has no tyre term, R83, and the DP knows the SC's length): the soft and
+// medium wear more, so the table still stays on laps 1–3 and boxes on laps 4–9 (Task GM's probe)
 const tableB = (): ReactionTable =>
-  reactionTable(solveWorld(dpInput({ totalLaps: LAPS, car: { compound: 'medium', degMsPerLap: { soft: 40, medium: 40, hard: 20 } }, sets: { hard: 1, medium: 1 }, ...DP_HAZARD }), 0));
+  reactionTable(solveWorld(dpInput({ totalLaps: LAPS, car: { compound: 'medium', degMsPerLap: { soft: 56, medium: 56, hard: 20 } }, sets: { hard: 1, medium: 1 }, ...DP_HAZARD }), 0));
 
 /** Our car alone ahead, a rival far behind with no stop ahead; quiet. */
 const START = (): StartingPoint => startingPoint({ lapsTotal: LAPS, cars: [{ gapMs: 0 }, { gapMs: 60_000 }], ours: [0] });
@@ -124,10 +126,11 @@ describe('race-monte-carlo: our SC/VSC reaction (SP4.3d1 Task 4, spec §5.2)', (
   it('determinism: same seed, same input → bit-identical MC output', () => {
     const cars: CarSpec[] = Array.from({ length: 6 }, (_, i) => ({ ...NOISY, retireRate: 0, gapMs: 1_500 * i, paceMs: 90_000 + 60 * i }));
     const start = startingPoint({ lapsTotal: 6, cars, ours: [2, 3] });
-    // an SC on lap 2 (where the tables box onto hards) or a VSC on lap 4 (where they stay out) in some scenarios
+    // an SC on lap 2 (where the tables box onto hards) or a VSC on lap 4 (where they stay out) in some scenarios (ported
+    // at the group merge: medium 600 ms a lap, so under Task E's DP the tables box under SC on laps 1–3, Task GM's probe)
     const hz = hazard(6, { sc: { 1: 0.2 }, vsc: { 3: 0.1 } });
     const table = (): ReactionTable =>
-      reactionTable(solveWorld(dpInput({ totalLaps: 6, car: { compound: 'medium', degMsPerLap: { soft: 400, medium: 400, hard: 50 } }, sets: { hard: 1, medium: 1 }, scByLap: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2], vscByLap: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1] }), 0));
+      reactionTable(solveWorld(dpInput({ totalLaps: 6, car: { compound: 'medium', degMsPerLap: { soft: 600, medium: 600, hard: 50 } }, sets: { hard: 1, medium: 1 }, scByLap: [0.2, 0.2, 0.2, 0.2, 0.2, 0.2], vscByLap: [0.1, 0.1, 0.1, 0.1, 0.1, 0.1] }), 0));
     const candidates = { 2: [NO_STOP, stopAt(2), stopAt(3, 'medium')], 3: [NO_STOP, stopAt(4)] };
     const input = (reactions: Record<number, ReactionTable>) => mcInput(start, candidates, { hazard: hz, reactions });
     const once = raceMonteCarlo(input({ 2: table(), 3: table() }), createRng(31), 2_000);

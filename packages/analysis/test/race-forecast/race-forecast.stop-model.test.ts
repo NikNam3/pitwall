@@ -1,17 +1,21 @@
-// SP4.3c Task 17 (O8, B8; C43, C50): one stop-and-rejoin model, `race-forecast`'s. `stopCostMs(start, car, condition)`
-// is the whole time a stop costs car `car` under `condition`: the starting point's loss (its in-lap share and the rest
-// together) less a human's shorter stationary time (500 ms). `stopperRejoin(start, car, condition, atLap)` is where car
-// `car` rejoins when it stops at the end of lap `atLap`: its rejoin time T is its gap to the leader plus its stop cost;
-// it rejoins behind every running car crossing before T, and yields to the first car that stayed out crossing in
-// [T, T + minGapMs) (the pit-exit yield, once), rejoining `minGapMs` behind it. `gapAheadMs` and `gapBehindMs` are its
-// gaps to the cars ahead of and behind it on the road there. A retired car is nobody's neighbour.
+// SP4.3c Task 17 (O8, B8; C43, C50), ported in the simulator switch Task C (R87; reviews A15, B14): one rejoin model,
+// `race-forecast`'s. `stopperRejoin(start, car, condition, atLap)` is where car `car` rejoins when it stops at the end of
+// lap `atLap`: its rejoin time T at pit exit is its gap to the leader plus its loss to pit exit, `rejoinLossMs` of its
+// race model's stop under `condition` (the lane loss + its stationary mixture's mean, so a human's and an AI car's differ
+// by their mixtures; no remainder of the out-lap); it rejoins behind every running car crossing before T, and yields to
+// the first car that stayed out crossing in [T, T + minGapMs) (the pit-exit yield, once), rejoining `minGapMs` behind it.
+// `gapAheadMs` and `gapBehindMs` are its gaps to the cars ahead of and behind it on the road there. A retired car is
+// nobody's neighbour. The old `stopCostMs` rows (the track's loss less a fixed human saving) went with that saving (R87).
 //
-// These tests read a stop "now" (`atLap` = the car's start lap, `startLapOf`): the gaps are the starting point's.
+// These tests read a stop "now" (`atLap` = the car's start lap, `startLapOf`): the gaps are the starting point's. In
+// `start.ts` a condition's lane loss is its `pitLossMs` less a fixed 2.5 s stationary time, so an AI car's loss to pit
+// exit is the condition's `pitLossMs`.
 import { createRng } from '@pitwall/engine/readers';
 import type { Policy, StartingPoint } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
-import { raceForecast, startLapOf, stopCostMs, stopperRejoin } from '../../src/race-forecast/index.ts';
-import { interaction, PLAIN, startingPoint, type CarSpec } from './start.ts';
+import { raceForecast, startLapOf, stopperRejoin } from '../../src/race-forecast/index.ts';
+import { rejoinLossMs } from '../../src/stop-cost/index.ts';
+import { fixedStationary, interaction, PLAIN, STATIONARY_MS, startingPoint, type CarSpec } from './start.ts';
 
 const LOSSES = { green: 21_000, vsc: 13_000, sc: 10_000, inLapShare: 0.4 };
 const MIN_GAP_MS = 500;
@@ -29,47 +33,44 @@ function field(over: Record<number, CarSpec> = {}, pitLossMs = LOSSES): Starting
 
 const now = (start: StartingPoint, car = STOPPER): number => startLapOf(start, car);
 
-describe('race-forecast: the stop cost (SP4.3c Task 17, O8)', () => {
-  it("an AI car's stop costs the condition's whole loss, in-lap share and out-lap rest together", () => {
+/** A human whose stops are 500 ms shorter than the AI cars' (its own mixture, R87). */
+const QUICK_HUMAN: CarSpec = { human: true, stationary: fixedStationary(STATIONARY_MS - 500) };
+
+describe('race-forecast: the loss to pit exit (simulator switch Task C; R87, A15)', () => {
+  it("is the race model's rejoinLossMs of the car's stop under the condition", () => {
     const start = field();
-    expect(stopCostMs(start, STOPPER, 'green')).toBe(21_000);
-    expect(stopCostMs(start, STOPPER, 'vsc')).toBe(13_000);
-    expect(stopCostMs(start, STOPPER, 'sc')).toBe(10_000);
-    for (const inLapShare of [0, 1]) expect(stopCostMs(field({}, { ...LOSSES, inLapShare }), STOPPER, 'green')).toBe(21_000);
+    // the stopper's stop values, planted per condition: the rejoin follows them, not the track's pit loss
+    for (const condition of ['green', 'vsc', 'sc'] as const) {
+      const stop = start.model!.cars[STOPPER]!.stop[condition];
+      expect(rejoinLossMs(stop), condition).toBe(LOSSES[condition]);
+    }
   });
 
-  it("a human's stop costs 500 ms less under every condition", () => {
-    const start = field({ [STOPPER]: { human: true } });
-    expect(stopCostMs(start, STOPPER, 'green')).toBe(20_500);
-    expect(stopCostMs(start, STOPPER, 'vsc')).toBe(12_500);
-    expect(stopCostMs(start, STOPPER, 'sc')).toBe(9_500);
-  });
-
-  it('is what a stop costs in the forecast: a lone car stopping onto its own compound finishes stopCostMs later', () => {
-    for (const human of [false, true]) {
-      const start = startingPoint({ lap: 10, lapsTotal: 20, cars: [{ gapMs: 0, human }], pitLossMs: LOSSES, drsZones: [] });
+  it('is what a stop costs a lone car in the forecast when its new set adds nothing (no warm-up, no fresh offset)', () => {
+    for (const spec of [{}, QUICK_HUMAN]) {
+      const start = startingPoint({ lap: 10, lapsTotal: 20, cars: [{ gapMs: 0, ...spec }], pitLossMs: LOSSES, drsZones: [] });
       const stops: Policy = { stops: [{ lap: 12, compound: 'medium' }] };
       const stays: Policy = { stops: [] };
       const stopped = raceForecast(start, [stops], PLAIN, createRng(1)).raceTimeMs[0]!;
       const stayed = raceForecast(start, [stays], PLAIN, createRng(1)).raceTimeMs[0]!;
-      expect(Math.abs(stopped - stayed - stopCostMs(start, 0, 'green')), `human ${human}`).toBeLessThanOrEqual(1);
+      expect(Math.abs(stopped - stayed - rejoinLossMs(start.model!.cars[0]!.stop.green)), JSON.stringify(spec)).toBeLessThanOrEqual(1);
     }
   });
 });
 
-describe('race-forecast: the rejoin of a stopper (SP4.3c Task 17, O8)', () => {
-  it('green, AI: behind every car crossing before gap + cost; the retired car in the yield window does not count', () => {
+describe('race-forecast: the rejoin of a stopper (SP4.3c Task 17, O8; ported, simulator switch Task C)', () => {
+  it('green, AI: behind every car crossing before gap + loss; the retired car in the yield window does not count', () => {
     const start = field();
     // T = 2 000 + 21 000 = 23 000: slots 0, 2, 3 ahead; slot 4 (25 000) behind
     expect(stopperRejoin(start, STOPPER, 'green', now(start))).toEqual({ position: 4, gapAheadMs: 3_000, gapBehindMs: 2_000 });
   });
 
-  it("a human's rejoin uses its shorter stop", () => {
-    const start = field({ [STOPPER]: { human: true } });
+  it("a human's rejoin uses its own stop mixture's mean", () => {
+    const start = field({ [STOPPER]: QUICK_HUMAN });
     expect(stopperRejoin(start, STOPPER, 'green', now(start))).toEqual({ position: 4, gapAheadMs: 2_500, gapBehindMs: 2_500 });
   });
 
-  it("under the SC and the VSC: that condition's cost", () => {
+  it("under the SC and the VSC: that condition's loss", () => {
     const start = field();
     // SC: T = 12 000 (slots 0, 2 ahead); VSC: T = 15 000
     expect(stopperRejoin(start, STOPPER, 'sc', now(start))).toEqual({ position: 3, gapAheadMs: 4_000, gapBehindMs: 8_000 });

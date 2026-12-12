@@ -23,6 +23,10 @@
 // - Stay's rejoin position is `rejoin`'s position now (`Rejoin.position`, the mockup's "P8"); a box option's is
 //   `rejoin`'s `rejoinPosition` of its condition.
 // - Row 4's "within their two SEs": |ΔE[pos]| ≤ 2 √(SE₁² + SE₂²).
+//
+// Ported in the simulator switch (Task D; R92; review B13): every view carries the empty run snapshot
+// (`withDeclaredProfiles`, in `withScCall`), so the starting point carries its race model; the tests assert behaviour,
+// no number of the old model.
 import { unknown, type CarId, type Policy, type RaceHazard, type ScCallBlocks, type TyreSet } from '@pitwall/domain';
 import { createRng, type EngineView } from '@pitwall/engine/readers';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -39,6 +43,8 @@ import { mean, seOf, sweepViewAt } from '../pit-sweep/support.ts';
 import { guardedQuick } from '../situated.ts';
 import { stopIn, withForecast } from '../strategy/support.ts';
 import { JOB_UNITS } from '../units.ts';
+import { REFINED_AS_OF } from '../../src/shared/refine/as-of.ts';
+import { movedRefined, refinedOutputsOf } from '../shared/strategy-input/model-support.ts';
 import {
   activityOf,
   ALL_NO_SET,
@@ -217,6 +223,21 @@ describe('sc-call: the job', () => {
     expect(typeof mod.run).toBe('function');
   });
 
+  // the simulator switch (Task D; review B13; C41): the job's prepare hides every output it does not declare from the
+  // shared input, so it declares the refined and round outputs and passes them through: the live ones reach the
+  // starting point's point values (`runAsOf` reuses them, Task Q)
+  it("prepare passes the live refined and round outputs to the shared input (B13): its reads declare them, a planted live value reaches the starting point's points", () => {
+    for (const u of REFINED_AS_OF) expect(SC_CALL_JOB.reads, u.id).toContainEqual({ calculator: u.id });
+    const base = green();
+    const live = refinedOutputsOf(base);
+    const plain = prepare({ ...base, outputs: new Map([...base.outputs, ...live]) });
+    const moved = prepare({ ...base, outputs: new Map([...base.outputs, ...movedRefined(live, 'live', 1.01)]) });
+    expect(plain.strategy.start.known && moved.strategy.start.known, 'both starting points known').toBe(true);
+    if (!plain.strategy.start.known || !moved.strategy.start.known) return;
+    expect(plain.strategy.start.value.points, 'the points').toBeDefined();
+    expect(moved.strategy.start.value.points, 'the planted live values reach the points').not.toEqual(plain.strategy.start.value.points);
+  });
+
   // the plan's behaviour table over `session-phase-race` (C44): racing → three blocks, neutralised → its block, the rest notApplicable
   it('behaviour: session-phase-race grid, formation, startLights, suspended, finished, postSession are notApplicable; racing and neutralised are not', () => {
     const rows = SC_CALL_BEHAVIOUR['session-phase-race'] as Record<string, string>;
@@ -344,8 +365,9 @@ describe('sc-call: the job', () => {
   });
 
   // row 3 (Review Focus 3)
-  it("no set: sets S H H I → M and W unknown('noSet'); nothing boxes onto a compound without a set", () => {
-    const sets = [tyreSet('hard', 10, true), tyreSet('soft', 0, false), tyreSet('hard', 0, false), tyreSet('inter', 0, false)];
+  it("no set: sets M (fitted) S H I → M and W unknown('noSet'); nothing boxes onto a compound without a set", () => {
+    // the fitted set is the medium the cars run (the game lists the set a car runs); no other medium, no wet
+    const sets = [tyreSet('medium', 10, true), tyreSet('soft', 0, false), tyreSet('hard', 0, false), tyreSet('inter', 0, false)];
     const out = runOn(green(LAP, { sets: { [PLAYER]: sets, [TEAMMATE]: sets } }));
     for (const car of OURS) {
       const call = callOf(out, car);

@@ -7,6 +7,7 @@ import { openNeutralisation } from '../shared/neutralised.ts';
 import { RACE_HAZARD } from '../race-hazard/id.ts';
 import { REJOIN, type RejoinOutput } from '../rejoin/index.ts';
 import { behaviourFor } from '../shared/behaviour.ts';
+import { REFINED_AS_OF } from '../shared/refine/as-of.ts';
 import { strategyInputFrom, type StrategyInput } from '../shared/strategy-input/index.ts';
 import { effectOf, SC_CALL_BEHAVIOUR, type ScCallEffect } from './behaviour.ts';
 
@@ -47,9 +48,10 @@ function rejoinAt(rejoin: Rejoin | undefined, condition: PitCondition): ScRejoin
 
 /** The job's input from the view (C41: through what `SC_CALL_JOB` reads). */
 export function prepareScCall(view: EngineView): ScCallInput {
-  // the outputs the job declares, the only ones the shared input sees (C41): its estimation units run inside it
+  // the outputs the job declares, the only ones the shared input sees (C41): its estimation units run inside it; the
+  // live refined and round outputs the race model reads it seeds from them (simulator switch Task D, review B13)
   const outputs = new Map<CalculatorId, unknown>();
-  for (const id of [RACE_HAZARD, REJOIN]) if (view.outputs.has(id)) outputs.set(id, view.outputs.get(id));
+  for (const id of [RACE_HAZARD, REJOIN, ...REFINED_AS_OF.map((u) => u.id)]) if (view.outputs.has(id)) outputs.set(id, view.outputs.get(id));
   const strategy = strategyInputFrom(new Proxy(view, { get: (target, key) => (key === 'outputs' ? outputs : Reflect.get(target, key)) }));
   // the SC or VSC out now, from the one owner of the neutralisation kind; a suspension is none
   const now = openNeutralisation(view);

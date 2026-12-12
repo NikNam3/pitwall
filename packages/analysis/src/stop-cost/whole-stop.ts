@@ -1,10 +1,9 @@
-// A whole stop against the green laps (simulator switch Task F; ruling Q1 b; reviews A1, A15; C43), the one rule
-// crossover's payback and strategy-overview's loss read: `stop-cost`'s `stopLapsMs` (the one owner of a stop's laps) on
-// base laps 0 with the out-lap wholly green, so its in-lap + out-lap are the stop minus two green laps on the same state;
-// the stationary time the stop mixture's mean (`meanStationaryMs`), no wait. That is the lane loss, the mean stationary
+// A whole stop against the green laps (simulator switch Tasks F and F2; ruling Q1 b; reviews A1, A15; C43), the one
+// rule crossover's payback and strategy-overview's loss read: `stopLapsMs` (the one owner of a stop's laps) on base laps
+// 0 with the out-lap wholly green, so its in-lap + out-lap are the stop minus two green laps on the same state; the
+// stationary time the stop mixture's mean (`meanStationaryMs`), no wait. That is the lane loss, the mean stationary
 // time and the out-lap's remainder (the new set's lap-1 warm-up whole and its fresh offset after the pit-exit stretch).
-// Ruling Q1 b names `stop-cost` its owner (`wholeStopMs`): this module waits there until the supervisor moves it (the
-// worker's scope holds no `stop-cost`; see Task F's report).
+// `stop-cost` owns a stop's cost (ruling Q1 b); `index.ts` re-exports nothing of this module (no cycle).
 //
 // The pit-exit stretch's end (`stretchEndFractionOf`, R94): the track's entry `pit-loss.stretchEnd`, its refined live
 // value (`pit-loss-refined`): the run snapshot's, moved by the pit exits this session showed, so known at lights out;
@@ -25,10 +24,10 @@ import {
 } from '@pitwall/domain';
 import { asOfNow, profileFor, type DeepReadonly, type Dependency, type EngineView } from '@pitwall/engine/readers';
 import { lapValuesFrom, type SetValues } from '../lap-model/from-profiles.ts';
+import { PIT_LOSS_REFINED, type PitLossRefined } from '../pit-loss/refined.ts';
 import type { LapValues } from '../shared/lap-formula/index.ts';
 import { modelReads, modelValuesOf, pointValuesOf, rolesOf, type ModelValues } from '../shared/model-values/index.ts';
-import { meanStationaryMs, STOP_COST, stopLapsMs, stopValuesOf, type StopCostOutput } from '../stop-cost/index.ts';
-import { PIT_LOSS_REFINED, type PitLossRefined } from './refined.ts';
+import { meanStationaryMs, STOP_COST, stopLapsMs, stopValuesOf, type StopCostOutput } from './index.ts';
 
 /** A whole stop against the green laps (ruling Q1 b): `stopLapsMs`'s in-lap + out-lap on base laps 0, the stationary time the mixture's mean. */
 export function wholeStopMs(stop: DeepReadonly<StopValues>, lap: Pick<LapValues, 'baseMs'>, newSet: SetValues, stretchEndFraction: number): Ms {
@@ -59,7 +58,7 @@ function firstUnknown(cost: DeepReadonly<StopCost>): Known<never> {
  * (`pit-loss-refined`, C43: its one owner); unknown with its reason without a run snapshot, a track role or a refined
  * value, or when the value is unknown (C3).
  */
-export function stretchEndFractionOf(view: DeepReadonly<EngineView>): Known<number> {
+export function stretchEndFractionOf(view: DeepReadonly<Pick<EngineView, 'profiles' | 'outputs'>>): Known<number> {
   const profiles = view.profiles;
   if (!profiles.known) return profiles;
   const track: ProfileId | null = profileFor(profiles.value, { kind: 'track' });

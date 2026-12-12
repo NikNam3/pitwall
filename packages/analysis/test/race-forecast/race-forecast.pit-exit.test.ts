@@ -12,8 +12,9 @@ import type { Policy, StartingPoint } from '@pitwall/domain';
 import { asOfNow, createRng, type EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { raceForecast } from '../../src/race-forecast/index.ts';
+import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
-import { generated, materialised, PARAMS, plainNoise, TRACK, upstreamOf } from '../shared/forecast-field/support.ts';
+import { generated, materialised, PARAMS, plainNoise, upstreamOf } from '../shared/forecast-field/support.ts';
 import { drawn, interaction, noStops, PLAIN, startingPoint, traceAt, type CarSpec } from './start.ts';
 
 const LAP = 10;
@@ -111,10 +112,13 @@ describe('race-forecast: the pit-exit yield, rewind (SP4.3b Task 11h R1)', () =>
     const g = generated();
     const target = g.race.framesOfLap(8)[0]!;
     const undone = g.race.framesOfLap(11)[0]!;
-    const rewoundView: EngineView = { ...g.race.viewAt(target, { from: undone }), track: TRACK };
+    // the rewound view dressed as the fresh one (the track's id and file, the game's sets, the empty run snapshot): the
+    // two differ only by the undone frames (C33; ported in the group {C, D, T} fix round: it lacked the track's id and sets)
+    const rewoundView: EngineView = g.viewAt(target, { from: undone });
     expect(rewoundView.delta.rewound).toBeDefined();
+    // ported (simulator switch Task C; review B2; R92): the views carry the empty run snapshot, so the build has a model
     const build = (now: EngineView): StartingPoint => {
-      const view = materialised(asOfNow(now));
+      const view = materialised(asOfNow(withDeclaredProfiles(now)));
       const sp = buildStartingPoint(view, upstreamOf(view, plainNoise(PARAMS.cars, [6, 7], view.at)));
       if (!sp.known) throw new Error(`the starting point is unknown (${sp.reason})`);
       return sp.value;

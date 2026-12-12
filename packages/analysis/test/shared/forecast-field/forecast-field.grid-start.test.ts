@@ -14,10 +14,17 @@
 // - a rival's tyre sets are visible where `tyre-model`'s `freshSets` are known (C43: availability is tyre-model's); a
 //   compound with 0 fresh sets has no set; `rivalStartOdds` is read only through its effect (options summing to 1);
 // - `weekend-pace`'s output is given as a plain `WeekendPace` (Task 6b's unit is written apart), under `WEEKEND_PACE`.
-import { carId, IMPORTED, known, NOISE_COMPOUNDS, unknown, type CarId, type ForecastSample, type Known, type LapRecord, type NoiseCompound, type RaceAssumptions, type RivalStop, type RivalStops, type SessionUid, type StartingPoint, type TyreSet, type WeekendPace } from '@pitwall/domain';
-import { asOfNow, createRng, type AsOfView, type CalculatorId, type Projection } from '@pitwall/engine/readers';
+//
+// Ported in the simulator switch (Task D; R92; reviews A9, B6): the grid start places every car at gap 0 in grid order
+// (the gap per place is gone: the slot acts only through lap 1's start term); each car's slot is `gridSlotsOf`'s (the one
+// owner, C43): before lights out its place in the grid order the builder is given, after it the `grid` facts (a pit-lane
+// starter `null`). The qualifying view carries the empty run snapshot of its field (`withDeclaredProfiles`, R92), every
+// car's sets (the game's usable lives) and the refined outputs as of it (`REFINED_AS_OF`).
+import { carId, IMPORTED, known, NOISE_COMPOUNDS, unknown, type CarId, type ForecastSample, type GridRecord, type Known, type LapRecord, type NoiseCompound, type RaceAssumptions, type RivalStop, type RivalStops, type SessionUid, type Span, type StartingPoint, type TyreSet, type WeekendPace } from '@pitwall/domain';
+import { asOfNow, createRng, runAsOf, type AsOfView, type CalculatorId, type Projection } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
-import { history, lap } from '../../../../../test-support/builders/index.ts';
+import { carState, engineView, history, lap } from '../../../../../test-support/builders/index.ts';
+import { REFINED_AS_OF } from '../../../src/shared/refine/as-of.ts';
 import { DEGRADATION, type DegradationOutput } from '../../../src/degradation/index.ts';
 import { DRIVER_NOISE } from '../../../src/driver-noise/index.ts';
 import { LAP_CLASSES_CONFIG } from '../../../src/lap-classes/index.ts';
@@ -33,7 +40,7 @@ import { WEEKEND_PACE } from '../../../src/weekend-pace/index.ts';
 import { carOf, mcInput, RIVAL_RULES, ZERO_HAZARD } from '../../race-monte-carlo/support.ts';
 import { plainModelCar } from '../../tyre-model/support.ts';
 import { openSpan } from '../../situated.ts';
-import { arraysOf, generated, materialised, PARAMS, plainInteraction, plainNoise, TRACK, upstreamOf } from './support.ts';
+import { arraysOf, generated, materialised, PARAMS, plainInteraction, plainNoise, plainWeekendPace, TRACK, upstreamOf, withProfilesOf } from './support.ts';
 
 /** The race's laps as entered in the planning round. */
 const LAPS = 40;
@@ -128,12 +135,48 @@ const RACE_FORECAST: ForecastSample[] = [sample(0, 0), sample(15, 0), sample(30,
 /** This (qualifying) session's own forecast: rain everywhere, which the race's weather must not read. */
 const OWN_FORECAST: ForecastSample[] = [sample(0, 100), sample(30, 100), sample(60, 100)];
 
+/** A fresh dry set of `visualCompound` as TyreSets holds it (the game's usable life per compound), fitted where said. */
+const drySet = (visualCompound: 'soft' | 'medium' | 'hard', fitted = false): TyreSet => ({
+  actualCompound: visualCompound === 'soft' ? 'C3' : visualCompound === 'medium' ? 'C2' : 'C1',
+  visualCompound,
+  wearPct: 0,
+  available: true,
+  fitted,
+  recommendedSession: 0,
+  lifeSpanLaps: { soft: 16, medium: 25, hard: 35 }[visualCompound],
+  usableLifeLaps: { soft: 14, medium: 22, hard: 32 }[visualCompound],
+  lapDeltaMs: 0,
+});
+/** Every car's sets at the qualifying's end: a soft fitted, a medium and a hard left. */
+const DRY_SETS: TyreSet[] = [drySet('soft', true), drySet('medium'), drySet('hard')];
+
+/** Every car's open car-driver span: our cars human, the rest AI (the role a car's frame belongs to, C39). */
+const driverSpans = () => Array.from({ length: CARS }, (_, k) => openSpan('car-driver', k === PLAYER || k === TEAMMATE ? 'human' : 'ai', { car: k }));
+
+/**
+ * The qualifying's field as the live state named it (Participants): team `k`, AI driver id `30 + k`, our cars human
+ * (driver id 255), every car on its fitted soft with `DRY_SETS`: the start association's slots and compounds (C62c).
+ */
+const qualifyingField = (ours: { sets: TyreSet[]; fittedIdx: number } = { sets: DRY_SETS, fittedIdx: 0 }) =>
+  engineView({
+    cars: Array.from({ length: CARS }, (_, k) =>
+      carState({
+        id: carId(k),
+        identity: { teamId: k, raceNumber: k + 1, driverId: k === PLAYER || k === TEAMMATE ? 255 : 30 + k },
+        tyres: { actualCompound: 'C3', visualCompound: 'soft', sets: known(k === PLAYER || k === TEAMMATE ? ours : { sets: DRY_SETS, fittedIdx: 0 }, 0) },
+        updatedAt: { participants: 0 },
+      }),
+    ),
+    session: { trackId: 26 },
+    situation: { weekendPhase: { kind: 'qualifying', format: 'grandPrix', segment: 3 }, byMachine: { 'car-status': Array.from({ length: CARS }, (_, k) => openSpan('car-status', 'competing', { car: k })), 'car-driver': driverSpans() } } as never,
+  });
+
 /** The ended qualifying session's planning view (C62d): its `fixed.totalLaps` the entered laps, our cars 0 and 1. */
 function qualifyingView(o: { nextForecast?: ForecastSample[]; weatherNow?: null } = {}): AsOfView {
   const status = Array.from({ length: CARS }, (_, k) => openSpan('car-status', 'competing', { car: k }));
-  return {
+  const view: AsOfView = {
     history: history({ laps: Array.from({ length: CARS }, (_, k) => qualifyingLaps(k)).flat().sort((a, b) => a.frame - b.frame) }),
-    situation: { weekendPhase: { kind: 'qualifying', format: 'grandPrix', segment: 3 }, byMachine: { 'car-status': status } },
+    situation: { weekendPhase: { kind: 'qualifying', format: 'grandPrix', segment: 3 }, byMachine: { 'car-status': status, 'car-driver': driverSpans() } },
     frame: 'now',
     at: 900_000,
     config: {},
@@ -148,18 +191,28 @@ function qualifyingView(o: { nextForecast?: ForecastSample[]; weatherNow?: null 
       playerCar: known(carId(PLAYER), 0),
       teammateCar: known(carId(TEAMMATE), 0),
       aiDifficulty: known(90, 0),
-      safetyCar: unknown('notReceived'),
+      // ported at the group merge (simulator switch GM, Task H): the lobby's setting a real session has; a setting not
+      // received leaves the lobby factor and so the race model unknown (C3)
+      safetyCar: known('standard', 0),
       raceLength: 'unknown',
       carKeys: known(Array.from({ length: CARS }, (_, k) => ({ teamId: k, raceNumber: k + 1 })), 0),
       session: { sessionUid: '1' as SessionUid, weekendId: '0' },
       equalCars: unknown('notReceived'),
-      setsNow: null,
+      setsNow: Array.from({ length: CARS }, () => known({ sets: DRY_SETS, fittedIdx: 0 }, 0)),
       weatherNow: o.weatherNow === null ? null : { weather: 'overcast', forecast: OWN_FORECAST, forecastAccuracy: 'perfect', nextForecast: o.nextForecast ?? RACE_FORECAST },
     },
   };
+  return withProfilesOf(view, qualifyingField());
 }
 
-/** The units' outputs on the qualifying view: plain values of their declared types; `weekend-pace` as given (absent: none). */
+/** The refined and round calculators as of the qualifying view (`REFINED_AS_OF`, Task Q), computed once. */
+let refinedOnce: ReadonlyMap<CalculatorId, unknown> | undefined;
+const refinedOutputs = (): ReadonlyMap<CalculatorId, unknown> => (refinedOnce ??= runAsOf(REFINED_AS_OF, { ...qualifyingView(), outputs: new Map() }));
+
+/**
+ * The units' outputs on the qualifying view: plain values of their declared types; `weekend-pace` as given (absent:
+ * none); the refined outputs as of the view (simulator switch Task D: the race model reads them).
+ */
 function qualifyingOutputs(pace: WeekendPace | null = weekendPace()): Map<CalculatorId, unknown> {
   const tyreModel = Object.fromEntries(
     Array.from({ length: CARS }, (_, k) => {
@@ -169,6 +222,7 @@ function qualifyingOutputs(pace: WeekendPace | null = weekendPace()): Map<Calcul
   );
   const degradation: DegradationOutput = { stints: {}, standIn: unknown('notApplicable') };
   const out = new Map<CalculatorId, unknown>([
+    ...refinedOutputs(),
     [DRIVER_NOISE, plainNoise(CARS, [PLAYER, TEAMMATE])],
     [RACE_INTERACTION, plainInteraction()],
     [TYRE_MODEL, tyreModel],
@@ -197,18 +251,16 @@ const OPTS = { lapClasses: LAP_CLASSES_CONFIG.defaults, rate: PER_LAP_RATE_CONFI
 const sum = (xs: readonly number[]): number => xs.reduce((s, x) => s + x, 0);
 
 describe('the grid start (SP4.3d2 Task 7)', () => {
-  it('3: grid start: the grid order, gaps per place, fuel = laps × burn, tyre age 0, our cars freeCompound 1, rival odds sum to 1 and hold no compound without a set', () => {
+  it('3: grid start: the grid order, every car at gap 0, fuel = laps × burn, tyre age 0, our cars freeCompound 1, rival odds sum to 1 and hold no compound without a set', () => {
     const view = qualifyingView();
     const sp = gridStart(view);
     expect(sp.lapsTotal).toBe(LAPS);
     expect(sp.lap).toBe(1);
     expect(sp.cars).toBe(CARS);
     expect(Array.from(sp.order)).toEqual(GRID);
-    // the gaps: the config's gap per place behind the leader
-    const perPlace = (FORECAST_FIELD_CONFIG.defaults as Record<string, unknown>)['gridGapMsPerPlace'];
-    expect(typeof perPlace).toBe('number');
-    expect(perPlace as number).toBeGreaterThan(0);
-    GRID.forEach((k, i) => expect(sp.gapMs[k], `car ${k}, place ${i + 1}`).toBeCloseTo(i * (perPlace as number), 6));
+    // ported in the simulator switch (Task D; R92, review A9): every car at gap 0 in grid order, the slot acts only
+    // through lap 1's start term (the config's gap per place is gone)
+    GRID.forEach((k, i) => expect(sp.gapMs[k], `car ${k}, place ${i + 1}`).toBe(0));
     // nothing retired, every car on a fresh set
     for (let k = 0; k < CARS; k++) {
       expect(sp.retired[k], `car ${k}: retired`).toBe(0);
@@ -283,29 +335,43 @@ describe('the grid start (SP4.3d2 Task 7)', () => {
     const sp = gridStart();
     const run = createRun(sp, ZERO_HAZARD(LAPS), RIVAL_RULES, { [TEAMMATE]: { startCompound: 'medium', stops: [] } }, createRng(5));
     const noStop = { startCompound: 'hard' as const, stops: [] };
+    // ported in the group {C, D, T} fix round: the race runs on the race model (simulator switch), so the race time is
+    // bounded by the same scenario played on the starting point's point model, not by `weekend-pace`'s pace, which the
+    // simulator no longer reads (the model's lap is its declared default on this track)
+    const pointRaces: number[] = [];
     for (let id = 0; id < 5; id++) {
-      const r = forecast(run, policiesIn(run, id, PLAYER, noStop), scenarioOf(run, id).scenario, { trace: true });
+      const policies = policiesIn(run, id, PLAYER, noStop);
+      const { scenario } = scenarioOf(run, id);
+      const r = forecast(run, policies, scenario, { trace: true });
       expect(r.trace!.map((t) => t.lap), `scenario ${id}`).toEqual(Array.from({ length: LAPS }, (_, i) => i + 1));
       // our car's race time is its `laps` lap times
       const laps = r.trace!.map((t) => t.lapTimeMs[PLAYER]!);
       // every lap played until the car finishes (lapped) or retires; none after (C3: 0 only past its race)
       const end = laps.findIndex((ms) => ms === 0);
-      expect(laps.slice(0, end === -1 ? laps.length : end).every((ms) => ms > 0), `scenario ${id}: laps played`).toBe(true);
+      const played = laps.slice(0, end === -1 ? laps.length : end);
+      expect(played.every((ms) => ms > 0), `scenario ${id}: laps played`).toBe(true);
       if (end !== -1) expect(laps.slice(end).every((ms) => ms === 0), `scenario ${id}: nothing after its end`).toBe(true);
       // a retired car (plainNoise's retire rate) has no race time; it must have stopped playing laps
       if (r.raceTimeMs[PLAYER] === 0) {
         expect(end, `scenario ${id}: retired`).not.toBe(-1);
         continue;
       }
-      expect(r.raceTimeMs[PLAYER], `scenario ${id}`).toBeGreaterThan(LAPS * 0.9 * PACE[PLAYER]!.paceMs);
-      expect(r.raceTimeMs[PLAYER], `scenario ${id}`).toBeLessThan(LAPS * 1.2 * PACE[PLAYER]!.paceMs);
+      // the race time is the sum of its laps (each rounded to the ms)
+      expect(Math.abs(r.raceTimeMs[PLAYER]! - played.reduce((s, ms) => s + ms, 0)), `scenario ${id}: the sum of its laps`).toBeLessThanOrEqual(LAPS);
+      // the same scenario (its weather, the same policies, its drawn model) played plain: the drawn race lies near it
+      // (ported at the group merge: the base level here has no observation, so a drawn model may lie ±30 % from the
+      // point model by its declared spread; the race's noise is what this bound checks)
+      const point = forecast(run, policies, { ...scenario, plain: true }).raceTimeMs[PLAYER]!;
+      pointRaces.push(point);
+      expect(r.raceTimeMs[PLAYER], `scenario ${id}`).toBeGreaterThan(0.9 * point);
+      expect(r.raceTimeMs[PLAYER], `scenario ${id}`).toBeLessThan(1.2 * point);
     }
     // the Monte Carlo scores the 0-stop plan from the grid start
     const result = scoreAll(mcInput(sp, { [PLAYER]: [noStop] }), createRng(3), 40);
     const row = carOf(result, PLAYER).rows[0]!;
     expect(Number.isFinite(row.meanMs)).toBe(true);
-    expect(row.meanMs).toBeGreaterThan(LAPS * 0.9 * PACE[PLAYER]!.paceMs);
-    expect(row.meanMs).toBeLessThan(LAPS * 1.2 * PACE[PLAYER]!.paceMs);
+    expect(row.meanMs).toBeGreaterThan(0.9 * Math.min(...pointRaces));
+    expect(row.meanMs).toBeLessThan(1.2 * Math.max(...pointRaces));
   });
 
   it("6b: pace: the grid start's paceMs and paceSdMs per car are weekend-pace's", () => {
@@ -403,6 +469,62 @@ describe('the grid start (SP4.3d2 Task 7)', () => {
   });
 });
 
+// The grid slots (simulator switch Task D; R82, R92; reviews A9, B6; C43): each car's slot in the build context and in
+// its model is `gridSlotsOf`'s, every car at gap 0 in grid order.
+describe('the grid start: gap 0 in grid order, slots by gridSlotsOf (R92, B6)', () => {
+  it("planning: every car at gap 0 in the grid order; each car's slot its place in the grid the builder is given, from 1", () => {
+    const sp = gridStart();
+    expect(sp.context, 'the build context').toBeDefined();
+    expect(sp.model, 'the point model').toBeDefined();
+    GRID.forEach((k, i) => {
+      expect(sp.gapMs[k], `car ${k}: gap`).toBe(0);
+      expect(sp.context!.slots[k], `car ${k}: slot`).toBe(i + 1);
+      expect(sp.model!.cars[k]?.slot, `car ${k}: its model's slot`).toBe(i + 1);
+    });
+  });
+
+  /** A generated race's view on the leader's lap 1, with `history` changed as given. */
+  const g = generated();
+  const lap1View = (change: (h: Projection) => Projection = (h) => h): AsOfView => {
+    const base = materialised(asOfNow(g.viewAt(g.race.framesOfLap(1)[0]!)));
+    return { ...base, history: change(base.history) };
+  };
+  const buildOn = (view: AsOfView): StartingPoint => {
+    // before any race lap the grid start's old pace field reads weekend-pace (kept until Task Y)
+    const sp = buildStartingPoint(view, new Map([...upstreamOf(view, plainNoise(PARAMS.cars, [6, 7], view.at)), [WEEKEND_PACE, plainWeekendPace(PARAMS.cars)]]));
+    if (!sp.known) throw new Error(`the race's grid start is unknown (${sp.reason})`);
+    return sp.value;
+  };
+
+  it("the race before lights out (no grid fact): every car at gap 0, each car's slot its place in the race's order on the grid", () => {
+    const view = lap1View();
+    expect(view.history.grid, 'no grid fact yet').toHaveLength(0);
+    const sp = buildOn(view);
+    const running = Array.from(sp.order).filter((k) => sp.retired[k] === 0);
+    running.forEach((k, i) => {
+      expect(sp.gapMs[k], `car ${k}: gap`).toBe(0);
+      expect(sp.context!.slots[k], `car ${k}: slot`).toBe(i + 1);
+      expect(sp.model!.cars[k]?.slot, `car ${k}: its model's slot`).toBe(i + 1);
+    });
+  });
+
+  it('the race after lights out: the grid facts; a car in the pit lane at its fact a pit-lane starter (null)', () => {
+    const frame = g.race.framesOfLap(1)[0]!;
+    // the grid in reverse slot order; the last car starts from the pit lane
+    const facts: GridRecord[] = Array.from({ length: PARAMS.cars }, (_, k) => ({ carId: carId(k), slot: PARAMS.cars - k, at: 0, frame }));
+    const starter = PARAMS.cars - 1;
+    const pitLane = { machine: 'car-location', id: 0, carId: carId(starter), kind: 'pitLane', start: 0, end: 1, confirmed: true, detail: null, startFrame: frame - 1, endFrame: frame + 1 } as Span;
+    const view = lap1View((h) => ({ ...h, grid: facts, spans: { ...h.spans, 'car-location': [...(h.spans['car-location'] ?? []), pitLane] } }) as Projection);
+    const sp = buildOn(view);
+    for (let k = 0; k < PARAMS.cars; k++) {
+      const slot = k === starter ? null : PARAMS.cars - k;
+      expect(sp.context!.slots[k], `car ${k}: slot`).toBe(slot);
+      expect(sp.model!.cars[k]?.slot, `car ${k}: its model's slot`).toBe(slot);
+      if (sp.retired[k] === 0) expect(sp.gapMs[k], `car ${k}: gap`).toBe(0);
+    }
+  });
+});
+
 // The race's sets on the grid start (SP4.3e Task 3, spec §4.4 item 3; report F3a; C8, C43, C47, C50). How these tests
 // read the builder (the test agent's decisions):
 // - the qualifying's sets are the view's `fixed.setsNow` (the live TyreSets of the as-of view's end); the race is a grand
@@ -441,11 +563,21 @@ describe('the race sets on the grid start (SP4.3e Task 3)', () => {
     tyreSet('hard', { available: false, recommendedSession: RACE_SESSION }),
     tyreSet('medium', { available: false, recommendedSession: RACE_SESSION }),
   ];
-  /** The qualifying view with our cars' sets `QUALIFYING_SETS` (fitted: the soft), every rival's hidden (realism). */
+  /**
+   * The game's rain sets every TyreSets packet holds besides the slicks: an inter and a wet, neither available nor
+   * reserved for the race (the race may not use them: they stay out of `tyre-model`'s `raceSets` below).
+   */
+  const RAIN_SETS: TyreSet[] = [tyreSet('inter', { available: false }), tyreSet('wet', { available: false })];
+  /**
+   * The qualifying view with our cars' sets `QUALIFYING_SETS` plus `RAIN_SETS` (fitted: the soft), every rival's hidden
+   * (realism); its run snapshot's start association from those sets, so it names the inter's and wet's tyre roles (C62c;
+   * fixture, simulator switch GX round 2, ruling Q1 a).
+   */
   const withSets = (): AsOfView => {
     const view = qualifyingView();
-    const setsNow = Array.from({ length: CARS }, (_, k) => (k === PLAYER || k === TEAMMATE ? known({ sets: QUALIFYING_SETS, fittedIdx: 1 }, view.at) : unknown('realism')));
-    return { ...view, fixed: { ...view.fixed, setsNow } };
+    const ours = { sets: [...QUALIFYING_SETS, ...RAIN_SETS], fittedIdx: 1 };
+    const setsNow = Array.from({ length: CARS }, (_, k) => (k === PLAYER || k === TEAMMATE ? known(ours, view.at) : unknown('realism')));
+    return withProfilesOf({ ...view, fixed: { ...view.fixed, setsNow } }, qualifyingField(ours));
   };
   /** `tyre-model`'s output with our cars' `raceSets` as Task 3b builds them from `QUALIFYING_SETS`: the available sets and the race-reserved ones (C43: availability is tyre-model's). */
   const withRaceSets = (outputs: Map<CalculatorId, unknown> = qualifyingOutputs()): Map<CalculatorId, unknown> => {

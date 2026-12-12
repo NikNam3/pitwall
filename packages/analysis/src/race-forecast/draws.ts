@@ -2,8 +2,11 @@
 // from one base seed taken from the injected generator. One car's extra stop, or another car's missing noise, so
 // changes no other draw. Plain data and module functions (no closures per forecast, so the hot loop stays optimised).
 
-/** What a draw is for; part of its stream's key. */
-export const PURPOSE = { pace: 1, deg: 2, scatter: 3, mistake: 4, bigEvent: 5, retire: 6, pass: 7, profiles: 8 } as const;
+/**
+ * What a draw is for; part of its stream's key: the imperfection's gamma (`scatter` its normals, `accept` its
+ * uniforms), a big event, a retirement, a pass, the two-layer profile draw, a stop's stationary time.
+ */
+export const PURPOSE = { scatter: 3, accept: 4, bigEvent: 5, retire: 6, pass: 7, profiles: 8, stop: 9 } as const;
 
 /**
  * The seeded sub-stream of race index `race` under base seed `base` for the two-layer profile draw (C7; math §12, C2):
@@ -60,30 +63,47 @@ export const normalOf = (stream: number, k: number): number => Math.sqrt(-2 * Ma
 /** A standard normal (Box-Muller) from the `k`-th pair of the stream `purpose` under `key`. */
 export const normal = (key: number, purpose: number, k: number): number => normalOf(mix(key, purpose), k);
 
+/**
+ * A standard gamma draw (scale 1) of shape `shape` from the stream heads `normals` and `uniforms` (Marsaglia and
+ * Tsang's method; a shape below 1 boosted by a uniform's power): the imperfection's ε at scale 1 (R91; math §2.7, the
+ * gamma family). 0 for a shape that is not positive. Deterministic: the k-th try reads the k-th values of both streams.
+ */
+export function gammaOf(normals: number, uniforms: number, shape: number): number {
+  if (!(shape > 0)) return 0;
+  const boosted = shape < 1;
+  const a = boosted ? shape + 1 : shape;
+  const d = a - 1 / 3;
+  const c = 1 / Math.sqrt(9 * d);
+  // uniform 0 boosts a shape below 1; the tries read uniforms 1, 2, …
+  for (let k = 0; ; k++) {
+    const x = normalOf(normals, k);
+    let v = 1 + c * x;
+    if (v <= 0) continue;
+    v = v * v * v;
+    const u = uniformOf(uniforms, k + 1);
+    if (Math.log(1 - u) < 0.5 * x * x + d - d * v + d * Math.log(v)) {
+      const g = d * v;
+      return boosted ? g * Math.pow(1 - uniformOf(uniforms, 0), 1 / shape) : g;
+    }
+  }
+}
+
 /** The draws a lap's start reads first, per car and lap, in this order in `ScenarioDraws.lap` (`LAP_DRAWS` a car's lap). */
-export const LAP_DRAW = { scatter: 0, mistake: 1, bigEvent: 2, retire: 3 } as const;
-export const LAP_DRAWS = 4;
+export const LAP_DRAW = { bigEvent: 0, retire: 1 } as const;
+export const LAP_DRAWS = 2;
 
 /**
- * One scenario's draws under one base seed that every forecast of it reads alike: per car the pace and degradation
- * normals, and per car and lap (`car × laps + lap`) the scatter's normal and the first uniform of the mistake, big-event
- * and retirement streams (`LAP_DRAW`). They depend only on (base, scenario, car, lap), never on the policies or the
- * scenario's neutralisations or wetness, so a planner's run keeps one per scenario for its candidates (common random
- * numbers, C2) and the forecast fills it on first use (NaN: not drawn yet). Pure: a value read equals the value drawn.
+ * One scenario's draws under one base seed that every forecast of it reads alike: per car and lap (`car × laps + lap`)
+ * the first uniform of the big-event and retirement streams (`LAP_DRAW`). They depend only on (base, scenario, car,
+ * lap), never on the policies, the race model or the scenario's neutralisations or wetness, so a planner's run keeps one
+ * per scenario for its candidates (common random numbers, C2) and the forecast fills it on first use (NaN: not drawn
+ * yet). Pure: a value read equals the value drawn.
  */
-export type ScenarioDraws = { base: number; scenario: number; cars: number; laps: number; pace: Float64Array; deg: Float64Array; lap: Float64Array };
+export type ScenarioDraws = { base: number; scenario: number; cars: number; laps: number; lap: Float64Array };
 
 /** An empty `ScenarioDraws` for scenario `scenario` under base seed `base`, `cars` car slots and `laps` lap numbers. */
 export function scenarioDrawsTable(base: number, scenario: number, cars: number, laps: number): ScenarioDraws {
-  return {
-    base,
-    scenario,
-    cars,
-    laps,
-    pace: new Float64Array(cars).fill(Number.NaN),
-    deg: new Float64Array(cars).fill(Number.NaN),
-    lap: new Float64Array(cars * laps * LAP_DRAWS).fill(Number.NaN),
-  };
+  return { base, scenario, cars, laps, lap: new Float64Array(cars * laps * LAP_DRAWS).fill(Number.NaN) };
 }
 
 /**
@@ -91,8 +111,6 @@ export function scenarioDrawsTable(base: number, scenario: number, cars: number,
  * key `key` (`streamKey(draws, car, lap)`).
  */
 export function drawLap(key: number, to: Float64Array, at: number): void {
-  to[at + LAP_DRAW.scatter] = normalOf(mix(key, PURPOSE.scatter), 0);
-  to[at + LAP_DRAW.mistake] = uniformOf(mix(key, PURPOSE.mistake), 0);
   to[at + LAP_DRAW.bigEvent] = uniformOf(mix(key, PURPOSE.bigEvent), 0);
   to[at + LAP_DRAW.retire] = uniformOf(mix(key, PURPOSE.retire), 0);
 }

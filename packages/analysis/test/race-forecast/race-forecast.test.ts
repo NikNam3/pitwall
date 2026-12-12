@@ -8,7 +8,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { raceForecast, SIMULATOR } from '../../src/race-forecast/index.ts';
 import { generateRace, GENERATOR_DEFAULTS, type GeneratorParams } from '../../../../test-support/race-generator/index.ts';
-import { drawn, interaction, LAP_MODEL, noStops, NOISY, PACE_MS, PLAIN, plainWith, startingPoint, traceAt, type CarSpec } from './start.ts';
+import { DOUBLE_STACK_WAIT_MS, drawn, interaction, LAP_MODEL, noStops, NOISY, NOISY_IMPERFECTION, PACE_MS, PLAIN, plainWith, startingPoint, traceAt, type CarSpec } from './start.ts';
 
 const run = (start: StartingPoint, policies: readonly Policy[], scenario = PLAIN, toLap?: number) =>
   raceForecast(start, policies, scenario, createRng(42), { trace: true, ...(toLap !== undefined && { toLap }) });
@@ -33,7 +33,7 @@ describe('race-forecast: the field', () => {
     });
   });
 
-  // row 2
+  // row 2 (ported, simulator switch Task C: the drawn scatter is the imperfection's, R91)
   it('a pass chance of 0 means no pass; the chance never falls as the advantage grows', () => {
     // cap 0: each car 1 s a lap faster than the one ahead and held at the minimum gap behind it
     const held: CarSpec[] = [
@@ -41,7 +41,7 @@ describe('race-forecast: the field', () => {
       { gapMs: 500, paceMs: 90_000 },
       { gapMs: 1_000, paceMs: 89_000 },
     ];
-    const capped = startingPoint({ lap: 3, lapsTotal: 20, cars: held.map((c) => ({ ...c, paceSdMs: 150, sigmaMs: 200, rho: 0.3 })), interaction: interaction({ curve: { cap: 0 } }) });
+    const capped = startingPoint({ lap: 3, lapsTotal: 20, cars: held.map((c) => ({ ...c, imperfection: NOISY_IMPERFECTION })), interaction: interaction({ curve: { cap: 0 } }) });
     for (const scenario of [PLAIN, ...range(1, 50).map((id) => drawn(id))]) {
       const r = raceForecast(capped, noStops(3), scenario, createRng(scenario.id), { trace: true });
       for (const t of r.trace!) expect(Array.from(t.position)).toEqual([1, 2, 3]);
@@ -135,10 +135,10 @@ describe('race-forecast: stops', () => {
     );
   });
 
-  // row 5
+  // row 5 (ported, simulator switch Task C: no pace draw per car; the draws are the imperfection's, R91)
   it('one more stop of one car leaves every other draw unchanged', () => {
     // far apart (35 s) so the extra stop meets no other car on track; the middle car stops once more on lap 10
-    const start = startingPoint({ lap: 1, lapsTotal: 20, cars: [0, 35_000, 70_000].map((gapMs) => ({ ...NOISY, paceSdMs: 100, bigEventRate: 0, retireRate: 0, gapMs })) });
+    const start = startingPoint({ lap: 1, lapsTotal: 20, cars: [0, 35_000, 70_000].map((gapMs) => ({ ...NOISY, bigEventRate: 0, retireRate: 0, gapMs })) });
     const base: Policy[] = [{ stops: [{ lap: 12, compound: 'hard' }] }, { stops: [{ lap: 14, compound: 'hard' }] }, { stops: [{ lap: 13, compound: 'hard' }] }];
     const more = base.map((p, car) => (car === 1 ? { stops: [{ lap: 6, compound: 'medium' as const }, ...p.stops] } : p));
     for (const id of range(1, 10)) {
@@ -153,8 +153,10 @@ describe('race-forecast: stops', () => {
     }
   });
 
-  // row 9
-  it('double stack waits max(0, 6.5 s − entry gap)', () => {
+  // row 9, ported (simulator switch Task C; R41): the wait is the first car's stationary time + the release gap less the
+  // entry gap (`start.ts`: 2.5 s + 4 s = DOUBLE_STACK_WAIT_MS)
+  it('double stack waits max(0, stationary + release gap − entry gap)', () => {
+    expect(DOUBLE_STACK_WAIT_MS).toBe(6_500);
     // our two cars (one pit box), equal pace, no passes; the second car stops on lap 10 behind its teammate or alone
     const waitFor = (entryGapMs: number): { second: number; first: number } => {
       const start = startingPoint({ lap: 1, lapsTotal: 25, cars: [{ gapMs: 0 }, { gapMs: entryGapMs }], ours: [0, 1], interaction: interaction({ curve: { cap: 0 } }) });
@@ -172,7 +174,8 @@ describe('race-forecast: stops', () => {
 });
 
 describe('race-forecast: the generated race', () => {
-  // row 6: the smallest race that shows it (P8): 10 AI cars, 20 laps, one stop each, generated once for the file.
+  // row 6 (ported, simulator switch Task C: a plain forecast reads no scatter, so the cars carry none; the tolerance is
+  // the generator's own noise): the smallest race that shows it (P8): 10 AI cars, 20 laps, one stop each, generated once for the file.
   // Medium and hard share their degradation and wear so one `degMsPerLap` and `wearRatePct` per car describe both sets.
   const CARS = 10;
   const LAPS = 20;
@@ -202,11 +205,6 @@ describe('race-forecast: the generated race', () => {
         degMsPerLap: truth.compounds.medium.degMsPerLap / wear,
         wearRatePct: wear * car.wearFactor,
         fuelKg: truth.fuelStartKg,
-        sigmaMs: car.sigmaMs,
-        rho: car.rho,
-        mistakeRate: car.mistakeRate,
-        mistakeMedianMs: car.mistakeMedianMs,
-        mistakeSigmaLog: car.mistakeSigmaLog,
       })),
       lapModel: {
         ...LAP_MODEL,
@@ -264,35 +262,38 @@ describe('race-forecast: draws', () => {
     expect(Array.from(other.raceTimeMs)).not.toEqual(Array.from(a.raceTimeMs));
   });
 
-  // row 13
-  it("pace draws: none in plain mode; across 2,000 scenarios a car's drawn pace has the builder's paceSdMs within 10 %; one stream per car", () => {
-    // two quiet cars 40 s apart, one lap each: the lap time is the drawn pace and nothing else
-    const field = (sd0: number): StartingPoint =>
-      startingPoint({ lap: 5, lapsTotal: 30, cars: [{ gapMs: 0, paceSdMs: sd0 }, { gapMs: 40_000, paceSdMs: 300 }] });
-    const start = field(200);
-    const pace = (s: StartingPoint, id: number): [number, number] => {
-      const t = traceAt(raceForecast(s, noStops(2), drawn(id), createRng(3), { trace: true, toLap: 5 }), 5);
+  // row 13 (ported, simulator switch Task C; R91; math §12): no per-car pace draw from `paceSdMs` any more (a scenario's
+  // pace spread is its drawn race model's, `../race-monte-carlo/drawn-race.test.ts`); what stays is the lap's draw: none
+  // in plain mode, one stream per car (the imperfection's distribution: `scatter.test.ts`)
+  it('lap draws: none in plain mode; one stream per car', () => {
+    // two cars 40 s apart on old sets, car 1 always noisy, car 0 noisy or quiet: car 1's laps never move with car 0's draws
+    const field = (scale0: number): StartingPoint =>
+      startingPoint({
+        lap: 5,
+        lapsTotal: 30,
+        cars: [
+          { gapMs: 0, tyreAge: 10, imperfection: { scale: scale0, shape: 0.75, meanMs: scale0 * 0.75 } },
+          { gapMs: 40_000, tyreAge: 10, imperfection: { scale: 300, shape: 0.75, meanMs: 225 } },
+        ],
+      });
+    const start = field(400);
+    const laps = (s: StartingPoint, id: number): [number, number] => {
+      const t = traceAt(raceForecast(s, noStops(2), drawn(id), createRng(3), { trace: true, toLap: 6 }), 6);
       return [t.lapTimeMs[0]!, t.lapTimeMs[1]!];
     };
-    const plain = traceAt(raceForecast(start, noStops(2), PLAIN, createRng(3), { trace: true, toLap: 5 }), 5);
+    const plain = traceAt(raceForecast(start, noStops(2), PLAIN, createRng(3), { trace: true, toLap: 6 }), 6);
     expect(Math.abs(plain.lapTimeMs[0]! - PACE_MS)).toBeLessThanOrEqual(1);
     expect(Math.abs(plain.lapTimeMs[1]! - PACE_MS)).toBeLessThanOrEqual(1);
 
-    const draws = range(1, 2_000).map((id) => pace(start, id));
-    const stats = (xs: number[]): { mean: number; sd: number } => {
-      const mean = xs.reduce((s, x) => s + x, 0) / xs.length;
-      return { mean, sd: Math.sqrt(xs.reduce((s, x) => s + (x - mean) ** 2, 0) / (xs.length - 1)) };
-    };
-    const [a, b] = [stats(draws.map((d) => d[0])), stats(draws.map((d) => d[1]))];
-    expect(Math.abs(a.sd / 200 - 1)).toBeLessThanOrEqual(0.1);
-    expect(Math.abs(b.sd / 300 - 1)).toBeLessThanOrEqual(0.1);
-    expect(Math.abs(a.mean - PACE_MS)).toBeLessThanOrEqual((4 * 200) / Math.sqrt(2_000));
-    expect(Math.abs(b.mean - PACE_MS)).toBeLessThanOrEqual((4 * 300) / Math.sqrt(2_000));
-    const corr = draws.reduce((s, d) => s + (d[0] - a.mean) * (d[1] - b.mean), 0) / ((draws.length - 1) * a.sd * b.sd);
-    expect(Math.abs(corr)).toBeLessThan(0.1);
-    // one stream per car: car 1's draw does not move when car 0 draws nothing
+    const draws = range(1, 50).map((id) => laps(start, id));
+    expect(new Set(draws.map((d) => d[0])).size, 'car 0 scatters').toBeGreaterThan(25);
+    expect(new Set(draws.map((d) => d[1])).size, 'car 1 scatters').toBeGreaterThan(25);
     const quiet0 = field(0);
-    for (const id of range(1, 50)) expect(pace(quiet0, id)[1]).toBe(draws[id - 1]![1]);
+    for (const id of range(1, 50)) {
+      const [q0, q1] = laps(quiet0, id);
+      expect(Math.abs(q0 - PACE_MS), `scenario ${id}: a quiet car laps at its formula`).toBeLessThanOrEqual(1);
+      expect(q1, `scenario ${id}: car 1's draw`).toBe(draws[id - 1]![1]);
+    }
   });
 });
 
@@ -306,10 +307,13 @@ describe('race-forecast: neutralisations', () => {
       cars: range(0, 5).map((i) => ({ gapMs: 3_000 * i, paceMs: PACE_MS - 200 * i })),
       interaction: interaction({ minGapMs: 500, curve: { level: 0, slopePerMs: 0.01, cap: 1 } }),
     });
-    const r = run(start, noStops(6), plainWith([{ kind: 'sc', fromLap: 20, toLap: 23 }]));
+    // the queue rule (R83; ported in the simulator switch Task C test-fix round, ruling Q2 a): a car behind closes at the
+    // delta pace, but so does the car ahead until it sits in its slot, so the queue forms one car a lap from the front;
+    // the five cars behind the leader need five SC laps (20–24), the sixth holds the queue
+    const r = run(start, noStops(6), plainWith([{ kind: 'sc', fromLap: 20, toLap: 25 }]));
     const before = Array.from(traceAt(r, 19).position);
-    for (const lap of range(20, 23)) expect(Array.from(traceAt(r, lap).position)).toEqual(before);
-    const queue = traceAt(r, 22);
+    for (const lap of range(20, 25)) expect(Array.from(traceAt(r, lap).position)).toEqual(before);
+    const queue = traceAt(r, 25);
     const order = range(0, 5).sort((x, y) => queue.position[x]! - queue.position[y]!);
     for (let k = 1; k < order.length; k++) {
       const gap = queue.gapMs[order[k]!]! - queue.gapMs[order[k - 1]!]!;

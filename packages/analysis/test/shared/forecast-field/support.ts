@@ -5,6 +5,12 @@
 // Ported in SP4.3c Task 12: the tyre terms are `tyre-model`'s (spec §5.2), so `tyre-model` is a merged unit and
 // `driver-noise`'s plain output carries no wear rate (deleted); the generator's laps and cars carry no tyre sets, so the
 // generated race's views get the game's sets (`withGameSets`) and `tyre-model` its prior's usable life.
+//
+// Ported in the simulator switch (Task D; R92; review B2, B3): the starting point carries the race model built from the
+// refined values the roles name, so every generated view carries the empty run snapshot (`withDeclaredProfiles`: every
+// key its declared default, the start association from the slots), and the upstream outputs hold the refined and round
+// calculators as of the view (`REFINED_AS_OF`), as `FORECAST_UNITS` runs them. A view without profiles builds no model
+// (C3): its starting point is unknown.
 import {
   known,
   MINI_SECTORS,
@@ -17,6 +23,7 @@ import {
   type RaceInteraction,
   type SessionTime,
   type StartingPoint,
+  type WeekendPace,
 } from '@pitwall/domain';
 import { asOfNow, runAsOf, type AsOfUnit, type AsOfView, type CalculatorId, type EngineView, type Projection } from '@pitwall/engine/readers';
 import { degradationAsOf, degradationCalculator } from '../../../src/degradation/calculator.ts';
@@ -32,7 +39,9 @@ import { TRACK_WETNESS, trackWetnessAsOf } from '../../../src/track-wetness/inde
 import { tyreLifeCalculator } from '../../../src/tyre-life/calculator.ts';
 import { TYRE_LIFE, tyreLifeAsOf } from '../../../src/tyre-life/index.ts';
 import { TYRE_MODEL, tyreModelAsOf, tyreModelCalculator } from '../../../src/tyre-model/index.ts';
+import { REFINED_AS_OF } from '../../../src/shared/refine/as-of.ts';
 import type { BuilderRace } from '../../../../../test-support/builders/long-race.ts';
+import { withDeclaredProfiles } from '../../../../../test-support/builders/declared-profiles.ts';
 import { generateRace, GENERATOR_DEFAULTS, type GeneratorParams } from '../../../../../test-support/race-generator/index.ts';
 import { withoutInLapShare, zandvoortTrack } from '../../../../../test-support/track.ts';
 import { lapWithGameSets, withGameSets } from '../../tyre-model/support.ts';
@@ -107,8 +116,13 @@ export function plainInteraction(at: SessionTime = 0): RaceInteraction {
   };
 }
 
-/** The upstream units whose as-of forms are merged, as `runAsOf` runs them (their calculators' reads), in their reads' order. */
+/**
+ * The upstream units whose as-of forms are merged, as `runAsOf` runs them (their calculators' reads), in their reads'
+ * order: the refined and round calculators the race model reads (`REFINED_AS_OF`, simulator switch Task Q), then the
+ * observation units.
+ */
 const MERGED_UNITS: readonly AsOfUnit[] = [
+  ...REFINED_AS_OF,
   { id: DEGRADATION, reads: degradationCalculator.reads, asOf: degradationAsOf },
   { id: PIT_LOSS, reads: pitLossCalculator.reads, asOf: pitLossAsOf },
   { id: TRACK_WETNESS, reads: trackWetnessCalculator.reads, asOf: trackWetnessAsOf },
@@ -122,7 +136,8 @@ const asOfWithGameSets = (view: AsOfView): AsOfView => ({ ...view, history: { ..
 
 /**
  * The outputs `buildStartingPoint` reads on `view`: the merged units' as-of forms run on it (its laps with the game's
- * sets), and the plain `noise` and `interaction` outputs in place of `driver-noise` and `race-interaction`.
+ * sets; the refined outputs over its run snapshot), and the plain `noise` and `interaction` outputs in place of
+ * `driver-noise` and `race-interaction`.
  */
 export function upstreamOf(
   view: AsOfView,
@@ -141,21 +156,46 @@ export function materialised(view: AsOfView, over: Partial<AsOfView> = {}): AsOf
   return { ...view, fixed: { ...view.fixed }, ...over };
 }
 
+/**
+ * A plain `weekend-pace` output for cars `0 … cars - 1` (each its fuel-free pace on the reference compound): what the grid
+ * start's old pace field reads before any race lap (D keeps filling it until Task Y; review N1).
+ */
+export const plainWeekendPace = (cars: number): WeekendPace =>
+  Object.fromEntries(Array.from({ length: cars }, (_, k) => [k, known({ paceMs: 90_000 + 100 * k, sdMs: 300, source: 'qualifying' as const, laps: 3 }, 0)]));
+
+/**
+ * `view` (an as-of view, which holds no live state) with the empty run snapshot of the field `like` names
+ * (`withDeclaredProfiles` on `like`, R92): every key its declared default, the start association from `like`'s slots.
+ */
+export function withProfilesOf<V extends Pick<AsOfView, 'profiles'>>(view: V, like: Pick<EngineView, 'live' | 'situation' | 'history' | 'profiles'>): V {
+  return { ...view, profiles: withDeclaredProfiles(like).profiles };
+}
+
 /** A generated race with its final projection's append frames and its views. */
 export type Generated = {
   race: BuilderRace;
-  /** The view after frame N, with the track file and the game's tyre sets (`withGameSets`). */
-  viewAt(frame: FrameNumber): EngineView;
+  /**
+   * The view after frame N, with the track file, the game's tyre sets (`withGameSets`) and the empty run snapshot
+   * (`withDeclaredProfiles`); `o.from`: the view of a rewind from that frame back to N (the race's `viewAt`), dressed alike.
+   */
+  viewAt(frame: FrameNumber, o?: { from?: FrameNumber }): EngineView;
   /** The final projection, with its append frames, and the final situation: what `startingPointAt` cuts. */
   full: { history: Projection; situation: EngineView['situation'] };
   /** Every crossing of the race, by car, oldest first. */
   crossingsOf(car: CarId): MiniSectorCrossing[];
 };
 
+/** The track the generated races run on (Zandvoort, as `TRACK`): its id names the track's role profile (C62c). */
+export const GENERATED_TRACK_ID = 26;
+
 /** `params`' race, seeded with `seed`. */
 export function generated(params: GeneratorParams = PARAMS, seed = 7): Generated {
   const { race } = generateRace(params, seed);
-  const viewAt = (frame: FrameNumber): EngineView => withGameSets({ ...race.viewAt(frame), track: TRACK });
+  const viewAt = (frame: FrameNumber, o: { from?: FrameNumber } = {}): EngineView => {
+    const v = o.from === undefined ? race.viewAt(frame) : race.viewAt(frame, { from: o.from });
+    const onTrack: EngineView = { ...v, live: { ...v.live, session: { ...v.live.session, trackId: GENERATED_TRACK_ID } }, track: TRACK };
+    return withDeclaredProfiles(withGameSets(onTrack));
+  };
   const final = viewAt(race.lastFrame);
   const full = { history: withAppendFrames(final.history as Projection), situation: final.situation };
   const byCar = new Map<CarId, MiniSectorCrossing[]>();

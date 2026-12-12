@@ -1,13 +1,15 @@
 // The DP's input from the strategy input (SP4.3b spec §6, §8.1; moved from `strategy/job.ts`, SP4.3b2 Task 6; SP4.3c
 // Task 19): the field the job plans (our cars not planned modelled like rivals), `race-hazard`'s tables per lap, the
 // weather worlds (`weather-paths`' `weatherWorlds`, `strategy-dp`'s config `worlds`, O3b), per world the plain
-// forecast's road and the traffic cost of a rejoin per lap, and the car's tyre terms and laps to the 70 % limit per
-// compound (`StartingPoint.tyre`, B5); and per car of ours its SC/VSC reaction table from its heaviest world's solve
-// (SP4.3d spec §5.2), which every job that builds a Monte Carlo input passes. Pure (C2).
-import { NOISE_COMPOUNDS, tyreIndex, type CarId, type NoiseCompound, type Policy, type RaceHazard, type Scenario, type StartingPoint } from '@pitwall/domain';
+// forecast's road and the traffic cost of a rejoin per lap, and the starting point's point race model with its build
+// context (every lap, tyre, fuel and stop value the DP reads; math §12, A12 a, simulator switch Task E); and per car of
+// ours its SC/VSC reaction table from its heaviest world's solve (SP4.3d spec §5.2), which every job that builds a Monte
+// Carlo input passes. Pure (C2).
+import { NOISE_COMPOUNDS, type CarId, type NoiseCompound, type Policy, type RaceHazard, type Scenario, type StartingPoint } from '@pitwall/domain';
 import { createRng, type Rng } from '@pitwall/engine/readers';
-import { raceForecast, rejoinOnRoad, startLapOf, stopCostMs } from '../../race-forecast/index.ts';
+import { raceForecast, rejoinOnRoad, startLapOf } from '../../race-forecast/index.ts';
 import { rivalPlainPolicy, type McInput, type Reactions } from '../../race-monte-carlo/index.ts';
+import { rejoinLossMs } from '../../stop-cost/index.ts';
 import { heaviest, reactionTable, solveWorld, STRATEGY_DP_CONFIG, type DpInput, type DpSolution, type DpWorld, type ReactionTable } from '../../strategy-dp/index.ts';
 import { weatherPath, weatherWorlds, type WeatherLap, type WeatherWorld } from '../../weather-paths/index.ts';
 import { configOf } from '../config-of.ts';
@@ -17,12 +19,18 @@ import { strategyConfigOf } from './settings.ts';
 
 type Hazard = McInput['hazard'];
 
-/** Why the job does not plan car `car`, or `null` when it does: by the behaviour table, running, in the field, with its sets known and a lap left to plan. */
+/**
+ * Why the job does not plan car `car`, or `null` when it does: by the behaviour table, running, in the field, with its
+ * sets and its race model known and a lap left to plan (C3: a car without a model is not planned, review A8).
+ */
 export function notPlannedWhy(input: StrategyInput, start: StartingPoint, car: CarId): 'notApplicable' | 'insufficientData' | null {
   const applicable = input.planned.includes(car) && car < start.cars && start.retired[car] !== 1 && startLapOf(start, car) <= start.lapsTotal;
   if (!applicable) return 'notApplicable';
-  return start.sets[car] === undefined ? 'insufficientData' : null;
+  return start.sets[car] === undefined || modelOf(start, car) === null ? 'insufficientData' : null;
 }
+
+/** Car `car`'s point model in the starting point, `null` where it holds none. */
+const modelOf = (start: StartingPoint, car: CarId) => start.model?.cars[car] ?? null;
 
 /** The field the job plans: the starting point with only the planned cars' sets (a car of ours not planned is modelled like a rival). */
 export function plannedField(start: StartingPoint, planned: Iterable<CarId>): StartingPoint {
@@ -80,11 +88,14 @@ export function roadWorlds(field: StartingPoint, rng: Rng, worlds: number): Road
 
 /**
  * Per lap from `fromLap` the traffic cost of a rejoin at its end: the shortfall to `trafficGapMs` of each car ahead
- * within it. The rejoin time is the stop model's (`race-forecast`'s `rejoinOnRoad` with `stopCostMs`, green).
+ * within it. The rejoin time is `race-forecast`'s `rejoinOnRoad` with the loss to pit exit of the car's green stop
+ * (`rejoinLossMs`: lane loss + its role's mean stationary time; review B14).
  */
 function trafficOf(start: StartingPoint, road: PlainRoad, car: CarId, fromLap: number, trafficGapMs: number): Float64Array {
   const out = new Float64Array(start.lapsTotal - fromLap + 1);
-  const costMs = stopCostMs(start, car, 'green');
+  const model = modelOf(start, car);
+  if (model === null) throw new Error(`dp-input: car ${car} has no race model`);
+  const costMs = rejoinLossMs(model.stop.green);
   for (let i = 0; i < out.length; i++) {
     const line = road.get(fromLap + i);
     if (line === undefined || (line.position[car] ?? 0) === 0) continue;
@@ -101,18 +112,21 @@ function trafficOf(start: StartingPoint, road: PlainRoad, car: CarId, fromLap: n
   return out;
 }
 
-/** A per-compound term of car `car` from the starting point's `tyre` table. */
-const perCompound = <T>(car: CarId, of: (t: number) => T): Record<NoiseCompound, T> =>
-  Object.fromEntries(NOISE_COMPOUNDS.map((c, i) => [c, of(tyreIndex(car, i))])) as Record<NoiseCompound, T>;
-
-/** The DP's input for car `car` of the planned field `field` from its lap on (spec §6), the hazard and the worlds with their roads given. */
+/**
+ * The DP's input for car `car` of the planned field `field` from its lap on (spec §6), the hazard and the worlds with
+ * their roads given: the field's point race model and its build context, and of the car's state only what the model
+ * does not hold (compound, set age, mean wear, fuel). A grid start (the field's `start` set) carries the standing
+ * start on race laps 1 and 2 (R82; supervisor ruling Q2 a). A field without a race model is a caller's bug (C3: the job
+ * plans no such car, `notPlannedWhy`).
+ */
 export function dpInputOn(field: StartingPoint, car: CarId, hazard: Hazard, worlds: readonly RoadWorld[], trafficGapMs: number): DpInput {
+  const { model, context } = field;
+  if (model === undefined || context === undefined) throw new Error(`dp-input: car ${car}'s starting point holds no race model`);
   const fromLap = startLapOf(field, car);
   const n = field.lapsTotal - fromLap + 1;
   const shifted = (a: Float64Array): Float64Array => Float64Array.from({ length: n }, (_, i) => a[fromLap + i - field.lap] ?? 0);
   // new sets only (spec §6, K5), counted by the one set rule (`newSetsOf`, C43): the DP's free start takes one of them
   const sets = newSetsOf(field, car);
-  const fitted = field.fittedLapsToLimit[car] ?? -1;
   const dpWorlds: DpWorld[] = worlds.map((w) => ({ u: w.u, weight: w.weight, wetnessByLap: shifted(w.path), trafficMsByLap: trafficOf(field, w.road, car, fromLap, trafficGapMs) }));
   const compound = NOISE_COMPOUNDS[field.compound[car] ?? 1] ?? 'medium';
   return {
@@ -121,27 +135,12 @@ export function dpInputOn(field: StartingPoint, car: CarId, hazard: Hazard, worl
     startCompound: field.start?.freeCompound[car] === 1 ? null : compound,
     fromLap,
     totalLaps: field.lapsTotal,
-    lap: field.lapModel,
-    carParams: {
-      compound,
-      tyreAge: field.tyreAge[car] ?? 0,
-      wearPct: field.wearPct[car] ?? 0,
-      fuelKg: field.fuelKg[car] ?? 0,
-      fuelBurnKgPerLap: field.fuelBurnKgPerLap[car] ?? 0,
-      paceMs: field.paceMs[car] ?? 0,
-      // each compound its own ν, wear rate and laps to the limit (`tyre-model`'s, SP4.3c Tasks 12, 19)
-      degMsPerLap: perCompound(car, (t) => field.tyre.degMsPerLap[t] ?? 0),
-      wearRatePct: perCompound(car, (t) => field.tyre.wearRatePct[t] ?? 0),
-      lapsToLimit: perCompound(car, (t) => {
-        const laps = field.tyre.lapsToLimit[t] ?? -1;
-        return laps < 0 ? null : laps;
-      }),
-      fittedLapsToLimit: fitted < 0 ? null : fitted,
-      human: field.human[car] === 1,
-    },
+    grid: field.start !== null,
+    model,
+    context,
+    carParams: { compound, tyreAge: field.tyreAge[car] ?? 0, wearPct: field.wearPct[car] ?? 0, fuelKg: field.fuelKg[car] ?? 0 },
     sets,
     owesSecondCompound: field.owesStop[car] === 1,
-    pitLossMs: field.track.pitLossMs,
     hazard: { byLap: shifted(hazard.byLap), vscByLap: shifted(hazard.vscByLap), scDur: hazard.scDur, vscDur: hazard.vscDur },
     active: hazard.active,
     worlds: dpWorlds,
