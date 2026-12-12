@@ -1,7 +1,7 @@
 // Race model Plan 2 Task M5: every builder that reads a recording's sidecars into a `FeedPipeline` reads the snapshot
-// sidecar too (`recordingSnapshot`; review I12), and the snapshot changes no unit's output (no unit reads `view.profiles`
-// yet; review I14; "nothing in this plan changes a run's output"). A committed segment, copied with sidecars written
-// into temporary dirs (C84).
+// sidecar too (`recordingSnapshot`; review I12), and a snapshot sidecar of declared defaults changes no unit's output
+// (review I14): a run on it gives the stream a run without a sidecar gives, which runs on the declared defaults built in
+// memory (`declaredSnapshot`, C62a). A committed segment, copied with sidecars written into temporary dirs (C84).
 //
 // The reference: the segment's topic stream hash with every registered feature, computed on this task's base (integ
 // after P1, W1, M12, M2b, M6, M9 and batch 3; no committed reference existed at P1's merge, see the report), leaving out
@@ -9,18 +9,14 @@
 import { copyFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ALL_ENTRIES } from '@pitwall/analysis';
 import type { TopicName } from '@pitwall/contracts';
-import type { EntryKey, ProfileId, ProfileValue, RunSnapshots } from '@pitwall/domain';
+import type { Association, RunSnapshots } from '@pitwall/domain';
 import { captureMoment } from '../../src/moments/capture.ts';
 import { topicStreamHash } from '../../src/pipeline/stream-hash.ts';
-import { resolvedOf } from '../../src/profiles/check/resolved.ts';
-import { committedTrackFiles, POPULATION_IDS } from '../../src/profiles/defaults.ts';
-import { buildSnapshot, snapshotSidecarPath } from '../../src/profiles/snapshot/index.ts';
-import { ratingsFor } from '../../src/ratings-files/load.ts';
-import { loadTrackFile, TRACKS_DIR } from '../../src/track-files/load.ts';
+import { declaredSnapshot, snapshotSidecarPath } from '../../src/profiles/snapshot/index.ts';
+import { recordedSnapshotOf } from '../../src/profiles/snapshot/recorded.ts';
 import { segmentPath } from '../fixtures/replay.ts';
-import { tmp } from './snapshot-support.ts';
+import { run, tmp } from './snapshot-support.ts';
 
 const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
 /**
@@ -42,6 +38,11 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
 // Simulator switch F + J (2026-12-12): the stop-cost readers (Task F: `pitLosses.track` from `stop-cost`) and the
 // pit-exit stretch end as a profile entry (Task J, R94) change the segment's topic stream (ruled changes; before them
 // `562c9a98…c4e8`).
+// Simulator switch X round 4 (review I14 on X): unchanged; the run without a sidecar always gave it. Since Task F,
+// `pitLosses.track` reads the player's driver role (`stationaryMeanMs`, `stop-cost`'s mixture) and the source of the
+// track's lane value (its `parts`: a declared value a snapshot lacks reads "not in this recording", C62a). A sidecar
+// naming the track alone (no car, tyre or driver role) with the values as resolved therefore gave `c806f645…c8f5ac`;
+// the sidecar of declared defaults is now the one a run without a sidecar builds: its start association, its values.
 const REFERENCE = '5b16aaa6972bca5664dce21b0c70ad9eee94b18e0768f9cdbb6fbd1719b8cc1a';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
@@ -52,24 +53,36 @@ const copy = (): string => {
   return file;
 };
 
-/** A snapshot sidecar of declared defaults (the committed track and ratings files) for Zandvoort and every population, its start at record `startAt`; `tag` makes another fingerprint. */
-function declaredSidecar(file: string, o: { startAt?: number; tag?: string } = {}): RunSnapshots {
-  const resolved = resolvedOf(['track:26', ...POPULATION_IDS], new Map(), { entries: ALL_ENTRIES, tracks: committedTrackFiles(TRACKS_DIR, loadTrackFile), ratings: ratingsFor(null).file });
-  const values: Record<ProfileId, Record<EntryKey, ProfileValue>> = Object.fromEntries(
-    Object.entries(resolved).map(([id, entries]) => [id, Object.fromEntries(Object.entries(entries).map(([key, { resolvedFrom: _from, ...value }]) => [key, value]))]),
-  );
-  const start = { track: 'track:26', car: [], tyre: {}, aiDriver: [], humanDriver: o.tag === undefined ? [] : [o.tag] };
-  const snapshot = buildSnapshot(values, start);
-  const snapshots: RunSnapshots = { start: snapshot.fingerprint, startAt: o.startAt ?? 0, snapshots: { [snapshot.fingerprint]: snapshot } };
+/** The start association a replay of LAP10 without a snapshot sidecar builds from its slots (C62c), as `view.profiles` gives it. */
+async function runStart(): Promise<Association> {
+  const { seen } = await run(LAP10, { extra: { recordedSnapshot: recordedSnapshotOf(LAP10) } });
+  const start = seen.find((s) => s.association !== null)?.association ?? undefined;
+  expect(start, 'the run knows its slots').toBeDefined();
+  return start as Association;
+}
+
+/** A start naming the track alone: what the builder cases (I12) put in their sidecars; they check the sidecar is read, not what the run reads of it. */
+const TRACK_ONLY: Association = { track: 'track:26', car: [], tyre: {}, aiDriver: [], humanDriver: [] };
+
+/**
+ * A snapshot sidecar of declared defaults with start association `start`: the snapshot a run without a sidecar builds in
+ * memory (`declaredSnapshot` over the recording's declared defaults, `recordedSnapshotOf`), its start at record 0; `tag`
+ * names a person for slot 0's human frames, so another fingerprint.
+ */
+function declaredSidecar(file: string, start: Association, o: { tag?: string } = {}): RunSnapshots {
+  const { entries, declared } = recordedSnapshotOf(file);
+  const named = o.tag === undefined ? start : { ...start, humanDriver: [o.tag, ...start.humanDriver.slice(1)] };
+  const snapshot = declaredSnapshot(named, entries, declared);
+  const snapshots: RunSnapshots = { start: snapshot.fingerprint, startAt: 0, snapshots: { [snapshot.fingerprint]: snapshot } };
   writeFileSync(snapshotSidecarPath(file), JSON.stringify(snapshots));
   return snapshots;
 }
 
-describe('the snapshot changes no run output (review I14)', { timeout: 300_000 }, () => {
+describe('a snapshot of declared defaults changes no run output (review I14)', { timeout: 300_000 }, () => {
   it('a fixture segment\'s topic stream hash equals the reference, with and without a snapshot sidecar of declared defaults', async () => {
     expect(await topicStreamHash(LAP10, { leaveOut: RUN_INPUTS })).toBe(REFERENCE);
     const file = copy();
-    declaredSidecar(file);
+    declaredSidecar(file, await runStart());
     expect(await topicStreamHash(file, { leaveOut: RUN_INPUTS })).toBe(REFERENCE);
   });
 });
@@ -77,8 +90,8 @@ describe('the snapshot changes no run output (review I14)', { timeout: 300_000 }
 describe('the builders read the snapshot sidecar (review I12)', { timeout: 300_000 }, () => {
   it('stream-hash reads the snapshot sidecar: another start snapshot, another stream (profiles.active)', async () => {
     const [a, b] = [copy(), copy()];
-    declaredSidecar(a);
-    declaredSidecar(b, { tag: 'driver:person:other' });
+    declaredSidecar(a, TRACK_ONLY);
+    declaredSidecar(b, TRACK_ONLY, { tag: 'driver:person:other' });
     const [hashA, hashB] = [await topicStreamHash(a), await topicStreamHash(b)];
     expect(hashA).not.toBe(hashB);
     // with the run inputs left out they agree again: only the snapshot in force differs
@@ -87,7 +100,7 @@ describe('the builders read the snapshot sidecar (review I12)', { timeout: 300_0
 
   it('moment capture reads the snapshot sidecar', async () => {
     const file = copy();
-    const sidecar = declaredSidecar(file);
+    const sidecar = declaredSidecar(file, TRACK_ONLY);
     const moment = await captureMoment(file, 20_000);
     const active = moment.find((m) => m.topic === 'profiles.active');
     expect(active).toEqual({ topic: 'profiles.active', params: {}, value: { snapshot: sidecar.start, changedAtFrame: null } });
