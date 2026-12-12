@@ -64,6 +64,7 @@ import {
 import { ALL_ENTRIES, entryOf } from '../shared/entries/index.ts';
 import { linearTau, noDataTauValue, profileTaus, shrink, storedTau, tauPosterior, tauValue as sharedTauValue, type LinearGroup, type LinearStat, type Prior, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { linearMarginal, roundIndex } from '../shared/estimation/linear.ts';
+import { rangeOf, secantPoints } from '../shared/refine/secant.ts';
 import { LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { cleanLap, membershipSourceOf } from '../shared/slices/index.ts';
@@ -379,13 +380,13 @@ const family = {
 // The reads: each group's weight and its tyre part's sums
 
 /** One read value a session's rows rest on: its ref, number and spread. */
-type Used = { ref: ValueRef; value: number; total: number };
+type Used = { ref: ValueRef; key: EntryKey; value: number; total: number; own: number };
 
 /** A read that records every known value it gives (the values the rows rest on, for their sensitivities). */
 const logging = (read: ReadValue, used: Map<ValueRef, Used>): ReadValue => (profile, key) => {
   const v = read(profile, key);
   const x = numberOf(v);
-  if (v !== undefined && x !== undefined) used.set(refOf(profile, key), { ref: refOf(profile, key), value: x, total: v.total });
+  if (v !== undefined && x !== undefined) used.set(refOf(profile, key), { ref: refOf(profile, key), key, value: x, total: v.total, own: v.own });
   return v;
 };
 
@@ -572,12 +573,6 @@ const pool = (key: EntryKey, between: EntryKey, groups: readonly { y: number; v:
   return { value: learned(r.value, r.spread, r.spread, { ctx, sessions }), between: sharedTauValue(post, ctx, { sessions: sessions }) };
 };
 
-/** Central-difference step for a value `x ± total`. */
-const stepOf = (x: number, total: number): number => {
-  const h = 1e-4 * Math.max(Math.abs(x), total);
-  return h > 0 ? h : 1e-6;
-};
-
 /** A read with `ref`'s value moved by `by`. */
 const moved = (read: ReadValue, ref: ValueRef, by: number): ReadValue => {
   const [profile, key] = splitRef(ref);
@@ -674,12 +669,18 @@ function estimate(s: EvoStat, prior: ReadValue, read: ReadValue, ctx: EstimatorC
     const priorsAt = (shift: { key: string; by: number } | null): Prior[] =>
       keys.map((k) => ({ mean: (numberOf(parent[k].value) as number) + (shift?.key === k ? shift.by : 0), sd: parent[k].between }));
     const base = fit(d, priorsAt(null), tau, nu);
-    // sensitivities (central secants): to each parent, and to every read value the rows rest on (math §8.1)
+    // sensitivities (math §8.1 secants over each read's own spread, within its declared range): to each parent, and to
+    // every read value the rows rest on; `betaAt(by)` the block with the read moved by `by` (null: no such block there)
     const sens: Record<ValueRef, number>[] = keys.map(() => ({}));
     const varOf = keys.map(() => 0);
-    const addSens = (ref: ValueRef, total: number, up: readonly number[], down: readonly number[], h: number): void => {
+    const addSens = (ref: ValueRef, key: EntryKey, x: number, own: number, total: number, betaAt: (by: number) => readonly number[] | null): void => {
+      const [from, to] = secantPoints(x, own, rangeOf(key));
+      const at = (by: number): readonly number[] | null => (by === 0 ? base.beta : betaAt(by));
+      const lo = at(from);
+      const hi = at(to);
+      if (lo === null || hi === null) return;
       keys.forEach((_, i) => {
-        const s0 = ((up[i] as number) - (down[i] as number)) / (2 * h);
+        const s0 = ((hi[i] as number) - (lo[i] as number)) / (to - from);
         if (s0 === 0 || !Number.isFinite(s0)) return;
         (sens[i] as Record<ValueRef, number>)[ref] = s0;
         varOf[i] = (varOf[i] as number) + (s0 * total) ** 2;
@@ -687,16 +688,14 @@ function estimate(s: EvoStat, prior: ReadValue, read: ReadValue, ctx: EstimatorC
     };
     for (const k of keys) {
       const pv = parent[k].value;
-      const h = stepOf(numberOf(pv) as number, pv.total);
-      addSens(parent[k].ref, pv.total, fit(d, priorsAt({ key: k, by: h }), tau, nu).beta, fit(d, priorsAt({ key: k, by: -h }), tau, nu).beta, h);
+      addSens(parent[k].ref, k, numberOf(pv) as number, pv.own, pv.total, (by) => fit(d, priorsAt({ key: k, by }), tau, nu).beta);
     }
     const sessions = sessionsOf(id);
     for (const u of [...used.values()].sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0))) {
-      const h = stepOf(u.value, u.total);
-      const up = trackData(sessions, moved(read, u.ref, h));
-      const down = trackData(sessions, moved(read, u.ref, -h));
-      if (up === null || down === null || up.p !== d.p || down.p !== d.p) continue;
-      addSens(u.ref, u.total, fit(up, priorsAt(null), tau, nu).beta, fit(down, priorsAt(null), tau, nu).beta, h);
+      addSens(u.ref, u.key, u.value, u.own, u.total, (by) => {
+        const at = trackData(sessions, moved(read, u.ref, by));
+        return at === null || at.p !== d.p ? null : fit(at, priorsAt(null), tau, nu).beta;
+      });
     }
     const blockId = `${ID}:${id}`;
     const covariance = (i: number): Record<ValueRef, number> => Object.fromEntries(keys.map((k, j) => [refOf(id, k), (base.cov[i] as number[])[j] as number]));
@@ -831,12 +830,14 @@ function observeSession(s: EvoSession, read: ReadValue, withSensitivities = true
     // σ = field × factor (R84): through each value it reads; the field's adds up over the drivers
     for (const [ref, k] of Object.entries(x.noise) as [ValueRef, number][]) add(ref, (row[0] * d0 + row[1] * d1) * k);
   }
-  // T (the base lap, R44 `subtracts`): it scales both columns and the tyre part's fresh offsets; a central secant
+  // T (the base lap, R44 `subtracts`): it scales both columns and the tyre part's fresh offsets; a §8.1 secant over T's
+  // own spread, within its declared range
   const baseRef = refOf(s.track, BASE);
-  const h = stepOf(tMs, (read(s.track, BASE) as DeepReadonly<ProfileValue>).total);
-  const up = observeSession(s, moved(read, baseRef, h), false);
-  const down = observeSession(s, moved(read, baseRef, -h), false);
-  if (up !== null && down !== null) add(baseRef, (up.value - down.value) / (2 * h));
+  const [from, to] = secantPoints(tMs, (read(s.track, BASE) as DeepReadonly<ProfileValue>).own, rangeOf(BASE));
+  const thetaAt = (by: number): number | null => (by === 0 ? theta : (observeSession(s, moved(read, baseRef, by), false)?.value ?? null));
+  const lo = thetaAt(from);
+  const hi = thetaAt(to);
+  if (lo !== null && hi !== null) add(baseRef, (hi - lo) / (to - from));
   return { kind: 'normal', value: theta, variance, df, sensitivities };
 }
 

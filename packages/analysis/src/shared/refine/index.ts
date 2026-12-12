@@ -58,8 +58,9 @@ import { chainIndex, chainSpreads, diagonalVariance, type ChainIndex, type Chain
 import { chainCovariance, rateLevel, tUpdate } from '../estimation/index.ts';
 import { progressLapsAt, type LapState } from '../lap-formula/index.ts';
 import { roundIdOf } from '../slices/rounds.ts';
+import { rangeOf, secantPoints } from './secant.ts';
 import { sliceOf } from '../slices/slice.ts';
-import { jointCache, jointOddsIn, observationId, type CategoricalSession, type JointCache, type JointFigures, type JointLevel, type Shift } from './categorical.ts';
+import { emptiesRow, jointCache, jointOddsIn, observationId, type CategoricalSession, type JointCache, type JointFigures, type JointLevel, type Shift } from './categorical.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Types
@@ -868,7 +869,7 @@ type JointCtx = {
   read: ReadValue;
   cache: JointCache;
   /** Each joint's fit at a target, and each set of reads' secants, once per pass. */
-  fits: Map<string, JointFit>;
+  fits: Map<string, JointFit | null>;
   secants: Map<string, { secants: JointFit['secants']; shifts: readonly Shift[] }>;
 };
 
@@ -891,26 +892,6 @@ const jointCtx = (byRef: ReadonlyMap<ValueRef, Moving>, termVar: (m: Moving) => 
  * secant, its points' indices into the figures (0 where a point is the read's own value).
  */
 type JointFit = { figures: readonly JointFigures[]; secants: readonly { from: number; to: number; fromAt: number; toAt: number; total: number }[] };
-
-/**
- * The secant of a read value `x` the posteriors read (math §8.1), its two points as shifts from `x`: central with a step
- * of its own spread `own`; one-sided with that step where one side would leave its declared range `range`; where both
- * would, one-sided with the step shrunk to the larger in-range distance. Without an own spread the secant's limit, the
- * derivative, by a step small against the value.
- */
-const secantOf = (x: number, own: number, range: readonly [number, number] | undefined): [from: number, to: number] => {
-  const step = own > 0 ? own : 1e-4 * Math.max(1, Math.abs(x));
-  const [lo, hi] = range ?? [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
-  const down = x - step >= lo;
-  const up = x + step <= hi;
-  if (down && up) return [-step, step];
-  if (up) return [0, step];
-  if (down) return [-step, 0];
-  return hi - x >= x - lo ? [0, hi - x] : [lo - x, 0];
-};
-
-/** A read key's declared range (a `#<setting>` key: its pooled key's). */
-const rangeOf = (key: EntryKey): readonly [number, number] | undefined => (entryOf(key) ?? entryOf(key.split('#')[0] as EntryKey))?.range;
 
 /**
  * A value refined jointly with its odds' partners by its categorical observations (R87, run5 revision §2.4;
@@ -936,7 +917,8 @@ const jointValue = (m: Moving, round: readonly RoundObservation[], target: strin
 
 /**
  * A joint's fit at `target` (`JointFit`), once per pass for every odds of the joint: its levels, each read value's secant
- * points (math §8.1), integrated with the unshifted sessions on one grid. Null where a partner of the joint does not move.
+ * points (math §8.1), integrated with the unshifted sessions on one grid. Null where a partner of the joint does not move,
+ * or where a secant's point empties a posterior row (`emptiesRow`: no likelihood there, so no fit; Task O Q2 b, C3).
  */
 const jointFitOf = (joint: JointCtx, refs: readonly ValueRef[], sessions: readonly CategoricalSession[], target: string | 'new'): JointFit | null => {
   const key = `${target}|${refs.join(',')}|${sessions.map((s) => `${s.session}#${observationId(joint.cache, s.obs)}`).join(',')}`;
@@ -947,12 +929,16 @@ const jointFitOf = (joint: JointCtx, refs: readonly ValueRef[], sessions: readon
   const levels: JointLevel[] = (ms as Moving[]).map((x) => ({ value: learnedNumber(x), termVar: joint.termVar(x), tauRound: x.levels.tauRound, tauSession: x.levels.tauSession, nu: x.levels.nu }));
   const reads = sessions.length === 1 ? Object.keys((sessions[0] as CategoricalSession).obs.sensitivities) : [...new Set(sessions.flatMap((s) => Object.keys(s.obs.sensitivities)))];
   const { secants, shifts } = secantsOf(joint, reads);
+  if (emptiesRow(joint.cache, sessions, shifts)) {
+    joint.fits.set(key, null);
+    return null;
+  }
   const fit: JointFit = { figures: jointOddsIn(joint.cache, levels, sessions, target, shifts), secants };
   joint.fits.set(key, fit);
   return fit;
 };
 
-/** The secants of the read values `reads` (math §8.1, `secantOf`) and their shifted points, once per pass for each set of reads. */
+/** The secants of the read values `reads` (math §8.1, `secantPoints`) and their shifted points, once per pass for each set of reads. */
 const secantsOf = (joint: JointCtx, reads: readonly string[]): { secants: JointFit['secants']; shifts: readonly Shift[] } => {
   const key = reads.join(',');
   const hit = joint.secants.get(key);
@@ -964,7 +950,7 @@ const secantsOf = (joint: JointCtx, reads: readonly string[]): { secants: JointF
     const [profile, k] = splitRef(ref as ValueRef);
     const rv = joint.read(profile, k);
     if (rv === undefined || !rv.value.known || !(rv.total > 0)) continue;
-    const [from, to] = secantOf(rv.value.value, rv.own, rangeOf(k));
+    const [from, to] = secantPoints(rv.value.value, rv.own, rangeOf(k));
     secants.push({ from, to, fromAt: point(ref, from), toAt: point(ref, to), total: rv.total });
   }
   const got = { secants, shifts };
@@ -1056,22 +1042,11 @@ const countsForRole = (view: AsOfView, run: Run, b: DeepReadonly<StoredSession>,
 const AS_OF_FORMS = new WeakMap<object, (view: AsOfView) => unknown>();
 
 /**
- * The current view as the refine computation reads it: `asOfNow(view)` with each slot's seat (team and race number, C62)
- * its live identity, as the live calculators always read it; the same as `fixed.carKeys` once Participants named the
- * slots (a run snapshot exists only then, C62a).
+ * A live `compute` that is `asOf` as of the current frame (`asOfNow`), its form registered (`asOfFormOf`). Both read a
+ * slot's seat from `fixed.carKeys` alone (team and race number from Participants, C62; Task Q's open question 1, ruled b).
  */
-const refineNow = (view: EngineView): AsOfView => {
-  const now = asOfNow(view);
-  const fixed = Object.defineProperties({} as AsOfView['fixed'], {
-    ...Object.getOwnPropertyDescriptors(now.fixed),
-    carKeys: { get: (): AsOfView['fixed']['carKeys'] => known(view.live.cars.map((c) => ({ teamId: c.identity.teamId, raceNumber: c.identity.raceNumber })), view.live.sessionTime), enumerable: true },
-  });
-  return Object.defineProperties({} as AsOfView, { ...Object.getOwnPropertyDescriptors(now), fixed: { value: fixed, enumerable: true } });
-};
-
-/** A live `compute` that is `asOf` as of the current frame, its form registered (`asOfFormOf`). */
 const withAsOf = <T>(asOf: (view: AsOfView) => T): ((view: EngineView) => T) => {
-  const compute = (view: EngineView): T => asOf(refineNow(view));
+  const compute = (view: EngineView): T => asOf(asOfNow(view));
   AS_OF_FORMS.set(compute, asOf);
   return compute;
 };

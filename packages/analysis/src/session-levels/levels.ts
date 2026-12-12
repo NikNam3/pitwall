@@ -40,6 +40,7 @@
 import { currentLaps, known, type ChainedValue, type EntryKey, type LapRecord, type ProfileId, type ProfileValue, type RaceLength, type SessionKind, type SessionRef, type StintRecord, type ValueRef } from '@pitwall/domain';
 import { type DeepReadonly, type Estimator, type EstimatorCtx, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
 import { ALL_ENTRIES } from '../shared/entries/index.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 import {
   chainCovariance,
   noDataTauValue,
@@ -224,12 +225,12 @@ type Group = {
 };
 
 /** A read that records every known value it gives (what the session values rest on, for the chain). */
-type Used = Map<ValueRef, { value: number; total: number }>;
+type Used = Map<ValueRef, { key: EntryKey; value: number; total: number; own: number }>;
 const logging =
   (read: ReadValue, used: Used | null): ReadValue =>
   (profile, key) => {
     const v = read(profile, key);
-    if (used !== null && v !== undefined && v.value.known) used.set(refOf(profile, key), { value: v.value.value, total: v.total });
+    if (used !== null && v !== undefined && v.value.known) used.set(refOf(profile, key), { key, value: v.value.value, total: v.total, own: v.own });
     return v;
   };
 
@@ -419,12 +420,6 @@ const storedOf = (v: ProfileValue): TauPosterior => storedTau({ value: numberOf(
 
 /** The Student-t predictive variance factor of a level of scale τ (ν > 2), else the scale's square alone. */
 const tFactor = (nu: number): number => (Number.isFinite(nu) && nu > 2 ? nu / (nu - 2) : 1);
-
-/** The central-difference step for a value `x ± spread`. */
-const stepOf = (x: number, spread: number): number => {
-  const h = 1e-4 * Math.max(Math.abs(x), spread);
-  return h > 0 ? h : 1e-9;
-};
 
 /** τ_S of a track (E5's, fixed: review F6): its own, else the population's, else declared; with the ref it read. */
 const tauSessionOf = (read: ReadValue, track: ProfileId): { value: number; ref: ValueRef | null } => {
@@ -709,19 +704,19 @@ function estimate(stat: LevelsStat, read: ReadValue, ctx: EstimatorCtx): Profile
   } else {
     const fit = delta;
     const fixedTau = new Map(tracks1.map((t) => [t.id, tauW.get(t.id) as number]));
-    const addSens = (ref: ValueRef, x: number, spread: number, moved: (h: number) => number): void => {
-      const h = stepOf(x, spread);
-      const s0 = (moved(h) - moved(-h)) / (2 * h);
+    // each a §8.1 secant over the read's own spread, within its declared range
+    const addSens = (ref: ValueRef, key: EntryKey, x: number, own: number, moved: (h: number) => number): void => {
+      const s0 = secantOf(moved, x, own, key, fit.value);
       if (s0 !== 0 && Number.isFinite(s0)) deltaSens[ref] = s0;
     };
     for (const [ref, u] of [...used].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       if (ref === deltaRef) continue;
-      addSens(ref, u.value, u.total, (h) => deltaMoved(tracks1, fixedTau, fit, nu, { ref, by: h }, null));
+      addSens(ref, u.key, u.value, u.own, (h) => deltaMoved(tracks1, fixedTau, fit, nu, { ref, by: h }, null));
     }
     for (const t of tracks1) {
       if (!(roundsOfTrack.get(t.id) as Rounds).contrast) continue;
       const v = (out[t.id] as Record<EntryKey, ProfileValue>)[TAU_W] as ProfileValue;
-      addSens(refOf(t.id, TAU_W), numberOf(v) as number, v.total, (h) => deltaMoved(tracks1, fixedTau, fit, nu, null, { track: t.id, by: h }));
+      addSens(refOf(t.id, TAU_W), TAU_W, numberOf(v) as number, v.own, (h) => deltaMoved(tracks1, fixedTau, fit, nu, null, { track: t.id, by: h }));
     }
     deltaValue = learned(fit.value, fit.sd, fit.sd, { ctx, sessions: allSessions, sensitivities: deltaSens, df: allSessions.length });
   }
@@ -772,18 +767,18 @@ function estimate(stat: LevelsStat, read: ReadValue, ctx: EstimatorCtx): Profile
     };
     const fit = tShrink({ value: own.mean, se: own.sd }, { mean: popT, tauBetween: tb }, nu);
     const sens: Record<ValueRef, number> = {};
-    const addSens = (ref: ValueRef, x: number, spread: number, moved: (h: number) => number): void => {
-      const h = stepOf(x, spread);
-      const s0 = (moved(h) - moved(-h)) / (2 * h);
+    // each a §8.1 secant over the read's own spread, within its declared range
+    const addSens = (ref: ValueRef, key: EntryKey, x: number, own: number, moved: (h: number) => number): void => {
+      const s0 = secantOf(moved, x, own, key, fit.value);
       if (s0 !== 0 && Number.isFinite(s0)) sens[ref] = s0;
     };
-    addSens(deltaRef, deltaHat, deltaValue.own, (h) => at({ deltaChange: h }));
+    addSens(deltaRef, DELTA, deltaHat, deltaValue.own, (h) => at({ deltaChange: h }));
     const tauV = (out[id] as Record<EntryKey, ProfileValue>)[TAU_W] as ProfileValue;
-    addSens(refOf(id, TAU_W), tauWt, tauV.total, (h) => at({ tauW: tauWt + h }));
-    addSens(popRef, popT, (pop[BASE] as ProfileValue).total, (h) => at({ parent: popT + h }));
-    addSens(betweenRef, tb, (pop[BASE_BETWEEN] as ProfileValue).total, (h) => at({ between: tb + h }));
+    addSens(refOf(id, TAU_W), TAU_W, tauWt, tauV.own, (h) => at({ tauW: tauWt + h }));
+    addSens(popRef, BASE, popT, (pop[BASE] as ProfileValue).own, (h) => at({ parent: popT + h }));
+    addSens(betweenRef, BASE_BETWEEN, tb, (pop[BASE_BETWEEN] as ProfileValue).own, (h) => at({ between: tb + h }));
     for (const [ref, u] of [...used].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      if (ref === t.tauSRef || t.taken.some((x) => x.own.d.has(ref))) addSens(ref, u.value, u.total, (h) => at({ shift: { ref, by: h } }));
+      if (ref === t.tauSRef || t.taken.some((x) => x.own.d.has(ref))) addSens(ref, u.key, u.value, u.own, (h) => at({ shift: { ref, by: h } }));
     }
     const sessions = sessionsOf(t);
     out[id] = { ...out[id], [BASE]: learned(fit.value, fit.sd, fit.sd, { ctx, sessions, sensitivities: sens, df: Math.max(0, new Set(t.taken.map((x) => x.s.round)).size - 1) }) };

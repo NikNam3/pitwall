@@ -16,6 +16,7 @@ import { ALL_ENTRIES, entryOf } from '../shared/entries/index.ts';
 import { noDataTauValue, profileTaus, robust, storedTau, tauPosterior, tauValue, tShrink, tUpdate, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { dropTail } from '../shared/estimation/matrix.ts';
 import { logStudent } from '../shared/estimation/quadrature.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 import { levelState, moments, nestedLaplace, thetaLogLik, type LevelObs, type LevelRounds, type LevelState } from './levels.ts';
 import { RACE_HAZARD_PACE_ESTIMATORS } from './pace.ts';
 import { racePeriods } from './periods.ts';
@@ -114,12 +115,14 @@ const noDataValue = (parent: ProfileValue, between: number, key: EntryKey, ctx: 
   return learned(p, Math.hypot(between, parent.total), between, { ctx, sessions: [], sensitivities: { [refOf(POPULATION, key)]: 1 }, noData: true });
 };
 
-/** A track's value pulled toward the population's: `value`, `own` (the population fixed), the sensitivity to it, `total` by the chain. */
+/**
+ * A track's value pulled toward the population's: `value`, `own` (the population fixed), the sensitivity to it (a §8.1
+ * secant over the population value's own spread), `total` by the chain.
+ */
 export const pulled = (pull: (parent: number) => { value: number; sd: number }, parent: ProfileValue, key: EntryKey, ctx: EstimatorCtx, sessions: readonly SessionRef[]): ProfileValue => {
   const p = numberOf(parent) as number;
   const at = pull(p);
-  const h = 1e-4 * Math.max(Math.abs(p), parent.total, 1e-6);
-  const sens = (pull(p + h).value - pull(p - h).value) / (2 * h);
+  const sens = secantOf((by) => pull(p + by).value, p, parent.own, key, at.value);
   return learned(at.value, Math.hypot(at.sd, sens * parent.total), at.sd, { ctx, sessions, sensitivities: { [refOf(POPULATION, key)]: sens } });
 };
 
@@ -421,11 +424,11 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC', noise:
               const o = own[i] as { value: number; se: number };
               // R65: Student-t toward the population's (math §4.3)
               const v = pulled((p) => tShrink(o, { mean: p, tauBetween: tb }, nu), population, key, ctx, t.sessions);
-              // its sensitivity to the read scatter (C62a), its spread through the chain
+              // its sensitivity to the read scatter (C62a; a §8.1 secant over the scatter's own spread), its spread through the chain
               const scatter = readOr(read, t.profile, noise.key);
-              const h = 1e-4 * Math.max(t.scale, 1e-6);
+              const scatterOwn = read(t.profile, noise.key)?.own ?? declaredOf(noise.key).spread;
               const at = (scale: number): number => tShrink(ownAt(t, scale), { mean: parent, tauBetween: tb }, nu).value;
-              const sens = (at(t.scale + h) - at(t.scale - h)) / (2 * h);
+              const sens = secantOf((by) => at(t.scale + by), t.scale, scatterOwn, noise.key, numberOf(v));
               values[t.profile] = { ...v, total: Math.hypot(v.total, sens * scatter.total), sensitivities: { ...v.sensitivities, [refOf(t.profile, noise.key)]: sens } };
             });
             return { population, between: tauOf(between, ctx, all), taus, values };

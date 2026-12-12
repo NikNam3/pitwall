@@ -171,6 +171,21 @@ const rowsAt = (c: Compiled, shift: Shift | null): Float64Array => {
   return out;
 };
 
+/**
+ * Whether a shift leaves some event of `sessions` with an all-zero posterior row (simulator switch Task O Q2, ruled b):
+ * that shifted session then has no likelihood anywhere, so no fit is possible at that secant's point.
+ */
+export const emptiesRow = (cache: JointCache, sessions: readonly CategoricalSession[], shifts: readonly Shift[]): boolean =>
+  shifts.some((shift) =>
+    sessions.some((s) => {
+      const c = compiledIn(cache, s.obs);
+      if (!c.d.has(shift.ref)) return false;
+      const w = rowsAt(c, shift);
+      for (let r = 0; r < c.rows; r++) if (!((w[3 * r] as number) + (w[3 * r + 1] as number) + (w[3 * r + 2] as number) > 0)) return true;
+      return false;
+    }),
+  );
+
 /** `exp` of each node of `a` plus `o`, the exponent capped (the softmax saturates long before). */
 const expsOf = (a: Axis, o: number): Float64Array => {
   const out = new Float64Array(a.x.length);
