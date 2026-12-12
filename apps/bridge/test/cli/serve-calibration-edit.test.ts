@@ -5,7 +5,7 @@
 // side). A recompute that is no edit (after a rebuild, at session end) reaches no pipeline. A live `serve` here runs on
 // a temporary data dir (C84) holding one set, `dry`, the track's preselection; the segment's records are pushed by the
 // test, so an action lands between two records of a running session.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -137,7 +137,10 @@ describe('serve: a calibration edit reaches the running session (C62a, C76)', { 
     const files = readdirSync(live.recordingsDir).filter((name) => name.endsWith('.pwrec.gz'));
     expect(files).toHaveLength(1);
     const file = join(live.recordingsDir, files[0]!);
-    expect(JSON.parse(readFileSync(`${file}.decisions.json`, 'utf8'))).toEqual([
+    // the segment's tyre types the start association lacked are named by the bridge (C62c, Task TB): only the
+    // calibration decisions are this test's
+    const decisions = JSON.parse(readFileSync(`${file}.decisions.json`, 'utf8')) as { decision: { kind: string } }[];
+    expect(decisions.filter((d) => d.decision.kind !== 'association')).toEqual([
       { recordIndex: expect.any(Number), decision: { kind: 'calibrationChosen', setId: 'dry', snapshot: edited } },
     ]);
     const priors = JSON.parse(readFileSync(`${file}.priors.json`, 'utf8')) as { start: string; snapshots: Record<string, unknown> };
@@ -162,7 +165,10 @@ describe('serve: a calibration edit reaches the running session (C62a, C76)', { 
     expect(edited).not.toHaveBeenCalled();
     const files = readdirSync(live.recordingsDir).filter((name) => name.endsWith('.pwrec.gz'));
     expect(files).toHaveLength(1);
-    expect(readdirSync(live.recordingsDir)).not.toContain(`${files[0]!}.decisions.json`);
+    // no calibration decision; the bridge's naming of a late tyre type (C62c, Task TB) may be there
+    const sidecar = join(live.recordingsDir, `${files[0]!}.decisions.json`);
+    const decisions = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { decision: { kind: string } }[]) : [];
+    expect(decisions.filter((d) => d.decision.kind !== 'association')).toEqual([]);
   });
 
   // `pitwall live` passes its feeds as `sources`, also for one port: such a run is live too, and starts on the
