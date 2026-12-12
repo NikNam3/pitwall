@@ -300,13 +300,18 @@ export function setsAtEndOf(laps: DeepReadonly<readonly LapRecord[]>): readonly 
 }
 
 /**
- * The actual compound each slick is this session (ruling Q2 a; group {C, D, T} fix round ruling B a): `slickCompoundsOf`
- * the as-of view's sets (`fixed.setsNow`, in planning the qualifying's at its end, R92); else from the projection's
- * newest lap on that visual compound (a lap pairs the visual and the actual compound); none where neither shows one.
+ * The actual compound each slick is this session, a fact of the weekend's allocation, not a future value (ruling Q2 a;
+ * group {C, D, T} fix round ruling B a; TU2 Q1 b), each slick from the first of these that shows one: `slickCompoundsOf`
+ * the as-of view's sets (`fixed.setsNow`, live; in planning the qualifying's at its end, R92); else of the sets the
+ * projection's current laps recorded (`setsAtEndOf`, ruling Q1 d: an as-of view of a past frame, whose `setsNow` is
+ * null); else the projection's newest lap on that visual compound (a lap pairs the visual and the actual compound);
+ * none where none shows one.
  */
 const slickCompounds = (view: DeepReadonly<AsOfView>): Partial<Record<Slick, ActualCompound>> => {
   const out = slickCompoundsOf((view.fixed.setsNow ?? []).flatMap((sets) => (sets.known ? sets.value.sets : [])));
   const laps = view.history.laps;
+  const recorded = slickCompoundsOf(setsAtEndOf(laps));
+  for (const visual of ['soft', 'medium', 'hard'] as const) if (out[visual] === undefined && recorded[visual] !== undefined) out[visual] = recorded[visual];
   for (let i = laps.length - 1; i >= 0 && (out.soft === undefined || out.medium === undefined || out.hard === undefined); i--) {
     const lap = laps[i];
     if (lap === undefined) continue;
@@ -320,9 +325,8 @@ const slickCompounds = (view: DeepReadonly<AsOfView>): Partial<Record<Slick, Act
  * The profile each role names per car slot (C62c, R55; review A18): the track; per slot its car (`null`: no car role),
  * AI driver, human role (unassigned: `driver:defaults`) and the role driving now (its open car-driver span, else
  * `isHumanDriver` by forecast-field's `unknownDriverIsHuman`); per compound its tyre profile (soft, medium, hard by the
- * session's sets, else its laps, `slickCompounds`; the inter by compound 7, the wet by 8; `null` where none); the as-of
- * view's setting. Plain (C50,
- * C51). Unknown without profiles (C3).
+ * session's sets, else its laps' recorded sets, else its laps, `slickCompounds`; the inter by compound 7, the wet by 8;
+ * `null` where none); the as-of view's setting. Plain (C50, C51). Unknown without profiles (C3).
  */
 export function rolesOf(view: DeepReadonly<AsOfView>): Known<ModelRoles> {
   if (!view.profiles.known) return view.profiles;
