@@ -120,6 +120,25 @@ export const LONG_RACE_OURS_SETS = Object.fromEntries(OURS.map((c) => [c, LONG_R
 /** A new inter set (game code of the actual compound: the inter's). */
 export const INTER_SET: TyreSet = { ...set('soft', 0, false), actualCompound: ActualCompound.inter, visualCompound: 'inter' };
 
+/** A new wet set (game code of the actual compound: the wet's). */
+export const WET_SET: TyreSet = { ...set('soft', 0, false), actualCompound: ActualCompound.wet, visualCompound: 'wet' };
+
+/**
+ * `sets` with the allocation's inter and wet sets, as the game's TyreSets packet lists them in every session (every set
+ * of the allocation, wet ones included, each with its usable life: research 22; simulator switch GX round 2 ruling Q1 a):
+ * so the start association names their tyre roles (C62c) and the race model holds their values. A view whose weather can
+ * reach a wet track needs them (Task TU: a type without values is `unknown('notReceived')`).
+ */
+export const withWetSets = (sets: readonly TyreSet[]): readonly TyreSet[] => [...sets, INTER_SET, WET_SET];
+
+/**
+ * `sets` with every unfitted set of `compounds` used: the game's TyreSets packet still lists every set of the allocation,
+ * a used one `available: false` (research 22), so the start association names its compound (C62c) and the race model
+ * holds its values while the car has no set of it left to stop onto.
+ */
+export const withNoneLeft = (sets: readonly TyreSet[], ...compounds: TyreSet['visualCompound'][]): readonly TyreSet[] =>
+  sets.map((s) => (!s.fitted && compounds.includes(s.visualCompound) ? { ...s, available: false } : s));
+
 /**
  * `view` with no tyre role for actual compound `compound` in its profiles' association (C62c): the run snapshot in force
  * before an association decision names it, so the race model holds no values of it (`model.cars[k].lap[c]` null).
@@ -134,8 +153,11 @@ export function withoutTyreRole<V extends EngineView>(view: V, compound: ActualC
   return Object.defineProperties({} as V, { ...Object.getOwnPropertyDescriptors(view), profiles: { value: without, enumerable: true } });
 }
 
-/** Only the fitted set: no set left to stop onto. */
-export const NO_SETS_LEFT: readonly TyreSet[] = [set('medium', 10, true)];
+/**
+ * Only the fitted set left: no set to stop onto. The others used, still listed `available: false` as the game's TyreSets
+ * packet lists them (`withNoneLeft`; ported at Task TU3 from the fitted set alone, which no real session's sets are).
+ */
+export const NO_SETS_LEFT: readonly TyreSet[] = withNoneLeft(SETS, 'soft', 'medium', 'hard');
 
 export type ViewSpec = {
   /** Default `PLAYER`, `TEAMMATE`. */

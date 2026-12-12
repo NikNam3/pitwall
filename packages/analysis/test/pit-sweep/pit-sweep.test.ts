@@ -16,7 +16,7 @@ import { run } from '../../src/pit-sweep/job.ts';
 import { placePmf } from '../../src/shared/distribution.ts';
 import { mcSettingsFrom, policyOf } from '../../src/shared/strategy-input/index.ts';
 import { prepareStrategy, runStrategy, STRATEGY_CONFIG } from '../../src/strategy/index.ts';
-import { viewAt } from '../strategy/support.ts';
+import { viewAt, withNoneLeft } from '../strategy/support.ts';
 import { json, mean, middles, OURS, pitWindowOf, PLAYER, RACE, seOf, SETS, SWEEP_CAP, sweepViewAt, TEAMMATE, windowOf, type Recorded, type SweepSpec } from './support.ts';
 
 const rec = vi.hoisted(() => ({ dp: [], calls: [] }) as Recorded);
@@ -225,8 +225,10 @@ describe('pit-sweep: the job', () => {
 
   // row 4
   it('a compound without a new set or with no row left: absent from byCompound', () => {
-    // pit-window names soft, medium and hard; we have no new soft (the DP's sets): no soft row can be made
-    const noSoft = SETS.filter((s) => s.visualCompound !== 'soft' || s.fitted);
+    // pit-window names soft, medium and hard; we have no new soft (the DP's sets): no soft row can be made. The soft set
+    // stays listed, used (`available: false`), as the game's TyreSets packet lists every set (ported at Task TU3: a soft
+    // dropped from the list left the soft without a tyre role, so a rival's soft odds read unknown('notReceived'))
+    const noSoft = withNoneLeft(SETS, 'soft');
     const a = swept({ sets: { [PLAYER]: noSoft, [TEAMMATE]: noSoft }, window: { compounds: ['soft', 'medium', 'hard'] } });
     // pit-window names no hard: no hard table
     const b = swept({ window: { compounds: ['soft', 'medium'] } });

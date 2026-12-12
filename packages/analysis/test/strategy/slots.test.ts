@@ -19,7 +19,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as mc from '../../src/race-monte-carlo/index.ts';
 import type { McInput, McResult } from '../../src/race-monte-carlo/index.ts';
 import { prepareStrategy, runStrategy } from '../../src/strategy/index.ts';
-import { currentLapOf, json, plannedIn, PLAYER, RACE, SETS, stopIn, viewAt, type ViewSpec } from './support.ts';
+import { currentLapOf, json, plannedIn, PLAYER, RACE, SETS, stopIn, viewAt, withNoneLeft, type ViewSpec } from './support.ts';
 
 const calls = vi.hoisted(() => ({ list: [] as { input: McInput; result: McResult }[] }));
 
@@ -134,7 +134,8 @@ describe('strategy: plan slots in the job', () => {
   it('infeasible: a slot onto a compound without a set left → infeasible noSetLeft, still a row', () => {
     const view = viewAt(RACE(), LAP);
     const onHard = stopIn(view, PLAYER, 4, 'hard');
-    const noHard = SETS.filter((s) => s.visualCompound !== 'hard');
+    // the hard set used, still listed (ported at Task TU3: a hard dropped from the list left the hard without a tyre role)
+    const noHard = withNoneLeft(SETS, 'hard');
     const { rows } = entryOf(planned({ sets: { [PLAYER]: noHard }, decisions: [saved('C', onHard)] }), PLAYER);
     const c = rows.filter((r) => r.slot === 'C');
     expect(c).toHaveLength(1);

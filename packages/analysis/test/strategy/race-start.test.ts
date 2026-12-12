@@ -23,7 +23,7 @@ import { history, lap, storedBasisFields } from '../../../../test-support/builde
 import type * as mc from '../../src/race-monte-carlo/index.ts';
 import type { McInput, McResult } from '../../src/race-monte-carlo/index.ts';
 import { prefillOf, prepareStrategy, runStrategy } from '../../src/strategy/index.ts';
-import { frameOf, json, plannedIn, PLAYER, RACE, SETS, viewAt, viewAtFrame, type ViewSpec } from './support.ts';
+import { frameOf, json, plannedIn, PLAYER, RACE, SETS, viewAt, viewAtFrame, withNoneLeft, type ViewSpec } from './support.ts';
 
 const calls = vi.hoisted(() => ({ list: [] as { input: McInput; result: McResult }[] }));
 
@@ -159,7 +159,8 @@ describe('the race\'s prefill on the grid (SP4.3d2 Task 9)', () => {
   }, 60_000);
 
   it('3: race prefill: a saved A infeasible on grid → A prefilled', () => {
-    const noHard = SETS.filter((s) => s.visualCompound !== 'hard');
+    // the hard set used, still listed (ported at Task TU3: a hard dropped from the list left the hard without a tyre role)
+    const noHard = withNoneLeft(SETS, 'hard');
     const onHard: Policy = { stops: [{ lap: 10, compound: 'hard' }] };
     const entry = entryOf(planned(onGrid({ sets: { [PLAYER]: noHard }, decisions: [saved('A', onHard)] })), PLAYER);
     const a = entry.rows.filter((r) => r.slot === 'A');
