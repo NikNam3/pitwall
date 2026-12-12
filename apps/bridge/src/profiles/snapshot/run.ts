@@ -135,6 +135,27 @@ export class SnapshotRun {
   }
 
   /**
+   * The association in force now names `ids` (a compound first seen after the start, C62c): when the snapshot in force
+   * (`inForce`; `null`: the start one) holds no values of one of them, the store is resolved again and, when its
+   * fingerprint differs from `inForce`, that snapshot is committed as `snapshotChosen` on every feed of the session (C62a,
+   * C76), so the decision naming it and the values come with the same frame. Live only.
+   */
+  namedLate(ids: readonly ProfileId[], inForce: string | null): void {
+    const live = this.#o.live;
+    const book = this.#book;
+    const fingerprint = inForce ?? this.#snapshots?.start;
+    if (live === undefined || book === undefined || fingerprint === undefined) return;
+    const held = this.#snapshots?.snapshots[fingerprint] ?? book.snapshots.get(fingerprint);
+    if (held !== undefined && ids.every((id) => Object.hasOwn(held.values, id))) return;
+    const values: Values = live.store.resolvedAll();
+    const resolved = fingerprintOf(values, book.start.start);
+    if (resolved === fingerprint) return;
+    if (!book.snapshots.has(resolved)) book.snapshots.set(resolved, buildSnapshot(values, book.start.start));
+    book.newest = resolved;
+    live.feeds.commit(this.#o.sessionUid, { kind: 'snapshotChosen', snapshot: resolved });
+  }
+
+  /**
    * A `snapshotChosen` of the session reached this feed (C76): the snapshot it names joins the run's snapshots and the
    * sidecar, so the recording replays alone (C59). Returns the run's snapshots (`null` before the slots are known).
    */

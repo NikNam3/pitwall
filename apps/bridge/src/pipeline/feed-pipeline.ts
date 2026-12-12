@@ -70,6 +70,12 @@ function compoundsOf(view: EngineView, inSession: readonly boolean[], player: Ca
   return [...codes].sort((a, b) => a - b);
 }
 
+/** `compoundsOf` over the slots the start association takes: car-status has them in the session and Participants named them (C43). */
+function sessionCompounds(view: EngineView, player: CarId): number[] {
+  const inSession = new Set<number>(carsInSessionOf(view.situation.byMachine[CAR_STATUS]));
+  return compoundsOf(view, view.live.cars.map((car, slot) => inSession.has(slot) && car.updatedAt.participants !== undefined), player);
+}
+
 export type FeedPipelineOptions = {
   feedId: FeedId;
   source: PacketSource;
@@ -1228,6 +1234,9 @@ export class FeedPipeline {
         this.#raceStart();
         // The session's slots are known with its Participants: the newest association per role joins this frame (C76).
         if (event.frame.participants !== undefined) this.#joinSessionFeeds(event.frame.participants);
+        // A compound the last frame showed first, with no tyre role: named with this frame (C62c, C76); before the store
+        // check, so a snapshot its profile needs comes with the same frame.
+        this.#guarded('late compounds', () => this.#nameLateCompounds());
         // A store change since the last frame: a new snapshot is committed on every feed of the session (C62a, C76).
         if (!this.#replaying) this.#guarded('run snapshot', () => this.#snapshotRun?.run.beforeFrame());
         this.#session?.push(event.frame);
@@ -1336,6 +1345,37 @@ export class FeedPipeline {
     }
     run.decisions.push(placed);
     if (run.file !== undefined) this.#writeSidecar(decisionsSidecarPath(run.file), run.decisions);
+  }
+
+  /**
+   * C62c (2026-12-12): each actual compound the session shows now (`sessionCompounds`, the start association's rule) that
+   * no tyre role of the association in force names (its start, the projection's and the pending association decisions; a
+   * role a decision named none still is one) is named by one association decision `{ tyre: <code> } → tyre:<code>` on
+   * every feed of the session (C76), the store's profile created first where none exists; the next frame carries it. When
+   * the snapshot in force holds no values of that profile, the store's current snapshot is committed with it (C62a). Live
+   * only: a replay, also a continued recording's (C59), has the decisions in its sidecar. A flashback that voided one
+   * (C27a) leaves its compound unnamed, so it is named again when it shows again.
+   */
+  #nameLateCompounds(): void {
+    if (this.#replays || this.#replaying) return;
+    const session = this.#session;
+    const association = this.#association;
+    const scope = this.#scope;
+    const feeds = this.#o.association?.feeds ?? this.#o.runSnapshot?.feeds;
+    if (session === undefined || feeds === undefined || association?.session !== session || association.start === undefined) return;
+    if (scope?.session !== session || scope.leave === undefined) return;
+    const decided = [...session.decisions, ...session.pending];
+    const roles = new Set(Object.keys(association.start.association.tyre).map(Number));
+    for (const d of decided) if (d.kind === 'association' && d.role.kind === 'tyre') roles.add(d.role.compound);
+    const late = sessionCompounds(session.view, session.key.playerCar).filter((code) => !roles.has(code));
+    if (late.length === 0) return;
+    this.#o.runSnapshot?.store.ensureFor({ trackId: session.trackId, teamIds: [], aiDriverIds: [], compounds: late });
+    for (const compound of late) feeds.commit(session.key.sessionUid, { kind: 'association', role: { kind: 'tyre', compound }, profile: `tyre:${compound}` });
+    const snapshots = this.#snapshotRun;
+    if (snapshots?.session !== session) return;
+    let inForce: string | null = null;
+    for (const d of decided) if (d.kind === 'snapshotChosen') inForce = d.snapshot;
+    snapshots.run.namedLate(late.map((code) => `tyre:${code}`), inForce);
   }
 
   /**

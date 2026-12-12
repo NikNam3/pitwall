@@ -248,6 +248,11 @@ export class SessionProcessor {
     return this.#runner.state.history.decisions;
   }
 
+  /** The decisions committed since the last frame, in order: the next frame carries them (C76). */
+  get pending(): readonly GivenDecision[] {
+    return this.#pending.list;
+  }
+
   /** The race's laps as the live state holds them now (the Session packet's `totalLaps`). */
   get totalLaps(): number {
     return this.#runner.state.session.totalLaps;
