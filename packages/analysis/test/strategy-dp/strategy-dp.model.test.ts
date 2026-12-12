@@ -1,9 +1,10 @@
 // `strategy-dp` on the point race model (simulator switch Task E; math §12: the DP uses point values; A12 a, B8, B14,
-// N7, R87, R90, A8): a lap is `lapFormulaMs` on the car's point values with ε at 0; a stop is `stopLapsMs` with the mean
+// N7, R87, R90): a lap is `lapFormulaMs` on the car's point values with ε at 0; a stop is `stopLapsMs` with the mean
 // stationary time of the car's role's mixture; a stint ends at `lapsToLimitFrom` on the worst corner; the fuel follows
 // the model's burn; an SC lap is the queued neutralised lap and a VSC lap `T · vscPaceFactor`, their wear and burn ×
-// the model's factors; a compound the model holds no values of is never fitted. Each expected time is summed here
-// from the one owner of each value, not from `support.ts`' brute force.
+// the model's factors; a set of a compound the model holds no values of is a caller's bug, never fitted around (the
+// user's ruling 2026-12-12; C3). Each expected time is summed here from the one owner of each value, not from
+// `support.ts`' brute force.
 import type { LapValues, NoiseCompound, StopTimeMixture } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import type { LapState } from '../../src/shared/lap-formula/index.ts';
@@ -285,19 +286,23 @@ describe('strategy-dp: the fuel follows the model\'s burn (A12 a)', () => {
   });
 });
 
-describe('strategy-dp: a compound the model holds no values of is never offered (review A8)', () => {
-  it('no plan, box-this-lap or continue fits it; the compound rule is met on another', () => {
-    const r = solveDp(dpInput({ totalLaps: 20, car: { compound: 'medium', degMsPerLap: 40, unknown: ['hard'] }, sets: { soft: 1, hard: 2 }, owesSecondCompound: true }));
-    expect(r.plans.length).toBeGreaterThan(0);
-    for (const plan of everyPlan(r)) expect(plan.stops.map((s) => s.compound), JSON.stringify(plan)).not.toContain('hard');
-    expect(r.plans.map((p) => sequenceOf(p.stops))).toContain('soft');
+// Ported in simulator switch Task TU2 (the user's ruling 2026-12-12, answer (a); C3, C82): the "never offered" rule
+// (review A8) is deleted. A type the race model holds no values for is missing data: `dp-input` plans no car holding a
+// set of one (`notPlannedWhy`: `unknown('notReceived')`), so a DP input with such a set is a caller's bug and throws
+// (C3: exception = bug), never a plan fitted around it.
+describe('strategy-dp: a set of a compound the model holds no values of is a caller\'s bug (user ruling 2026-12-12; C3)', () => {
+  it('a set to stop onto: solveDp throws', () => {
+    const input = dpInput({ totalLaps: 20, car: { compound: 'medium', degMsPerLap: 40, unknown: ['hard'] }, sets: { soft: 1, hard: 2 }, owesSecondCompound: true });
+    expect(() => solveDp(input)).toThrow();
   });
 
-  it('a free start never starts on it', () => {
-    const r = solveDp(dpInput({ startCompound: null, totalLaps: 20, car: { degMsPerLap: 40, unknown: ['hard'] }, lap: { ...LAP, compoundOffsetMs: { soft: 0, medium: 0, hard: -2_000, inter: 0, wet: 0 } }, sets: { medium: 1, hard: 2 } }));
-    for (const plan of everyPlan(r)) {
-      expect(plan.startCompound, JSON.stringify(plan)).not.toBe('hard');
-      expect(plan.stops.map((s) => s.compound), JSON.stringify(plan)).not.toContain('hard');
-    }
+  it('a free start with a set of it: solveDp throws', () => {
+    const input = dpInput({ startCompound: null, totalLaps: 20, car: { degMsPerLap: 40, unknown: ['hard'] }, sets: { medium: 1, hard: 2 } });
+    expect(() => solveDp(input)).toThrow();
+  });
+
+  it('no set of it: the missing values change nothing', () => {
+    const spec = (unknown: NoiseCompound[]): DpSpec => ({ totalLaps: 20, car: { compound: 'medium', degMsPerLap: 40, unknown }, sets: { soft: 1, medium: 1 }, owesSecondCompound: true });
+    expect(solveDp(dpInput(spec(['hard'])))).toEqual(solveDp(dpInput(spec([]))));
   });
 });

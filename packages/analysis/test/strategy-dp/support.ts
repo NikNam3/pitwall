@@ -41,7 +41,8 @@
 //   corner shares the car's on c, R90 A19 b); a wear rate of 0 or a limit of `Infinity`: no limit. A play that would
 //   start a lap on a set past its laps is infeasible (the flag ends the race: a set may reach the flag on its last
 //   allowed lap). So a car at or past the limit boxes at the end of `fromLap` in every play.
-// - A compound whose values the car's model does not hold (`lap[c]` `null`, review A8) is never fitted.
+// - A set of a compound whose values the car's model does not hold (`lap[c]` `null`) is a caller's bug: `dp-input`
+//   plans no such car (the user's ruling 2026-12-12; C3), so the brute force never meets one.
 // - Neutralisations: a green lap n may start an SC with chance `byLap` of lap n, else a VSC with `vscByLap`'s (the two
 //   exclusive), lasting d laps with chance `scDur[d − 1]` (`vscDur`); laps n … n + d − 1 are neutralised. None starts on
 //   the lap after a neutralisation's last lap. With `active`, lap `fromLap` is neutralised by it and its last lap is
@@ -174,7 +175,7 @@ export type CarSpec = {
   lap?: Partial<LapValues>;
   /** Its imperfection (R91; the DP reads none of it); a quiet car's by default. */
   imperfection?: Partial<CarModel['imperfection']>;
-  /** Compounds the model holds no values of (`lap` and `wear` `null`, review A8). */
+  /** Compounds the model holds no values of (`lap` and `wear` `null`): a set of one is a caller's bug (C3). */
   unknown?: readonly NoiseCompound[];
   /** Its standing start's values (R82); every value 0 by default. */
   start?: Partial<RaceStartValues>;
@@ -469,9 +470,6 @@ const startCar = (input: DpInput): Car => ({
 
 const fittedSet = (compound: NoiseCompound, fuelKg: number): Car => ({ compound, onSet: 0, stint: 0, fitted: false, outLap: true, wearPct: 0, fuelKg });
 
-/** Whether the car's model offers `compound` (review A8). */
-const offered = (input: DpInput, compound: NoiseCompound): boolean => carOf(input).lap[compound] !== null;
-
 /** Whether `stops` meet the compound rule for a car that starts on `start`. */
 export function meetsRule(input: DpInput, stops: readonly { compound: NoiseCompound }[]): boolean {
   return !input.owesSecondCompound || stops.some((s) => DRY.includes(s.compound) && s.compound !== input.carParams.compound);
@@ -516,7 +514,7 @@ export function raceTimeMs(input: DpInput, stops: readonly { lap: number; compou
   return total;
 }
 
-/** Every list of stops (≤ `maxStops`, within the sets, onto offered compounds) from `fromLap`, as `raceTimeMs` takes it. */
+/** Every list of stops (≤ `maxStops`, within the sets) from `fromLap`, as `raceTimeMs` takes it. */
 export function everyStopList(input: DpInput, maxStops = MAX_STOPS): { lap: number; compound: NoiseCompound }[][] {
   const out: { lap: number; compound: NoiseCompound }[][] = [];
   const sets = { ...input.sets };
@@ -525,7 +523,7 @@ export function everyStopList(input: DpInput, maxStops = MAX_STOPS): { lap: numb
     if (acc.length === maxStops) return;
     for (let lap = from; lap < input.totalLaps; lap++) {
       for (const compound of NOISE_COMPOUNDS) {
-        if (sets[compound] <= 0 || !offered(input, compound)) continue;
+        if (sets[compound] <= 0) continue;
         sets[compound]--;
         acc.push({ lap, compound });
         walk(lap + 1, acc);
@@ -604,7 +602,7 @@ function expectedMs(input: DpInput, o: { sequence?: readonly NoiseCompound[]; ro
     if (forced !== 'stay' && lap < input.totalLaps && stops.length < MAX_STOPS) {
       const choices = o.sequence !== undefined ? (o.sequence[stops.length] === undefined ? [] : [o.sequence[stops.length]!]) : NOISE_COMPOUNDS;
       for (const compound of choices) {
-        if (sets[compound] <= 0 || !offered(input, compound)) continue;
+        if (sets[compound] <= 0) continue;
         sets[compound]--;
         stops.push(compound);
         const v = stopMs(input, lap, neutral, compound) + fromLapStart(lap + 1, fittedSet(compound, after.fuelKg), stops, next, endsHere);
@@ -625,7 +623,7 @@ function expectedMs(input: DpInput, o: { sequence?: readonly NoiseCompound[]; ro
   return v;
 }
 
-/** Every compound sequence of at most `MAX_STOPS` stops within the sets, onto offered compounds. */
+/** Every compound sequence of at most `MAX_STOPS` stops within the sets. */
 export function everySequence(input: DpInput): NoiseCompound[][] {
   const out: NoiseCompound[][] = [];
   const sets = { ...input.sets };
@@ -633,7 +631,7 @@ export function everySequence(input: DpInput): NoiseCompound[][] {
     out.push([...acc]);
     if (acc.length === MAX_STOPS) return;
     for (const c of NOISE_COMPOUNDS) {
-      if (sets[c] <= 0 || !offered(input, c)) continue;
+      if (sets[c] <= 0) continue;
       sets[c]--;
       acc.push(c);
       walk(acc);
@@ -671,8 +669,8 @@ export function fixedStart(input: DpInput, compound: NoiseCompound): DpInput {
   };
 }
 
-/** The compounds a free start may start on: those with a set left whose values the model holds. */
-export const startCompounds = (input: DpInput): NoiseCompound[] => NOISE_COMPOUNDS.filter((c) => input.sets[c] >= 1 && offered(input, c));
+/** The compounds a free start may start on: those with a set left. */
+export const startCompounds = (input: DpInput): NoiseCompound[] => NOISE_COMPOUNDS.filter((c) => input.sets[c] >= 1);
 
 /** The plans of a result by their sequence key (of one world's plans). */
 export const plansBySequence = (plans: readonly DpPlan[]): Map<string, DpPlan> => new Map(plans.map((p) => [sequenceOf(p.stops), p]));
