@@ -4,7 +4,9 @@
 // rebuilds every case frame's as-of view and outputs (`caseFrames`: the round outputs once per input, per frame the rest
 // of the refined values and the forecast units, `runAsOf`), builds the starting point there (`forecast-field`; the
 // forecast tables' policies are the rivals' plain policies on it), runs the plain forecast (`raceForecast`) and scores
-// it against what happened. No state between runs (C31).
+// it against what happened. A case whose forecast needs values of a tyre type the race model holds none of
+// (`needsMissingValues`) is `unknown('notReceived')`, not scored (the user's ruling 2026-12-12; C3). No state between
+// runs (C31).
 import { carDriverSpans } from '@pitwall/domain';
 import type {
   CarId,
@@ -48,7 +50,7 @@ import { mcSettingsFrom } from '../shared/strategy-input/settings.ts';
 import { FORECAST_SCORE_CONFIG } from './config.ts';
 import { crpsSummary, rankedProbabilityScore } from './crps.ts';
 import { actualStops, naturalExperiments, type Case, type ForecastScoreConfig } from './experiments.ts';
-import { forecastCases, forecastPolicies, HORIZONS, type ForecastCase, type Horizon } from './forecasts.ts';
+import { forecastCases, forecastPolicies, HORIZONS, needsMissingValues, type ForecastCase, type Horizon } from './forecasts.ts';
 import { raceLaps } from './laps.ts';
 import { breakdownRows, coverageRows, pitRow, scored, scoreTable, slicer, summary } from './tables.ts';
 
@@ -280,6 +282,8 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
     const { start } = buildAt(c.predictFrame, c.predictAt);
     if (!start.known) return undefined;
     const sp = start.value;
+    // every car on its actual stops: a stop onto a type without values is `unknown('notReceived')`, not scored (C3)
+    if (needsMissingValues(sp, c.policy, () => false)) return undefined;
     const result = raceForecast(sp, c.policy, scenarioFrom(c.predictFrame, sp.lapsTotal), rng, { trace: true, toLap: c.targetLap });
     const entry = traceAt(result.trace, c.targetLap);
     const car = c.carId;
@@ -327,6 +331,9 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
       const actual = actualStops(history, race, first.predictFrame, sp.cars);
       for (const car of ours) if (car < sp.cars) policies[car] = actual[car] as Policy;
     }
+    // the rivals on their plain policies, our cars on their actual stops: a forecast needing a type without values is
+    // `unknown('notReceived')`, its cases not scored (the user's ruling 2026-12-12; C3)
+    if (needsMissingValues(sp, policies, (k) => !ours.includes(k as CarId))) continue;
     const toLap = lap + Math.max(...cases.map((c) => c.horizon));
     const result = raceForecast(sp, policies, { id: 0, plain: true, neutralisations: [] }, rng, { trace: true, toLap });
     for (const c of cases) {
@@ -369,6 +376,9 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
       const actual = actualStops(history, race, first.predictFrame, sp.cars);
       for (const car of ours) if (car < sp.cars) policies[car] = actual[car] as Policy;
     }
+    // the cars with sets on their plans (`fieldPositions`), every other one drawn as a rival: a run needing a type
+    // without values is `unknown('notReceived')`, its cases not scored (the user's ruling 2026-12-12; C3)
+    if (needsMissingValues(sp, policies, (k) => sp.sets[k as CarId] === undefined)) continue;
     const plans: FieldInput['plans'] = {};
     policies.forEach((p, car) => (plans[car as CarId] = p));
     const n = Math.max(0, sp.lapsTotal - sp.lap + 1);

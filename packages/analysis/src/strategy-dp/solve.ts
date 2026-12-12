@@ -4,7 +4,7 @@
 // A free start (`startCompound` `null`, SP4.3d spec §7.2) is solved once per start compound with a set left
 // (`freeStarts`), each on a new set of it (`solveWorld`'s `start`); its start node is the best over them.
 import { NOISE_COMPOUNDS, type NoiseCompound } from '@pitwall/domain';
-import { adaptiveGraph, feasibleSequences, greenPath, layoutOf, nodeAt, offered, planGraph, plansOf, solveGraph, valueAtStart, worldOf, type DpNode, type GraphSolution, type Layout, type Play } from './state.ts';
+import { adaptiveGraph, assertSetsHeld, feasibleSequences, greenPath, layoutOf, nodeAt, planGraph, plansOf, solveGraph, valueAtStart, worldOf, type DpNode, type GraphSolution, type Layout, type Play } from './state.ts';
 import type { DpInput, DpPlan, DpResult, DpTable } from './types.ts';
 
 /** One world's solve: the plan graph and the adaptive graph, solved together. */
@@ -36,11 +36,8 @@ function aloneIn(input: DpInput, w: number): DpInput {
   return { ...input, worlds: [{ ...world, weight: 1 }] };
 }
 
-/**
- * The compounds a free start may start on: those with a new set left whose values the car's model holds (review A8;
- * none for a car on its tyres).
- */
-export const freeStarts = (input: DpInput): NoiseCompound[] => (input.startCompound === null ? NOISE_COMPOUNDS.filter((c) => input.sets[c] >= 1 && offered(input, c)) : []);
+/** The compounds a free start may start on: those with a new set left (none for a car on its tyres). */
+export const freeStarts = (input: DpInput): NoiseCompound[] => (input.startCompound === null ? NOISE_COMPOUNDS.filter((c) => input.sets[c] >= 1) : []);
 
 /**
  * A free start fixed on a new set of `compound`: the car on it at age 0 and wear 0 (so its stint limit is a new set's),
@@ -57,10 +54,11 @@ function fixedOn(input: DpInput, compound: NoiseCompound): DpInput {
 
 /**
  * Solves world `w` of `input` once: every plan's and the closed-loop play's values and decisions. On a free start
- * `start` names the compound it starts on (one of `freeStarts`); for a car on its tyres it is left out. Any other call
- * is a caller's bug (C3).
+ * `start` names the compound it starts on (one of `freeStarts`); for a car on its tyres it is left out. Any other call,
+ * or a set of a compound the car's model holds no values of (`assertSetsHeld`), is a caller's bug (C3).
  */
 export function solveWorld(input: DpInput, w: number, start?: NoiseCompound): DpSolution {
+  assertSetsHeld(input);
   if (input.startCompound === null) {
     if (start === undefined || input.sets[start] < 1) throw new Error(`strategy-dp: a free start solved on ${start ?? 'no compound'}, not one with a set left`);
   } else if (start !== undefined) throw new Error(`strategy-dp: car ${input.car} is on its tyres, not on a free start`);
