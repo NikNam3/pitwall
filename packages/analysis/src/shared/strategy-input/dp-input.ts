@@ -7,8 +7,8 @@
 // Carlo input passes. Pure (C2).
 import { NOISE_COMPOUNDS, type CarId, type NoiseCompound, type Policy, type RaceHazard, type Scenario, type StartingPoint } from '@pitwall/domain';
 import { createRng, type Rng } from '@pitwall/engine/readers';
-import { raceForecast, rejoinOnRoad, startLapOf } from '../../race-forecast/index.ts';
-import { rivalPlainPolicy, type McInput, type Reactions } from '../../race-monte-carlo/index.ts';
+import { hasCompoundValues, raceForecast, rejoinOnRoad, startLapOf } from '../../race-forecast/index.ts';
+import { rivalCompounds, rivalPlainPolicy, type McInput, type Reactions } from '../../race-monte-carlo/index.ts';
 import { rejoinLossMs } from '../../stop-cost/index.ts';
 import { heaviest, reactionTable, solveWorld, STRATEGY_DP_CONFIG, type DpInput, type DpSolution, type DpWorld, type ReactionTable } from '../../strategy-dp/index.ts';
 import { weatherPath, weatherWorlds, type WeatherLap, type WeatherWorld } from '../../weather-paths/index.ts';
@@ -21,12 +21,30 @@ type Hazard = McInput['hazard'];
 
 /**
  * Why the job does not plan car `car`, or `null` when it does: by the behaviour table, running, in the field, with its
- * sets and its race model known and a lap left to plan (C3: a car without a model is not planned, review A8).
+ * sets and its race model known and a lap left to plan (C3: a car without a model is not planned, review A8); and with
+ * the values of every compound its plans and its forecast may need (`valuesMissing`).
  */
-export function notPlannedWhy(input: StrategyInput, start: StartingPoint, car: CarId): 'notApplicable' | 'insufficientData' | null {
+export function notPlannedWhy(input: StrategyInput, start: StartingPoint, car: CarId): 'notApplicable' | 'insufficientData' | 'notReceived' | null {
   const applicable = input.planned.includes(car) && car < start.cars && start.retired[car] !== 1 && startLapOf(start, car) <= start.lapsTotal;
   if (!applicable) return 'notApplicable';
-  return start.sets[car] === undefined || modelOf(start, car) === null ? 'insufficientData' : null;
+  if (start.sets[car] === undefined || modelOf(start, car) === null) return 'insufficientData';
+  return valuesMissing(start, car) ? 'notReceived' : null;
+}
+
+/**
+ * Whether car `car`'s plans or their forecast need values of a tyre type the race model holds none of (no tyre role
+ * names it yet; the user's ruling 2026-12-12, answer (a); C3): a set of it the car holds (the best plan might use it),
+ * or a compound any other car may fit as a rival (`rivalCompounds`: our other car is one wherever a call models it like
+ * a rival). Holding a set is the sets' fact; this checks values only, and its answer is `unknown('notReceived')`.
+ */
+function valuesMissing(start: StartingPoint, car: CarId): boolean {
+  const model = start.model;
+  if ((start.sets[car] ?? []).some((s) => !hasCompoundValues(model, car, s.compound))) return true;
+  for (let k = 0; k < start.cars; k++) {
+    if (k === car) continue;
+    if (rivalCompounds(start, k).some((c) => !hasCompoundValues(model, k, c))) return true;
+  }
+  return false;
 }
 
 /** Car `car`'s point model in the starting point, `null` where it holds none. */

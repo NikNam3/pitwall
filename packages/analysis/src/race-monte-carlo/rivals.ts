@@ -1,11 +1,12 @@
 // The rivals of one scenario (SP4.3b spec §7.2, O8; ruling R23): each rival's stop drawn from its window
 // (`rival-stops` through the starting point, F3), and its reaction to an SC: a rival with a stop still ahead and tyres
 // at least `aMin` laps old boxes with chance `q` (one draw per SC, at its first lap it qualifies), never under a VSC.
-// The one source of a rival's next compound and of whether a stop lies ahead (4.3b2 preconditions).
+// The one source of a rival's next compound and of whether a stop lies ahead (4.3b2 preconditions), and of every
+// compound a rival may fit (`rivalCompounds`).
 import { NOISE_COMPOUNDS, tyreTypeOf, type NoiseCompound, type Policy, type Scenario, type StartingPoint, type TyreType } from '@pitwall/domain';
 import { typeTermMs } from '../lap-model/index.ts';
 import { streamKey, uniform, type Draws } from '../race-forecast/draws.ts';
-import { holdsCompound } from '../race-forecast/field.ts';
+import { WETNESS_MAX_MS } from '../weather-paths/index.ts';
 import { MC_PURPOSE } from './constants.ts';
 import type { RivalRules } from './types.ts';
 import type { WeatherLap } from './weather.ts';
@@ -16,25 +17,13 @@ export function hasStopAhead(start: StartingPoint, k: number): boolean {
 }
 
 const OTHER_DRY: Record<NoiseCompound, NoiseCompound> = { soft: 'medium', medium: 'hard', hard: 'medium', inter: 'medium', wet: 'medium' };
-const DRY: readonly NoiseCompound[] = ['soft', 'medium', 'hard'];
 
-/**
- * Whether car slot `k`'s race model holds `compound` (`holdsCompound`, review A8): a compound it holds no values of is
- * never offered (C3). A starting point without a model, or a slot without one, holds every compound (nothing to read).
- */
-function holds(start: StartingPoint, k: number, compound: NoiseCompound): boolean {
-  return start.model?.cars[k] == null || holdsCompound(start.model, k, compound);
-}
-
-/**
- * The likeliest compound of `odds` car slot `k` holds values of (the first in `NOISE_COMPOUNDS` order on a tie); none
- * without a positive one: a compound without values is passed over as one without a chance.
- */
-function likeliest(start: StartingPoint, k: number, odds: Partial<Record<NoiseCompound, number>>): NoiseCompound | null {
+/** The likeliest compound of `odds` (the first in `NOISE_COMPOUNDS` order on a tie); none without a positive one. */
+function likeliest(odds: Partial<Record<NoiseCompound, number>>): NoiseCompound | null {
   let best: NoiseCompound | null = null;
   for (const c of NOISE_COMPOUNDS) {
     const p = odds[c];
-    if (p !== undefined && p > 0 && holds(start, k, c) && (best === null || p > (odds[best] as number))) best = c;
+    if (p !== undefined && p > 0 && (best === null || p > (odds[best] as number))) best = c;
   }
   return best;
 }
@@ -42,17 +31,16 @@ function likeliest(start: StartingPoint, k: number, odds: Partial<Record<NoiseCo
 /**
  * The compound car slot `k` fits at its next stop; `null` without a stop ahead. Its likeliest compound by
  * `rival-stops`' odds (`nextOdds`, SP4.3c O9); without odds the compound rule's: a car owing the second dry compound
- * (`owesStop`, C43) fits a dry compound other than its own (`OTHER_DRY`'s first, else the others in order), else it keeps
- * its own type. Only compounds its race model holds values of (review A8); `null` where the rule leaves none.
+ * (`owesStop`, C43) fits `OTHER_DRY`'s, else it keeps its own type. Decided without the race model's values (the user's
+ * ruling 2026-12-12; C3): a compound without values is missing data, never "no chance" (`rivalCompounds`).
  */
 export function rivalNextCompound(start: StartingPoint, k: number): NoiseCompound | null {
   if (!hasStopAhead(start, k)) return null;
   const odds = start.nextOdds[k];
-  const byOdds = odds === null || odds === undefined ? null : likeliest(start, k, odds);
+  const byOdds = odds === null || odds === undefined ? null : likeliest(odds);
   if (byOdds !== null) return byOdds;
   const own = NOISE_COMPOUNDS[start.compound[k] ?? 1] ?? 'medium';
-  const candidates = start.owesStop[k] === 1 ? [OTHER_DRY[own], ...DRY.filter((c) => c !== own && c !== OTHER_DRY[own])] : [own];
-  return candidates.find((c) => holds(start, k, c)) ?? null;
+  return start.owesStop[k] === 1 ? OTHER_DRY[own] : own;
 }
 
 /** The domain's `tyreTypeOf`, bound once: the per-lap loops read it without a module lookup per call. */
@@ -61,18 +49,84 @@ const typeOf = tyreTypeOf;
 const SWITCH_COMPOUND: Record<TyreType, NoiseCompound> = { slick: 'medium', inter: 'inter', wet: 'wet' };
 const SWITCH_TYPES: readonly TyreType[] = ['slick', 'inter', 'wet'];
 
-/**
- * The compound car slot `k` fits when it switches to `type`: `SWITCH_COMPOUND`'s, else the first compound of that type
- * (`NOISE_COMPOUNDS` order) its race model holds values of; `null` where it holds none (review A8: no switch onto it).
- */
-function switchCompound(start: StartingPoint, k: number, type: TyreType): NoiseCompound | null {
-  const preferred = SWITCH_COMPOUND[type];
-  if (holds(start, k, preferred)) return preferred;
-  return NOISE_COMPOUNDS.find((c) => typeOf(c) === type && holds(start, k, c)) ?? null;
-}
-
 /** A compound's lap time at wetness `w` against the others: the lap model's compound and wetness term (O4). */
 const typeMs = typeTermMs;
+
+/**
+ * The wetness range the scenarios' weather can reach (`weather-paths`' path): none without a forecast (no lap-model
+ * switch is made, `drawWeather`); else from dry up to the starting point's wetness, and up to the heavy-rain level
+ * where any lap of the forecast gives rain a chance (any lap: an approximate forecast is read laps early or late).
+ */
+function reachableWetness(start: StartingPoint): { lo: number; hi: number } | null {
+  if (!start.weather.known) return null;
+  const now = start.wetness.wetnessMs;
+  const rain = start.weather.value.byLap.some((l) => l.rainPct > 0);
+  return { lo: 0, hi: rain ? Math.max(now, WETNESS_MAX_MS) : Math.max(0, now) };
+}
+
+/**
+ * Whether the weather can make type `type`'s switch compound the faster one (`rivalPlan`'s lap-model switch): at some
+ * wetness in `range` its lap time (`typeMs`, linear in the wetness) is below every other type's switch compound's.
+ */
+function canBeFastest(start: StartingPoint, type: TyreType, range: { lo: number; hi: number }): boolean {
+  const p = start.lapModel;
+  const c = SWITCH_COMPOUND[type];
+  let lo = range.lo;
+  let hi = range.hi;
+  let open = false;
+  for (const other of SWITCH_TYPES) {
+    if (other === type) continue;
+    const o = SWITCH_COMPOUND[other];
+    // typeMs(c, w) − typeMs(o, w) = slope · w + offset < 0
+    const slope = typeMs(p, c, 1) - typeMs(p, c, 0) - (typeMs(p, o, 1) - typeMs(p, o, 0));
+    const offset = typeMs(p, c, 0) - typeMs(p, o, 0);
+    if (slope === 0) {
+      if (offset >= 0) return false;
+      continue;
+    }
+    const at = -offset / slope;
+    if (slope > 0 && at <= hi) {
+      hi = at;
+      open = true;
+    } else if (slope < 0 && at >= lo) {
+      lo = at;
+      open = true;
+    }
+  }
+  return open ? lo < hi : lo <= hi;
+}
+
+/**
+ * Every compound car slot `k` may fit as a rival in any scenario of a run (the Monte Carlo's or a plain road's), its
+ * race model's values or not (the user's ruling 2026-12-12; supervisor rulings Q1 a, Q2 a; C3): with a stop ahead, every
+ * compound its next-compound odds give a chance above 0, else the compound rule's (`rivalNextCompound`); the game's
+ * switch (`typeSwitch`); each type the weather can make the faster one (`rivalPlan`'s lap-model switch); on a grid
+ * start, every start option with a chance above 0. A retired car fits none. Whatever needs values of one the race model
+ * lacks is `unknown('notReceived')`, its caller's check.
+ */
+export function rivalCompounds(start: StartingPoint, k: number): NoiseCompound[] {
+  if (start.retired[k] === 1) return [];
+  const out = new Set<NoiseCompound>();
+  // a grid start's drawn option sets the rival's window: a stop ahead on any option counts
+  const options = start.start?.odds[k] ?? null;
+  const drawn = start.start?.freeCompound[k] === 1 ? null : options;
+  for (const o of drawn ?? []) if (o.p > 0) out.add(o.compound);
+  const stopAhead = hasStopAhead(start, k) || (drawn ?? []).some((o) => o.p > 0 && o.stopLow < start.lapsTotal);
+  if (stopAhead) {
+    const odds = start.nextOdds[k];
+    const byOdds = odds === null || odds === undefined ? [] : NOISE_COMPOUNDS.filter((c) => (odds[c] ?? 0) > 0);
+    if (byOdds.length > 0) for (const c of byOdds) out.add(c);
+    else {
+      const owns = drawn === null ? [NOISE_COMPOUNDS[start.compound[k] ?? 1] ?? 'medium'] : drawn.filter((o) => o.p > 0).map((o) => o.compound);
+      for (const own of owns) out.add(start.owesStop[k] === 1 ? OTHER_DRY[own] : own);
+    }
+  }
+  const delta = start.typeSwitch[k] ?? null;
+  if (delta !== null && delta.lap < start.lapsTotal) out.add(SWITCH_COMPOUND[delta.to]);
+  const range = reachableWetness(start);
+  if (range !== null) for (const t of SWITCH_TYPES) if (canBeFastest(start, t, range)) out.add(SWITCH_COMPOUND[t]);
+  return [...out];
+}
 
 /**
  * Car slot `k`'s stops in one scenario (spec §7.2, O8): its dry stop at the end of lap `dryLap` (-1: none), and its
@@ -81,22 +135,21 @@ const typeMs = typeTermMs;
  * first lap L whose wetness makes its type slower than another type (offset and wetness term), it boxes at the end of
  * lap L + `reactionLaps` for the fastest type at L, or at the end of the first lap of L … L + `reactionLaps` an SC is out
  * on; boxing for its dry stop meanwhile, it switches there. A dry stop after a switch is not made (the switch fitted
- * fresh tyres). Only onto compounds its race model holds values of (review A8, `switchCompound`): the game's switch onto
- * a type it holds none of is passed over, and the lap model then decides among the types it holds.
+ * fresh tyres). Each type's compound is `SWITCH_COMPOUND`'s, whatever the race model holds values of (the user's ruling
+ * 2026-12-12; Q1 a): `rivalCompounds` names it, so a run needing one the model lacks is `unknown('notReceived')`.
  */
 export function rivalPlan(start: StartingPoint, k: number, dryLap: number, weather: readonly WeatherLap[] | null, neutralisations: Scenario['neutralisations'], reactionLaps: number): Policy {
   const dryCompound = rivalNextCompound(start, k);
   const dry = dryLap === -1 || dryCompound === null ? null : { lap: dryLap, compound: dryCompound };
   const delta = start.retired[k] === 1 ? null : (start.typeSwitch[k] ?? null);
-  const deltaTo = delta === null ? null : switchCompound(start, k, delta.to);
-  if (delta !== null && deltaTo !== null && delta.lap < start.lapsTotal) {
-    const to = { lap: delta.lap, compound: deltaTo };
+  if (delta !== null && delta.lap < start.lapsTotal) {
+    const to = { lap: delta.lap, compound: SWITCH_COMPOUND[delta.to] };
     return { stops: dry !== null && dry.lap < delta.lap ? [dry, to] : [to] };
   }
   if (weather === null || start.retired[k] === 1) return { stops: dry === null ? [] : [dry] };
   const model = start.lapModel;
   const scOut = (lap: number): boolean => neutralisations.some((n) => n.kind === 'sc' && n.fromLap <= lap && lap <= n.toLap);
-  const switchTo = SWITCH_TYPES.flatMap((t) => switchCompound(start, k, t) ?? []);
+  const switchTo = SWITCH_TYPES.map((t) => SWITCH_COMPOUND[t]);
   const stops: Policy['stops'] = [];
   let current: NoiseCompound = NOISE_COMPOUNDS[start.compound[k] ?? 1] ?? 'medium';
   let switched = false;
