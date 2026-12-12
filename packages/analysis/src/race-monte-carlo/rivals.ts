@@ -6,7 +6,7 @@
 import { NOISE_COMPOUNDS, tyreTypeOf, type NoiseCompound, type Policy, type Scenario, type StartingPoint, type TyreType } from '@pitwall/domain';
 import { typeTermMs } from '../lap-model/index.ts';
 import { streamKey, uniform, type Draws } from '../race-forecast/draws.ts';
-import { WETNESS_MAX_MS } from '../weather-paths/index.ts';
+import { reachableWetness } from '../weather-paths/index.ts';
 import { MC_PURPOSE } from './constants.ts';
 import type { RivalRules } from './types.ts';
 import type { WeatherLap } from './weather.ts';
@@ -51,18 +51,6 @@ const SWITCH_TYPES: readonly TyreType[] = ['slick', 'inter', 'wet'];
 
 /** A compound's lap time at wetness `w` against the others: the lap model's compound and wetness term (O4). */
 const typeMs = typeTermMs;
-
-/**
- * The wetness range the scenarios' weather can reach (`weather-paths`' path): none without a forecast (no lap-model
- * switch is made, `drawWeather`); else from dry up to the starting point's wetness, and up to the heavy-rain level
- * where any lap of the forecast gives rain a chance (any lap: an approximate forecast is read laps early or late).
- */
-function reachableWetness(start: StartingPoint): { lo: number; hi: number } | null {
-  if (!start.weather.known) return null;
-  const now = start.wetness.wetnessMs;
-  const rain = start.weather.value.byLap.some((l) => l.rainPct > 0);
-  return { lo: 0, hi: rain ? Math.max(now, WETNESS_MAX_MS) : Math.max(0, now) };
-}
 
 /**
  * Whether the weather can make type `type`'s switch compound the faster one (`rivalPlan`'s lap-model switch): at some

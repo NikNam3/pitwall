@@ -25,6 +25,19 @@ function rainPctAt(byLap: readonly { lap: number; rainPct: number }[], lap: numb
 }
 
 /**
+ * The wetness range the scenarios' weather can reach (the paths `weatherPath` draws; C43, its one owner): none without a
+ * forecast (no lap-model switch is made, `drawWeather`); else from dry up to the starting point's wetness, and up to the
+ * heavy-rain level where any lap of the forecast gives rain a chance (any lap: an approximate forecast is read laps early
+ * or late). Read by `race-monte-carlo`'s rival compounds (Task TU).
+ */
+export function reachableWetness(start: StartingPoint): { lo: number; hi: number } | null {
+  if (!start.weather.known) return null;
+  const now = start.wetness.wetnessMs;
+  const rain = start.weather.value.byLap.some((l) => l.rainPct > 0);
+  return { lo: 0, hi: rain ? Math.max(now, WETNESS_MAX_MS) : Math.max(0, now) };
+}
+
+/**
  * The path of `u` (in [0, 1)), laps `start.lap` … `start.lapsTotal`: the forecast read `shiftLaps` laps later (an
  * approximate forecast's timing error, drawn by the caller; 0 for a perfect one). `null` without a forecast (the
  * starting point's wetness on every lap, no rain model, C3).
