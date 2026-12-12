@@ -25,6 +25,7 @@ import {
   TEAMMATE,
   TRACK,
   viewAt,
+  withNoneLeft,
   type ViewSpec,
 } from './support.ts';
 
@@ -240,7 +241,8 @@ describe('strategy: the job', () => {
 
     // a compound without a set left: no stop onto it, the car keeps its tyres
     calls.list = [];
-    const noHard = SETS.filter((s) => s.visualCompound !== 'hard');
+    // the hard set used, still listed (ported at Task TU3: a hard dropped from the list left the hard without a tyre role)
+    const noHard = withNoneLeft(SETS, 'hard');
     const onHard: Policy = { stops: [{ lap: lap + 4, compound: 'hard' }] };
     const b = rowsOf(planned({ sets: { [PLAYER]: noHard }, decisions: [{ kind: 'planCommitted', carId: PLAYER, policy: onHard }] }), PLAYER);
     expect(b.rows.filter((r) => r.committed).map((r) => r.infeasible)).toEqual(['noSetLeft']);

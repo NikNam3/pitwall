@@ -17,7 +17,7 @@ import { asOfNow, createRng, type AsOfView } from '@pitwall/engine/readers';
 import type { BuilderRace } from '../../../../test-support/builders/long-race.ts';
 import { PLANNING_JOB, runStrategy, type StrategyInput } from '../../src/strategy/index.ts';
 import { openSpan } from '../situated.ts';
-import { viewAtFrame, type ViewSpec } from './support.ts';
+import { OURS, SETS, viewAtFrame, withWetSets, type ViewSpec } from './support.ts';
 
 /** The sub-machines that run only in the race (C17): none of them has a span in a qualifying session. */
 const RACE_ONLY = new Set(['session-phase-race', 'race-control-race', 'car-activity-race', 'compound-rule', 'penalties']);
@@ -35,6 +35,13 @@ export const RACE_FORECAST: readonly ForecastSample[] = [0, 15, 30, 45, 60].map(
 /** The highest rain chance of `RACE_FORECAST`'s samples. */
 export const RACE_FORECAST_MAX_RAIN = 60;
 
+/**
+ * Our cars' sets at the qualifying's end by default: `SETS` with the inter and wet sets the game's TyreSets packet always
+ * lists (`withWetSets`; ported at Task TU3: `RACE_FORECAST`'s rain lets the weather reach a wet track, so a rival may
+ * switch to inters; without an inter set no inter values, and the plans read unknown('notReceived')).
+ */
+export const QUALIFYING_SETS: NonNullable<ViewSpec['sets']> =Object.fromEntries(OURS.map((c) => [c, withWetSets(SETS)]));
+
 export type QualifyingSpec = Pick<ViewSpec, 'sets' | 'config'> & {
   /** The race's laps as entered (`fixed.totalLaps`, C62d). */
   laps: number;
@@ -47,7 +54,7 @@ export type QualifyingSpec = Pick<ViewSpec, 'sets' | 'config'> & {
  * seen as a one-shot qualifying (see the header), `fixed.totalLaps` the race's entered laps.
  */
 export function qualifyingAsOf(race: BuilderRace, spec: QualifyingSpec): AsOfView {
-  const view = viewAtFrame(race, race.lastFrame, { ...(spec.sets !== undefined && { sets: spec.sets }), ...(spec.config !== undefined && { config: spec.config }) });
+  const view = viewAtFrame(race, race.lastFrame, { sets: spec.sets ?? QUALIFYING_SETS, ...(spec.config !== undefined && { config: spec.config }) });
   const now = asOfNow({ ...view, outputs: new Map() });
   const byMachine: Record<string, unknown[]> = {};
   for (const [machine, spans] of Object.entries(view.situation.byMachine)) if (!RACE_ONLY.has(machine) && machine !== 'weekend-phase') byMachine[machine] = [...spans];

@@ -40,7 +40,7 @@ import {
   LAPS,
   solved,
 } from './candidates-support.ts';
-import { json, once, PLAYER, RACE, SETS, stopIn, TEAMMATE, TEST_CAP, viewAt, withForecast } from './support.ts';
+import { json, once, PLAYER, RACE, SETS, stopIn, TEAMMATE, TEST_CAP, viewAt, withForecast, withWetSets } from './support.ts';
 
 /**
  * SP4.3e Task 4: a switch on `strategy-dp`'s `solveDp` (off by default: the real one). On, every plan of the result,
@@ -374,8 +374,11 @@ describe('strategy: the rain filter, never bypassed (SP4.3e Task 4)', () => {
     for (const c of cands) expect(usesWet(c.policy), `${c.source} ${c.rule ?? ''}: ${json(c.policy)}`).toBe(false);
     expect(bestPlanOf(start, CAR, allInter(), CONFIG), 'no best plan: nothing is allowed').toBeUndefined();
 
-    // the job: the car's entry unknown('insufficientData'), the car not planned
-    const view = withForecast(viewAt(RACE(), 3, { config: { maxScenarioPolicies: TEST_CAP } }), 1);
+    // the job: the car's entry unknown('insufficientData'), the car not planned. Our cars' sets hold the inter and wet
+    // sets the game's TyreSets packet always lists (ported at Task TU3: rain 1 % lets the weather reach a wet track, so
+    // a rival may switch to inters; without an inter set no inter values, and the entry read unknown('notReceived'))
+    const wetSets = withWetSets(SETS);
+    const view = withForecast(viewAt(RACE(), 3, { config: { maxScenarioPolicies: TEST_CAP }, sets: { [PLAYER]: wetSets, [TEAMMATE]: wetSets } }), 1);
     const input = prepareStrategy(view);
     expect(input.start.known, 'the precondition: a starting point').toBe(true);
     const sp = (input.start as Extract<typeof input.start, { known: true }>).value;

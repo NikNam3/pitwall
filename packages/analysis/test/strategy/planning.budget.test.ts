@@ -13,7 +13,13 @@ import { longRace } from '../../../../test-support/builders/long-race.ts';
 import { planningInputFrom } from '../../src/shared/strategy-input/index.ts';
 import { runStrategy, STRATEGY_CONFIG } from '../../src/strategy/index.ts';
 import { planningParts, qualifyingAsOf, type PreparedRound } from './planning-support.ts';
-import { LONG_RACE_OURS_SETS, OURS } from './support.ts';
+import { LONG_RACE_SETS, OURS, withWetSets } from './support.ts';
+
+/**
+ * Our cars' sets: the long race's with the inter and wet sets the game's TyreSets packet always lists (ported at Task
+ * TU3: `RACE_FORECAST`'s rain lets the weather reach a wet track; without an inter set the plans read unknown('notReceived')).
+ */
+const SETS_WITH_WET = Object.fromEntries(OURS.map((c) => [c, withWetSets(LONG_RACE_SETS)]));
 
 const LAPS = 70;
 /**
@@ -34,7 +40,7 @@ const SLOTS: Record<Slot, Policy> = {
 describe('planning budget (SP4.3d2 Task 9)', () => {
   it('6: budget: five slots per car, each car\'s part within the strategy job\'s 7 s on the long-race builder', () => {
     const cap = STRATEGY_CONFIG.defaults.maxScenarioPolicies;
-    const asOf = qualifyingAsOf(longRace(), { laps: LAPS, sets: LONG_RACE_OURS_SETS, config: { maxScenarioPolicies: cap } });
+    const asOf = qualifyingAsOf(longRace(), { laps: LAPS, sets: SETS_WITH_WET, config: { maxScenarioPolicies: cap } });
     const prepared = Object.fromEntries(OURS.map((car) => [car, { saved: { ...SLOTS }, active: 'A' }])) as PreparedRound;
     const input = structuredClone(planningInputFrom(asOf, { laps: LAPS, race: { laps: LAPS, raceLength: 'unknown', sets: 'carried', conditions: IMPORTED }, prepared }));
     expect(input.start.known, input.start.known ? '' : input.start.reason).toBe(true);
