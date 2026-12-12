@@ -25,7 +25,8 @@ import type { BuilderRace } from '../builders/long-race.ts';
 import type { GeneratorParams } from './types.ts';
 import { FRAME_MS, fuelAtStart, setOf, START_MS, type SimResult } from './simulate.ts';
 
-const ACTUAL: Record<NoiseCompound, ActualCompound> = { soft: 'C3', medium: 'C2', hard: 'C1', inter: 'inter', wet: 'wet' };
+/** The actual compound each visual one is in a generated race (its laps and stints). */
+export const ACTUAL: Record<NoiseCompound, ActualCompound> = { soft: 'C3', medium: 'C2', hard: 'C1', inter: 'inter', wet: 'wet' };
 /** The sector boundaries by mini-sector: segments 17 and 34 (about a third and two thirds of the lap). */
 const SECTOR_SEGMENTS = [17, 34] as const;
 

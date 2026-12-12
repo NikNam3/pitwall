@@ -26,6 +26,7 @@ import { FORECAST_SCORE_CONFIG } from '../../src/forecast-score/config.ts';
 import { prepareScore, type ScoreInput } from '../../src/forecast-score/job.ts';
 import { RACE_INTERACTION_CONFIG } from '../../src/race-interaction/config.ts';
 import { withGameSets } from '../tyre-model/support.ts';
+import { ACTUAL as GENERATED_ACTUAL } from '../../../../test-support/race-generator/record.ts';
 
 /**
  * The natural experiments' config: the defaults of `forecast-score` (1–5 laps, ±3 places, 6 s repair, 2 settle laps)
@@ -254,7 +255,19 @@ export const generated = (params: GeneratorParams = SMALL, seed = 1): BuilderRac
 export function viewOf(race: BuilderRace, frame: FrameNumber = race.lastFrame): EngineView {
   const view = race.viewAt(frame);
   const live = { ...view.live, session: { ...view.live.session, trackId: TRACK_ID } };
-  return withDeclaredProfiles(withGameSets({ ...view, live, history: withAppendFrames(view.history), track: TRACK }));
+  return withDeclaredProfiles(withGeneratedCompounds(withGameSets({ ...view, live, history: withAppendFrames(view.history), track: TRACK })));
+}
+
+/**
+ * The game sets' actual compounds as the generated race's own laps run them (TU2 ruling Q1 a): `withGameSets` writes
+ * tyre-model's mapping (hard C2), the generator's laps run the hard as C1; a real session's sets and laps agree.
+ */
+function withGeneratedCompounds(view: EngineView): EngineView {
+  const remap = <S extends { visualCompound: string; actualCompound: unknown }>(s: S): S =>
+    s.visualCompound in GENERATED_ACTUAL ? { ...s, actualCompound: GENERATED_ACTUAL[s.visualCompound as keyof typeof GENERATED_ACTUAL] } : s;
+  const laps = view.history.laps.map((l) => (l.tyreSets.known ? { ...l, tyreSets: { ...l.tyreSets, value: l.tyreSets.value.map(remap) } } : l));
+  const cars = view.live.cars.map((c) => (c.tyres.sets.known ? { ...c, tyres: { ...c.tyres, sets: { ...c.tyres.sets, value: { ...c.tyres.sets.value, sets: c.tyres.sets.value.sets.map(remap) } } } } : c));
+  return { ...view, history: { ...view.history, laps } as EngineView['history'], live: { ...view.live, cars } as EngineView['live'] };
 }
 
 /** The job's input after `frame`, structured-cloned as the worker receives it (C51). */
