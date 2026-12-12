@@ -8,6 +8,7 @@ import type { EntryKey, ProfileId, SessionRef } from '@pitwall/domain';
 import type { ReadValue } from '@pitwall/engine/readers';
 import { gridOf, keysOf, logSumExpOf, momentsOf, resolvedOf, tauPriorOf, type GroupFit, type MemberFit } from '../incident-rates/pooling.ts';
 import { perSessionPooled } from '../shared/estimation/per-session.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 import { profileTaus } from '../shared/estimation/profile-taus.ts';
 import { logNormal } from '../shared/estimation/quadrature.ts';
 import { tMarginal, tShrink } from '../shared/estimation/student.ts';
@@ -79,14 +80,14 @@ export function fitGroup(key: EntryKey, population: ProfileId, members: readonly
   }
   const mu = momentsOf(ms, muMarg);
   const tb = tbFixed ? { mean: tb0.value, sd: tb0.total } : momentsOf(bs, tbMarg, Math.exp);
-  // 4. each profile's value pulled toward the population's (R65); own with it fixed, its sensitivity a secant at μ's spread
-  const step = Math.max(mu.sd, 1e-9 * Math.abs(mu.mean), 1e-9);
+  // 4. each profile's value pulled toward the population's (R65); own with it fixed, its sensitivity the §8.1 secant
+  // over μ's own spread (the one helper, R18)
   const fits = new Map<ProfileId, MemberFit>();
   members.forEach((m, n) => {
     if (m.id === population) return;
     const o = owns[n] as Centre;
     const at = tShrink(o, { mean: mu.mean, tauBetween: tb.mean }, nu);
-    const sensitivity = (tShrink(o, { mean: mu.mean + step, tauBetween: tb.mean }, nu).value - tShrink(o, { mean: mu.mean - step, tauBetween: tb.mean }, nu).value) / (2 * step);
+    const sensitivity = secantOf((by) => tShrink(o, { mean: mu.mean + by, tauBetween: tb.mean }, nu).value, mu.mean, mu.sd, key, at.value);
     fits.set(m.id, {
       value: { value: at.value, own: at.sd, total: Math.hypot(at.sd, sensitivity * mu.sd), sensitivity },
       tau: taus.byProfile[m.id] as MemberFit['tau'],

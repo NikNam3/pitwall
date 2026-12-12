@@ -62,6 +62,7 @@ import {
 } from '../shared/estimation/index.ts';
 import { stopStretches } from '../shared/pit-stretch/index.ts';
 import { exitBoundariesOf, pitExitsOf } from '../shared/pit-stretch/exit-boundary.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 import { stopClasses, stopCondition, type StopCondition } from '../shared/slices/index.ts';
 import { PIT_LOSS_BEHAVIOUR } from './behaviour.ts';
 import { fileLayerOf } from './file-layer.ts';
@@ -248,8 +249,8 @@ const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key
 
 const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
 
-/** A learned value an observation reads, as its number and degrees of freedom, or none. */
-type Reader = (profile: ProfileId, key: EntryKey) => { x: number; df: number } | null;
+/** A learned value an observation reads, as its number, degrees of freedom and own spread (its §8.1 secant's step), or none. */
+type Reader = (profile: ProfileId, key: EntryKey) => { x: number; df: number; own: number } | null;
 
 /**
  * Learning's reader: a value it reads always exists there (R33, R63: the chain order learns it first; learning saves one
@@ -261,7 +262,7 @@ const strictReader =
     const v = read(profile, key);
     const x = numberOf(v);
     if (v === undefined || x === undefined) throw new Error(`pit-loss: no learned ${key} for ${profile}`);
-    return { x, df: v.df };
+    return { x, df: v.df, own: v.own };
   };
 
 /**
@@ -274,7 +275,7 @@ const runReader =
   (profile, key) => {
     const v = read(profile, key);
     const x = numberOf(v);
-    return v === undefined || x === undefined ? null : { x, df: v.df };
+    return v === undefined || x === undefined ? null : { x, df: v.df, own: v.own };
   };
 
 /** Huber's tuning constant (95 % efficiency at the normal), as `robust`'s. */
@@ -443,8 +444,9 @@ const shareOwn = (s: SessionStops, read: Reader): Own | null => {
 /**
  * The share noise's session observation (ruling Q1 A): the spread of the session's shares around their own robust centre
  * (so around the session's own share, never another's); a session with one stop gives none. Its variance proposal 2's
- * sampling variance, n − 1 for the centre it is taken around; its sensitivity to each lane loss a central secant (the
- * spread scales as 1 / L with the shares of one condition).
+ * sampling variance, n − 1 for the centre it is taken around; its sensitivity to each lane loss the §8.1 secant over the
+ * lane loss's own spread within its range (the one helper, R18; the spread scales as 1 / L with the shares of one
+ * condition).
  */
 const shareNoiseOwn = (s: SessionStops, read: Reader): Own | null => {
   const of = sharesOf(s, read);
@@ -455,9 +457,10 @@ const shareNoiseOwn = (s: SessionStops, read: Reader): Own | null => {
   if (!(spread > 0)) return null;
   const sensitivities: Record<ValueRef, number> = {};
   for (const [c, lane] of lanes) {
-    const h = 1e-6 * lane;
+    const key = laneKey(c);
+    const own = read(s.track, key)?.own ?? 0;
     const at = (by: number): number => huberSpread(stops.map((x, i) => (x.condition === c ? ((x.inLapMs as number) / (lane + by)) : (shares[i] as number))));
-    sensitivities[refOf(s.track, laneKey(c))] = (at(h) - at(-h)) / (2 * h);
+    sensitivities[refOf(s.track, key)] = secantOf(at, lane, own, key, spread);
   }
   return { value: spread, variance: (HUBER_PROPOSAL_2.variance * spread * spread) / (n - 1), df: n - 1, sensitivities };
 };
@@ -804,10 +807,9 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
     const t = tausOf(id);
     const d = data.get(id) as TrackData;
     const p = pulled(o, parent.at);
-    // the sensitivities (math §8.1): central secants, step the read's own spread
+    // the sensitivities (math §8.1, R18): the one helper's secants over the read's own spread within its range
     const sensitivities: Record<ValueRef, number> = {};
-    const h = parent.sd > 0 ? parent.sd : 1e-6 * Math.max(1, Math.abs(parent.at));
-    sensitivities[parent.ref] = (pulled(o, parent.at + h).value - pulled(o, parent.at - h).value) / (2 * h);
+    sensitivities[parent.ref] = secantOf((by) => pulled(o, parent.at + by).value, parent.at, parent.sd, parent.ref.slice(parent.ref.indexOf('|') + 1), p.value);
     let readVar = 0;
     const sessionsOf = s.filter((session) => session.track === id);
     for (const ref of [...d.reads].sort()) {
@@ -816,14 +818,13 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
       const rv = read(profile, rk);
       const x = numberOf(rv);
       if (rv === undefined || x === undefined) continue;
-      const step = rv.own > 0 ? Math.min(rv.own, 0.5 * Math.abs(x) || rv.own) : 1e-6 * Math.max(1, Math.abs(x));
       const shifted = (by: number): number => {
         const moved: ReadValue = (pp, kk) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : read(pp, kk));
         const groupsAt = trackData(spec, sessionsOf, moved).data.get(id);
         if (groupsAt === undefined) return p.value;
         return pulled(ownValue(key, groupsAt.groups, t, nu), parent.at).value;
       };
-      const sens = (shifted(step) - shifted(-step)) / (2 * step);
+      const sens = secantOf(shifted, x, rv.own, rk);
       sensitivities[ref] = sens;
       readVar += (sens * rv.total) ** 2;
     }

@@ -84,8 +84,8 @@ const fitAt = (p: Prepared): GammaFit | undefined => gammaFit(epsilonsAt(p));
 
 /**
  * The block of `profile`'s scale and shape, their covariance, and their sensitivities to each value read: the fit's
- * central secant in the value (`fitsOf`; ruling Q5), so the fit's curvature and a lap crossing ε = 0 within the
- * step are in it as in the fit; a value at which one side has no fit, or which moves no lap, gives none.
+ * §8.1 secant in the value over its own spread (`fitsOf`; ruling Q5, R18), so the fit's curvature and a lap crossing
+ * ε = 0 within the step are in it as in the fit; a value at which one point has no fit, or which moves no lap, gives none.
  */
 function blockOf(sessions: readonly SessionEpsilons[], profile: ProfileId, read: ReadValue, cache: ReadCache): BlockObservation | undefined {
   const p = prepare(sessions, profile, read, cache);
@@ -96,11 +96,11 @@ function blockOf(sessions: readonly SessionEpsilons[], profile: ProfileId, read:
   const dScale: Record<ValueRef, number> = {};
   const dShape: Record<ValueRef, number> = {};
   for (const m of moved) {
-    const { up, down } = m;
-    if (up === undefined || down === undefined) continue;
+    const { atFrom, atTo } = m;
+    if (atFrom === undefined || atTo === undefined) continue;
     const ref = p.refs[m.index] as ValueRef;
-    const scale = (up.scale - down.scale) / (2 * m.step);
-    const shape = (up.shape - down.shape) / (2 * m.step);
+    const scale = (atTo.scale - atFrom.scale) / (m.to - m.from);
+    const shape = (atTo.shape - atFrom.shape) / (m.to - m.from);
     if (scale !== 0) dScale[ref] = scale;
     if (shape !== 0) dShape[ref] = shape;
   }

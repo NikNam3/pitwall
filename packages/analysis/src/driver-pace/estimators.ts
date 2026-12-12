@@ -28,6 +28,7 @@
 //    defaults' value; without data exactly its parent ± its between spread (C86, R63). An AI driver missing from the
 //    ratings file stands at its population's mean, widened by `ratings.paceSd` × |β| (design §2, math §4; RATSD).
 import { aiRatingDefault } from '../shared/rating-default.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 import {
   ActualCompound,
   actualCompoundFromCode,
@@ -637,8 +638,12 @@ const STAGES: readonly { role: Role; population: ProfileId }[] = [
   { role: 'human', population: DRIVER_DEFAULTS },
 ];
 
-/** A profile's parent: its value and spread, an extra between spread (an unrated AI driver's ratings), and the reference a sensitivity names with its coefficient. */
-type Parent = { value: number; total: number; extraTau: number; ref: ValueRef; coeff: number };
+/**
+ * A profile's parent: its value and spread, an extra between spread (an unrated AI driver's ratings), the reference a
+ * sensitivity names with its coefficient (the parent's mean moves by `coeff` per unit of the value it rests on), and
+ * that value as read (its key, number, own spread for the §8.1 secant's step, total).
+ */
+type Parent = { value: number; total: number; extraTau: number; ref: ValueRef; coeff: number; read: { key: EntryKey; x: number; own: number; total: number } };
 
 /**
  * The fit of one stage (see the header), written into `out`; `priorOf` gives each lap's driver's value for the field
@@ -769,10 +774,18 @@ function estimateStage(
     const r = ratingOf(id);
     if (r !== undefined) {
       const d = r - (rRef as number);
-      return { value: ratingDefault(id) as number, total: Math.abs(d) * (betaV as ProfileValue).total, extraTau: 0, ref: refOf(AI_POPULATION, RATING_GUESS), coeff: d };
+      const b = betaV as ProfileValue;
+      return {
+        value: ratingDefault(id) as number,
+        total: Math.abs(d) * b.total,
+        extraTau: 0,
+        ref: refOf(AI_POPULATION, RATING_GUESS),
+        coeff: d,
+        read: { key: RATING_GUESS, x: beta as number, own: b.own, total: b.total },
+      };
     }
     // a person: driver defaults' value; an AI driver the ratings file misses: its population's mean, widened (design §2)
-    return { value: population.value, total: population.sd, extraTau: ratingsSpread, ref: refOf(pop, KEY), coeff: 1 };
+    return { value: population.value, total: population.sd, extraTau: ratingsSpread, ref: refOf(pop, KEY), coeff: 1, read: { key: KEY, x: population.value, own: population.sd, total: population.sd } };
   };
 
   // 3. each profile pulled toward its parent (R65); without data exactly its parent ± its between spread (C86, R63)
@@ -797,12 +810,13 @@ function estimateStage(
     const p = pulled(o, parent.value);
     const sensitivities: Record<ValueRef, number> = {};
     let variance = p.sd * p.sd;
-    // the sensitivities (math §8.1): central secants; the parent's through its mean (× its coefficient)
+    // the sensitivities (math §8.1, R18): the one helper's secants over the read's own spread within its range; the
+    // parent's in the value it rests on (β, its mean moving by the coefficient; or the population's value)
     {
-      const h = parent.total > 0 ? parent.total : 1e-6 * Math.max(1, Math.abs(parent.value));
-      const dMean = (pulled(o, parent.value + h).value - pulled(o, parent.value - h).value) / (2 * h);
-      sensitivities[parent.ref] = dMean * parent.coeff;
-      variance += (dMean * parent.total) ** 2;
+      const pr = parent.read;
+      const sens = secantOf((by) => pulled(o, parent.value + parent.coeff * by).value, pr.x, pr.own, pr.key, p.value);
+      sensitivities[parent.ref] = sens;
+      variance += (sens * pr.total) ** 2;
     }
     // a read value moves each session's observation linearly (dy): the GLS mean at the profile's τs, pulled
     const tt = t ?? taus.population;
@@ -814,9 +828,8 @@ function estimateStage(
       const rv = read(rp, rk);
       const x = numberOf(rv);
       if (rv === undefined || x === undefined) continue;
-      const h = rv.own > 0 ? rv.own : 1e-6 * Math.max(1, Math.abs(x));
       const f = (by: number): number => pulled(glsValue(shifted(d.groups, r, by), at), parent.value).value;
-      const sens = (f(h) - f(-h)) / (2 * h);
+      const sens = secantOf(f, x, rv.own, rk);
       if (sens === 0) continue;
       sensitivities[r] = sens;
       variance += (sens * rv.total) ** 2;
@@ -919,13 +932,13 @@ const rootValue = (prior: ReadValue, profile: ProfileId, key: EntryKey, ctx: Est
   return value(d.value, d.spread, d.spread, { ctx, noData: true });
 };
 
-/** A read value as a number and spread; `fallback` (a declared key) where `read` holds none. */
-const readNumber = (read: ReadValue, profile: ProfileId, key: EntryKey, fallback: EntryKey = key): { value: number; total: number } => {
+/** A read value as a number, total and own spread; `fallback` (a declared key) where `read` holds none. */
+const readNumber = (read: ReadValue, profile: ProfileId, key: EntryKey, fallback: EntryKey = key): { value: number; total: number; own: number } => {
   const v = read(profile, key);
   const x = numberOf(v);
-  if (v !== undefined && x !== undefined) return { value: x, total: v.total };
+  if (v !== undefined && x !== undefined) return { value: x, total: v.total, own: v.own };
   const d = declaredOf(fallback);
-  return { value: d.value, total: d.spread };
+  return { value: d.value, total: d.spread, own: d.spread };
 };
 
 /**
@@ -959,15 +972,19 @@ const populationValue = (own: readonly { value: number; se: number }[], tb: numb
 
 /**
  * A profile's own value `o` pulled toward `parent` (R65) with between spread `tb`, its total spread with the parent's
- * (through the pull's secant) and `extra` (the read values' part); its sensitivities the parent's (× `coeff`) and `dOwn`
- * (each read value's derivative of the own value) through the pull.
+ * and `extra` (the read values' part, given each read's factor from the own value to the pulled one); its
+ * sensitivities (math §8.1, R18) the one helper's secants over each read's own spread within its range: the parent's
+ * through the pull, and each read value of `dOwn` (its derivative of the own value, linear: the observations are)
+ * through the own value and the pull, the read as `read` gives it (its learned value; ruling IM Q1 a, for a race's own
+ * session value too). A read `read` lacks: the pull's factor at the own value's spread × its derivative.
  */
 const pulledValue = (
   o: { value: number; se: number },
-  parent: { value: number; total: number; ref: ValueRef },
+  parent: { value: number; total: number; own: number; ref: ValueRef },
   tb: number,
   dOwn: Readonly<Record<ValueRef, number>>,
-  extra: (k: number) => number,
+  read: ReadValue,
+  extra: (k: (r: ValueRef) => number) => number,
   ctx: EstimatorCtx,
   sessions: readonly SessionRef[],
   df: number,
@@ -975,13 +992,20 @@ const pulledValue = (
   const nu = ctx.hyper.nu;
   const pulled = (x: { value: number; se: number }, mean: number) => tShrink(x, { mean, tauBetween: tb }, nu);
   const p = pulled(o, parent.value);
-  const hp = parent.total > 0 ? parent.total : 1e-6 * Math.max(1, Math.abs(parent.value));
-  const dMean = (pulled(o, parent.value + hp).value - pulled(o, parent.value - hp).value) / (2 * hp);
-  const ho = o.se > 0 ? o.se : 1e-6 * Math.max(1, Math.abs(o.value));
-  const k = (pulled({ ...o, value: o.value + ho }, parent.value).value - pulled({ ...o, value: o.value - ho }, parent.value).value) / (2 * ho);
+  const dMean = secantOf((by) => pulled(o, parent.value + by).value, parent.value, parent.own, splitRef(parent.ref)[1], p.value);
+  const k = secantOf((by) => pulled({ ...o, value: o.value + by }, parent.value).value, o.value, o.se, undefined, p.value);
   const sensitivities: Record<ValueRef, number> = { [parent.ref]: dMean };
-  for (const [r, d] of Object.entries(dOwn) as [ValueRef, number][]) if (d !== 0 && r !== parent.ref) sensitivities[r] = k * d;
-  const variance = p.sd * p.sd + (dMean * parent.total) ** 2 + extra(k);
+  const factor = new Map<ValueRef, number>();
+  for (const [r, d] of Object.entries(dOwn) as [ValueRef, number][]) {
+    if (d === 0 || r === parent.ref) continue;
+    const [rp, rk] = splitRef(r);
+    const rv = read(rp, rk);
+    const x = numberOf(rv);
+    const sens = rv === undefined || x === undefined ? k * d : secantOf((by) => pulled({ ...o, value: o.value + d * by }, parent.value).value, x, rv.own, rk, p.value);
+    sensitivities[r] = sens;
+    factor.set(r, sens / d);
+  }
+  const variance = p.sd * p.sd + (dMean * parent.total) ** 2 + extra((r) => factor.get(r) ?? k);
   return value(p.value, Math.sqrt(variance), p.sd, { ctx, sensitivities, sessions, df });
 };
 
@@ -1117,7 +1141,7 @@ function estimateSlopes(s: SlopeStat, prior: ReadValue, read: ReadValue, ctx: Es
   };
   for (const d of [...new Set([...named, ...own.keys()])].sort()) {
     const o = own.get(d);
-    out[d] = { [DIFFICULTY_SLOPE]: o === undefined ? parentValue(parent, tb, ctx) : pulledValue(o, parent, tb, o.dOwn, () => 0, ctx, o.sessions, Math.max(0, o.n - 2)) };
+    out[d] = { [DIFFICULTY_SLOPE]: o === undefined ? parentValue(parent, tb, ctx) : pulledValue(o, parent, tb, o.dOwn, read, () => 0, ctx, o.sessions, Math.max(0, o.n - 2)) };
   }
   return out;
 }
@@ -1289,14 +1313,14 @@ function modeOwn(groups: readonly ModeGroup[]): { value: number; se: number; dOw
   return { value: sum / prec, se: 1 / Math.sqrt(prec), dOwn, c };
 }
 
-/** The read values' part of a pulled race mode's variance at pull factor `k`: a race's own reads independent, the shared ones together. */
-const modeReadVariance = (groups: readonly ModeGroup[], c: readonly number[], k: number): number => {
+/** The read values' part of a pulled race mode's variance at each read's factor `k` (own value → pulled value): a race's own reads independent, the shared ones together. */
+const modeReadVariance = (groups: readonly ModeGroup[], c: readonly number[], kOf: (r: ValueRef) => number): number => {
   let variance = 0;
   const shared = new Map<ValueRef, { d: number; t: number }>();
   groups.forEach((g, i) => {
     for (const [r, x] of Object.entries(g.dy) as [ValueRef, number][]) {
       const t = g.totals[r] ?? 0;
-      if (g.local.has(r)) variance += (k * (c[i] as number) * x * t) ** 2;
+      if (g.local.has(r)) variance += (kOf(r) * (c[i] as number) * x * t) ** 2;
       else {
         const e = shared.get(r) ?? { d: 0, t };
         e.d += (c[i] as number) * x;
@@ -1304,7 +1328,7 @@ const modeReadVariance = (groups: readonly ModeGroup[], c: readonly number[], k:
       }
     }
   });
-  for (const { d, t } of shared.values()) variance += (k * d * t) ** 2;
+  for (const [r, { d, t }] of shared) variance += (kOf(r) * d * t) ** 2;
   return variance;
 };
 
@@ -1330,7 +1354,7 @@ function estimateModes(s: ModeStat, prior: ReadValue, read: ReadValue, ctx: Esti
       // the settings' spread about the pooled race mode: a root, learned by M7a's setting pool (R68), never here
       [MODE_RL_BETWEEN]: rootValue(prior, population, MODE_RL_BETWEEN, ctx),
     };
-    const parent = { value: pop.value, total: pop.sd, ref: refOf(population, RACE_MODE) };
+    const parent = { value: pop.value, total: pop.sd, own: pop.sd, ref: refOf(population, RACE_MODE) };
     for (const d of [...named].sort()) {
       const o = own.get(d);
       const gs = data.get(d) ?? [];
@@ -1338,7 +1362,7 @@ function estimateModes(s: ModeStat, prior: ReadValue, read: ReadValue, ctx: Esti
         [RACE_MODE]:
           o === undefined
             ? parentValue(parent, tb, ctx)
-            : pulledValue(o, parent, tb, o.dOwn, (k) => modeReadVariance(gs, o.c, k), ctx, [...new Set(gs.map((g) => g.ref))], Math.max(0, gs.length - 1)),
+            : pulledValue(o, parent, tb, o.dOwn, read, (k) => modeReadVariance(gs, o.c, k), ctx, [...new Set(gs.map((g) => g.ref))], Math.max(0, gs.length - 1)),
       };
     }
   }
