@@ -84,8 +84,8 @@ export type CaseFrames = { rounds: ReadonlyMap<CalculatorId, unknown>; at(frame:
 /** The round units of `REFINED_AS_OF` (the shared unit objects, ruling Q2 a): frame-independent, run once per input. */
 const ROUND_UNITS: readonly AsOfUnit[] = REFINED_AS_OF.filter((u) => ROUND_AS_OF.includes(u.id));
 
-/** What each case frame runs: the rest of `REFINED_AS_OF` (the shared unit objects) and the forecast units. */
-const FRAME_UNITS: readonly AsOfUnit[] = [...REFINED_AS_OF.filter((u) => !ROUND_AS_OF.includes(u.id)), ...FORECAST_UNITS];
+/** What each case frame runs: the forecast units (which hold `REFINED_AS_OF`'s shared unit objects, Task D) without the round ones. */
+const FRAME_UNITS: readonly AsOfUnit[] = FORECAST_UNITS.filter((u) => !ROUND_AS_OF.includes(u.id));
 
 /**
  * The job's as-of rebuild over `input` (see `CaseFrames`). The as-of view of a case frame: the input's projection cut
