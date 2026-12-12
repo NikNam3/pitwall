@@ -16,6 +16,8 @@
 //   car follows `committed[other] ?? candidates[other][0]` (race-monte-carlo's rule, `search.ts`); our other car is
 //   "modelled like a rival" when it is not one of the call's cars (`input.start.sets` has no entry for it).
 import {
+  ActualCompound,
+  actualCompoundFromCode,
   carId,
   known,
   unknown,
@@ -107,6 +109,23 @@ export const SETS: readonly TyreSet[] = [set('medium', 10, true), set('soft', 0,
 export const LONG_RACE_SETS: readonly TyreSet[] = SETS.map((s) => ({ ...s, usableLifeLaps: 30 }));
 /** `LONG_RACE_SETS` for both our cars, as a `ViewSpec`'s `sets`. */
 export const LONG_RACE_OURS_SETS = Object.fromEntries(OURS.map((c) => [c, LONG_RACE_SETS])) as Partial<Record<CarId, readonly TyreSet[]>>;
+
+/** A new inter set (game code of the actual compound: the inter's). */
+export const INTER_SET: TyreSet = { ...set('soft', 0, false), actualCompound: ActualCompound.inter, visualCompound: 'inter' };
+
+/**
+ * `view` with no tyre role for actual compound `compound` in its profiles' association (C62c): the run snapshot in force
+ * before an association decision names it, so the race model holds no values of it (`model.cars[k].lap[c]` null).
+ * Every other field of `view` is kept as it is (getters included).
+ */
+export function withoutTyreRole<V extends EngineView>(view: V, compound: ActualCompound): V {
+  const profiles = view.profiles;
+  if (!profiles.known) throw new Error(`withoutTyreRole: the view's profiles are unknown (${profiles.reason})`);
+  const association = profiles.value.association;
+  const tyre = Object.fromEntries(Object.entries(association.tyre).filter(([code]) => actualCompoundFromCode(Number(code)) !== compound));
+  const without = { ...profiles, value: { ...profiles.value, association: { ...association, tyre } } };
+  return Object.defineProperties({} as V, { ...Object.getOwnPropertyDescriptors(view), profiles: { value: without, enumerable: true } });
+}
 
 /** Only the fitted set: no set left to stop onto. */
 export const NO_SETS_LEFT: readonly TyreSet[] = [set('medium', 10, true)];
