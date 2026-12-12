@@ -8,13 +8,16 @@ import {
   ActualCompound,
   actualCompoundFromCode,
   carId,
+  currentLaps,
   isDeferred,
   isPerRaceLength,
   known,
   profileKindOf,
   unknown,
+  type CarId,
   type EntryKey,
   type Known,
+  type LapRecord,
   type ModelRoles,
   type NoiseCompound,
   type PointValues,
@@ -278,6 +281,16 @@ export function slickCompoundsOf(sets: readonly DeepReadonly<Pick<TyreSet, 'visu
     if ((visual === 'soft' || visual === 'medium' || visual === 'hard') && out[visual] === undefined && s.actualCompound !== ActualCompound.unknown) out[visual] = s.actualCompound;
   }
   return out;
+}
+
+/**
+ * The sets the cars hold at the end of a session whose laps are `laps` (ruling Q1 d; C23): each car's newest current lap
+ * with known `tyreSets`, cars in slot order, each car's sets in the game's order: the list `setsNow` gives at the end.
+ */
+export function setsAtEndOf(laps: DeepReadonly<readonly LapRecord[]>): readonly DeepReadonly<TyreSet>[] {
+  const newest = new Map<CarId, readonly DeepReadonly<TyreSet>[]>();
+  for (const l of currentLaps(laps as readonly LapRecord[])) if (l.tyreSets.known) newest.set(l.carId, l.tyreSets.value);
+  return [...newest].sort(([a], [b]) => a - b).flatMap(([, s]) => s);
 }
 
 /**
