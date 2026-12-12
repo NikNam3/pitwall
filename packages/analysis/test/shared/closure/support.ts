@@ -46,6 +46,7 @@ import {
   type GridRecord,
   type Known,
   type LapRecord,
+  type TyreSet,
   type MiniSectorCrossing,
   type PitStopRecord,
   type RaceLength,
@@ -57,6 +58,9 @@ import {
   weekendPhaseSpans,
 } from '@pitwall/domain';
 import type { DeepReadonly, SessionSlice } from '@pitwall/engine/readers';
+
+/** The feed car's one set (the race's compound, C3 medium, fitted): what its lap records hold (ruling X Q1 d, C23). */
+const FEED_SET: TyreSet = { actualCompound: 'C3', visualCompound: 'medium', wearPct: 0, available: true, fitted: true, recommendedSession: 0, lifeSpanLaps: 28, usableLifeLaps: 28, lapDeltaMs: 0 };
 import { crossings as lapCrossings, history, lap, neutralisation } from '../../../../../test-support/builders/index.ts';
 import { zandvoortTrack } from '../../../../../test-support/track.ts';
 import { createRng } from '../../../../engine/src/util/rng.ts';
@@ -234,7 +238,8 @@ export function raceSlice(o: RaceOptions = {}): DeepReadonly<SessionSlice> {
         outLap: n === s + 1,
         scShare: sc ? 1 : 0,
         vscShare: vsc ? 1 : 0,
-        tyreSets: unknown('realism'),
+        // the feed car's own sets as the game gives them (its fitted C3 medium); a rival's hidden by realism (C8)
+        tyreSets: slot === 0 ? known([FEED_SET], at) : unknown('realism'),
       } as LapRecord);
       // every other lap's crossings, evenly timed from the lap's start (the car's previous lap's completion; lap 1's: its
       // completion less its time) to its completion, so the share of a lap's time before boundary k is k / MINI_SECTORS
