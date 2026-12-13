@@ -98,4 +98,9 @@ export type ForecastScoreReport = {
    * in the projection (simulator switch S1 ruling Q1 b: a job sees only the run inputs in force now, C39, C51). Absent: 0.
    */
   casesBeforeDecision?: number;
+  /**
+   * The forecast cases (car, predict lap, horizon, basis) scored with `predictiveRaces` > 0 whose drawn races were
+   * unknown, any of their scenarios undrawn (A24; they carry no samples); absent = 0, as `casesBeforeDecision`.
+   */
+  drawnUnknown?: number;
 };
