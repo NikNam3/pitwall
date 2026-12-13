@@ -1,29 +1,50 @@
 import { describe, expect, it } from 'vitest';
 import { feedId, toSessionTime, type Insight } from '@pitwall/domain';
-import { CalculatorRegistry, Scheduler, type Cadence, type ChangeTag, type HistoryDelta } from '../../src/index.ts';
-import { delta as lapDelta, input, quick, sched } from '../support/scheduler.ts';
+import { CalculatorRegistry, Scheduler, SessionRunner, type HistoryDelta } from '../../src/index.ts';
+import { NO_PHASES, raceFrames, type RaceParams } from '../support/arb-race.ts';
+import { initFor } from '../support/run.ts';
+import { delta as lapDelta, input, inputOf, quick, sched } from '../support/scheduler.ts';
 
-// laps and pit stops move together, so one delta serves both cadences
 const delta = (before: number, after: number, rewound: boolean) => lapDelta(before, after, rewound, ['laps', 'pitStops']);
-const scheduler = (cadence: Cadence, reads: ChangeTag[]) => sched([quick('a', { cadence, reads })]);
 /** A delta of a frame that rewound to `target` (C30). */
 const rewoundTo = (target: NonNullable<HistoryDelta['rewound']>): HistoryDelta => ({ ...delta(3, 1, false), rewound: target });
 
+const TARGET = 30;
+
+/**
+ * One car lapping every 23 frames (45 m a frame on the 1000 m track): its first lap ends at frame 22, its second at frame
+ * 45. The game rewinds from frame 40 to frame `TARGET`, between the two, by the frame id going back or by an FLBK event
+ * (whose undone tick the runner rewinds on without stepping it).
+ */
+const race = (viaEvent: boolean): RaceParams => ({
+  cars: 1, frames: 80, speeds: [45, 45, 45, 45, 45, 45], jitter: [0], truncation: [0],
+  flashback: { at: 40, back: 40 - TARGET, viaEvent, stale: 0, then: undefined },
+  phases: NO_PHASES,
+});
+
 describe('Scheduler after a flashback', () => {
+  // C30: a stateless reader does nothing on a rewind; C33: the rewound frame runs only what a run without the undone
+  // frames runs there. The unit last ran before the target and nothing it waits for came since, so it is not due there.
   it.each([
-    ['lapCompleted', 'laps'],
-    ['pitStop', 'pitStops'],
-  ] as const)('a rewinding delta makes a %s calculator run although nothing was added', (cadence, tag) => {
-    const s = scheduler(cadence, [tag]);
-    s.run(input(0, [tag], delta(3, 3, false)));
-    expect(s.run(input(1, [tag], delta(3, 3, false))).ran).toEqual([]);
-    expect(s.run(input(2, [tag], delta(3, 1, true))).ran).toEqual(['a']);
-  });
-  it('the rewind is consumed by that run: the next quiet frame does not run it again', () => {
-    const s = scheduler('lapCompleted', ['laps']);
-    s.run(input(0, ['laps'], delta(3, 3, false)));
-    s.run(input(1, ['laps'], delta(3, 1, true)));
-    expect(s.run(input(2, ['laps'], delta(1, 1, false))).ran).toEqual([]);
+    ['the frame id going back', false],
+    ['an FLBK event', true],
+  ] as const)('a quick onChange unit not due at the target is not run on the rewound frame (rewind by %s)', (_how, viaEvent) => {
+    const { frames } = raceFrames(race(viaEvent));
+    const s = sched([quick('a', { reads: ['laps'], cadence: { onChange: ['laps'] } })]);
+    const runner = new SessionRunner(initFor(frames), { attach: s });
+    const passes: Array<{ frameId: number; rewound: boolean; ran: string[]; output: unknown }> = [];
+    for (const frame of frames) {
+      runner.apply(frame, (r, applied) => {
+        const { ran, outputs, errors } = s.run(inputOf(r));
+        expect(errors).toEqual([]);
+        passes.push({ frameId: applied.frameId, rewound: r.delta.rewound !== undefined, ran, output: outputs.get('a') });
+      });
+    }
+    const rewinding = passes.findIndex((p) => p.rewound);
+    expect(rewinding).toBeGreaterThan(0);
+    const lastRun = passes.slice(0, rewinding).findLast((p) => p.ran.includes('a'))!;
+    expect(lastRun.frameId).toBeLessThan(TARGET);
+    expect(passes[rewinding]).toMatchObject({ ran: [], output: lastRun.output });
   });
   // Task 2 review F2: everything after the earlier target changed since the calculator last ran.
   it('two rewinds before a calculator runs keep the earliest target', () => {

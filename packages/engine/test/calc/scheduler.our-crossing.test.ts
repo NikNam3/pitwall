@@ -1,5 +1,6 @@
 // The `ourCrossing` cadence (SP4.2 spec 3.1, C30, C40, C41): a unit runs exactly when the projection's mini-sector
-// crossings gained one of our cars' (the player's or the teammate's) since it last ran, or on a rewind.
+// crossings gained one of our cars' (the player's or the teammate's) since it last ran. A rewind alone does not make it
+// due (C30, C33: rewind-exactness.property.test.ts).
 import { describe, expect, it } from 'vitest';
 import { carId, unknown, type CarId, type MiniSectorCrossing } from '@pitwall/domain';
 import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../test-support/builders/index.ts';
@@ -16,12 +17,11 @@ const crossing = (car: CarId, frame: number): MiniSectorCrossing => ({ carId: ca
 
 /**
  * A feed of frames: each frame appends the given crossings to the projection's `crossings` list and sets `miniSectors`.
- * `rewound` marks a void fact (C30).
  */
 const feedOf = () => {
   const crossings: MiniSectorCrossing[] = [];
   let frame = 0;
-  return (cars: CarId[], o: { rewound?: boolean } = {}): SchedulerInput => {
+  return (cars: CarId[]): SchedulerInput => {
     frame += 1;
     const before = crossings.length;
     for (const car of cars) crossings.push(crossing(car, frame));
@@ -30,12 +30,8 @@ const feedOf = () => {
       live: { feedId: 'f1', sessionTime: frame * 100, playerCar: PLAYER, teammateCar: TEAMMATE, cars: [] } as never,
       situation: RACING,
       history: { laps: [], crossings: [...crossings], decisions: [] } as never,
-      changed: new Set(cars.length > 0 || o.rewound ? ['miniSectors'] : []),
-      delta: {
-        before: len({ crossings: before }),
-        after: len({ crossings: crossings.length }),
-        ...(o.rewound ? { rewound: { frameId: frame, at: frame * 100 } } : {}),
-      },
+      changed: new Set(cars.length > 0 ? ['miniSectors'] : []),
+      delta: { before: len({ crossings: before }), after: len({ crossings: crossings.length }) },
       basis: undefined,
       feed,
       config: {},
@@ -75,16 +71,6 @@ describe('Scheduler: the ourCrossing cadence', () => {
     s.run(next([OTHER]));
     expect(s.run(next([RIVAL, PLAYER, OTHER])).ran).toEqual(['c']);
     expect(s.run(next([RIVAL])).ran).toEqual([]);
-  });
-
-  it('a rewound delta makes it due', () => {
-    const { s, next } = started();
-    expect(s.run(next([], { rewound: true })).ran).toEqual(['c']);
-  });
-
-  it('a rewound delta with only rivals’ crossings makes it due', () => {
-    const { s, next } = started();
-    expect(s.run(next([RIVAL], { rewound: true })).ran).toEqual(['c']);
   });
 
   it('no crossing appended: not due', () => {
