@@ -14,6 +14,7 @@ import { perSessionPooled } from '../shared/estimation/per-session.ts';
 import { profileTaus } from '../shared/estimation/profile-taus.ts';
 import { logNormal } from '../shared/estimation/quadrature.ts';
 import { robust } from '../shared/estimation/robust.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 import { tMarginal, tShrink } from '../shared/estimation/student.ts';
 import { tauLogLik } from '../shared/estimation/tau.ts';
 import type { SessionSizes } from './counts.ts';
@@ -29,8 +30,6 @@ const PRIOR_SDS = 5;
 const TB_FIXED_LOG_SD = 0.05;
 /** A τ held where its profile's sessions put it while the sessions are pooled (`perSessionPooled` learns none of its own). */
 const HELD_LOG_SD = 1e-3;
-/** The relative step of the size's sensitivity to the read log spread (a central difference of the Huber centre). */
-const SIGMA_STEP = 1e-6;
 
 const own = <T>(o: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(o, key) ? o[key] : undefined);
 
@@ -107,14 +106,14 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
   }
   const mu = momentsOf(ms, muMarg);
   const tb = tbFixed ? { mean: tb0.value, sd: tb0.total } : momentsOf(bs, tbMarg, Math.exp);
-  // 4. each profile's value pulled toward the population's (R65); own with it fixed, its sensitivity a secant at μ's spread
-  const step = Math.max(mu.sd, 1e-9 * Math.abs(mu.mean), 1e-9);
+  // 4. each profile's value pulled toward the population's (R65); own with it fixed, its sensitivity the §8.1 secant
+  //    over μ's own spread within the entry's range
   const fits = new Map<ProfileId, MemberFit>();
   members.forEach((m, n) => {
     if (m.id === population) return;
     const o = owns[n] as Centre;
     const at = tShrink(o, { mean: mu.mean, tauBetween: tb.mean }, nu);
-    const sensitivity = (tShrink(o, { mean: mu.mean + step, tauBetween: tb.mean }, nu).value - tShrink(o, { mean: mu.mean - step, tauBetween: tb.mean }, nu).value) / (2 * step);
+    const sensitivity = secantOf((by) => tShrink(o, { mean: mu.mean + by, tauBetween: tb.mean }, nu).value, mu.mean, mu.sd, key, at.value);
     fits.set(m.id, {
       value: { value: at.value, own: at.sd, total: Math.hypot(at.sd, sensitivity * mu.sd), sensitivity },
       tau: taus.byProfile[m.id] as MemberFit['tau'],
@@ -213,14 +212,11 @@ const logCentre = (logs: readonly number[], sigma: number): { centre: number; nE
   return { centre: r.centre, nEff: r.nEff };
 };
 
-/** The size of one session's sizes in ms (the median exp(centre)) ± its se (delta: exp(centre) · σ / √nEff), and its sensitivity to σ. */
-const sizeCentre = (xs: readonly number[], sigma: number): Centre & { dSigma: number } => {
-  const logs = xs.map(Math.log);
-  const r = logCentre(logs, sigma);
-  const h = SIGMA_STEP * sigma;
-  const dSigma = (Math.exp(logCentre(logs, sigma + h).centre) - Math.exp(logCentre(logs, sigma - h).centre)) / (2 * h);
+/** The size of one session's sizes in ms (the median exp(centre)) ± its se (delta: exp(centre) · σ / √nEff). */
+const sizeCentre = (xs: readonly number[], sigma: number): Centre => {
+  const r = logCentre(xs.map(Math.log), sigma);
   const value = Math.exp(r.centre);
-  return { value, se: (value * sigma) / Math.sqrt(r.nEff), dSigma };
+  return { value, se: (value * sigma) / Math.sqrt(r.nEff) };
 };
 
 /** The size estimator, its noise scale the read log spread (`sigma`: the spread estimator's id and key). */
@@ -234,7 +230,10 @@ export function sizeEstimator(spec: SizeSpec, sigma: { id: EstimatorId; key: Ent
       const s = runSigmaOf(read, p, sigma.key);
       if (s === undefined) return undefined;
       const c = sizeCentre(xs, s);
-      return { kind: 'normal', value: c.value, variance: c.se * c.se, df: Math.max(0, xs.length - 1), sensitivities: { [refOf(p, sigma.key)]: c.dSigma } };
+      // its sensitivity to the read log spread: the §8.1 secant of the size over that value's own spread, within its range
+      const own = (read(p, sigma.key) as NonNullable<ReturnType<ReadValue>>).own;
+      const dSigma = secantOf((by) => sizeCentre(xs, s + by).value, s, own, sigma.key, c.value);
+      return { kind: 'normal', value: c.value, variance: c.se * c.se, df: Math.max(0, xs.length - 1), sensitivities: { [refOf(p, sigma.key)]: dSigma } };
     },
   );
 }

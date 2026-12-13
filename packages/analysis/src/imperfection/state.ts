@@ -13,6 +13,7 @@ import type { ReadValue } from '@pitwall/engine/readers';
 import { refOf } from '../incident-rates/pooling.ts';
 import { REFERENCE_QUANTILE } from '../mistakes/fold.ts';
 import { entryOf } from '../shared/entries/index.ts';
+import { rangeOf, secantPoints } from '../shared/refine/secant.ts';
 import { LOSS_CURVE_KNOTS_PCT, statePartMs, type LapState, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { gammaFitOf, type GammaFit } from './gamma.ts';
 import type { LapEpsilon, LapPoint, SessionEpsilons } from './epsilon.ts';
@@ -53,12 +54,15 @@ type PreparedLap = { eps: number; own: number; from: number; count: number };
 
 /**
  * A profile's laps whose every value the table holds, their points, every lap's reference points in one flat list, and
- * the table: each value's ref and number.
+ * the table: each value's ref, key (its declared range), number and own spread (its secant's step, math §8.1).
  */
-export type Prepared = { laps: PreparedLap[]; points: Point[]; reference: number[]; refs: ValueRef[]; values: Float64Array };
+export type Prepared = { laps: PreparedLap[]; points: Point[]; reference: number[]; refs: ValueRef[]; keys: EntryKey[]; values: Float64Array; owns: Float64Array };
+
+/** One read value: its number and own spread. */
+type Read = { x: number; own: number };
 
 /** The values read so far in one observation, by profile and key (null: `read` holds none): every profile's table reads through it. */
-export type ReadCache = Map<ProfileId, Map<EntryKey, number | null>>;
+export type ReadCache = Map<ProfileId, Map<EntryKey, Read | null>>;
 
 /**
  * `profile`'s laps over the sessions of a statistic, and every value they read, read once through `read` (once per
@@ -69,7 +73,9 @@ export function prepare(sessions: readonly SessionEpsilons[], profile: ProfileId
   const points: Point[] = [];
   const reference: number[] = [];
   const refs: ValueRef[] = [];
+  const keys: EntryKey[] = [];
   const numbers: number[] = [];
+  const owns: number[] = [];
   const index = new Map<ProfileId, Map<EntryKey, number>>();
   /** The table index of `profile`'s `key`, or −1 where `read` holds none. */
   const indexOf = (p: ProfileId, key: EntryKey): number => {
@@ -82,13 +88,15 @@ export function prepare(sessions: readonly SessionEpsilons[], profile: ProfileId
       let x = cached.get(key);
       if (x === undefined) {
         const v = read(p, key);
-        x = v !== undefined && v.value.known ? v.value.value : null;
+        x = v !== undefined && v.value.known ? { x: v.value.value, own: v.own } : null;
         cached.set(key, x);
       }
       if (x !== null) {
         i = refs.length;
         refs.push(refOf(p, key));
-        numbers.push(x);
+        keys.push(key);
+        numbers.push(x.x);
+        owns.push(x.own);
       } else i = -1;
       byKey.set(key, i);
     }
@@ -97,15 +105,15 @@ export function prepare(sessions: readonly SessionEpsilons[], profile: ProfileId
   for (const e of sessions) {
     const own = Object.hasOwn(e.byProfile, profile) ? (e.byProfile[profile] as readonly LapEpsilon[]) : [];
     if (own.length === 0) continue;
-    const keys = keysAt(e.raceLength);
-    const track = keys.track.map((k) => indexOf(e.track, k));
+    const at = keysAt(e.raceLength);
+    const track = at.track.map((k) => indexOf(e.track, k));
     if (track.includes(-1)) continue;
     const tyres = new Map<ProfileId | null, readonly number[] | null>();
     /** A tyre's value indices; null where its profile is none or a value is missing (C3). */
     const tyre = (p: ProfileId | null): readonly number[] | null => {
       let r = tyres.get(p);
       if (r === undefined) {
-        const is = p === null ? null : keys.tyre.map((k) => indexOf(p, k));
+        const is = p === null ? null : at.tyre.map((k) => indexOf(p, k));
         r = is === null || is.includes(-1) ? null : is;
         tyres.set(p, r);
       }
@@ -144,7 +152,7 @@ export function prepare(sessions: readonly SessionEpsilons[], profile: ProfileId
       laps.push({ eps: lap.eps, own: ownPoint, from, count: lap.count });
     }
   }
-  return { laps, points, reference, refs, values: Float64Array.from(numbers) };
+  return { laps, points, reference, refs, keys, values: Float64Array.from(numbers), owns: Float64Array.from(owns) };
 }
 
 /** The state part's values, filled per evaluation (a scratch object: filled and read within `partAt` only). */
@@ -206,13 +214,14 @@ export const epsilonsAt = (p: Prepared): number[] => signedAt(p).filter((x) => x
 /** The sufficient statistics of the laps' ε > 0 (Q3): their number, sum and sum of logs. */
 type Stats = { n: number; sum: number; sumLog: number };
 
-/** One value's moved fits: its table index, its secant step, the fit with it moved up and down. */
-export type MovedFit = { index: number; step: number; up: GammaFit | undefined; down: GammaFit | undefined };
+/** One value's moved fits: its table index, its secant's two points (shifts from its value) and the fit at each. */
+export type MovedFit = { index: number; from: number; to: number; atFrom: GammaFit | undefined; atTo: GammaFit | undefined };
 
 /**
  * The gamma fit of the laps' ε (> 0 only, Q3) at the table's values and, per value of the table, the fits with that one
- * value moved up and down by its secant step (1e-5 · max(1, |x|)), so a statistic's sensitivity to it is the central
- * secant of the fit itself (ruling Q5: secant sensitivities). Only the points that read the value are re-evaluated,
+ * value moved to its secant's two points (math §8.1, R18; the one helper's `secantPoints`: ± its own spread, one-sided
+ * where a side leaves its declared range, shrunk where both do), so a statistic's sensitivity to it is the secant of the
+ * fit itself (ruling Q5: secant sensitivities; simulator switch IM). Only the points that read the value are re-evaluated,
  * only the laps resting on a point whose state part moved are recomputed, and each moved fit is the unmoved laps'
  * statistics with those laps' changes; a value no lap moves gives none (its sensitivity is 0).
  */
@@ -302,11 +311,11 @@ export function fitsOf(p: Prepared): { fit: GammaFit | undefined; moved: MovedFi
   const out: MovedFit[] = [];
   for (const [j, points] of readers) {
     const x = v[j] as number;
-    const h = 1e-5 * Math.max(1, Math.abs(x));
-    const up = fitAtValue(j, x + h, points);
-    const down = fitAtValue(j, x - h, points);
-    if (up === null && down === null) continue;
-    out.push({ index: j, step: h, up: up === null ? fit : up, down: down === null ? fit : down });
+    const [from, to] = secantPoints(x, p.owns[j] as number, rangeOf(p.keys[j] as EntryKey));
+    const atFrom = from === 0 ? null : fitAtValue(j, x + from, points);
+    const atTo = to === 0 ? null : fitAtValue(j, x + to, points);
+    if (atFrom === null && atTo === null) continue;
+    out.push({ index: j, from, to, atFrom: atFrom === null ? fit : atFrom, atTo: atTo === null ? fit : atTo });
   }
   return { fit, moved: out };
 }

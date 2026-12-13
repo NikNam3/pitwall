@@ -39,6 +39,7 @@ import {
 import type { CategoricalObservation, DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 import { stopClasses } from '../shared/slices/index.ts';
 import { PIT_STOP_BEHAVIOUR } from './behaviour.ts';
 import { DRIVER_LEVEL_ODDS, LEVEL_JITTER_MS, LEVEL_MS, LEVEL_ODDS } from './entries.ts';
@@ -435,10 +436,8 @@ function pullStage(o: { key: EntryKey; pop: ProfileId; named: readonly ProfileId
     }
     const p = pulled(w, population.value);
     const sensitivities: Record<ValueRef, number> = {};
-    if (o.zero === undefined) {
-      const h = population.sd > 0 ? population.sd : 1e-6 * Math.max(1, Math.abs(population.value));
-      sensitivities[popRef] = (pulled(w, population.value + h).value - pulled(w, population.value - h).value) / (2 * h);
-    }
+    // the sensitivities (math §8.1, R18): the one helper's secants over the read's own spread within its range
+    if (o.zero === undefined) sensitivities[popRef] = secantOf((by) => pulled(w, population.value + by).value, population.value, population.sd, key, p.value);
     let readVar = 0;
     if (w.again !== undefined) {
       for (const ref of [...w.reads].sort()) {
@@ -446,13 +445,12 @@ function pullStage(o: { key: EntryKey; pop: ProfileId; named: readonly ProfileId
         const rv = o.read(profile, rk);
         const x = numberOf(rv);
         if (rv === undefined || x === undefined) continue;
-        const step = rv.own > 0 ? Math.min(rv.own, 0.5 * Math.abs(x) || rv.own) : 1e-6 * Math.max(1, Math.abs(x));
         const at = (by: number): number => {
           const moved: ReadValue = (pp, kk, ss) => (pp === profile && kk === rk ? { ...rv, value: known(x + by, 0) } : o.read(pp, kk, ss));
           const again = (w.again as NonNullable<OwnOf['again']>)(moved);
           return again === undefined ? p.value : pulled(again, population.value).value;
         };
-        const sens = (at(step) - at(-step)) / (2 * step);
+        const sens = secantOf(at, x, rv.own, rk);
         if (sens === 0) continue;
         sensitivities[ref] = sens;
         readVar += (sens * rv.total) ** 2;

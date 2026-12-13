@@ -27,6 +27,7 @@ import type { DeepReadonly, Estimator, EstimatorCtx, FrameRange, Observation, Pr
 import { membershipSourceOf } from '../shared/slices/index.ts';
 import { isNeutralisedLap, LAP_CLASSES_CONFIG, neutralisedMsByKind } from '../lap-classes/index.ts';
 import { entryOf } from '../shared/entries/index.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { greenWearPct, WEAR_FACTORS_ESTIMATORS } from '../wear-factors/index.ts';
@@ -168,20 +169,19 @@ const positive = (read: ReadValue, profile: ProfileId, key: EntryKey): number | 
 /** Which laps an observation reads: learning's AI-driven ones (the cut), or a run's every car's (Q4 a). */
 type Stage = 'ai' | 'all';
 
-/**
- * One lap at the fit: `y` its log wear net of its green prediction, `s`, `t` its shares, `w` its weight 1 / σ_d², `σ`
- * its driver's lap noise and `∂σ / ∂x` of each value it read (R84: field × factor); `factors` the read values its green
- * prediction multiplies (each `d log G / d x = 1 / x`, math §2.2's product).
- */
-type FitLap = { y: number; s: number; t: number; w: number; sigma: number; sigmaSens: Readonly<Record<ValueRef, number>>; factors: readonly { ref: ValueRef; x: number }[] };
+/** One lap at the fit: `y` its log wear net of its green prediction, `s`, `t` its shares, `w` its weight 1 / σ_d² (R84: field × factor). */
+type FitLap = { y: number; s: number; t: number; w: number };
+
+/** A session's own value of one compound's factor on the log scale at the values read: `y = log k ± √v`, its degrees of freedom. */
+type SessionFit = { y: number; v: number; df: number };
 
 /**
- * A session's own value of one compound's factor on the log scale: `y = log k ± √v`, its degrees of freedom, and per
- * value read `∂y/∂x` (`dy`) and `∂v/∂x` (`dv`).
+ * A session's own value of one compound's factor (`SessionFit`), and per value read the §8.1 secants over that value's
+ * own spread within its range: of `y` (`dy`), of `v` (`dv`), and of the factor in its unit, `exp(y)` (`dk`).
  */
-type SessionObs = { y: number; v: number; df: number; dy: Record<ValueRef, number>; dv: Record<ValueRef, number> };
+type SessionObs = SessionFit & { dy: Record<ValueRef, number>; dv: Record<ValueRef, number>; dk: Record<ValueRef, number> };
 
-/** The green prediction of each of `laps` (`greenWearPct`, E12's one formula) with the read values it multiplied; none without them (R49). */
+/** The green prediction of each of `laps` (`greenWearPct`, E12's one formula); none without the values it reads, or with one of them not positive (R49). */
 function fitLaps(s: SessionN, code: number, tyre: ProfileId, stage: Stage, read: ReadValue): FitLap[] {
   const out: FitLap[] = [];
   for (const l of s.laps) {
@@ -189,31 +189,73 @@ function fitLaps(s: SessionN, code: number, tyre: ProfileId, stage: Stage, read:
     const noise = s.track === null ? undefined : driverWearNoise(read, s.track, l.driver);
     if (noise === undefined || !(noise.value > 0)) continue;
     const sigma = noise.value;
-    const factors: { ref: ValueRef; x: number }[] = [];
-    const recording: ReadValue = (profile, key) => {
+    let positiveReads = true;
+    const checking: ReadValue = (profile, key) => {
       const v = read(profile, key);
       const x = numberOf(v);
-      if (x !== undefined) factors.push({ ref: refOf(profile, key), x });
+      if (x !== undefined && !(x > 0)) positiveReads = false;
       return v;
     };
     const lapIn = greenLapOf(actualCompoundFromCode(code), l.life);
-    const green = greenWearPct(lapIn, recording, { track: s.track, tyre, driver: l.driver });
-    if (!green.known || !(green.value > 0) || factors.some((f) => !(f.x > 0))) continue;
-    out.push({ y: l.x - Math.log(green.value), s: l.s, t: l.t, w: 1 / (sigma * sigma), sigma, sigmaSens: noise.sensitivities, factors });
+    const green = greenWearPct(lapIn, checking, { track: s.track, tyre, driver: l.driver });
+    if (!green.known || !(green.value > 0) || !positiveReads) continue;
+    out.push({ y: l.x - Math.log(green.value), s: l.s, t: l.t, w: 1 / (sigma * sigma) });
   }
   return out;
+}
+
+/** `read` with `profile`'s value of `key` moved by `by` (a read value's secant point). */
+const movedRead =
+  (read: ReadValue, profile: ProfileId, key: EntryKey, by: number): ReadValue =>
+  (p, k, session) => {
+    const v = read(p, k, session);
+    if (p !== profile || k !== key || v === undefined || !v.value.known) return v;
+    return { ...v, value: known(v.value.value + by, v.value.at) };
+  };
+
+/**
+ * The session's own value of compound `code`'s factor at the values `read` gives, with its §8.1 secants to each of them
+ * (`SessionObs`): the fit again at each read's two points (`movedRead`), through the one helper (C43). A secant one of
+ * whose points gives no fit is none.
+ */
+function sessionObs(s: SessionN, code: number, tyre: ProfileId, stage: Stage, read: ReadValue, otherKey: EntryKey): SessionObs | undefined {
+  const refs = new Map<ValueRef, readonly [ProfileId, EntryKey]>();
+  const recording: ReadValue = (profile, key, session) => {
+    const v = read(profile, key, session);
+    if (numberOf(v) !== undefined) refs.set(refOf(profile, key), [profile, key]);
+    return v;
+  };
+  const base = sessionFit(s, code, tyre, stage, recording, otherKey);
+  if (base === undefined) return undefined;
+  const dy: Record<ValueRef, number> = {};
+  const dv: Record<ValueRef, number> = {};
+  const dk: Record<ValueRef, number> = {};
+  const put = (into: Record<ValueRef, number>, ref: ValueRef, d: number): void => {
+    if (d !== 0 && Number.isFinite(d)) into[ref] = d;
+  };
+  for (const [ref, [profile, key]] of [...refs].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const rv = read(profile, key);
+    const x = numberOf(rv);
+    if (rv === undefined || x === undefined) continue;
+    const fits = new Map<number, SessionFit | undefined>();
+    const at = (by: number): SessionFit | undefined => {
+      if (!fits.has(by)) fits.set(by, sessionFit(s, code, tyre, stage, movedRead(read, profile, key, by), otherKey));
+      return fits.get(by);
+    };
+    put(dy, ref, secantOf((by) => at(by)?.y ?? Number.NaN, x, rv.own, key, base.y));
+    put(dv, ref, secantOf((by) => at(by)?.v ?? Number.NaN, x, rv.own, key, base.v));
+    put(dk, ref, secantOf((by) => Math.exp(at(by)?.y ?? Number.NaN), x, rv.own, key, Math.exp(base.y)));
+  }
+  return { ...base, dy, dv, dk };
 }
 
 /**
  * The session's own factor `k` of compound `code` (user Q11 A): `y_i = log(a_i + s_i k) + ε_i`, `a_i = 1 − s_i − t_i +
  * t_i k_other`, ε_i of variance σ_i² (its driver's learned lap noise, Q5 a), by weighted Gauss–Newton in `u = log k`
- * (exact in one step when every lap is wholly under it); Var(log k) = 1 / Σ w_i J_i², J_i = s_i k / r_i. Its derivatives
- * (math §8.1), exact by the implicit function of the normal equation F(u) = Σ w_i J_i e_i = 0, e_i = y_i − log r_i:
- * dF/du = Σ w_i (J_i (1 − J_i) e_i − J_i²); dF/dx = −Σ w_i J_i / x for a factor x of the green prediction;
- * dF/dk_other = −Σ w_i J_i t_i (1 + e_i) / r_i; dF/dσ_d = −2 Σ_{i of d} w_i J_i e_i / σ_d; d log k / dθ = −(dF/dθ) / (dF/du).
- * None without laps, or when the fit does not converge to a finite value.
+ * (exact in one step when every lap is wholly under it); Var(log k) = 1 / Σ w_i J_i², J_i = s_i k / r_i. None without
+ * laps, or when the fit does not converge to a finite value.
  */
-function sessionObs(s: SessionN, code: number, tyre: ProfileId, stage: Stage, read: ReadValue, otherKey: EntryKey): SessionObs | undefined {
+function sessionFit(s: SessionN, code: number, tyre: ProfileId, stage: Stage, read: ReadValue, otherKey: EntryKey): SessionFit | undefined {
   const all = fitLaps(s, code, tyre, stage, read);
   // the other neutralisation's learned factor, where a lap has a share of it (R44: `subtracts`)
   const needsOther = all.some((l) => l.t > 0);
@@ -257,35 +299,13 @@ function sessionObs(s: SessionN, code: number, tyre: ProfileId, stage: Stage, re
   }
   const fit = at(u);
   if (!fit.every((x) => x.r > 0 && Number.isFinite(x.e))) return undefined;
-  let dFdu = 0;
   let jj = 0;
-  let dFdko = 0;
-  const dF: Record<ValueRef, number> = {};
-  const dS: Record<ValueRef, number> = {};
-  const add = (into: Record<ValueRef, number>, ref: ValueRef, by: number): void => {
-    into[ref] = (into[ref] ?? 0) + by;
-  };
   laps.forEach((l, i) => {
-    const { r, J, e } = fit[i] as { r: number; J: number; e: number };
-    dFdu += l.w * (J * (1 - J) * e - J * J);
+    const { J } = fit[i] as { J: number };
     jj += l.w * J * J;
-    dFdko -= (l.w * J * l.t * (1 + e)) / r;
-    for (const f of l.factors) add(dF, f.ref, (-l.w * J) / f.x);
-    // through σ_d = field × factor (R84): dF/dx = dF/dσ_d · ∂σ_d/∂x for each of the two values read
-    for (const [ref, ds] of Object.entries(l.sigmaSens) as [ValueRef, number][]) {
-      add(dF, ref, ((-2 * l.w * J * e) / l.sigma) * ds);
-      // Σ w J²'s direct derivative in σ_d (the weight's)
-      add(dS, ref, ((-2 * l.w * J * J) / l.sigma) * ds);
-    }
   });
-  if (!(jj > 0) || dFdu === 0) return undefined;
-  if (kOther !== undefined && laps.some((l) => l.t > 0)) add(dF, refOf(tyre, otherKey), dFdko);
-  const dy: Record<ValueRef, number> = {};
-  for (const [ref, d] of Object.entries(dF) as [ValueRef, number][]) if (d !== 0) dy[ref] = -d / dFdu;
-  const v = 1 / jj;
-  const dv: Record<ValueRef, number> = {};
-  for (const [ref, d] of Object.entries(dS) as [ValueRef, number][]) if (d !== 0) dv[ref] = -d * v * v;
-  return { y: u, v, df: laps.length - 1, dy, dv };
+  if (!(jj > 0)) return undefined;
+  return { y: u, v: 1 / jj, df: laps.length - 1 };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -541,10 +561,9 @@ function estimateField(spec: Spec, s: NStat, prior: ReadValue, read: ReadValue, 
     const p = pulled(o, population.value.value);
     const sensitivities: Record<ValueRef, number> = {};
     let variance = p.sd * p.sd;
-    // the sensitivities (math §8.1): central secants, each step the read value's own spread
+    // the sensitivities (math §8.1): the one helper's secants, each over the read value's own spread within its range
     const pv = population.value;
-    const h = pv.total > 0 ? pv.total : 1e-6 * Math.max(1, Math.abs(pv.value));
-    const sPop = (pulled(o, pv.value + h).value - pulled(o, pv.value - h).value) / (2 * h);
+    const sPop = secantOf((by) => pulled(o, pv.value + by).value, pv.value, pv.total, key, p.value);
     sensitivities[refOf(pop, key)] = sPop;
     variance += (sPop * pv.total) ** 2;
     const at = { round: t.round.median, session: t.session.median };
@@ -555,10 +574,9 @@ function estimateField(spec: Spec, s: NStat, prior: ReadValue, read: ReadValue, 
       const rv = read(rp, rk);
       const x = numberOf(rv);
       if (rv === undefined || x === undefined) continue;
-      const step = rv.own > 0 ? rv.own : 1e-6 * Math.max(1, Math.abs(x));
       const f = (by: number): number => pulled(glsValue(shifted(d.groups, r, by), at), pv.value).value;
-      const sens = (f(step) - f(-step)) / (2 * step);
-      if (sens === 0) continue;
+      const sens = secantOf(f, x, rv.own, rk);
+      if (sens === 0 || !Number.isFinite(sens)) continue;
       sensitivities[r] = sens;
       variance += (sens * rv.total) ** 2;
     }
@@ -638,11 +656,9 @@ function neutralisedEstimator(spec: Spec): Estimator<NStat> {
           // in a run every car's laps (Q4 a, math §3.2)
           const o = sessionObs(session, code, profile, 'all', read, spec.otherKey);
           if (o === undefined) continue;
-          // in the entry's unit (review F2): the log-scale value linearised at the factor
+          // in the entry's unit (review F2): the variance linearised at the factor; each sensitivity the factor's own secant
           const x = Math.exp(o.y);
-          const sensitivities: Record<ValueRef, number> = {};
-          for (const [r, d] of Object.entries(o.dy) as [ValueRef, number][]) sensitivities[r] = x * d;
-          values[refOf(profile, key)] = { kind: 'normal', value: x, variance: x * x * o.v, df: o.df, sensitivities };
+          values[refOf(profile, key)] = { kind: 'normal', value: x, variance: x * x * o.v, df: o.df, sensitivities: { ...o.dk } };
         }
       }
       return { values, blocks: [] };

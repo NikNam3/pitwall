@@ -14,6 +14,7 @@
 // (R31, R57). Raw zones per session: quick (C31.1).
 import { profileKindOf, type EntryKey, type ParentRef, type ProfileId, type ProfileKind, type ValueRef } from '@pitwall/domain';
 import type { CalculatorId, ChangeTrigger, DeepReadonly, Estimator, EstimatorCtx, EstimatorId, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
+import { secantOf } from '../shared/refine/secant.ts';
 import { difficultyFit, fixedCurveOf, racecraftFit } from './curve.ts';
 import { keysOf, poolGroup, refOf, type Member, type PooledSession } from './pooling.ts';
 import { RACE_INTERACTION_ZONES, zonesStatistic } from './zones-calculator.ts';
@@ -134,11 +135,18 @@ const passDifficulty: Estimator<ZoneStat> = {
     const values: Record<ValueRef, Observation> = {};
     const byTrack = new Map<ProfileId, SessionZones['rows'][number][]>();
     for (const e of s) if (e.track !== null) byTrack.set(e.track, [...(byTrack.get(e.track) ?? []), ...e.rows]);
+    const curve = fixedCurveOf(ctx.config);
     for (const [track, rows] of byTrack) {
-      const fit = difficultyFit(rows, fixedCurveOf(ctx.config), (p) => numberOf(read, p, RACECRAFT_KEY));
+      const fit = difficultyFit(rows, curve, (p) => numberOf(read, p, RACECRAFT_KEY));
       if (fit === undefined) continue;
+      // its sensitivity to each follower's read racecraft: the §8.1 secant of two fits over that value's own spread, within its range
       const sensitivities: Record<ValueRef, number> = {};
-      for (const [p, share] of fit.shares) sensitivities[refOf(p, RACECRAFT_KEY)] = share;
+      for (const p of fit.followers) {
+        const x = numberOf(read, p, RACECRAFT_KEY);
+        const own = (read(p, RACECRAFT_KEY) as NonNullable<ReturnType<ReadValue>>).own;
+        const moved = (by: number): number => difficultyFit(rows, curve, (q) => numberOf(read, q, RACECRAFT_KEY) + (q === p ? by : 0))?.value ?? Number.NaN;
+        sensitivities[refOf(p, RACECRAFT_KEY)] = secantOf(moved, x, own, RACECRAFT_KEY, fit.value);
+      }
       values[refOf(track, DIFFICULTY_KEY)] = { kind: 'normal', value: fit.value, variance: fit.variance, df: Math.max(0, fit.zones - 1), sensitivities };
     }
     return { values, blocks: [] };

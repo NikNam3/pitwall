@@ -15,6 +15,7 @@ import {
   type Span,
   type StintRecord,
   type VisualCompound,
+  type WeatherRecord,
 } from '@pitwall/domain';
 import type { EngineView, Projection } from '@pitwall/engine/readers';
 import { history, lap, neutralisation, RACE_PHASES } from '../../../../test-support/builders/index.ts';
@@ -244,18 +245,26 @@ export const SMALL: GeneratorParams = {
 /** The generator race of `params` (seed 1). */
 export const generated = (params: GeneratorParams = SMALL, seed = 1): BuilderRace => generateRace(params, seed).race;
 
+/** The generator race's weather as a live session's log holds it: one dry record on its first frame. */
+export const DRY: WeatherRecord = { frame: 1, at: 0, weather: known('clear', 0), trackTempC: known(30, 0), airTempC: known(22, 0) };
+
+/** `p` with the session's weather: its own records, else `DRY` (a real session records its weather; with none no lap counts as dry, R19). */
+const withWeather = (p: Projection): Projection =>
+  p.weather.length > 0 ? p : ({ ...p, weather: [DRY], appendedAt: { ...p.appendedAt, weather: [DRY.frame] } } as Projection);
+
 /**
- * The view after `frame` with its append frames, the track file and the declared run snapshot (`withDeclaredProfiles`:
- * every key its declared default, the start association from the race's slots; R92, simulator switch S1), as the
- * scheduler hands it to the job. Ported at the group merge (simulator switch GM): as a live race's view, on Zandvoort
- * (the track of `TRACK`, so its role names the committed file, C62c) and with the cars' game sets (`withGameSets`, as
- * forecast-field's generated views: the start association names every compound of the allocation, as a live race's
- * does; a compound the race model holds no values of is never run, group {C, D, T} fix round).
+ * The view after `frame` with its append frames, the session's weather (`withWeather`: a generator race records none,
+ * so its one dry record; simulator switch IM, GM's Q2 a), the track file and the declared run snapshot
+ * (`withDeclaredProfiles`: every key its declared default, the start association from the race's slots; R92, simulator
+ * switch S1), as the scheduler hands it to the job. Ported at the group merge (simulator switch GM): as a live race's
+ * view, on Zandvoort (the track of `TRACK`, so its role names the committed file, C62c) and with the cars' game sets
+ * (`withGameSets`, as forecast-field's generated views: the start association names every compound of the allocation,
+ * as a live race's does; a compound the race model holds no values of is never run, group {C, D, T} fix round).
  */
 export function viewOf(race: BuilderRace, frame: FrameNumber = race.lastFrame): EngineView {
   const view = race.viewAt(frame);
   const live = { ...view.live, session: { ...view.live.session, trackId: TRACK_ID } };
-  return withDeclaredProfiles(withGeneratedCompounds(withGameSets({ ...view, live, history: withAppendFrames(view.history), track: TRACK })));
+  return withDeclaredProfiles(withGeneratedCompounds(withGameSets({ ...view, live, history: withWeather(withAppendFrames(view.history)), track: TRACK })));
 }
 
 /**
