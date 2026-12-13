@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest';
 import { unknownPart } from '../../kit/grid/grid.ts';
 import { role } from '../../theme/index.ts';
 import {
-  DRY_REF_MS, GAS, KUH, LINE_110_MS, calibrationSource, cars, defaultSource, dry, k, lapOf, notApplicable, sessionSource, wet,
+  DRY_REF_MS, GAS, KUH, LINE_110_MS, cars, declared, dry, k, lapOf, learned, notApplicable, overridden, wet,
 } from './fixtures.ts';
 import { chartSeries, crossoverNumbers } from './rows.ts';
 
@@ -106,13 +106,13 @@ describe('crossoverNumbers', () => {
   });
 
   it('shows the payback in laps to one decimal, with the pit loss\'s source for the badge', () => {
-    expect(crossoverNumbers(wet(), cars)).toMatchObject({ payback: { text: '12.3 laps' }, paybackSource: sessionSource });
-    expect(crossoverNumbers(wet(calibrationSource), cars).paybackSource).toEqual(calibrationSource);
-    expect(crossoverNumbers(wet(defaultSource), cars).paybackSource).toEqual(defaultSource);
+    expect(crossoverNumbers(wet(), cars)).toMatchObject({ payback: { text: '12.3 laps' }, paybackSource: learned });
+    expect(crossoverNumbers(wet(declared), cars).paybackSource).toEqual(declared);
+    expect(crossoverNumbers(wet(overridden), cars).paybackSource).toEqual(overridden);
   });
 
   it('does no arithmetic of its own: the payback is the topic\'s, only rounded to the tenth', () => {
-    const p = { ...wet(), payback: k({ laps: 8.36, lossSource: sessionSource }) };
+    const p = { ...wet(), payback: k({ laps: 8.36, lossSource: learned }) };
     expect(crossoverNumbers(p, cars).payback).toEqual({ text: '8.4 laps' });
   });
 

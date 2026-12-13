@@ -3,6 +3,7 @@ import type { AxisLabel } from '../../kit/chart/labels.ts';
 import { knownPart, unknownPart, type CellPart } from '../../kit/grid/grid.ts';
 import { ghostLetter } from '../../kit/text.ts';
 import { formatLapTime, formatSeconds } from '../../kit/values/format.ts';
+import { sourceMarkOf as kitSourceMarkOf } from '../../kit/values/source-badge.ts';
 
 /** The axis labels in their forms; the chart draws the longest that fits (the compact chart has room for a short one). */
 export const xLabel: AxisLabel = ['lap'];
@@ -25,6 +26,11 @@ function referenceName(ref: GapperLines['reference'], codeOf: (id: CarId) => Cel
  */
 export function referenceText(gapper: Pick<GapperLines, 'reference' | 'referenceLapMs'>, codeOf: (id: CarId) => CellPart): CellPart[] {
   return [{ text: reference.prefix }, ...referenceName(gapper.reference, codeOf), knownPart(gapper.referenceLapMs, formatLapTime)];
+}
+
+/** A ghost loss's source as the badge's mark after the loss: the kit's one lookup (simulator switch Task U). */
+export function sourceMarkOf(source: EstimateSource): string {
+  return kitSourceMarkOf(source);
 }
 
 /** The header's word before the ghost losses. */

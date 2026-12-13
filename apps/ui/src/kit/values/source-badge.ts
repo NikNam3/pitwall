@@ -1,5 +1,5 @@
 import type { EstimateSource } from '@pitwall/domain';
-import { sourceHover } from '../text.ts';
+import { profileValueMark, profileValueWord, sourceHover, sourceMark, sourceWord } from '../text.ts';
 
 /**
  * The source badge's hover in words (spec 4.4), the kit's one switch on the source kind: `SourceBadge` shows it, and a
@@ -16,4 +16,14 @@ export function sourceTitle(source: EstimateSource): string {
     case 'default':
       return sourceHover.default(source.note);
   }
+}
+
+/** The source's mark after a value: a profile value's by its resolution, every other kind's by its kind (kit's one lookup, Task U Q1 b). */
+export function sourceMarkOf(source: EstimateSource): string {
+  return source.kind === 'profile' && !('person' in source) ? profileValueMark[source.value] : sourceMark[source.kind];
+}
+
+/** The source in words (a SOURCE column): a profile value's by its resolution, every other kind's by its kind. */
+export function sourceWordOf(source: EstimateSource): string {
+  return source.kind === 'profile' && !('person' in source) ? profileValueWord[source.value] : sourceWord[source.kind];
 }

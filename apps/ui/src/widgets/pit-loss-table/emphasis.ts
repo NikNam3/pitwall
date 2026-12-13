@@ -3,9 +3,13 @@ import type { EstimateSource, PitLossStop } from '@pitwall/domain';
 import { ourCarRole } from '../../emphasis/index.ts';
 import type { Role } from '../../theme/roles.ts';
 
-/** A condition whose loss is the track file's default is dim; a measured or calibrated one keeps the text colour. */
-export function conditionRole(kind: EstimateSource['kind']): Role | undefined {
-  return kind === 'default' ? 'textDim' : undefined;
+/**
+ * A condition whose lane loss is declared (a profile value no learning filled yet, or the track file's default) is dim; a
+ * learned, an overridden, a measured or a calibrated one keeps the text colour.
+ */
+export function conditionRole(source: EstimateSource): Role | undefined {
+  const declared = source.kind === 'default' || (source.kind === 'profile' && 'value' in source && source.value === 'declared');
+  return declared ? 'textDim' : undefined;
 }
 
 /** A stop that does not count (no clean reference laps, a penalty served) is faint. */

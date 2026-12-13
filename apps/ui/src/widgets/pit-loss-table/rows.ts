@@ -1,28 +1,35 @@
 // The pit-loss table's rows (spec 6; C65): the topic's values formatted, nothing computed. The source's kind and every
 // stop's use are the calculator's (C43).
 import type { CarOverview, SessionInfo } from '@pitwall/contracts';
-import type { CarId, EstimateSource, Ms, PitCondition, PitLosses, PitLossStop } from '@pitwall/domain';
+import { unknown } from '@pitwall/domain';
+import type { CarId, EstimateSource, Known, Ms, PitCondition, PitLosses, PitLossStop } from '@pitwall/domain';
 import { carCodeById } from '../../kit/car/car-label.ts';
 import { ourCars } from '../../kit/car/our-cars.ts';
 import { knownPart, type CellPart } from '../../kit/grid/grid.ts';
-import { formatCount, formatLapNumber, formatSeconds } from '../../kit/values/format.ts';
+import { formatLapNumber, formatSeconds, formatShare } from '../../kit/values/format.ts';
 
 /** The order of the condition lines. */
 const CONDITIONS = ['green', 'vsc', 'sc'] as const satisfies readonly PitCondition[];
 
 const seconds = (ms: Ms): string => formatSeconds(ms, 1);
 
-export type ConditionRow = { condition: PitCondition; loss: CellPart; stat: CellPart; n: string; source: EstimateSource };
+/** A value the topic leaves out (`laneMs`, `stationaryMeanMs` until the stop cost fills them) shows as not received. */
+const NOT_RECEIVED: Known<never> = unknown('notReceived');
 
-/** One row per condition: green, VSC, SC. */
+export type ConditionRow = { condition: PitCondition; lane: CellPart; share: CellPart; stat: CellPart; source: EstimateSource };
+
+/**
+ * One row per condition: green, VSC, SC. The stop cost's lane loss, in-lap share and mean stationary time of the player
+ * car's driver role (simulator switch Task U), with the lane value's source as the topic gives it.
+ */
 export function buildConditionRows(losses: PitLosses): ConditionRow[] {
   return CONDITIONS.map((condition) => {
     const e = losses.conditions[condition];
     return {
       condition,
-      loss: knownPart(e.lossMs, seconds),
-      stat: knownPart(e.stationaryMedianMs, seconds),
-      n: formatCount(e.sessionStops),
+      lane: knownPart(e.laneMs ?? NOT_RECEIVED, seconds),
+      share: knownPart(e.inLapShare, formatShare),
+      stat: knownPart(e.stationaryMeanMs ?? NOT_RECEIVED, seconds),
       source: e.source,
     };
   });

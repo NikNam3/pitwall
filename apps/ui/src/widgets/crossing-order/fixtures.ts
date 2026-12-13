@@ -1,7 +1,8 @@
 // Builders and cases shared by the crossing-order gallery and its tests (test-phase file: the implementer does not edit it).
 // The sample is the mockup's (docs/design/2026-10-30-sp4a-displays/1-ghost-views.html, gen.mjs `REJOIN`): Silverstone
-// L23/52, our cars KUH (player, P6, the ghost) and LIN (teammate, P8); the VSC loss from the calibration (ᶜ, the mockup's
-// old ˢ), the SC loss the track file's default (ᵈ). Each order holds `orderAround` = 3 cars either side of the ghost.
+// L23/52, our cars KUH (player, P6, the ghost) and LIN (teammate, P8); each loss's source the lane value's resolution
+// (simulator switch Task U): green learned, VSC declared, SC overridden. Each order holds `orderAround` = 3 cars either
+// side of the ghost.
 import type { CarOverview, MachineSpans, SessionInfo } from '@pitwall/contracts';
 import { carId, feedId, known, toSessionTime, unknown } from '@pitwall/domain';
 import type { CrossingRow, EstimateSource, Known, Ms, PitCondition, Rejoin, RejoinAt, UnknownReason } from '@pitwall/domain';
@@ -50,14 +51,16 @@ export const sessionInfo: SessionInfo = {
   feedId: feedId('gallery'), sessionUid: '1', playerCar: carId(KUH), teammateCar: carId(LIN), realism: false,
 } as SessionInfo;
 
-/** Sources as the `pit-loss` calculator decides them (C43): the display only shows the badge. */
-export const sessionSource: EstimateSource = { kind: 'session', sessionShare: 0.75, parts: '6 stops + league 20.4 (75 % session)' };
-export const calibrationSource: EstimateSource = {
-  kind: 'calibration', setName: 'league', sources: 3, sessionShare: 0, parts: '3 stops (race 15 Oct, FP2 14 Oct) · 0 stops this session',
-};
-export const defaultSource: EstimateSource = {
-  kind: 'default', note: 'Silverstone track file: community value (R3)', sessionShare: 0, parts: 'track file',
-};
+/**
+ * A loss's source as `rejoin` gives it after the simulator switch (Task F, review A15; C43): the `profile` variant naming
+ * the lane value's resolution and how much this race moved it; the display only marks it.
+ */
+export const profileSource = (value: 'declared' | 'learned' | 'override'): EstimateSource => ({
+  kind: 'profile',
+  value,
+  sessionShare: value === 'declared' ? 0 : 0.2,
+  parts: { declared: 'track file', learned: '9 races · 6 stops this race', override: 'set by hand' }[value],
+});
 
 /** One order row: `[car, position, intervalMs]`; the ghost row is our car (KUH) with `ghost: true`. */
 type RowSpec = readonly [car: number | 'ghost', position: number, intervalMs: number];
@@ -72,11 +75,11 @@ export const ORDERS: Record<PitCondition, readonly RowSpec[]> = {
   sc: [[RUS, 6, 1_304], [ALO, 7, 3_573], [LIN, 8, 4_079], ['ghost', 9, 844], [GAS, 10, 2_840], [HAD, 11, 4_593], [HUL, 12, 2_779]],
 };
 
-/** The mockup's losses and their sources per condition. */
+/** The mockup's losses per condition, their lane values' sources: green learned, VSC declared, SC overridden. */
 export const LOSSES: Record<PitCondition, { lossMs: number; source: EstimateSource }> = {
-  green: { lossMs: 20_300, source: sessionSource },
-  vsc: { lossMs: 13_100, source: calibrationSource },
-  sc: { lossMs: 9_800, source: defaultSource },
+  green: { lossMs: 20_300, source: profileSource('learned') },
+  vsc: { lossMs: 13_100, source: profileSource('declared') },
+  sc: { lossMs: 9_800, source: profileSource('override') },
 };
 
 /** One condition of `rejoin.car`: known from the mockup, or with an unknown loss and order. */

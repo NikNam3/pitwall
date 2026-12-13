@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
 // The pit-loss table as it renders (spec 6; mockup docs/design/2026-11-06-sp4.1a/source-badge.html, 32×13 full and 18×3
-// compact; C65, C68). Contract assumed of `PitLossTable.svelte` (props `WidgetProps<typeof widget>`):
+// compact; simulator switch Task U, B17; C65, C68). Contract assumed of `PitLossTable.svelte` (props
+// `WidgetProps<typeof widget>`):
 //  - every text line is an element with class `line`; a blank separator line may be an empty `.line`;
 //  - the condition table: columns fitted with `fitColumns(CONDITION_COLUMNS, size.cols, 1)`, one cell gap; a header
-//    line (COND LOSS STAT N SOURCE) only in the full mode; the compact mode shows the three condition lines alone;
-//  - LOSS: while the SOURCE column is shown (full), the value right-aligned in its 5 cells and no badge mark: the source is
-//    in words in SOURCE, whose cell carries the badge's hover; once SOURCE is dropped (compact), the value in 4 cells
-//    followed by the kit `SourceBadge` (no mark for a session value, `ᶜ`, `ᵈ`), which carries the hover;
-//  - a condition whose source is a default is muted (`conditionRole`), the unknown stationary median the kit's unknown mark;
+//    line (COND LANE IN STAT SOURCE, `text.conditionHeaders`) only in the full mode; the compact mode shows the three
+//    condition lines alone;
+//  - per condition the lane loss, the in-lap share and the mean stationary time (`buildConditionRows`); an unknown value
+//    the kit's unknown mark with the reason on hover (C3);
+//  - LANE: while the SOURCE column is shown (full), the value right-aligned in its 5 cells and no badge mark: the source
+//    is in words in SOURCE (`text.sourceWordOf`), whose cell carries the kit's source hover (`sourceTitle`); once SOURCE
+//    is dropped (compact), the value in 4 cells followed by the source's mark (`text.sourceMarkOf`), carrying the hover;
+//  - a condition whose lane loss is declared is muted (`conditionRole`);
 //  - full only: a blank line, the title `text.stopsTitle`, the stop header (LAP DRV COND LOSS STAT) and the newest stops
 //    that fit the rows left; a stop that does not count is faint (`stopRole`) and its line carries the hover
 //    `text.unused[use]`; our cars' codes take the kit own-car role.
@@ -16,10 +20,11 @@ import type { Component } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import InPanel from '../../../test/kit/InPanel.svelte';
 import { fitCell } from '../../kit/grid/grid.ts';
-import { sourceHover, unknownMark } from '../../kit/text.ts';
+import { unknownMark, unknownReason } from '../../kit/text.ts';
+import { sourceTitle } from '../../kit/values/source-badge.ts';
 import { role } from '../../theme/index.ts';
 // The gallery's cases and fit sizes come from fixtures.ts: only the gallery imports gallery.ts (C69).
-import { calibrationSource, cases, defaultSource, fit, sessionSource } from './fixtures.ts';
+import { cases, declared, fit, learned, overridden } from './fixtures.ts';
 import PitLossTable from './PitLossTable.svelte';
 import * as text from './text.ts';
 import { widget } from './widget.ts';
@@ -61,16 +66,13 @@ function colourOf(el: HTMLElement | undefined, stop: HTMLElement): string {
 /** The hover texts on `line` and inside it. */
 const hovers = (line: HTMLElement): string[] => [line, ...line.querySelectorAll<HTMLElement>('[title]')].map((e) => e.getAttribute('title') ?? '').filter((t) => t !== '');
 
-const hoverOf = {
-  session: sourceHover.session(sessionSource(6).parts),
-  calibration: sourceHover.calibration('league', 4, calibrationSource().parts),
-  default: sourceHover.default((defaultSource as { note: string }).note),
-};
-const pendingStat = fitCell(unknownMark.insufficientData, 4, 'right');
+const word = text.sourceWordOf;
+const mark = text.sourceMarkOf;
+const NA = unknownMark.notApplicable;
 
 describe('the pit-loss table at its gallery cases', () => {
-  it('the gallery has the cases the task names: measured (first), calibration, defaults only, a noReference and a penalty stop', () => {
-    expect(Object.keys(cases)).toEqual(expect.arrayContaining(['measured', 'calibration', 'defaultsOnly', 'noReferenceStop', 'penaltyStop']));
+  it('the gallery has the cases the task names: measured (first), declared only, overridden, no profiles, a noReference and a penalty stop', () => {
+    expect(Object.keys(cases)).toEqual(expect.arrayContaining(['measured', 'declaredOnly', 'overridden', 'noProfiles', 'noReferenceStop', 'penaltyStop']));
     expect(Object.keys(cases)[0]).toBe('measured');
   });
 
@@ -93,13 +95,13 @@ describe('the pit-loss table at its gallery cases', () => {
   });
 });
 
-describe('full (32×13): the mockup', () => {
-  it('shows the conditions with STAT, N and SOURCE in words, then this session\'s stops newest first', () => {
+describe('full (32×13)', () => {
+  it("shows per condition the lane loss, the in-lap share, the mean stationary time and the source in words, then this session's stops newest first", () => {
     expect(lines(show('measured', 'full'))).toEqual([
-      'COND   LOSS STAT  N SOURCE',
-      'green  20.3  2.4  6 session',
-      'VSC    13.4  2.5  0 calibration',
-      `SC      9.8 ${pendingStat}  0 default`,
+      'COND   LANE   IN STAT SOURCE',
+      `green  17.9  30%  2.7 ${word(learned)}`,
+      `VSC    10.8  45%  2.7 ${word(declared)}`,
+      `SC      7.4  55%  2.7 ${word(declared)}`,
       text.stopsTitle,
       'LAP DRV COND   LOSS STAT',
       'L19 BOR green  20.6  2.5',
@@ -111,27 +113,47 @@ describe('full (32×13): the mockup', () => {
     ]);
   });
 
-  it('shows no badge mark while the source is in words', () => {
-    for (const l of lines(show('measured', 'full')).slice(1, 4)) expect(l).not.toMatch(/[ᶜᵈ]/u);
+  it('words a learned and a declared lane loss apart', () => {
+    const c = show('measured', 'full');
+    expect(cellWithText(lineStarting(c, 'green')!, word(learned))).toBeDefined();
+    expect(cellWithText(lineStarting(c, 'VSC')!, word(declared))).toBeDefined();
+    expect(word(learned)).not.toBe(word(declared));
   });
 
-  it('gives each SOURCE word the badge\'s hover', () => {
+  it('words an overridden lane loss as such', () => {
+    expect((lineStarting(show('overridden', 'full'), 'green')?.textContent ?? '').trim()).toBe(`green  18.0  30%  2.7 ${word(overridden)}`);
+  });
+
+  it("gives each SOURCE word the kit's source hover", () => {
     const c = show('measured', 'full');
-    for (const kind of ['session', 'calibration', 'default'] as const) {
-      expect(cellWithText(c, kind)?.closest('[title]')?.getAttribute('title'), kind).toBe(hoverOf[kind]);
+    for (const [prefix, source] of [['green', learned], ['VSC', declared], ['SC', declared]] as const) {
+      expect(cellWithText(lineStarting(c, prefix)!, word(source))?.closest('[title]')?.getAttribute('title'), prefix).toBe(sourceTitle(source));
     }
   });
 
-  it('mutes the default condition and leaves the others in the text colour', () => {
+  it('mutes a declared condition and leaves a learned or overridden one in the text colour', () => {
     const c = show('measured', 'full');
-    expect(colourOf(cellWithText(lineStarting(c, 'SC')!, 'default'), c)).toBe(role('textDim'));
-    expect(colourOf(cellWithText(lineStarting(c, 'VSC')!, 'calibration'), c)).toBe('');
-    expect(colourOf(cellWithText(lineStarting(c, 'green')!, 'session'), c)).toBe('');
+    expect(colourOf(cellWithText(lineStarting(c, 'SC')!, word(declared)), c)).toBe(role('textDim'));
+    expect(colourOf(cellWithText(lineStarting(c, 'VSC')!, word(declared)), c)).toBe(role('textDim'));
+    expect(colourOf(cellWithText(lineStarting(c, 'green')!, word(learned)), c)).toBe('');
+    const o = show('overridden', 'full');
+    expect(colourOf(cellWithText(lineStarting(o, 'green')!, word(overridden)), o)).toBe('');
   });
 
-  it('mutes every condition when every loss is a default', () => {
-    const c = show('defaultsOnly', 'full');
+  it('mutes every condition when every lane loss is declared', () => {
+    const c = show('declaredOnly', 'full');
     for (const cond of ['green', 'VSC', 'SC']) expect(colourOf(cellWithText(lineStarting(c, cond)!, cond), c), cond).toBe(role('textDim'));
+  });
+
+  it("shows an unknown lane loss, share and mean stationary time as the kit's unknown mark with the reason on hover (C3)", () => {
+    const c = show('noProfiles', 'full');
+    const line = lineStarting(c, 'green')!;
+    expect((line.textContent ?? '').trim()).toBe(`green ${fitCell(NA, 5, 'right')} ${fitCell(NA, 4, 'right')} ${fitCell(NA, 4, 'right')} ${word(declared)}`);
+    expect(hovers(line)).toContain(unknownReason.notApplicable);
+  });
+
+  it('keeps the observed stops while the stop cost is unknown', () => {
+    expect(lines(show('noProfiles', 'full'))).toContain('L19 BOR green  20.6  2.5');
   });
 
   it('shows our cars\' codes in the own-car colour', () => {
@@ -175,23 +197,28 @@ describe('full (32×13): the mockup', () => {
 });
 
 describe('compact (18×3)', () => {
-  it('shows the three losses with their badges and nothing else', () => {
-    expect(lines(show('measured', 'compact'))).toEqual(['green 20.3', 'VSC   13.4ᶜ', 'SC     9.8ᵈ']);
+  it('shows the three lane losses with their marks and nothing else', () => {
+    expect(lines(show('measured', 'compact'))).toEqual([`green 17.9${mark(learned)}`, `VSC   10.8${mark(declared)}`, `SC     7.4${mark(declared)}`]);
   });
 
-  it('puts the badge\'s hover on each loss', () => {
+  it('marks a learned, a declared and an overridden lane loss apart', () => {
+    expect(lines(show('overridden', 'compact'))[0]).toBe(`green 18.0${mark(overridden)}`);
+    expect(new Set([learned, declared, overridden].map(mark)).size).toBe(3);
+  });
+
+  it("puts the kit's source hover on each lane loss", () => {
     const c = show('measured', 'compact');
-    for (const [prefix, kind] of [['green', 'session'], ['VSC', 'calibration'], ['SC', 'default']] as const) {
-      expect(hovers(lineStarting(c, prefix)!), prefix).toContain(hoverOf[kind]);
+    for (const [prefix, source] of [['green', learned], ['VSC', declared], ['SC', declared]] as const) {
+      expect(hovers(lineStarting(c, prefix)!), prefix).toContain(sourceTitle(source));
     }
   });
 
-  it('marks every loss ᶜ on the calibration', () => {
-    expect(lines(show('calibration', 'compact'))).toEqual(['green 20.4ᶜ', 'VSC   13.4ᶜ', 'SC     9.8ᵈ']);
+  it('marks every lane loss declared before any learning', () => {
+    expect(lines(show('declaredOnly', 'compact'))).toEqual([`green 18.4${mark(declared)}`, `VSC   10.8${mark(declared)}`, `SC     7.4${mark(declared)}`]);
   });
 
-  it('marks every loss ᵈ without a calibration', () => {
-    expect(lines(show('defaultsOnly', 'compact'))).toEqual(['green 21.0ᵈ', 'VSC   13.0ᵈ', 'SC     9.8ᵈ']);
+  it('shows an unknown lane loss as the unknown mark', () => {
+    expect(lines(show('noProfiles', 'compact'))[0]?.startsWith(`green ${fitCell(NA, 4, 'right')}`)).toBe(true);
   });
 
   it('shows no stop', () => {

@@ -1,6 +1,12 @@
 // Wording of the crossover-chart display; text shared with the kit lives in kit/text.ts.
-import type { TyreType } from '@pitwall/domain';
+import type { EstimateSource, TyreType } from '@pitwall/domain';
 import type { AxisLabel } from '../../kit/chart/labels.ts';
+import { sourceMarkOf as kitSourceMarkOf } from '../../kit/values/source-badge.ts';
+
+/** The payback's loss source as the badge's mark: the kit's one lookup (simulator switch Task U). */
+export function sourceMarkOf(source: EstimateSource): string {
+  return kitSourceMarkOf(source);
+}
 
 /** A tyre type's word: its line's label and the first faster car's type. */
 export const typeNames = { slick: 'slick', inter: 'inter', wet: 'wet' } as const satisfies Record<TyreType, string>;
