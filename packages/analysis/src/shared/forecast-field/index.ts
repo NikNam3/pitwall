@@ -29,7 +29,6 @@ import {
   type StintRecord,
   type TrackWetness,
   type TyreModelCar,
-  type TyreModelCompound,
   type TyreModelOutput,
   type UnknownReason,
   type WeekendPace,
@@ -58,7 +57,6 @@ import { tyreModelAsOf, tyreModelCalculator } from '../../tyre-model/calculator.
 import { TYRE_MODEL_CONFIG } from '../../tyre-model/config.ts';
 import { cornerShareOf, raceUsableLifeOf } from '../../tyre-model/from-profiles.ts';
 import { TYRE_MODEL } from '../../tyre-model/id.ts';
-import { worstWearRate } from '../../tyre-model/index.ts';
 import { WEEKEND_PACE, weekendPaceAsOf, weekendPaceCalculator } from '../../weekend-pace/index.ts';
 import { carId, IMPORTED, ourCars, type ModelContext, type ModelRoles, type PointValues, type RaceModel, type TrackHazard } from '@pitwall/domain';
 import { configOf as interactionConfigOf, defaultCurve } from '../../race-interaction/bands.ts';
@@ -337,10 +335,11 @@ export function buildStartingPoint(view: AsOfView, outputs: ReadonlyMap<Calculat
     const carNoise = noise.cars[id] as DeepReadonly<CarNoise> | undefined;
     const driver = carNoise?.driver ?? 'unknown';
     sp.human[k] = isHumanDriver(driver === 'unknown' ? undefined : driver, config.unknownDriverIsHuman) ? 1 : 0;
-    // the wear rate is the race model's (its mean rate, R90; review B8), else `tyre-model`'s at the worst corner
+    // the wear rate is the race model's (its mean rate, R90; review B8; the one owner, C43, simulator switch GN): the
+    // fitted compound is needed, so a model without its values leaves the starting point unknown (TU: notReceived)
     const model = tyreModel[id];
     const modelWear = modelWearOf(race.model, k, compound);
-    const rate = modelWear?.ratePct ?? need.of(worstOrUndefined(model?.compounds[compound]));
+    const rate = modelWear?.ratePct ?? need.of(unknown('notReceived'));
     // wear: the worst corner where every corner is visible, else tyre age × the car's rate at its worst corner (the
     // model's mean rate × the corner's share, R90; realism, C8)
     const w = lap.wearAtEndPct;
@@ -675,24 +674,25 @@ function byCar(laps: readonly LapRecord[], cars: number): LapRecord[][] {
 }
 
 /**
- * Car `k`'s tyre terms from `tyre-model`, each compound its own (after a stop the car runs on the new compound's,
- * `tyreIndex`): the wear rate at the worst corner, the loss per % of wear, ν's sd (`nuSd`) per % of wear, a fresh set's
- * laps to the limit; `compound`'s rate `rate` where the caller has it already.
+ * Car `k`'s tyre terms, each compound its own (after a stop the car runs on the new compound's, `tyreIndex`): the race
+ * model's mean wear rate, ν's sd (`nuSd`) per % of wear, a fresh set's laps to the limit (`lapsToLimitFrom`, the one
+ * owner, review B8; R90); `compound`'s rate `rate` where the caller has it already. A compound the model holds no
+ * values of is unavailable (simulator switch GN; TU): rate 0, laps to the limit −1, never a reason for the starting
+ * point to be unknown (a reader that needs it answers notReceived). The loss per % of wear: `tyre-model`'s where known,
+ * else 0 (no reader; Task Y deletes it).
  */
 function tyreTermsInto(sp: StartingPoint, k: number, model: DeepReadonly<TyreModelCar> | undefined, nuSd: number, need: Needs, race: ModelParts, compound?: NoiseCompound, rate?: number): void {
   for (let i = 0; i < NOISE_COMPOUNDS.length; i++) {
     const c = NOISE_COMPOUNDS[i] as NoiseCompound;
     const t = tyreIndex(k, i);
-    const terms = model?.compounds[c];
-    // the race model's mean rate and a fresh set's laps to the limit (`lapsToLimitFrom`, the one owner, review B8;
-    // R90), else tyre-model's (the worst corner's rate, its laps to the limit)
+    const loss = model?.compounds[c]?.lossMsPerPct.value;
     const own = modelWearOf(race.model, k, c);
-    const r = c === compound && rate !== undefined ? rate : (own?.ratePct ?? need.of(worstOrUndefined(terms)));
+    const r = c === compound && rate !== undefined ? rate : (own?.ratePct ?? 0);
     sp.tyre.wearRatePct[t] = r;
-    sp.tyre.degMsPerLap[t] = need.of(terms?.lossMsPerPct.value);
+    sp.tyre.degMsPerLap[t] = loss?.known === true ? loss.value : 0;
     sp.tyre.degSdMs[t] = r > 0 ? nuSd / r : 0;
-    const limit = own === undefined ? terms?.lapsToLimit : known(lapsToLimitFrom(race.model, race.context, k, c, 0), 0);
-    sp.tyre.lapsToLimit[t] = limit?.known === true && Number.isFinite(limit.value) ? Math.floor(limit.value) : -1;
+    const limit = own === undefined ? -1 : lapsToLimitFrom(race.model, race.context, k, c, 0);
+    sp.tyre.lapsToLimit[t] = Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : -1;
   }
 }
 
@@ -799,9 +799,6 @@ function gapsAtCrossing(gaps: DeepReadonly<GapsOutput>, leaderLapMs: number): Ma
 
 /** An offset of the lap model for a stint's visual compound (0 for one it does not tell apart). */
 const offsetOf = (offsets: Record<NoiseCompound, number>, visual: string): number => (isNoiseCompound(visual) ? offsets[visual] : 0);
-
-/** A compound's wear rate at its worst corner: `tyre-model`'s pick (R64); `undefined` without the compound's terms. */
-const worstOrUndefined = (terms: DeepReadonly<TyreModelCompound> | undefined): Known<number> | undefined => (terms === undefined ? undefined : worstWearRate(terms));
 
 /** The track's wetness (track-wetness's state); without a known state, the declared prior: dry with `priorSdMs` (C3, ruling R40). */
 function wetnessOf(wetness: DeepReadonly<TrackWetness> | undefined, priorSdMs: number): StartingPoint['wetness'] {

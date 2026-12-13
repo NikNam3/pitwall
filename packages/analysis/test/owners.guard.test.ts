@@ -584,9 +584,9 @@ describe('owners guard (spec §5.8)', () => {
       expect(forecastField !== undefined && codeNames(forecastField, ['planBurnKgPerLap']), 'forecast-field calls planBurnKgPerLap').toBe(true);
     });
 
-    it('fix round 2: degradation and tyre-model both call the shared fresh-set pick; tyre-model and tyre-life the shared laps-to-limit rule', () => {
+    it('fix round 2: degradation calls the shared fresh-set pick (tyre-model picks none since simulator switch Task G: its rates and offsets are the race model\'s); tyre-model and tyre-life the shared laps-to-limit rule', () => {
       const PRIOR = 'packages/analysis/src/shared/tyre-prior.ts';
-      for (const name of ['degradation', 'tyre-model']) {
+      for (const name of ['degradation']) {
         const u = unit(name);
         expect(u?.imports, name).toContain(PRIOR);
         expect(u !== undefined && codeNames(u, ['bestFreshSet']), `${name} calls bestFreshSet`).toBe(true);
@@ -629,9 +629,7 @@ describe('owners guard (spec §5.8)', () => {
       expect(LEADER_LAP_REEXPORT.test(codeOf("export { leaderLapAt } from '../gaps/leader.ts';"))).toBe(true);
       expect(LEADER_LAP_REEXPORT.test(codeOf("import { leaderLapAt } from '../gaps/index.ts';"))).toBe(false);
       // the readers call the owners
-      const forecastField = unit('shared/forecast-field');
-      expect(forecastField !== undefined && codeNames(forecastField, ['worstWearRate']), 'forecast-field calls worstWearRate').toBe(true);
-      expect(forecastField?.imports).toContain('packages/analysis/src/tyre-model/index.ts');
+      // (forecast-field reads no tyre-model rate since simulator switch GN: its rates are the race model's)
       const pitLoss = unit('pit-loss');
       expect(pitLoss !== undefined && codeNames(pitLoss, ['referencePaceMs']), 'pit-loss calls referencePaceMs').toBe(true);
       const lapOverview = unit('lap-overview');
