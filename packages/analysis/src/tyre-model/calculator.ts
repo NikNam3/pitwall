@@ -1,12 +1,13 @@
-// `tyre-model` (SP4.3c spec §5.2, O1) and `tyre-model-fit` (Task 12s, ruling R53): two quick calculators (no topic,
-// C42). Their scheduled runs are the as-of form on `asOfNow(view)` with the live state's tyres in place of the
+// `tyre-model` (SP4.3c spec §5.2, O1; simulator switch Task G: on the race model's values) and `tyre-model-fit` (Task
+// 12s, ruling R53): two quick calculators (no topic, C42). Their scheduled runs are the as-of form on `asOfNow(view)` with the live state's tyres in place of the
 // projection's (the set fitted now, its wear and carcass now, the car's sets); the as-of form reads each car's newest
 // lap record (its end wear, carcass mean and the sets the game gave then, Task 9), or the run's sets now where the view
 // holds them (`fixed`). The fit computes every term that does not depend on the wear now, on a lap and once a second;
-// `tyre-model` runs per frame on it and builds only what the wear and carcass now move.
+// `tyre-model` runs per frame on it and builds only what the wear now moves.
 import { unknown, type CarId, type CarState, type LapRecord, type TyreModelOutput, type TyreSet } from '@pitwall/domain';
 import { asOfNow, type AsOfView, type DeepReadonly, type EngineView, type QuickCalculator } from '@pitwall/engine/readers';
 import { CAR_STATUS_READS } from '../shared/car-status.ts';
+import { modelReads } from '../shared/model-values/index.ts';
 import { TYRE_MODEL, TYRE_MODEL_FIT } from './id.ts';
 import { carsOf, tyreModelFitOf, tyreModelOf, type CarSets, type TyreModelFitOutput, type TyresNow } from './model.ts';
 
@@ -68,22 +69,15 @@ function scheduled(view: EngineView): { asOf: AsOfView; tyresOf: (car: CarId, la
   };
 }
 
-/** What both read: `session` and `identity` are what `asOfNow` reads for the as-of view's `fixed` (our cars). */
-const READS: QuickCalculator<unknown>['reads'] = [
-  'tyres',
-  'laps',
-  'stints',
-  'decisions',
-  'drivers',
-  'session',
-  'identity',
-  'spans:car-driver',
-  'spans:car-activity-race',
-  CAR_STATUS_READS,
-  'spans:weekend-phase',
-  { calculator: 'degradation' },
-  { calculator: 'track-wetness' },
-];
+/**
+ * What both read: the tyres, the laps and stints (the as-of form's tyres, the corner shares), the car sub-machines;
+ * `session` and `identity` are what `asOfNow` reads for the as-of view's `fixed` (our cars); the race model's values
+ * (`modelReads`: every model estimator's refined output, the decisions, the session, the tyres, the car-driver spans;
+ * review B3, C41).
+ */
+const OWN: QuickCalculator<unknown>['reads'] = ['tyres', 'laps', 'stints', 'session', 'identity', 'spans:car-driver', 'spans:car-activity-race', CAR_STATUS_READS, 'spans:weekend-phase'];
+const OWN_TAGS: ReadonlySet<unknown> = new Set(OWN);
+const READS: QuickCalculator<unknown>['reads'] = [...OWN, ...modelReads.filter((r) => !OWN_TAGS.has(r))];
 
 /**
  * Per car in the session (its rows, `TYRE_MODEL_BEHAVIOUR`): the terms that do not depend on the wear now, on a lap and

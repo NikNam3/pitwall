@@ -17,8 +17,10 @@ describe('tyre-model feature', () => {
     expect(tyreModel.topics).toEqual([]);
   });
 
-  it('registers its config sections: the unit`s and one per tyre type', () => {
-    expect(keysOf(tyreModel.config).sort()).toEqual(['tyre-model', 'tyre-model.inter', 'tyre-model.slick', 'tyre-model.wet']);
+  it('registers its config section (C47); every section it registers is the unit`s own', () => {
+    // simulator switch Task G: the type modules' drying and heat terms are gone; a tyre type's section stays only while read
+    expect(keysOf(tyreModel.config)).toContain('tyre-model');
+    for (const key of keysOf(tyreModel.config)) expect(key === 'tyre-model' || key.startsWith('tyre-model.'), key).toBe(true);
   });
 
   it('declares the driver-profile entries tyreModel.wearFactor.<compound>; driver-noise declares no wear entry', () => {

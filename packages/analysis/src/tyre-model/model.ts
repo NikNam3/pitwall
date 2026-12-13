@@ -1,12 +1,15 @@
-// `tyre-model`'s judgement (SP4.3c spec §5.2, O1), one pure form over an `AsOfView` and each car's tyres now: per car
-// and compound the wear rate per corner (the measured cumulative rate on the fitted set, else the game's prior k × 70 /
-// usableLife, else the default), the loss per % of wear, ν, the fresh-set offset and a fresh set's laps to the limit;
-// per car the fresh sets, the type deltas, the fitted set's laps to the limit and life span, our cars' used sets. The
-// unit chooses the source and the sets; each tyre type's module adds its own terms. The scheduled run gives the live
-// state's tyres (`calculator.ts`), the as-of form the projection's. One computation, two calculators (ruling R53):
-// `tyreModelFitOf` gives per car every term with the inputs of what the wear and carcass now move (`tyre-model-fit`);
-// `tyreModelOf` builds each car's output on it, sharing its objects (`tyre-model`), or on a fit of its own where none
-// holds for the car.
+// `tyre-model`'s judgement (SP4.3c spec §5.2, O1; simulator switch Task G; math §2.1, §2.2, §3.2; R80, R90, R92), one
+// pure form over an `AsOfView` and each car's tyres now: per car and compound the race model's values (C43): a corner's
+// wear rate = the model's mean rate (`wearRateFrom`, the car's usable lives through `usableLifeOf`) × the corner's share
+// of the set's wear (`cornerShareOf`: observed, a later set inherits, else 1); the loss per % = the tyre's loss curve's
+// slope at the wear now (`lossScale` · the curve's segment; the fitted compound at the mean of its four corners, every
+// other compound at 0 %); ν = that loss × the mean rate; a fresh set's offset = `baseMs · freshOffset` (an inter's or a
+// wet's plus its dry offset, the wet term at no wetness, R92); a fresh set's and the fitted set's laps to the limit
+// (`lapsToLimitFrom`, the one owner of the stint limit); per car the fresh sets, the type deltas, the fitted set's life
+// span, our cars' used and race sets from the game's sets. The scheduled run gives the live state's tyres
+// (`calculator.ts`), the as-of form the projection's. One computation, two calculators (ruling R53): `tyreModelFitOf`
+// gives per car every term with the inputs of what the wear now moves (`tyre-model-fit`); `tyreModelOf` builds each car's
+// output on it, sharing its objects (`tyre-model`), or on a fit of its own where none holds for the car.
 import {
   known,
   NOISE_COMPOUNDS,
@@ -15,14 +18,16 @@ import {
   unknown,
   type ActualCompound,
   type CarId,
+  type CarModel,
   type Corners,
-  type DriverProfile,
   type Known,
   type LapRecord,
+  type ModelContext,
+  type ModelRoles,
   type Ms,
   type NoiseCompound,
   type OpenSpan,
-  type TrackWetness,
+  type RaceModel,
   type TyreModelCar,
   type TyreModelCompound,
   type TyreModelOutput,
@@ -30,28 +35,22 @@ import {
   type TyreTerm,
   type TyreType,
   type VisualCompound,
+  type WetParams,
 } from '@pitwall/domain';
 import type { AsOfView, DeepReadonly } from '@pitwall/engine/readers';
-import { CAR_BANDS_CONFIG } from '../car-bands/config.ts';
-import { DEGRADATION, type DegradationOutput, type StintDegradation } from '../degradation/index.ts';
-import { refTempC } from '../car-bands/bands.ts';
-import { isRateLap, LAP_CLASSES_CONFIG } from '../lap-classes/index.ts';
+import { carLapValuesFrom, tyreLapValuesFrom, type TyreLapValues } from '../lap-model/from-profiles.ts';
+import { wetParamsOf } from '../shared/forecast-field/wet-params.ts';
+import { LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, wetTermMs, type LossCurveMs } from '../shared/lap-formula/index.ts';
+import { modelValuesOf, pointValuesOf, rolesOf, type ModelValues } from '../shared/model-values/index.ts';
+import { lapsToLimitFrom } from '../shared/race-model/index.ts';
 import { configOf } from '../shared/config-of.ts';
-import { currentStintLaps, lapsByCar } from '../shared/stint-laps.ts';
-import { bestFreshSet, gamePriorRatePct, gameSetLossMsPerPct, isFreshSet, lapsToLimitOf } from '../shared/tyre-prior.ts';
-import { TRACK_WETNESS } from '../track-wetness/index.ts';
+import { lapsByCar } from '../shared/stint-laps.ts';
+import { isFreshSet, lapsToLimitOf } from '../shared/tyre-prior.ts';
 import { TYRE_MODEL_BEHAVIOUR, type TyreModelEffect } from './behaviour.ts';
 import { TYRE_MODEL_CONFIG } from './config.ts';
-import { inter } from './types/inter.ts';
-import type { TypeModule } from './types/module.ts';
-import { slick } from './types/slick.ts';
-import { wet } from './types/wet.ts';
+import { cornerShareOf, usableLifeOf, wearRateFrom } from './from-profiles.ts';
 
 const CORNERS = ['fl', 'fr', 'rl', 'rr'] as const;
-type Corner = (typeof CORNERS)[number];
-
-/** The module of each tyre type. */
-const MODULES: Record<TyreType, TypeModule> = { slick, inter, wet };
 
 /** A car's sets as the game gives them: the list and which one is fitted. */
 export type CarSets = DeepReadonly<Known<{ sets: TyreSet[]; fittedIdx: number }>>;
@@ -70,121 +69,25 @@ export type TyresNow = {
   sets: CarSets;
 };
 
-type Config = (typeof TYRE_MODEL_CONFIG)['defaults'];
-
-/** The key of a human's wear factor k on `compound` in a driver profile (C62c). */
+/** The key of a human's wear factor k on `compound` in a driver profile (C62c; the old drivers store's, until Plan 3b). */
 export const wearFactorKey = (compound: NoiseCompound): string => `tyreModel.wearFactor.${compound}`;
 
 const isNoise = (c: string): c is NoiseCompound => (NOISE_COMPOUNDS as readonly string[]).includes(c);
 
 type GameSet = DeepReadonly<TyreSet>;
 
-/**
- * A car's sets that count, read once per run: the list, the game's fitted index, when; the fitted set (the one at
- * `fittedIdx`, else the first with `fitted`) and per compound the fastest fresh set (the shared pick, `bestFreshSet`).
- */
-type Usable = {
-  sets: readonly GameSet[];
-  fittedIdx: number;
-  at: Ms;
-  fitted: GameSet | undefined;
-  bestFresh: Record<NoiseCompound, GameSet | undefined>;
-};
+/** A car's sets that count, read once per run: the list, the game's fitted index, when; the fitted set (the one at `fittedIdx`, else the first with `fitted`). */
+type Usable = { sets: readonly GameSet[]; fittedIdx: number; at: Ms; fitted: GameSet | undefined };
 
 /** A car's sets when they count: known and not empty (the game sends every set of a car it shows: an empty list is none received). */
 function usable(sets: CarSets): Usable | undefined {
   if (!sets.known || sets.value.sets.length === 0) return undefined;
   const { sets: list, fittedIdx } = sets.value;
-  const best = (c: NoiseCompound): GameSet | undefined => bestFreshSet(list, c, fittedIdx);
-  return {
-    sets: list,
-    fittedIdx,
-    at: sets.at,
-    fitted: list[fittedIdx] ?? list.find((x) => x.fitted),
-    bestFresh: { soft: best('soft'), medium: best('medium'), hard: best('hard'), inter: best('inter'), wet: best('wet') },
-  };
+  return { sets: list, fittedIdx, at: sets.at, fitted: list[fittedIdx] ?? list.find((x) => x.fitted) };
 }
 
 /** Why a car's sets do not count: their reason, an empty list `notReceived`. */
 const noSets = (sets: CarSets): Known<never> => (sets.known ? unknown('notReceived') : unknown(sets.reason));
-
-/** The set whose usable life stands for `compound`: the fitted one on it, else an available one, else any with a life. */
-function lifeSetOf(s: Usable, compound: NoiseCompound): DeepReadonly<TyreSet> | undefined {
-  const fitted = s.fitted;
-  if (fitted !== undefined && fitted.visualCompound === compound && fitted.usableLifeLaps > 0) return fitted;
-  return s.sets.find((x) => x.visualCompound === compound && x.available && x.usableLifeLaps > 0) ?? s.sets.find((x) => x.visualCompound === compound && x.usableLifeLaps > 0);
-}
-
-/** The actual compound a visual one stands for without a set of it: the usual allocation's middle (C3). */
-const ACTUAL_OF: Record<NoiseCompound, ActualCompound> = { soft: 'C4', medium: 'C3', hard: 'C2', inter: 'inter', wet: 'wet' };
-
-/**
- * The laps (oldest first) that ran on the fitted set: the newest of `laps` back to the first that was not on it. A lap on
- * another compound, or with more laps on its set than a newer lap of the run (or than the fitted set now), was on
- * another set; a set no recorded lap ran on has none.
- */
-function onFittedSet(laps: readonly LapRecord[], set: FittedSet | undefined): LapRecord[] {
-  if (set === undefined) return [];
-  let age = set.age;
-  let first = laps.length;
-  while (first > 0) {
-    const l = laps[first - 1] as LapRecord;
-    if (l.actualCompound !== set.actualCompound || l.visualCompound !== set.visualCompound || l.tyreAgeAtStart > age) break;
-    age = l.tyreAgeAtStart;
-    first--;
-  }
-  return laps.slice(first);
-}
-
-/** One corner's measured rate over the newest rate laps on the set: the rate, the laps it rests on, when. */
-type Measured = { ratePct: number; laps: readonly LapRecord[]; at: Ms };
-
-/**
- * A corner's measured rate (research 21 §2): the cumulative gain (each lap's own end minus start) over the newest
- * `rateWindowLaps` rate laps whose wear at that corner is known, once they are at least `minGainLaps` and have accrued
- * `minAccruedPct`; else none.
- */
-function measuredAt(laps: readonly LapRecord[], corner: Corner, c: Config, maxNeutralisedMs: number): Measured | undefined {
-  const used: LapRecord[] = [];
-  let sum = 0;
-  for (let i = laps.length - 1; i >= 0 && used.length < c.rateWindowLaps; i--) {
-    const l = laps[i] as LapRecord;
-    const start = l.wearAtStartPct[corner];
-    const end = l.wearAtEndPct[corner];
-    if (!start.known || !end.known || !isRateLap(l, { maxNeutralisedMs })) continue;
-    used.push(l);
-    sum += end.value - start.value;
-  }
-  if (used.length < c.minGainLaps || sum < c.minAccruedPct) return undefined;
-  return { ratePct: sum / used.length, laps: used, at: (used[0] as LapRecord).completedAt };
-}
-
-/** The mean of the laps' carcass at `corner`, when every one is known. */
-function carcassMean(laps: readonly LapRecord[], corner: Corner): number | undefined {
-  let sum = 0;
-  for (const l of laps) {
-    const t = l.carcassMeanC[corner];
-    if (!t.known) return undefined;
-    sum += t.value;
-  }
-  return laps.length === 0 ? undefined : sum / laps.length;
-}
-
-/** The track's wetness over the laps (the mean of `track-wetness`'s slick reading on their lap numbers) and now; absent without both. */
-function wetnessOver(wetness: DeepReadonly<TrackWetness> | undefined, laps: readonly LapRecord[]): { window: number; now: number } | undefined {
-  if (wetness === undefined || !wetness.state.known) return undefined;
-  const numbers = new Set(laps.map((l) => l.lapNumber));
-  let sum = 0;
-  let n = 0;
-  for (const row of wetness.byLap) {
-    const slick = row.commonModeMs.slick;
-    if (numbers.has(row.lap) && slick.known) {
-      sum += slick.value;
-      n++;
-    }
-  }
-  return n === 0 ? undefined : { window: sum / n, now: wetness.state.value.wetnessMs };
-}
 
 /** Each car's rows (`TYRE_MODEL_BEHAVIOUR`) of the spans open for it, merged, by car id. */
 function effectsByCar(view: AsOfView): Map<CarId, TyreModelEffect> {
@@ -202,219 +105,95 @@ function effectsByCar(view: AsOfView): Map<CarId, TyreModelEffect> {
 /** The cars with a car-status span open at the view's frame (C17): the cars of the session. */
 export const carsOf = (view: AsOfView): CarId[] => [...new Set((view.situation.byMachine['car-status'] ?? []).flatMap((s) => (s.carId === undefined ? [] : [s.carId])))];
 
-/** The profile's k on `compound` (C62c), if the car slot's linked driver has one. */
-function profileK(view: AsOfView, car: CarId, compound: NoiseCompound): { k: number; at: Ms } | undefined {
-  const linked = view.drivers[car];
-  if (linked === undefined || !linked.known) return undefined;
-  const entry = (linked.value as DeepReadonly<DriverProfile>).entries[wearFactorKey(compound)];
-  return entry?.value.known === true ? { k: entry.value.value, at: entry.value.at } : undefined;
-}
+// ---------------------------------------------------------------------------------------------------------------------
+// The race model's terms
 
-/** What one car's terms are computed from. */
-type CarCtx = {
-  id: CarId;
-  human: boolean;
-  tyres: TyresNow;
-  /** The sets its priors read: its own, else our car's (a rival under realism, research 22 §2), else none. */
-  priorSets: Usable | undefined;
-  /** The rate laps of the fitted set. */
-  own: readonly LapRecord[];
-  /** ν of `degradation`'s fit of the stint on the fitted set, if it has one (`stintFitOf`). */
-  fitNuMsPerLap: (Known<number> & { known: true }) | undefined;
-};
-
-/** The shared inputs of one view. */
-type ViewCtx = {
-  view: AsOfView;
-  c: Config;
-  bandsConfig: (typeof CAR_BANDS_CONFIG)['defaults'];
-  maxNeutralisedMs: number;
-  wetness: DeepReadonly<TrackWetness> | undefined;
-};
-
-/** A corner's chosen rate of `compound` (before the type's terms) and the laps it was measured on, if measured. */
-function baseRate(v: ViewCtx, car: CarCtx, compound: NoiseCompound, corner: Corner): { base: TyreTerm<number>; measured: Measured | undefined } {
-  const fitted = car.tyres.set?.visualCompound === compound;
-  const measured = fitted ? measuredAt(car.own, corner, v.c, v.maxNeutralisedMs) : undefined;
-  if (measured !== undefined) return { base: { value: known(measured.ratePct, measured.at), source: 'measured' }, measured };
-  const set = car.priorSets === undefined ? undefined : lifeSetOf(car.priorSets, compound);
-  if (set === undefined || car.priorSets === undefined) {
-    // a car whose driver withholds the telemetry has no rate without our car's values to stand in (C3); without the
-    // game's sets otherwise the default
-    const own = car.tyres.sets;
-    const value = !own.known && own.reason === 'restricted' ? unknown('restricted') : known(v.c.defaultRatePct, 0);
-    return { base: { value, source: 'default' }, measured };
-  }
-  const profile = car.human ? profileK(v.view, car.id, compound) : undefined;
-  const k = profile?.k ?? (car.human ? v.c.humanWearFactor : v.c.aiWearFactor);
-  const value = known(gamePriorRatePct(set.usableLifeLaps, k, v.c.limitPct), Math.max(car.priorSets.at, profile?.at ?? 0));
-  return { base: { value, source: profile === undefined ? 'game' : 'profile' }, measured };
-}
-
-/** The actual compound of `compound` for `car`: its fitted set's when on it, else a set of it, else the usual one. */
-function actualOf(car: CarCtx, compound: NoiseCompound): ActualCompound {
-  if (car.tyres.set?.visualCompound === compound) return car.tyres.set.actualCompound;
-  return car.priorSets?.sets.find((s) => s.visualCompound === compound)?.actualCompound ?? ACTUAL_OF[compound];
-}
-
-/** The game's loss per % on `compound` (the fitted set against a fresh one of it, research 22 §1.6), where measured. */
-function gameLossOf(v: ViewCtx, car: CarCtx, compound: NoiseCompound): number | undefined {
-  const s = car.priorSets;
-  if (s === undefined) return undefined;
-  const fitted = s.fitted;
-  if (fitted === undefined || fitted.visualCompound !== compound) return undefined;
-  const fresh = s.bestFresh[compound];
-  // a worn set no slower than a fresh one is no reading of the game's loss (the default then, C3)
-  return fresh === undefined ? undefined : gameSetLossMsPerPct(fitted, fresh, v.c.minWearForLossPct);
-}
-
-/** The track file's offset of `compound` against medium, if it has one. */
-function trackOffset(view: AsOfView, compound: NoiseCompound): Ms | undefined {
-  const offsets = view.track.known ? view.track.value.defaults.compoundOffsetsMs : undefined;
-  if (offsets?.known !== true) return undefined;
-  const all = offsets.value.value as Readonly<Partial<Record<string, number>>>;
-  const own = all[compound];
-  const medium = all['medium'];
-  return own === undefined || medium === undefined ? undefined : own - medium;
-}
-
-/** The game's delta of the best fresh `compound` against the best fresh medium, where both are in the sets. */
-function gameOffset(car: CarCtx, compound: NoiseCompound): Ms | undefined {
-  const s = car.priorSets;
-  if (s === undefined) return undefined;
-  const own = s.bestFresh[compound];
-  const medium = s.bestFresh.medium;
-  return own === undefined || medium === undefined ? undefined : own.lapDeltaMs - medium.lapDeltaMs;
-}
-
-/** The worst (highest) known rate of the corners, with its corner's term. */
-function worstOf(rates: Corners<TyreTerm<number>>): TyreTerm<number> {
-  let worst: TyreTerm<number> | undefined;
+/** The mean of the four corners' wear now (Q3 a), at the newest of their times; the first unknown corner's reason (C3). */
+function meanWear(wear: Corners<DeepReadonly<Known<number>>>): Known<number> {
+  let sum = 0;
+  let at = 0;
   for (const corner of CORNERS) {
-    const t = rates[corner];
-    if (!t.value.known) return t;
-    if (worst === undefined || (worst.value.known && t.value.value > worst.value.value)) worst = t;
+    const w = wear[corner];
+    if (!w.known) return w as Known<number>;
+    sum += w.value;
+    at = Math.max(at, w.at);
   }
-  return worst as TyreTerm<number>;
-}
-
-type NuAndLoss = { nuMsPerLap: TyreTerm<number>; lossMsPerPct: TyreTerm<number> };
-
-/** Without a fit: the type's loss per % (the game's, else the default) and ν = that loss × the worst corner's rate, with the loss's source. */
-function fromLoss(worst: TyreTerm<number>, loss: TyreTerm<number>): NuAndLoss {
-  const value = !worst.value.known ? worst.value : !loss.value.known ? loss.value : known(loss.value.value * worst.value.value, Math.max(worst.value.at, loss.value.at));
-  return { nuMsPerLap: { value, source: loss.source }, lossMsPerPct: loss };
+  return known(sum / CORNERS.length, at);
 }
 
 /**
- * With the stint's own fit (spec §5.2): ν is the fit's, measured; the loss per % is ν ÷ the worst corner's rate when
- * that rate is measured too, else the type's loss (the game's, else the default).
+ * The loss curve's slope at `wearPct` in ms per % (R80, math §3.2): over the segment `lossCurveAtMs` interpolates
+ * `wearPct` on (from the knot before it, 0 at 0 %, to the first knot at or above it; past the last knot the last segment).
  */
-function fromFit(fit: Known<number> & { known: true }, worst: TyreTerm<number>, loss: TyreTerm<number>): NuAndLoss {
-  const nuMsPerLap: TyreTerm<number> = { value: fit, source: 'measured' };
-  if (worst.source !== 'measured' || !worst.value.known || !(worst.value.value > 0)) return { nuMsPerLap, lossMsPerPct: loss };
-  return { nuMsPerLap, lossMsPerPct: { value: known(fit.value / worst.value.value, Math.max(fit.at, worst.value.at)), source: 'measured' } };
+function lossSlopeAt(curve: DeepReadonly<LossCurveMs>, wearPct: number): number {
+  const last = LOSS_CURVE_KNOTS_PCT.length - 1;
+  let i = 0;
+  while (i < last && !(wearPct <= (LOSS_CURVE_KNOTS_PCT[i] as number))) i++;
+  const x0 = i === 0 ? 0 : (LOSS_CURVE_KNOTS_PCT[i - 1] as number);
+  const x1 = LOSS_CURVE_KNOTS_PCT[i] as number;
+  const c = curve as LossCurveMs;
+  return (lossCurveAtMs(c, x1) - lossCurveAtMs(c, x0)) / (x1 - x0);
 }
 
 /**
- * The ν of `degradation`'s fit of the car's stint on its fitted set (the stint holding the set's newest lap, on its
- * compound), if that fit is the session's own: its covariance known (`degradation` gives it from two pace laps on;
- * below, ν is still mostly the filter's prior).
+ * The laps until the worst corner of a set reaches `limitPct` from `wearNowPct` (the set's mean wear), at the car's mean
+ * rate `ratePct` and corner shares: `lapsToLimitFrom` (review B8), which reads of the model only the car's wear and corner
+ * shares of the compound, of the context only the limit. `NaN` or `Infinity` read as no laps (C3).
  */
-function stintFitOf(stints: readonly DeepReadonly<StintDegradation>[] | undefined, set: FittedSet | undefined, newestLap: number | undefined): (Known<number> & { known: true }) | undefined {
-  if (stints === undefined || set === undefined || newestLap === undefined) return undefined;
-  const stint = stints.findLast((s) => s.firstLap <= newestLap && s.lastLap >= newestLap);
-  if (stint === undefined || stint.visual !== set.visualCompound || !stint.nuMsPerLap.known) return undefined;
-  return stint.cov.known ? (stint.nuMsPerLap as Known<number> & { known: true }) : undefined;
+function limitLaps(ratePct: number, shares: DeepReadonly<Corners<number>>, compound: NoiseCompound, limitPct: number, wearNowPct: number): Known<number> {
+  const car = { wear: { [compound]: { ratePct, scFactor: 1, vscFactor: 1 } }, cornerShare: { [compound]: shares } } as unknown as CarModel;
+  const laps = lapsToLimitFrom({ cars: [car] } as unknown as RaceModel, { limitPct } as unknown as ModelContext, 0, compound, wearNowPct);
+  return Number.isFinite(laps) ? known(laps, 0) : unknown('insufficientData');
+}
+
+const term = <T>(value: Known<T>): TyreTerm<T> => ({ value, source: 'profile' });
+
+/** `v` at the later of its own time and `at`. */
+const atLeast = <T>(v: Known<T>, at: Ms): Known<T> => (v.known ? known(v.value, Math.max(v.at, at)) : v);
+
+/** One compound's inputs, the same whatever the wear now: the mean rate, the corner shares, the tyre's lap values. */
+type CompoundInputs = { rate: Known<number>; shares: Corners<number>; tyreLap: Known<TyreLapValues> };
+
+/** The loss per % at `wearNow` and ν = that loss × the mean rate (R80; math §3.2). */
+function lossAndNu(i: DeepReadonly<CompoundInputs>, wearNow: Known<number>): Pick<TyreModelCompound, 'lossMsPerPct' | 'nuMsPerLap'> {
+  const loss: Known<number> = !i.tyreLap.known ? (i.tyreLap as Known<never>) : !wearNow.known ? wearNow : known(i.tyreLap.value.lossScale * lossSlopeAt(i.tyreLap.value.lossCurveMs, wearNow.value), wearNow.at);
+  const nu: Known<number> = !loss.known ? loss : !i.rate.known ? (i.rate as Known<number>) : known(loss.value * i.rate.value, Math.max(loss.at, i.rate.at));
+  return { lossMsPerPct: term(loss), nuMsPerLap: term(nu) };
+}
+
+/** A compound's terms from its inputs, the car's base lap, the wet values and the wear now (0 % for a compound the car is not on). */
+function compoundFrom(compound: NoiseCompound, i: CompoundInputs, baseMs: Known<number>, wet: WetParams, wearNow: Known<number>, limitPct: number): TyreModelCompound {
+  const share = (corner: (typeof CORNERS)[number]): TyreTerm<number> => term(i.rate.known ? known(i.rate.value * i.shares[corner], i.rate.at) : i.rate);
+  const type = tyreTypeOf(compound) as TyreType;
+  const fresh: Known<Ms> =
+    !baseMs.known ? baseMs
+    : !i.tyreLap.known ? (i.tyreLap as Known<never>)
+    : known(baseMs.value * i.tyreLap.value.freshOffset + (type === 'slick' ? 0 : wetTermMs({ progressLaps: 0, fuelKg: 0, setAgeLaps: 0, wearPct: 0, difficulty: null, race: true, tyreType: type, wetnessMs: 0 }, wet)), 0);
+  return {
+    wearRatePct: { fl: share('fl'), fr: share('fr'), rl: share('rl'), rr: share('rr') },
+    ...lossAndNu(i, wearNow),
+    freshOffsetMs: term(fresh),
+    // a fresh set's laps: from 0 %
+    lapsToLimit: i.rate.known ? atLeast(limitLaps(i.rate.value, i.shares, compound, limitPct, 0), i.rate.at) : i.rate,
+  };
 }
 
 /**
- * A corner's rate inputs that do not depend on the carcass now: the chosen rate, the carcass the heat term compares
- * against (a car whose temperatures the game simulates, a human, on its fitted compound: research 20 §1), the wetness
- * over the measured window and now.
+ * The fitted set's laps to the limit: the fewest of its corners' from each corner's wear now at its rate (mean × share;
+ * `lapsToLimitOf`, the rule `tyre-life` shows per corner, C43); 0 at or past the limit; C3: unknown with its reason.
  */
-type RateInputs = { base: TyreTerm<number>; basisC?: number; wetnessMs?: { window: number; now: number } };
-
-/** A corner's rate inputs of `compound` for `car` (`onIt`: the fitted compound). */
-function rateInputsOf(v: ViewCtx, car: CarCtx, compound: NoiseCompound, corner: Corner, onIt: boolean, actual: ActualCompound): RateInputs {
-  const { base, measured } = baseRate(v, car, compound, corner);
-  let basisC: number | undefined;
-  if (car.human && onIt) {
-    const basis = measured === undefined ? refTempC(actual, v.bandsConfig, 0) : known(carcassMean(measured.laps, corner) ?? Number.NaN, 0);
-    if (basis.known && Number.isFinite(basis.value)) basisC = basis.value;
-  }
-  const wetnessMs = measured === undefined ? undefined : wetnessOver(v.wetness, measured.laps);
-  return { base, ...(basisC !== undefined && { basisC }), ...(wetnessMs !== undefined && { wetnessMs }) };
-}
-
-/** A corner's rate from its inputs and the carcass now: the type's terms, the heat term where both carcasses are known. */
-function rateNow(module: TypeModule, config: AsOfView['config'], r: DeepReadonly<RateInputs>, carcassNow: DeepReadonly<Known<number>>): TyreTerm<number> {
-  const carcassC = r.basisC !== undefined && carcassNow.known ? { basis: r.basisC, now: carcassNow.value } : undefined;
-  return module.wearRatePct({ base: r.base as TyreTerm<number>, config, ...(r.wetnessMs !== undefined && { wetnessMs: r.wetnessMs }), ...(carcassC !== undefined && { carcassC }) });
-}
-
-/** A compound's terms from its corners' rates, the type's loss per %, its fresh offset and the stint's own ν, if it has one. */
-function compoundFrom(
-  rates: DeepReadonly<Corners<TyreTerm<number>>>,
-  gameLoss: DeepReadonly<TyreTerm<number>>,
-  freshOffsetMs: DeepReadonly<TyreTerm<Ms>>,
-  fit: (Known<number> & { known: true }) | undefined,
-  limitPct: number,
-): TyreModelCompound {
-  const wearRatePct = rates as Corners<TyreTerm<number>>;
-  const loss = gameLoss as TyreTerm<number>;
-  const worst = worstOf(wearRatePct);
-  const { nuMsPerLap, lossMsPerPct } = fit === undefined ? fromLoss(worst, loss) : fromFit(fit, worst, loss);
-  // a fresh set's laps: from 0 % at the worst corner's rate
-  const lapsToLimit = lapsToLimitOf(known(0, 0), worst.value, limitPct);
-  return { wearRatePct, nuMsPerLap, lossMsPerPct, freshOffsetMs: freshOffsetMs as TyreTerm<Ms>, lapsToLimit };
-}
-
-/** The fitted compound's inputs the fit holds, so `tyre-model` builds its terms with the carcass and the stint fit now. */
-type FittedInputs = {
-  compound: NoiseCompound;
-  rates: Corners<RateInputs>;
-  gameLoss: TyreTerm<number>;
-  /** The newest lap on the fitted set, the one whose stint `degradation`'s fit is read for (`stintFitOf`). */
-  newestLap: number | undefined;
-  /** The terms rest on the stint's own fit (as of the fit's run). */
-  stintFit: boolean;
-};
-
-/** One compound's terms for one car, with its inputs when it is the fitted compound. */
-function compoundOf(v: ViewCtx, car: CarCtx, compound: NoiseCompound): { terms: TyreModelCompound; inputs: Omit<FittedInputs, 'newestLap' | 'stintFit'> | undefined } {
-  const type = tyreTypeOf(compound);
-  const module = MODULES[type];
-  const config = v.view.config;
-  const onIt = car.tyres.set?.visualCompound === compound;
-  const actual = actualOf(car, compound);
-  const inputs = (corner: Corner): RateInputs => rateInputsOf(v, car, compound, corner, onIt, actual);
-  const game = gameLossOf(v, car, compound);
-  const gameLoss = module.lossMsPerPct({ actual, config, ...(game !== undefined && { gameMsPerPct: game }) });
-  const gameMs = gameOffset(car, compound);
-  const trackMs = trackOffset(v.view, compound);
-  const freshOffsetMs = module.freshOffsetMs({ config, ...(gameMs !== undefined && { gameMs }), ...(trackMs !== undefined && { trackMs }) });
-  if (!onIt) {
-    // off the fitted compound nothing is measured and no heat applies: one rate for every corner
-    const shared = rateNow(module, config, inputs('fl'), unknown('notApplicable'));
-    return { terms: compoundFrom({ fl: shared, fr: shared, rl: shared, rr: shared }, gameLoss, freshOffsetMs, undefined, v.c.limitPct), inputs: undefined };
-  }
-  const rates: Corners<RateInputs> = { fl: inputs('fl'), fr: inputs('fr'), rl: inputs('rl'), rr: inputs('rr') };
-  const now = car.tyres.carcassC;
-  const wearRatePct = { fl: rateNow(module, config, rates.fl, now.fl), fr: rateNow(module, config, rates.fr, now.fr), rl: rateNow(module, config, rates.rl, now.rl), rr: rateNow(module, config, rates.rr, now.rr) };
-  return { terms: compoundFrom(wearRatePct, gameLoss, freshOffsetMs, car.fitNuMsPerLap, v.c.limitPct), inputs: { compound, rates, gameLoss } };
-}
-
-/** The fitted set's laps to the limit: the fewest of its corners' (`lapsToLimitOf`; C3: unknown with its reason). */
-function fittedLapsToLimit(tyres: TyresNow, rates: Corners<TyreTerm<number>> | undefined, limitPct: number): Known<number> {
+function fittedLapsToLimit(wear: Corners<DeepReadonly<Known<number>>>, rates: DeepReadonly<Corners<TyreTerm<number>>> | undefined, limitPct: number): Known<number> {
   let fewest: Known<number> | undefined;
   for (const corner of CORNERS) {
-    const laps = lapsToLimitOf(tyres.wearPct[corner] as Known<number>, rates?.[corner].value ?? unknown('insufficientData'), limitPct);
+    const laps = lapsToLimitOf(wear[corner] as Known<number>, (rates?.[corner].value ?? unknown('insufficientData')) as Known<number>, limitPct);
     if (!laps.known) return laps;
-    if (fewest === undefined || (fewest.known && laps.known && laps.value < fewest.value)) fewest = laps;
+    if (fewest === undefined || (fewest.known && laps.value < fewest.value)) fewest = laps;
   }
   return fewest ?? unknown('insufficientData');
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The game's sets
 
 /** The available fresh sets per compound (C3: the sets' reason while they do not count). */
 function freshSetsOf(s: Usable | undefined, sets: CarSets): Record<NoiseCompound, Known<number>> {
@@ -491,14 +270,20 @@ function raceSetsOf(s: Usable | undefined, sets: CarSets): Known<{ compound: Noi
   return known(out, s.at);
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The fit and the output
+
 /** What a car's fit was computed for: its fitted set and its driver; a fit of another set or driver is not this car's now. */
 type FitBasis = { set: FittedSet | undefined; human: boolean };
 
+/** The fitted compound's inputs the fit holds, so `tyre-model` builds what the wear now moves: its loss per %, ν, the fitted set's laps. */
+type FittedInputs = CompoundInputs & { compound: NoiseCompound };
+
 /**
  * One car's fit (ruling R53): its `tyre-model` terms as of the fit's run, of which `tyre-model` takes as they are those
- * that do not depend on the wear or carcass now (every compound's terms but the fitted one's where they move, the fresh
- * sets, the type deltas, the fitted set's life span, the used sets); the fitted compound's inputs it builds them from
- * now; what they were computed for.
+ * that do not depend on the wear now (every compound's terms but the fitted one's loss per % and ν, the fresh sets, the
+ * type deltas, the fitted set's life span, the used sets); the fitted compound's inputs it builds them from now; what
+ * they were computed for.
  */
 export type TyreModelFitCar = TyreModelCar & { basis: FitBasis; fitted: FittedInputs | undefined };
 
@@ -508,17 +293,21 @@ export type TyreModelFitOutput = Record<CarId, TyreModelFitCar>;
 /** A car's tyres now from `tyresOf`, given its laps (read only where needed). */
 type TyresOf = (car: CarId, laps: () => readonly LapRecord[]) => TyresNow;
 
-/** One run's shared inputs, each read once and only where needed: the config sections, the upstream outputs, the laps by car, our cars and sets. */
+/** The race model's source of one run: its values and the session's roles (C39, C62c), or why there are none (C3). */
+type Source = Known<{ m: ModelValues; roles: DeepReadonly<ModelRoles> }>;
+
+/**
+ * `view` with each car's sets the run's (`setsOf`, slot by slot): what the owners `usableLifeOf`, `cornerShareOf` and
+ * `rolesOf` read as the sets now, so the as-of form reads the projection's sets as the scheduled run reads the live ones.
+ */
+function withSetsNow(view: AsOfView, setsNow: AsOfView['fixed']['setsNow']): AsOfView {
+  const fixed = Object.create(view.fixed, { setsNow: { value: setsNow, enumerable: true } }) as AsOfView['fixed'];
+  return Object.create(view, { fixed: { value: fixed, enumerable: true } }) as AsOfView;
+}
+
+/** One run's shared inputs, each read once and only where needed: the config, the laps by car, our cars, the cars' tyres and the race model's source. */
 function runOf(view: AsOfView, tyresOf: TyresOf) {
   const c = configOf(TYRE_MODEL_CONFIG, view);
-  const v: ViewCtx = {
-    view,
-    c,
-    bandsConfig: configOf(CAR_BANDS_CONFIG, view),
-    maxNeutralisedMs: configOf(LAP_CLASSES_CONFIG, view).maxNeutralisedMs,
-    wetness: view.outputs.get(TRACK_WETNESS) as DeepReadonly<TrackWetness> | undefined,
-  };
-  const degradation = view.outputs.get(DEGRADATION) as DeepReadonly<DegradationOutput> | undefined;
   let lapsBy: ReadonlyMap<CarId, readonly LapRecord[]> | undefined;
   const lapsOf = (id: CarId): readonly LapRecord[] => (lapsBy ??= lapsByCar(view.history)).get(id) ?? [];
   const player = view.fixed.playerCar;
@@ -533,71 +322,98 @@ function runOf(view: AsOfView, tyresOf: TyresOf) {
     }
     return t;
   };
-  // the player's sets are read once, for its own terms and as the stand-in of a rival's
+  // the player's sets are read once, for its own terms
   let ourSets: { s: Usable | undefined } | undefined;
   const ourSetsOf = (): Usable | undefined => (ourSets ??= { s: player.known ? usable(tyresOfCar(player.value).sets) : undefined }).s;
 
-  /** A car's fit (`effect`: its rows), from its laps, its tyres and sets now and the upstream outputs. */
+  // the view the race model's owners read, with every car's sets this run's (built once, on the first fit)
+  let modelView: AsOfView | undefined;
+  const modelViewOf = (): AsOfView => {
+    if (modelView === undefined) {
+      const slots = Math.max(view.fixed.setsNow?.length ?? 0, ...carsOf(view).map((id) => id + 1));
+      const setsNow = Array.from({ length: slots }, (_, slot) => tyresOfCar(slot as CarId).sets) as AsOfView['fixed']['setsNow'];
+      modelView = withSetsNow(view, setsNow);
+    }
+    return modelView;
+  };
+  let source: Source | undefined;
+  const sourceOf = (): Source => {
+    if (source !== undefined) return source;
+    const at = modelViewOf();
+    const roles = rolesOf(at);
+    if (!roles.known) return (source = roles);
+    const points = pointValuesOf(at, roles.value, 'live');
+    return (source = points.known ? known({ m: modelValuesOf(points.value), roles: roles.value }, 0) : points);
+  };
+  let wet: WetParams | undefined;
+  const wetOf = (): WetParams => (wet ??= wetParamsOf(view));
+
+  /** A car's inputs of every compound and its base lap: the race model's values on the car's usable lives and corner shares. */
+  const inputsOf = (id: CarId): { inputs: Record<NoiseCompound, CompoundInputs>; baseMs: Known<number> } => {
+    const src = sourceOf();
+    const shares = cornerShareOf(modelViewOf(), id);
+    const inputs = {} as Record<NoiseCompound, CompoundInputs>;
+    if (!src.known) {
+      for (const compound of NOISE_COMPOUNDS) inputs[compound] = { rate: src as Known<never>, shares: shares[compound], tyreLap: src as Known<never> };
+      return { inputs, baseMs: src as Known<never> };
+    }
+    const { m, roles } = src.value;
+    const lives = {} as Record<NoiseCompound, Known<number>>;
+    for (const compound of NOISE_COMPOUNDS) lives[compound] = usableLifeOf(modelViewOf(), id, compound);
+    const usableLifeLaps = Object.fromEntries(NOISE_COMPOUNDS.map((x) => [x, lives[x].known ? lives[x].value : null])) as ModelContext['usableLifeLaps'];
+    for (const compound of NOISE_COMPOUNDS) {
+      const life = lives[compound];
+      const w = life.known ? wearRateFrom(m, roles, { usableLifeLaps }, id, compound) : life;
+      inputs[compound] = { rate: w.known && life.known ? known(w.value.ratePct, life.at) : (w as Known<never>), shares: shares[compound], tyreLap: tyreLapValuesFrom(m, roles, compound) };
+    }
+    const carLap = carLapValuesFrom(m, roles, id, roles.cars[id]?.role ?? 'ai');
+    return { inputs, baseMs: carLap.known ? known(carLap.value.baseMs, 0) : carLap };
+  };
+
+  /** A car's fit (`effect`: its rows), from the race model's values, its tyres and sets now. */
   const fitOf = (id: CarId, effect: TyreModelEffect): TyreModelFitCar => {
     const tyres = tyresOfCar(id);
-    const own = onFittedSet(currentStintLaps(view.history, id, lapsOf(id)), tyres.set);
-    const newestLap = own.at(-1)?.lapNumber;
-    const fitNuMsPerLap = stintFitOf(degradation?.stints[id], tyres.set, newestLap);
     const sets = player.known && id === player.value ? ourSetsOf() : usable(tyres.sets);
-    const human = effect.human === true;
-    const car: CarCtx = { id, human, tyres, priorSets: sets ?? ourSetsOf(), own, fitNuMsPerLap };
-    let fitted: FittedInputs | undefined;
-    const compound = (compound: NoiseCompound): TyreModelCompound => {
-      const { terms, inputs } = compoundOf(v, car, compound);
-      if (inputs !== undefined) fitted = { ...inputs, newestLap, stintFit: fitNuMsPerLap !== undefined };
-      return terms;
-    };
-    const compounds: Record<NoiseCompound, TyreModelCompound> = { soft: compound('soft'), medium: compound('medium'), hard: compound('hard'), inter: compound('inter'), wet: compound('wet') };
-    const fittedRates = tyres.set !== undefined && isNoise(tyres.set.visualCompound) ? compounds[tyres.set.visualCompound].wearRatePct : undefined;
+    const on = tyres.set !== undefined && isNoise(tyres.set.visualCompound) ? tyres.set.visualCompound : undefined;
+    const { inputs, baseMs } = inputsOf(id);
+    const wear = meanWear(tyres.wearPct);
+    const atZero = known(0, 0);
+    const compounds = Object.fromEntries(NOISE_COMPOUNDS.map((x) => [x, compoundFrom(x, inputs[x], baseMs, wetOf(), x === on ? wear : atZero, c.limitPct)])) as Record<NoiseCompound, TyreModelCompound>;
+    const fitted: FittedInputs | undefined = on === undefined ? undefined : { ...inputs[on], compound: on };
     return {
       compounds,
       typeDeltaMs: typeDeltasOf(sets, tyres.sets),
       freshSets: freshSetsOf(sets, tyres.sets),
       limitPct: c.limitPct,
-      fittedLapsToLimit: fittedLapsToLimit(tyres, fittedRates, c.limitPct),
+      fittedLapsToLimit: fittedLapsToLimit(tyres.wearPct, on === undefined ? undefined : compounds[on].wearRatePct, c.limitPct),
       fittedCompound: fittedCompoundOf(tyres.sets),
       fittedLifeSpanLaps: lifeSpanOf(sets, tyres.sets),
       usedSets: ours.includes(id) ? usedSetsOf(sets, tyres.sets) : unknown('notApplicable'),
       raceSets: ours.includes(id) ? raceSetsOf(sets, tyres.sets) : unknown('notApplicable'),
-      basis: { set: tyres.set, human },
+      basis: { set: tyres.set, human: effect.human === true },
       fitted,
     };
   };
 
   /**
-   * A car's output from its fit and its tyres now: the fit's objects as they are; new ones only for what the wear, the
-   * carcass and the stint fit now move: the fitted compound of a human (the heat term) or of a car whose stint fit
-   * counts (its ν, as of now), and the fitted set's laps to the limit.
+   * A car's output from its fit and its tyres now: the fit's objects as they are; new ones only for what the wear now
+   * moves: the fitted compound's loss per % and ν (its rates, fresh offset and fresh-set laps the fit's), and the fitted
+   * set's laps to the limit.
    */
   const carOf = (id: CarId, fit: DeepReadonly<TyreModelFitCar>): TyreModelCar => {
     const tyres = tyresOfCar(id);
     const f = fit.fitted;
     let compounds = fit.compounds as Record<NoiseCompound, TyreModelCompound>;
     if (f !== undefined) {
-      const nu = stintFitOf(degradation?.stints[id], tyres.set, f.newestLap);
-      if (fit.basis.human || nu !== undefined || f.stintFit) {
-        const held = compounds[f.compound];
-        const module = MODULES[tyreTypeOf(f.compound)];
-        const config = view.config;
-        const now = tyres.carcassC;
-        const rates = fit.basis.human
-          ? { fl: rateNow(module, config, f.rates.fl, now.fl), fr: rateNow(module, config, f.rates.fr, now.fr), rl: rateNow(module, config, f.rates.rl, now.rl), rr: rateNow(module, config, f.rates.rr, now.rr) }
-          : held.wearRatePct;
-        compounds = { ...compounds, [f.compound]: compoundFrom(rates, f.gameLoss, held.freshOffsetMs, nu, c.limitPct) };
-      }
+      const held = compounds[f.compound];
+      compounds = { ...compounds, [f.compound]: { ...held, ...lossAndNu(f, meanWear(tyres.wearPct)) } };
     }
-    const fittedRates = tyres.set !== undefined && isNoise(tyres.set.visualCompound) ? compounds[tyres.set.visualCompound].wearRatePct : undefined;
     return {
       compounds,
       typeDeltaMs: fit.typeDeltaMs as TyreModelCar['typeDeltaMs'],
       freshSets: fit.freshSets as TyreModelCar['freshSets'],
       limitPct: c.limitPct,
-      fittedLapsToLimit: fittedLapsToLimit(tyres, fittedRates, c.limitPct),
+      fittedLapsToLimit: fittedLapsToLimit(tyres.wearPct, f === undefined ? undefined : compounds[f.compound].wearRatePct, c.limitPct),
       // the set fitted now (a new set reaches it at once, not with the fit's next run)
       fittedCompound: fittedCompoundOf(tyres.sets),
       fittedLifeSpanLaps: fit.fittedLifeSpanLaps as Known<number>,

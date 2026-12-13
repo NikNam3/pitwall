@@ -165,3 +165,31 @@ describe('migrateRetiredKeys: every profile file drops the retired keys, keeping
     expect(findProfileFiles(dir)).toEqual([]);
   });
 });
+
+describe('the simulator switch retires tyre-pace.lossPerPct (Task G; the loss per % is the loss curve\'s slope, R80)', () => {
+  const LOSS = 'tyre-pace.lossPerPct';
+
+  it('tyre-pace.lossPerPct and every key generated from it are retired; the loss curve\'s and its scale\'s keys are not', () => {
+    expect(isRetiredKey(LOSS)).toBe(true);
+    for (const suffix of GENERATED) expect(isRetiredKey(`${LOSS}${suffix}`), `${LOSS}${suffix}`).toBe(true);
+    for (const key of ['tyre-pace.lossScale', 'tyre-pace.lossScale#full', 'tyre-pace.lossCurve.6', 'tyre-pace.lossCurve.spread', 'tyre-pace.freshOffset']) expect(isRetiredKey(key), key).toBe(false);
+  });
+
+  it('a profile file holding tyre-pace.lossPerPct loads without it: dropped from its values and overrides, the file kept as it was in a dated .bak', () => {
+    const dir = tempDataDir();
+    const tyre = profile(
+      'tyre:18',
+      { 'tyre-pace.lossScale': pv(1.1, 0.1), [LOSS]: pv(52, 10), [`${LOSS}#full`]: pv(48, 12), [`${LOSS}.tauRound`]: pv(5, 2) },
+      { [LOSS]: { value: 55, note: 'league' } },
+    );
+    const path = write(dir, tyre);
+    const before = readFileSync(path, 'utf8');
+    expect(validateProfileFile(read(path), 'tyre:18', ALL_ENTRIES).ok).toBe(false);
+    const out = migrateRetiredKeys(dir, DATE);
+    expect(out.map((m) => m.path)).toEqual([path]);
+    expect([...(out[0]?.dropped ?? [])].sort()).toEqual([LOSS, `${LOSS}#full`, `${LOSS}.tauRound`].sort());
+    expect(read(path)).toEqual({ ...tyre, values: { 'tyre-pace.lossScale': tyre.values['tyre-pace.lossScale'] }, overrides: {} });
+    expect(readFileSync(`${path}.bak-${DATE}`, 'utf8')).toBe(before);
+    expect(validateProfileFile(read(path), 'tyre:18', ALL_ENTRIES)).toEqual({ ok: true, profile: read(path) });
+  });
+});

@@ -272,8 +272,6 @@ describe('the entry catalogue (Plan 1 F8, C62a)', () => {
     expect(parentsOf('wear-factors.trackCorrection.18')?.get('track')).toEqual({ profile: 'self', key: 'wear-factors.trackCorrection' });
     expect(parentsOf('driver-pace.ratingGuess')?.get('aiPopulation')).toBeNull();
     expect(parentsOf('pit-stop.repairMs')?.get('person')).toEqual({ profile: 'driver:defaults', key: 'pit-stop.repairMs' });
-    expect(parentsOf('tyre-pace.lossPerPct')?.get('slick')).toEqual({ profile: 'tyre:population', key: 'tyre-pace.lossPerPct' });
-    expect(parentsOf('tyre-pace.lossPerPct')?.get('inter')).toBeNull();
     expect(parentsOf('wet-pace.slope')?.get('slick')).toBeNull();
     for (const name of ['overall', 'pace', 'awareness', 'experience', 'racecraft']) {
       expect([...(parentsOf(`ratings.${name}`)?.values() ?? [])].every((ref) => ref === null), name).toBe(true);

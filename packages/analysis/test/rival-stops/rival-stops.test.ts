@@ -34,7 +34,7 @@ import { TRACK_WETNESS } from '../../src/track-wetness/index.ts';
 import { trackWetnessCalculator } from '../../src/track-wetness/calculator.ts';
 import { TYRE_MODEL, tyreModelCalculator } from '../../src/tyre-model/index.ts';
 import type { TyreModelCar, TyreModelOutput } from '@pitwall/domain';
-import { plainModelCar } from '../tyre-model/support.ts';
+import { declaredModelOf, generatorWear, onModel, plainModelCar, withGameSets, type DeclaredModel } from '../tyre-model/support.ts';
 import { startingPoint } from '../race-forecast/start.ts';
 import { startOfStops } from '../race-monte-carlo/rival-plan.ts';
 import { carState, lap } from '../../../../test-support/builders/index.ts';
@@ -75,6 +75,21 @@ const PARAMS: GeneratorParams = {
   ],
 };
 
+/**
+ * The race model's values `tyre-model` reads (simulator switch Task G; R92): the race's empty run snapshot with the
+ * generator's wear rates planted (`generatorWear`: each car's `wearFactor` its driver's factor) on the game's sets, once per race.
+ */
+const models = new WeakMap<BuilderRace, DeclaredModel>();
+function modelOf(race: BuilderRace): DeclaredModel {
+  let m = models.get(race);
+  if (m === undefined) {
+    const last = withGameSets(race.viewAt(race.lastFrame));
+    m = declaredModelOf(last, generatorWear(last, PARAMS));
+    models.set(race, m);
+  }
+  return m;
+}
+
 /** The upstream units' outputs at frame `frame`, as the scheduled run has them then: `gaps` (for `session-remaining`, SP4.3c Task 6), `degradation`, `tyre-life`, `session-remaining`. */
 function upstreamAt(race: BuilderRace, frame: number): Map<string, unknown> {
   const outputs = new Map<string, unknown>();
@@ -82,7 +97,8 @@ function upstreamAt(race: BuilderRace, frame: number): Map<string, unknown> {
   outputs.set(DEGRADATION, degradationCalculator.compute(race.viewAt(frame, { outputs })));
   // SP4.3c Task 12: tyre-life reads tyre-model (its rates and limit), rival-stops reads both
   outputs.set(TRACK_WETNESS, trackWetnessCalculator.compute(race.viewAt(frame, { outputs })));
-  outputs.set(TYRE_MODEL, tyreModelCalculator.compute(race.viewAt(frame, { outputs })));
+  // simulator switch Task G: tyre-model reads the race model's values (the generator's wear rates on the game's sets)
+  outputs.set(TYRE_MODEL, tyreModelCalculator.compute(onModel(withGameSets(race.viewAt(frame, { outputs })), modelOf(race))));
   outputs.set(TYRE_LIFE, tyreLifeCalculator.compute(race.viewAt(frame, { outputs })));
   outputs.set(SESSION_REMAINING, sessionRemainingCalculator.compute(race.viewAt(frame, { outputs })));
   return outputs;
