@@ -5,19 +5,35 @@
 //   person's racecraft to driver defaults'), fitted in the same estimate (before: always central, a step of the
 //   population's sd), watched at the helper (`secant-spy.ts`) and computed here from the recorded function;
 // - a session's pass-difficulty observation to each AI follower's read racecraft it subtracts (before: the capped
-//   logistic level's derivative in that follower's offsets), computed here from two observations at the read's points.
+//   logistic level's derivative in that follower's offsets), computed here from two observations at the read's points;
+// - a driver's pooled racecraft to its tracks' read pass difficulty, and a track's pooled pass difficulty to each AI
+//   follower's read racecraft it subtracts (R44) (IM3, IM2 Q2 a; C62a: a stored value holds its sensitivity to each
+//   value it read; before: none), watched at the helper.
 import { describe, expect, it, vi } from 'vitest';
 import type { ProfileId, ValueRef } from '@pitwall/domain';
 import { createRng, type Estimator, type Observation, type ProfileValues, type ReadValue } from '@pitwall/engine/readers';
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { RACE_INTERACTION_ESTIMATORS } from '../../src/race-interaction/estimators.ts';
 import type { SessionZones, ZoneRow } from '../../src/race-interaction/zones.ts';
-import { expectSecants, oneSided, pastEdge, readOf, resetSecants, secantAt, type Read } from '../shared/refine/secant-spy.ts';
+import {
+  expectEdgeSecant,
+  expectSecant,
+  expectSecants,
+  movedPastEdge,
+  oneSided,
+  pastEdge,
+  readOf,
+  resetSecants,
+  secantAt,
+  type EdgeRead,
+  type Read,
+} from '../shared/refine/secant-spy.ts';
 import { secantPoints } from '../shared/refine/secant.ts';
 import {
   CTX,
   DIFFICULTY_KEY,
   DIFFICULTY_TAUS,
+  DIFFICULTY_VALUES,
   estimatorOf,
   mergeValues,
   PASS_DIFFICULTY,
@@ -25,6 +41,7 @@ import {
   RACECRAFT_KEY,
   RACECRAFT_VALUES,
   ref,
+  SIM_FOLLOWERS,
   SIM_PERSON,
   simulateDifficulty,
   simulateRacecraft,
@@ -99,7 +116,68 @@ describe('race-interaction: a profile’s pulled value to its population’s is 
     const population = readOf(`${TRACK_POPULATION}|${DIFFICULTY_KEY}` as ValueRef, out, lookup(values));
     expect(population, 'the population’s value').toBeDefined();
     expect(oneSided(population as Read), 'the population’s points one-sided').toBe(true);
-    expect(expectSecants(out, lookup(values), [TRACK], [DIFFICULTY_KEY])).toBe(1);
+    expect(Object.keys(out[TRACK]?.[DIFFICULTY_KEY]?.sensitivities ?? {}), 'the population’s secant').toContain(`${TRACK_POPULATION}|${DIFFICULTY_KEY}`);
+    expect(expectSecants(out, lookup(values), [TRACK], [DIFFICULTY_KEY])).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('race-interaction: a driver’s pooled racecraft to its tracks’ read pass difficulty is a §8.1 secant (C62a; simulator switch IM3, IM2 Q2 a)', () => {
+  // each session's racecraft fitted at its track's pass difficulty (`levelReads`, R40): the stored value names that read
+  it('every driver’s stored racecraft (AI drivers and the person) names its track’s pass difficulty, the secant over that read’s own spread within its range', () => {
+    const sim = simulateRacecraft(createRng(23), 'sec3');
+    const values = sim.values as ProfileValues;
+    const out = estimateOf(est(RACECRAFT), measured(est(RACECRAFT), sim.sessions), values);
+    const drivers = Object.keys(sim.truth) as ProfileId[];
+    const difficulty = readOf(ref(TRACK, DIFFICULTY_KEY), out, lookup(values));
+    expect(difficulty, 'the track’s pass difficulty read').toBeDefined();
+    expect(oneSided(difficulty as Read), 'the pass difficulty inside its range (central)').toBe(false);
+    for (const p of drivers) {
+      const got = out[p]?.[RACECRAFT_KEY]?.sensitivities[ref(TRACK, DIFFICULTY_KEY)];
+      expect(got, `${p}: a sensitivity to its track’s pass difficulty`).toBeDefined();
+      expectSecant(got as number, difficulty as Read, `${p} ${RACECRAFT_KEY} ← ${ref(TRACK, DIFFICULTY_KEY)}`);
+    }
+    expect(expectSecants(out, lookup(values), drivers, [RACECRAFT_KEY])).toBeGreaterThanOrEqual(drivers.length);
+  }, 300_000);
+
+  it('a pass difficulty whose own spread passes its range’s lower edge gives the one-sided secant', () => {
+    const sim = simulateRacecraft(createRng(24), 'sec4');
+    const driver = Object.keys(sim.truth)[0] as ProfileId;
+    // an easy track, its read difficulty near the range's bottom (−1)
+    const near: Read = { key: DIFFICULTY_KEY, x: -0.5, own: 0.05 };
+    const edge = pastEdge(near);
+    expect(edge, 'the pass difficulty’s range has a finite lower edge').toBeDefined();
+    const values = mergeValues(sim.values as ProfileValues, { [TRACK]: { [DIFFICULTY_KEY]: pv(near.x, near.own) } });
+    const e: EdgeRead = { profile: driver, key: RACECRAFT_KEY, ref: ref(TRACK, DIFFICULTY_KEY), holder: TRACK, readKey: DIFFICULTY_KEY, edge: edge as Read };
+    expectEdgeSecant(estimateOf(est(RACECRAFT), measured(est(RACECRAFT), sim.sessions), movedPastEdge(values, e)), e);
+  }, 300_000);
+});
+
+describe('race-interaction: a track’s pooled pass difficulty to each AI follower’s read racecraft is a §8.1 secant (C62a; R44 `subtracts`; simulator switch IM3)', () => {
+  // each session's level fitted with each AI follower's learned racecraft subtracted: the stored value names those reads
+  it('the track’s stored pass difficulty names every AI follower’s racecraft, each the secant over that read’s own spread within its range', () => {
+    const sim = simulateDifficulty(createRng(25), 'sec5');
+    const values = sim.values as ProfileValues;
+    const out = estimateOf(est(PASS_DIFFICULTY), measured(est(PASS_DIFFICULTY), sim.sessions), values);
+    for (const p of SIM_FOLLOWERS) {
+      const got = out[TRACK]?.[DIFFICULTY_KEY]?.sensitivities[ref(p, RACECRAFT_KEY)];
+      expect(got, `${p}: a sensitivity to its read racecraft`).toBeDefined();
+      const r = readOf(ref(p, RACECRAFT_KEY), out, lookup(values));
+      expect(r, `${p}: its racecraft read`).toBeDefined();
+      expectSecant(got as number, r as Read, `${TRACK} ${DIFFICULTY_KEY} ← ${ref(p, RACECRAFT_KEY)}`);
+    }
+    expect(expectSecants(out, lookup(values), [TRACK], [DIFFICULTY_KEY])).toBeGreaterThanOrEqual(SIM_FOLLOWERS.length + 1);
+  }, 300_000);
+
+  it('a follower’s racecraft whose own spread passes its range’s upper edge gives the one-sided secant', () => {
+    const [A, B] = FOLLOWERS as [ProfileId, ProfileId];
+    // follower A near the racecraft range's top (3), B at the field's 0
+    const near: Read = { key: RACECRAFT_KEY, x: 2.8, own: 0.05 };
+    const edge = pastEdge(near);
+    expect(edge, 'the racecraft’s range has a finite upper edge').toBeDefined();
+    const values = mergeValues(DIFFICULTY_VALUES, RACECRAFT_VALUES, { [A]: { [RACECRAFT_KEY]: pv(near.x, near.own) }, [B]: { [RACECRAFT_KEY]: pv(0, 0.05) } });
+    const rows = [...zones(A, 400, 25, 30), ...zones(B, 800, 12, 30)];
+    const e: EdgeRead = { profile: TRACK, key: DIFFICULTY_KEY, ref: ref(A, RACECRAFT_KEY), holder: A, readKey: RACECRAFT_KEY, edge: edge as Read };
+    expectEdgeSecant(estimateOf(est(PASS_DIFFICULTY), zoneStat(rows), movedPastEdge(values, e)), e);
   });
 });
 
