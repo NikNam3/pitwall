@@ -4,9 +4,9 @@
 // on the frame the decision appears, and its output there equals the output computed from scratch on that frame's view:
 // it holds nothing derived from the earlier basis across frames (C31: quick, no accumulator holds the basis). A rewind
 // that voids the decision gives the session-start basis's output back.
-import { carId, type DecisionRecord, type FrameNumber, type WeekendPace } from '@pitwall/domain';
+import { carId, unknown, type DecisionRecord, type FrameNumber, type WeekendPace } from '@pitwall/domain';
 import { Scheduler } from '@pitwall/engine';
-import { CalculatorRegistry, projectionLengths, type BasisContext, type ChangeTag, type EngineView, type SchedulerInput } from '@pitwall/engine/readers';
+import { CalculatorRegistry, projectionLengths, type BasisContext, type Calculator, type ChangeTag, type EngineView, type SchedulerInput } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { NO_DRIVERS, NO_PRIORS, NO_PROFILES } from '../../../../test-support/builders/index.ts';
 import { guarded } from '../../../engine/test/support/scheduler.ts';
@@ -52,7 +52,13 @@ describe('weekend-pace follows a basisChosen (SP4.3e Task 7a-2)', () => {
   it('(f) weekend-pace\'s output follows a basisChosen at that frame and holds nothing across frames (C31)', () => {
     // C62: a unit that reads view.basis declares `decisions`, and runs on its change
     expect(weekendPaceCalculator.reads).toContain('decisions');
-    const scheduler = new Scheduler(CalculatorRegistry.build([guarded(degradationCalculator), guarded(weekendPaceCalculator)]), { freezeOutputs: true });
+    // the refined outputs degradation reads since Task G (the race model's values, `modelReads`) stand in unknown, as
+    // without a run snapshot (`NO_PROFILES`) they are
+    const units: Calculator[] = [degradationCalculator, weekendPaceCalculator];
+    const ids = new Set(units.map((u) => u.id));
+    const missing = [...new Set(units.flatMap((u) => u.reads.flatMap((r) => (typeof r === 'object' && !ids.has(r.calculator) ? [r.calculator] : []))))];
+    const stand: Calculator[] = missing.map((id) => ({ id, kind: 'quick', reads: [], cadence: 'frame', compute: () => unknown('notApplicable') }));
+    const scheduler = new Scheduler(CalculatorRegistry.build([...stand, ...units].map((u) => guarded(u))), { freezeOutputs: true });
     scheduler.setNeeded([WEEKEND_PACE]);
     /** From scratch on `view` at race-clock time `at`. */
     const fresh = (view: EngineView, at: number): WeekendPace => calc.compute({ ...view, live: { ...view.live, sessionTime: at as EngineView['live']['sessionTime'] } });

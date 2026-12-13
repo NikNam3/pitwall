@@ -210,12 +210,16 @@ describe('forecast-field (Task 16)', () => {
         const terms = m!.compounds[compound];
         const what = `car ${car}, ${compound}`;
         const t = tyreIndex(car, i);
+        const wear = own!.wear[compound];
+        // a compound the model has no values of is unavailable (review A8; Task GN, the user's ruling 2026-12-12): no
+        // terms, no laps to the limit, never a reason for the build to be unknown
+        if (wear === null) {
+          expect(sp.tyre.lapsToLimit[t], `${what}: no laps to the limit`).toBe(-1);
+          continue;
+        }
         // degradation per % wear (ruling R18) is tyre-model's loss per %
         expect(sp.tyre.degMsPerLap[t], `${what}: loss per %`).toBeCloseTo(numberOf(terms.lossMsPerPct.value, `${what} loss`), 9);
         expect(sp.tyre.degSdMs[t]!, `${what}: σ`).toBeGreaterThanOrEqual(0);
-        const wear = own!.wear[compound];
-        // a compound the model has no values of is never offered (review A8): no rate or limit read of it here
-        if (wear === null) continue;
         expect(sp.tyre.wearRatePct[t], `${what}: the model's wear rate`).toBeCloseTo(wear.ratePct, 9);
         expect(sp.tyre.lapsToLimit[t], `${what}: a fresh set's laps to the limit`).toBe(Math.floor(lapsToLimitFrom(race, ctx, car, compound, 0)));
         compared++;
