@@ -4,11 +4,12 @@
 //    advantage, per session the shared logistic family's one-parameter capped fit (the cap, the slope and the DRS factor
 //    fixed from the effective config, C5's curve), each AI-driven follower's learned racecraft subtracted (R44:
 //    `subtracts`); human-driven followers never enter (the cut, R60); pooled with its levels (`perSessionPooled`), each
-//    track toward the track population (R61, R65). Reads nothing (–).
+//    track toward the track population (R61, R65). Reads nothing (–); its stored value names each subtracted follower's
+//    racecraft (C62a, math §8.1, R44; simulator switch IM3 Q1 a), the racecraft ↔ difficulty cycle §8.1's (I − S)⁻¹.
 //  - `race-interaction.racecraft` (kind 1, a driver role's): the driver against the field, its own zones' level at the
 //    session's pass difficulty (`levelReads`, R40); pooled the same way, an AI driver toward the zero point
 //    ai-racecraft-0 (the AI field's racecraft is 0, math §2.8), a person toward driver defaults; AI drivers and persons
-//    alike, solved apart (R60).
+//    alike, solved apart (R60); its stored value names each of its tracks' pass difficulty (C62a; IM3 Q2 a).
 // Both read the unit's one episode rule (`zones.ts` over `held-zones.ts`'s fold of `episodes.ts`'s pieces, C43; in a
 // run this session through the held-zones calculator, M8's `liveFrom`). Only races teach them; wet zones never
 // (R31, R57). Raw zones per session: quick (C31.1).
@@ -102,9 +103,15 @@ const algebra = {
 // ---------------------------------------------------------------------------------------------------------------------
 // The pass difficulty
 
-/** A session's pass difficulty of its track (racecraft read through `read`), or undefined where it gives none. */
-const sessionDifficulty = (e: SessionZones, read: ReadValue, ctx: EstimatorCtx) =>
-  e.track === null ? undefined : difficultyFit(e.rows, fixedCurveOf(ctx.config), (p) => numberOf(read, p, RACECRAFT_KEY));
+/** A session's pooled value from its one-session fit. */
+const pooledOf = (e: SessionZones, fit: { value: number; variance: number }): PooledSession => ({ centre: { value: fit.value, se: Math.sqrt(fit.variance) }, weight: e.weight, round: e.round, ref: sessionOf(e) });
+
+/** A read value's number, own and total spread (read without a session: the learned value, IM3 ruling Q2 a). */
+const learnedOf = (read: ReadValue, profile: ProfileId, key: EntryKey): { ref: ValueRef; key: EntryKey; x: number; own: number; total: number } => {
+  const x = numberOf(read, profile, key);
+  const v = read(profile, key) as NonNullable<ReturnType<ReadValue>>;
+  return { ref: refOf(profile, key), key, x, own: v.own, total: v.total };
+};
 
 const passDifficulty: Estimator<ZoneStat> = {
   ...algebra,
@@ -118,16 +125,33 @@ const passDifficulty: Estimator<ZoneStat> = {
   parents: difficultyParents(),
   estimate: (s, prior, read, ctx) => {
     const out: ProfileValues = {};
-    const byTrack = new Map<ProfileId, PooledSession[]>();
-    for (const e of s) {
-      if (e.track === null) continue;
-      const sessions = byTrack.get(e.track) ?? [];
-      byTrack.set(e.track, sessions);
-      const fit = sessionDifficulty(e, read, ctx);
-      if (fit !== undefined) sessions.push({ centre: { value: fit.value, se: Math.sqrt(fit.variance) }, weight: e.weight, round: e.round, ref: sessionOf(e) });
-    }
+    const curve = fixedCurveOf(ctx.config);
+    const byTrack = new Map<ProfileId, SessionZones[]>();
+    for (const e of s) if (e.track !== null) byTrack.set(e.track, [...(byTrack.get(e.track) ?? []), e]);
     if (byTrack.size === 0) return out;
-    const members: Member[] = [...byTrack].map(([id, sessions]) => ({ id, sessions }));
+    // each track's sessions at the AI followers' learned racecraft (R44 `subtracts`); its stored value names each of those
+    // reads (C62a): the secant moves that follower's racecraft in every session it follows in
+    const members: Member[] = [...byTrack].map(([id, es]) => {
+      const racecraftOf = (p: string): number => numberOf(read, p, RACECRAFT_KEY);
+      const fits = es.map((e) => difficultyFit(e.rows, curve, racecraftOf));
+      const sessions = es.flatMap((e, i) => {
+        const fit = fits[i];
+        return fit === undefined ? [] : [pooledOf(e, fit)];
+      });
+      const followers = [...new Set(fits.flatMap((f) => (f === undefined ? [] : [...f.followers])))].sort();
+      const reads = followers.map((p) => ({
+        ...learnedOf(read, p, RACECRAFT_KEY),
+        sessionsAt: (by: number): PooledSession[] =>
+          es.flatMap((e, i) => {
+            const fit = fits[i];
+            if (fit === undefined) return [];
+            if (!fit.followers.has(p)) return [pooledOf(e, fit)];
+            const moved = difficultyFit(e.rows, curve, (q) => racecraftOf(q) + (q === p ? by : 0));
+            return moved === undefined ? [] : [pooledOf(e, moved)];
+          }),
+      }));
+      return { id, sessions, reads };
+    });
     poolGroup(out, { key: DIFFICULTY_KEY, population: TRACK_POPULATION, named: [...byTrack.keys()], members, prior, hyper: ctx.hyper, parent: { kind: 'population' } });
     return out;
   },
@@ -156,12 +180,15 @@ const passDifficulty: Estimator<ZoneStat> = {
 // ---------------------------------------------------------------------------------------------------------------------
 // Racecraft
 
-/** A session's racecraft of `profile` from its own zones, at that session's own pass difficulty (read at the session, D11), or undefined where it gives none. */
-const sessionRacecraft = (e: SessionZones, profile: ProfileId, read: ReadValue, ctx: EstimatorCtx) => {
+/**
+ * A session's racecraft of `profile` from its own zones, at that session's own pass difficulty (read at the session,
+ * D11) shifted by `by`, or undefined where it gives none.
+ */
+const sessionRacecraft = (e: SessionZones, profile: ProfileId, read: ReadValue, ctx: EstimatorCtx, by = 0) => {
   if (e.track === null) return undefined;
   const rows = e.rows.filter((r) => r.profile === profile);
   if (rows.length === 0) return undefined;
-  return racecraftFit(rows, fixedCurveOf(ctx.config), numberOf(read, e.track, DIFFICULTY_KEY, e.ref));
+  return racecraftFit(rows, fixedCurveOf(ctx.config), numberOf(read, e.track, DIFFICULTY_KEY, e.ref) + by);
 };
 
 /** Every driver profile the statistic names: its roles' and every profile a zone belongs to (an unassigned human role: driver defaults). */
@@ -195,13 +222,23 @@ const racecraft: Estimator<ZoneStat> = {
     ] as const) {
       const group = named.filter((p) => isAiDriver(p) === (population === AI_POPULATION));
       if (group.length === 0) continue;
-      const members: Member[] = group.map((id) => ({
-        id,
-        sessions: s.flatMap((e): PooledSession[] => {
-          const fit = sessionRacecraft(e, id, read, ctx);
-          return fit === undefined ? [] : [{ centre: { value: fit.value, se: Math.sqrt(fit.variance) }, weight: e.weight, round: e.round, ref: sessionOf(e) }];
-        }),
-      }));
+      // each profile's sessions at their tracks' pass difficulty; its stored value names each track's (C62a): the secant
+      // at the learned value, its own spread the step, moving every session on that track by the same shift (IM3 Q2 a)
+      const members: Member[] = group.map((id) => {
+        const sessionsAt = (track: ProfileId | null, by: number): PooledSession[] =>
+          s.flatMap((e): PooledSession[] => {
+            const fit = sessionRacecraft(e, id, read, ctx, e.track === track ? by : 0);
+            return fit === undefined ? [] : [pooledOf(e, fit)];
+          });
+        const sessions = sessionsAt(null, 0);
+        const fitted = new Set(sessions.map((x) => `${x.ref.sessionUid}@${x.ref.weekendId}`));
+        const tracks = [...new Set(s.flatMap((e) => (e.track !== null && fitted.has(`${e.ref.sessionUid}@${e.ref.weekendId}`) ? [e.track] : [])))].sort();
+        return {
+          id,
+          sessions,
+          reads: tracks.map((track) => ({ ...learnedOf(read, track, DIFFICULTY_KEY), sessionsAt: (by: number) => sessionsAt(track, by) })),
+        };
+      });
       poolGroup(out, { key: RACECRAFT_KEY, population, named: group, members, prior, hyper: ctx.hyper, parent });
     }
     return out;
