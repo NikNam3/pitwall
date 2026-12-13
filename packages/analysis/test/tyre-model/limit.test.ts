@@ -2,10 +2,8 @@
 // the rate and the limit, and every reader (`tyre-life`, `pit-window`, `forecast-field`) shows the same laps to it, run
 // as a chain on one builder view: tyre-model → tyre-life → pit-window, and the starting point from tyre-model's output.
 import { carId, NOISE_COMPOUNDS, tyreIndex, type MiniSectorCrossing, type PitWindow, type StartingPoint } from '@pitwall/domain';
-import { asOfNow, runAsOf, type EngineView } from '@pitwall/engine/readers';
+import { asOfNow, type EngineView } from '@pitwall/engine/readers';
 import { lapsToLimitFrom } from '../../src/shared/race-model/index.ts';
-import { REFINED_AS_OF } from '../../src/shared/refine/as-of.ts';
-import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { describe, expect, it } from 'vitest';
 import { pitWindowCalculator } from '../../src/pit-window/calculator.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
@@ -26,10 +24,35 @@ const FLAG = 50;
 const RATE = 4;
 const HARD_RATE = 1.5;
 
+/**
+ * Our car 0's sets as the game's TyreSets packet lists them: every set of the allocation (research 22; TU3), the fitted
+ * medium at `wearPct`, a fresh hard and a fresh medium left, a used soft (`available: false`), a new inter and a new wet;
+ * so every compound has the game's usable life and the race model a rate on each (R90, R92).
+ */
+const allocation = (wearPct: number) =>
+  liveSets([
+    tyreSet('medium', { fitted: true, wearPct }),
+    tyreSet('hard', { usableLifeLaps: 40 }),
+    tyreSet('medium'),
+    tyreSet('soft', { wearPct: 45, available: false }),
+    tyreSet('inter'),
+    tyreSet('wet'),
+  ]);
+
+/** The view of our car 0 (AI) on lap `lap` + 1 on mediums at `wearPct`, over `laps`, on the race model's planted rates. */
+const limitView = (laps: ReturnType<typeof gainLaps>, wearPct: number, lap: number): EngineView => planted(baseView(laps, wearPct, lap));
+
+/**
+ * `view` on the race model's rates (simulator switch Task G; R90, R92): its empty run snapshot with the medium's rate
+ * planted at RATE on its 28 laps and the hard's at HARD_RATE on its 40, and the refined outputs over it.
+ */
+const planted = (view: EngineView): EngineView =>
+  withModelValues(view, [...plantedRate(view, 0, 'medium', RATE, 28), ...plantedRate(view, 0, 'hard', HARD_RATE, 40)]);
+
 /** The view of our car 0 (AI) on lap `lap` + 1 on mediums at `wearPct`, over `laps`; a fresh hard and a fresh medium left. */
-function limitView(laps: ReturnType<typeof gainLaps>, wearPct: number, lap: number): EngineView {
+function baseView(laps: ReturnType<typeof gainLaps>, wearPct: number, lap: number): EngineView {
   const view = modelView(
-    [{ id: 0, compound: 'medium', age: laps.length, wearPct, sets: liveSets([tyreSet('medium', { fitted: true, wearPct }), tyreSet('hard', { usableLifeLaps: 40 }), tyreSet('medium')]) }],
+    [{ id: 0, compound: 'medium', age: laps.length, wearPct, sets: allocation(wearPct) }],
     {
       laps,
       spans: [openSpan('compound-rule', 'required', { car: 0 }), openSpan('car-activity-race', 'racingLap', { car: 0, start: lap * LAP_MS })],
@@ -37,9 +60,7 @@ function limitView(laps: ReturnType<typeof gainLaps>, wearPct: number, lap: numb
     },
   );
   const cars = view.live.cars.map((c) => (c.id === carId(0) ? { ...c, timing: { ...c.timing, lap: lap + 1 } } : c));
-  const own = { ...view, live: { ...view.live, cars, session: { ...view.live.session, totalLaps: FLAG } } };
-  // the race model's rates (simulator switch Task G): the medium's planted at 4 %/lap on its 28 laps, the hard's at HARD_RATE on its 40
-  return withModelValues(own, [...plantedRate(own, 0, 'medium', RATE, 28), ...plantedRate(own, 0, 'hard', HARD_RATE, 40)]);
+  return { ...view, live: { ...view.live, cars, session: { ...view.live.session, totalLaps: FLAG } } };
 }
 
 /** The chain on `view`: tyre-model, then tyre-life on it, then pit-window on both (each through its guarded view, C41). */
@@ -93,16 +114,18 @@ describe('row 7: wear 50 %, rate 4 → 5 laps to the limit in every reader', () 
   // `lapsToLimitFrom` on its race model (the worst corner by the corner shares), its rate the model's mean rate; the wear
   // now is the car's own (50 %), so the fitted set's laps left are the owner's from 50 %
   it("forecast-field: the starting point's wear is the car's 50 %; its rate the model's, its fitted set's laps left and a fresh set's laps to the limit lapsToLimitFrom's", () => {
-    const { tm } = chain(view);
     // crossings of every lap so the leader is placed (lap 13 started)
     const lines: MiniSectorCrossing[] = [];
     for (let n = 1; n <= 12; n++) lines.push(...crossings(carId(0), n, LAP_MS, (n - 1) * LAP_MS));
     lines.push({ carId: carId(0), lap: 13, segment: 0, at: 12 * LAP_MS, frame: 12 * LAP_MS });
-    // on Zandvoort, the track of `TRACK` (its role profile names its committed file, C62c)
-    const onTrack: EngineView = { ...view, live: { ...view.live, session: { ...view.live.session, trackId: GENERATED_TRACK_ID } }, history: { ...view.history, crossings: lines }, track: TRACK };
-    const asOf = materialised(asOfNow(withDeclaredProfiles(onTrack)));
+    // on Zandvoort, the track of `TRACK` (its role profile names its committed file, C62c); the rates planted on its
+    // roles, so tyre-model and the starting point read the same race model (Task G)
+    const base = baseView(laps, 50, 12);
+    const onTrack = planted({ ...base, live: { ...base.live, session: { ...base.live.session, trackId: GENERATED_TRACK_ID } }, history: { ...base.history, crossings: lines }, track: TRACK });
+    const { tm } = chain(onTrack);
+    const asOf = materialised(asOfNow(onTrack));
     const outputs = new Map<string, unknown>([
-      ...runAsOf(REFINED_AS_OF, { ...asOf, outputs: new Map() }),
+      ...onTrack.outputs,
       [TYRE_MODEL, tm],
       [DEGRADATION, degradationAsOf(asOf)],
       [DRIVER_NOISE, plainNoise(1, [], asOf.at)],
@@ -120,10 +143,13 @@ describe('row 7: wear 50 %, rate 4 → 5 laps to the limit in every reader', () 
     expect(sp.wearPct[0]).toBeCloseTo(50, 9);
     expect(ctx!.limitPct, "tyre-model's limit").toBe(70);
     expect(sp.tyre.wearRatePct[t], "the model's rate").toBeCloseTo(model!.cars[0]!.wear.medium!.ratePct, 9);
+    // the same planted rate and the same laps to the limit as every other reader (Task G: the rate the race model's)
+    expect(model!.cars[0]!.wear.medium!.ratePct, 'the planted rate').toBeCloseTo(RATE, 9);
     expect(sp.fittedLapsToLimit[0], "the fitted set's laps left").toBe(Math.max(0, Math.floor(lapsToLimitFrom(model!, ctx!, 0, 'medium', 50))));
-    // each compound its own (B5): a fresh set's laps to the limit per compound the model knows
+    expect(sp.fittedLapsToLimit[0], 'the laps left tyre-model gives').toBe(Math.floor(valueOf(tm[carId(0)]!.fittedLapsToLimit)));
+    // each compound its own (B5): a fresh set's laps to the limit per compound, every one the model knows (the allocation lists them all)
     for (const c of ['medium', 'hard'] as const) {
-      if (model!.cars[0]!.wear[c] === null) continue;
+      expect(model!.cars[0]!.wear[c], `the model's ${c}`).not.toBeNull();
       expect(sp.tyre.lapsToLimit[tyreIndex(0, NOISE_COMPOUNDS.indexOf(c))], `a fresh ${c}`).toBe(Math.floor(lapsToLimitFrom(model!, ctx!, 0, c, 0)));
     }
   });
