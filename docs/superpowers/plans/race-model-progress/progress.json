@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-12T20:15+01:00",
+  "updated": "2026-12-13T13:50+01:00",
   "branch": "race-model/switch",
   "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
   "plans": [
@@ -587,30 +587,55 @@
           "id": "SW-TB",
           "name": "Bridge names a late compound by an association decision (C62c, user 12 Dec)",
           "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
+          "updated": "2026-12-13T13:50+01:00"
         },
         {
           "id": "SW-GM",
           "name": "Group merge probes: reaction cases, drawn-model finite values",
           "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
+          "updated": "2026-12-13T13:50+01:00"
         },
         {
           "id": "SW-TU",
           "name": "A tyre type without values is unknown, never \"no set\" (user 12 Dec, C3)",
-          "state": "implement",
-          "updated": "2026-12-12T20:15+01:00"
+          "state": "merged",
+          "updated": "2026-12-13T13:50+01:00"
         },
         {
           "id": "SW-IM",
           "name": "§8.1 secant helper at every sensitivity site (imperfection blow-up)",
-          "state": "test",
-          "updated": "2026-12-12T20:15+01:00"
+          "state": "merged",
+          "updated": "2026-12-13T13:50+01:00"
         },
         {
           "id": "SW-H2",
           "name": "H follow-ups: R1 test frames by change tags, pointValuesOf estimators",
-          "state": "todo"
+          "state": "test",
+          "updated": "2026-12-13T13:50+01:00"
+        },
+        {
+          "id": "SW-TU2",
+          "name": "Simulators throw on a stop needing missing values; forecast-score leaves such cases out",
+          "state": "merged",
+          "updated": "2026-12-13T13:50+01:00"
+        },
+        {
+          "id": "SW-TU3",
+          "name": "Fixtures list every set of the allocation (used ones unavailable, wet sets)",
+          "state": "merged",
+          "updated": "2026-12-13T13:50+01:00"
+        },
+        {
+          "id": "SW-IM2",
+          "name": "§8.1 secants: incident-rates, race-interaction, wear-terms",
+          "state": "merged",
+          "updated": "2026-12-13T13:50+01:00"
+        },
+        {
+          "id": "SW-IM3",
+          "name": "Missing stored sensitivities (big-mistake size, racecraft; C62a)",
+          "state": "test",
+          "updated": "2026-12-13T13:50+01:00"
         },
         {
           "id": "SW-S2",
@@ -654,5 +679,5 @@
       ]
     }
   ],
-  "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Merged into switch: every task up to the group {C, D, T, GX, GX3, L, E, F2, H, S1, GM} plus X and TB (user's tyre answer, bridge part). Running: TU (tyre unknowns, implement), IM (§8.1 helper at every sensitivity site; fixes the exploding imperfection draws that stall the SC-call job). Then W, U, G merges, H2, S2, Y, Z (gates, UI screenshots for the user, C89 review, Euler handoff). About 6–7 h of run time left."
+  "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Merged: everything through the group, X, TB, TU/TU2/TU3 (your tyre answer: missing values are unknown, never 'no set'), IM/IM2 (every sensitivity on the one §8.1 helper; the exploding imperfection draws are fixed). Running: the combined related run, H2 and IM3 (test phases). Then W, U, G merges, S2, Y, Z (gates, UI screenshots for the user, C89 review, Euler handoff). About 5 h of run time left."
 }
