@@ -3,7 +3,7 @@
 // switch Task B); the view reader is its wrapper on the view's point values, the curve `battle` and the simulator read
 // (Task H).
 import { known, unknown, type CarId, type EntryKey, type Known, type ModelRoles, type PassCurve } from '@pitwall/domain';
-import { asOfNow, type AsOfView, type CalculatorId, type DeepReadonly, type Dependency, type EngineView } from '@pitwall/engine/readers';
+import { asOfNow, type CalculatorId, type DeepReadonly, type Dependency, type EngineView } from '@pitwall/engine/readers';
 import { modelReads, modelValuesOf, pointValuesOf, rolesOf, type ModelValues } from '../shared/model-values/index.ts';
 import { driverProfileOf } from '../shared/race-model/roles.ts';
 import { refinedId } from '../shared/refine/index.ts';
@@ -52,17 +52,6 @@ export const PASS_CURVE_READS: readonly Dependency[] = [
 ];
 
 /**
- * `view` whose outputs are only the pass curve's refined outputs (`PASS_CURVE_REFINED`): the point values the one
- * source (`pointValuesOf`) takes from them hold every value the curve reads, and no other unit's output is read (C41).
- */
-function withOwnOutputs(view: AsOfView): AsOfView {
-  const outputs = new Map<CalculatorId, unknown>();
-  for (const id of PASS_CURVE_REFINED) if (view.outputs.has(id)) outputs.set(id, view.outputs.get(id));
-  // the rest of the view read through `view` itself (its getters stay lazy, C41)
-  return Object.create(view, { outputs: { value: outputs, enumerable: true } }) as AsOfView;
-}
-
-/**
  * Every pair's pass curve on `view`, the roles and point values read once: level = −passDifficulty (the track's) +
  * racecraft (the follower's driver role now, as `rolesOf` names it, R55; the leader's does not enter), `passLevelFrom`
  * on the view's point values (C43); slope, cap, wet and DRS factors the pooled fit's, from the effective config (C47),
@@ -74,7 +63,8 @@ export function passCurvesOf(view: EngineView): (pair: PassPair) => Known<PassCu
   const asOf = asOfNow(view);
   const roles = rolesOf(asOf);
   if (!roles.known) return () => roles;
-  const points = pointValuesOf(withOwnOutputs(asOf), roles.value, 'live');
+  // only the pass curve's refined outputs are read (C41): they hold every value it reads
+  const points = pointValuesOf(asOf, roles.value, 'live', RACE_INTERACTION_ESTIMATORS);
   if (!points.known) return () => points;
   const m = modelValuesOf(points.value);
   const fixed = defaultCurve(configOf(view.config));

@@ -158,20 +158,21 @@ const roleProfiles = (roles: DeepReadonly<ModelRoles>): Set<ProfileId> => {
  * (`target` `'live'`, a race) or `next` (`'next'`, planning), of the profiles the roles name and of every population
  * profile, each key without a setting and each copy at the roles' setting (`<key>#<rl>`). An estimator whose refined
  * output is absent or unknown leaves its refs out, so they read unknown (C3; ruling Q3 a); an unknown value likewise.
- * Plain (C50, C51). Unknown only without profiles (C3).
+ * Plain (C50, C51). Unknown only without profiles (C3). With `estimators` (a reader of some units' values, simulator
+ * switch H2): only those estimators' refined outputs are read (C41) and only their entries' values held, each as it is
+ * without them.
  */
-// Simulator switch H2 (test phase): `_estimators` is a type-only stub; the implement phase reads only their refined outputs.
 export function pointValuesOf(
   view: DeepReadonly<AsOfView>,
   roles: DeepReadonly<ModelRoles>,
   target: 'live' | 'next',
-  _estimators?: readonly Estimator<unknown>[],
+  estimators: readonly Estimator<unknown>[] = MODEL_ESTIMATORS,
 ): Known<PointValues> {
   if (!view.profiles.known) return view.profiles;
   const named = roleProfiles(roles);
   const wanted = (profile: ProfileId): boolean => named.has(profile) || POPULATION_KINDS.has(profileKindOf(profile));
   const points: PointValues = {};
-  for (const e of MODEL_ESTIMATORS) {
+  for (const e of estimators) {
     const out = view.outputs.get(refinedId(e.id)) as Known<DeepReadonly<LiveOutput>> | undefined;
     if (out === undefined || !out.known) continue;
     const own = new Set(e.entries);
@@ -183,22 +184,25 @@ export function pointValuesOf(
       }
     }
   }
-  addDeferred(points, view.profiles.value as DeepReadonly<ProfilesView>, named, roles.raceLength);
+  const entries = estimators === MODEL_ESTIMATORS ? undefined : new Set(estimators.flatMap((e) => e.entries));
+  addDeferred(points, view.profiles.value as DeepReadonly<ProfilesView>, named, roles.raceLength, entries);
   return known(points, 0);
 }
 
 /**
  * The role profiles' deferred values (R31, R57; R92 as revised by review N6; Task B ruling Q1 a): a deferred key no model
  * estimator's refined output holds (the inter's and the wet's track corrections) is read as a point at the run
- * snapshot's value, its declared default (never moved, never drawn), so a car on inters always has a model.
+ * snapshot's value, its declared default (never moved, never drawn), so a car on inters always has a model. With
+ * `entries`, only keys of those entries.
  */
-function addDeferred(points: PointValues, profiles: DeepReadonly<ProfilesView>, named: ReadonlySet<ProfileId>, rl: RaceLength | 'unknown'): void {
+function addDeferred(points: PointValues, profiles: DeepReadonly<ProfilesView>, named: ReadonlySet<ProfileId>, rl: RaceLength | 'unknown', entries?: ReadonlySet<EntryKey>): void {
   for (const profile of named) {
     const values = Object.hasOwn(profiles.values, profile) ? profiles.values[profile] : undefined;
     if (values === undefined) continue;
     for (const [key, v] of Object.entries(values)) {
       const ref: ValueRef = `${profile}|${key}`;
       if (Object.hasOwn(points, ref) || !v.value.known || !atSetting(key, rl)) continue;
+      if (entries !== undefined && !entries.has(rootOf(key))) continue;
       const e = entryOf(rootOf(key));
       if (e !== undefined && isDeferred(e, profile, key)) points[ref] = v.value.value;
     }
