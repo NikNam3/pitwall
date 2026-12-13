@@ -34,6 +34,8 @@ export const TRACK_WETNESS_BEHAVIOUR: BehaviourTable<TrackWetnessEffect> = {
     finished: STARTED,
     postSession: STARTED,
   },
+  // read for the race model's roles only (`rolesOf`, simulator switch Task W): who drives a car changes no session effect
+  'car-driver': { ai: {}, human: {} },
 };
 
 /** Before any span: a pending weekend phase reads as the race's grid (C14, `lapPhaseRowOf`). */

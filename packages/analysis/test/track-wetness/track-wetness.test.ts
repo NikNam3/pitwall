@@ -32,7 +32,8 @@ import { trackWetnessCalculator } from '../../src/track-wetness/calculator.ts';
 import { TRACK_WETNESS, trackWetnessAsOf, type TrackWetnessOutput } from '../../src/track-wetness/index.ts';
 import { guardedQuick, NONE, PRACTICE } from '../situated.ts';
 import { CALCULATORS, loadUnitFolders } from '../units.ts';
-import { withAppendFrames } from './support.ts';
+import { modelReads } from '../../src/shared/model-values/index.ts';
+import { onModel, withAppendFrames } from './support.ts';
 
 const calc = guardedQuick(trackWetnessCalculator);
 
@@ -59,10 +60,13 @@ const FIELD = Array.from({ length: 8 }, (_, i) => aiCar(90_000 + 150 * i));
 const LAPS = 38;
 const RAIN = { fromLap: 30, wetnessMs: 4_000 };
 
-/** The race's view after `frame`, with `degradation`'s output of the scheduled run on it (the upstream output). */
+/**
+ * The race's view after `frame`, with `degradation`'s output of the scheduled run on it (the upstream output), on the
+ * race model (`onModel`, simulator switch Task W: the slick scale's offsets are the refined outputs' point values).
+ */
 const viewWithOutputs = (race: BuilderRace, frame: number, from?: number): EngineView => {
   const outputs = new Map([[DEGRADATION, degradationCalculator.compute(race.viewAt(frame))]]);
-  return race.viewAt(frame, { outputs, ...(from !== undefined && { from }) });
+  return onModel(race.viewAt(frame, { outputs, ...(from !== undefined && { from }) }));
 };
 
 /** The frame the leader starts lap 37 on: by then every car has completed lap 35. */
@@ -164,9 +168,14 @@ describe('track-wetness (spec 5.1)', () => {
     expect(CALCULATORS.find((c) => c.id === TRACK_WETNESS)).toBe(trackWetnessCalculator);
     expect(trackWetnessCalculator.kind).toBe('quick');
     expect(trackWetnessCalculator.cadence).toBe('lapCompleted');
-    expect(trackWetnessCalculator.reads).toEqual(['laps', 'stints', 'miniSectors', 'session', 'decisions', 'spans:weekend-phase', 'spans:session-phase-race', { calculator: 'degradation' }]);
+    expect(trackWetnessCalculator.reads).toEqual(expect.arrayContaining(['laps', 'stints', 'miniSectors', 'session', 'decisions', 'spans:weekend-phase', 'spans:session-phase-race', { calculator: 'degradation' }]));
+    // the slick scale's offsets are the race model's point values (simulator switch Task W, review B3): it declares what they read
+    expect(trackWetnessCalculator.reads).toEqual(expect.arrayContaining(modelReads));
     const folder = (await loadUnitFolders()).find((f) => f.unit === TRACK_WETNESS);
-    expect(Object.keys(folder?.table ?? {}).sort()).toEqual(['session-phase-race', 'weekend-phase']);
+    // a row per sub-machine it reads: its own two and what the race model's point values read (C44)
+    const machines = trackWetnessCalculator.reads.flatMap((r) => (typeof r === 'string' && r.startsWith('spans:') ? [r.slice('spans:'.length)] : []));
+    expect(machines).toEqual(expect.arrayContaining(['session-phase-race', 'weekend-phase']));
+    expect(Object.keys(folder?.table ?? {}).sort()).toEqual([...new Set(machines)].sort());
   });
 
   it('the weather forecast moves only the prediction step, never a measurement', () => {

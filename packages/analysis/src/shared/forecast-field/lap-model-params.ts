@@ -3,6 +3,7 @@
 import type { LapModelParams, NoiseCompound } from '@pitwall/domain';
 import type { AsOfView, CalculatorId, DeepReadonly } from '@pitwall/engine/readers';
 import { DEGRADATION, DEGRADATION_CONFIG, type DegradationOutput } from '../../degradation/index.ts';
+import { priorOffsets } from '../../track-wetness/dry-reference.ts';
 import { SLICK_CONFIG } from '../../tyre-model/types/slick.ts';
 import { configOf } from '../config-of.ts';
 import { FORECAST_FIELD_CONFIG } from './config.ts';
@@ -10,17 +11,6 @@ import { FORECAST_FIELD_CONFIG } from './config.ts';
 /** The dry compounds whose offsets are fitted against medium (medium is 0). */
 const FITTED = ['soft', 'hard'] as const satisfies readonly NoiseCompound[];
 type Fitted = (typeof FITTED)[number];
-
-/** The prior of the fitted offsets against medium: the track file's (relative to its medium), else the config's. */
-export function priorOffsets(view: Pick<AsOfView, 'track' | 'config'>): Record<Fitted, number> {
-  const track = view.track;
-  if (track.known && track.value.defaults.compoundOffsetsMs.known) {
-    const { soft, medium, hard } = track.value.defaults.compoundOffsetsMs.value.value;
-    return { soft: soft - medium, hard: hard - medium };
-  }
-  const c = configOf(FORECAST_FIELD_CONFIG, view);
-  return { soft: c.defaultSoftOffsetMs, hard: c.defaultHardOffsetMs };
-}
 
 /**
  * The fresh-set offsets of soft and hard against medium (spec 6.2): every stint's `α` is the car's own pace plus its
