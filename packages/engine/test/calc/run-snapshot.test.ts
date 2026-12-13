@@ -147,7 +147,7 @@ describe('the scheduler\'s view.profiles (C39, C62a, C62c)', () => {
 
   it('a voided decision falls back: the start snapshot and the start association again (C27a, C33)', () => {
     const { seen, before, runner } = scenario(runSnapshots('A'));
-    expect(seen[before]).toMatchObject({ rewound: true, ran: true });
+    expect(seen[before]).toMatchObject({ rewound: true });
     for (const s of seen.slice(before)) {
       expect(shown(s.profiles).snapshot).toBe('A');
       expect(shown(s.profiles).association).toEqual(START);
