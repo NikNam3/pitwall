@@ -25,8 +25,14 @@ export type Centre = { value: number; se: number };
 /** One profile's session: its own value (the one-session fit), its age weight, its round, its ref. */
 export type PooledSession = { centre: Centre; weight: number; round: string; ref: SessionRef };
 
-/** One profile with its sessions (data or none). */
-export type Member = { id: ProfileId; sessions: readonly PooledSession[] };
+/**
+ * A value a profile's session values read (C62a): its ref and key, its number, own and total spread, and the profile's
+ * sessions with it shifted by `by` (every session that reads it alike).
+ */
+export type MemberRead = { ref: ValueRef; key: EntryKey; x: number; own: number; total: number; sessionsAt: (by: number) => readonly PooledSession[] };
+
+/** One profile with its sessions (data or none) and the values they read (absent: none). */
+export type Member = { id: ProfileId; sessions: readonly PooledSession[]; reads?: readonly MemberRead[] };
 
 /** What a group's profiles shrink toward: the population's learned value, or a zero point's value (C62a). */
 export type GroupParent = { kind: 'population' } | { kind: 'zeroPoint'; value: number };
@@ -122,8 +128,15 @@ const TB_FIXED_LOG_SD = 0.05;
 /** A τ held where its profile's sessions put it while the sessions are pooled (`perSessionPooled` learns none of its own). */
 const HELD_LOG_SD = 1e-3;
 
-/** A profile's fit: its value with its sensitivity to the population's value (0 under a zero point), its τs, its sessions. */
-type MemberFit = { value: { value: number; own: number; total: number; sensitivity: number }; tau: { round: TauPosterior; session: TauPosterior }; sessions: readonly SessionRef[] };
+/**
+ * A profile's fit: its value with its sensitivity to the population's value (0 under a zero point) and to each value its
+ * sessions read (`reads`), its τs, its sessions.
+ */
+type MemberFit = {
+  value: { value: number; own: number; total: number; sensitivity: number; reads: Readonly<Record<ValueRef, number>> };
+  tau: { round: TauPosterior; session: TauPosterior };
+  sessions: readonly SessionRef[];
+};
 
 /** A group's fit: the population's learned values (absent: no data, the roots stand) and each member's with data. */
 type GroupFit = {
@@ -147,12 +160,13 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
     tauPriorOf(resolvedOf(prior, population, k.tauRoundBetween)),
   );
   // 2. each profile's own value ± se from its sessions pooled at its τs (no parent yet)
-  const owns = members.map((m): Centre => {
-    const t = taus.byProfile[m.id] as { round: { median: number }; session: { median: number } };
-    const held = (tau: number) => ({ logMean: Math.log(tau), logSd: HELD_LOG_SD });
-    const r = perSessionPooled({ estimate: (c: Centre) => c }, m.sessions.map((x) => ({ s: x.centre, weight: x.weight, round: x.round })), { mean: root.value, sd: Number.MAX_VALUE }, { session: held(t.session.median), round: held(t.round.median) }, nu);
+  const held = (tau: number) => ({ logMean: Math.log(tau), logSd: HELD_LOG_SD });
+  const ownOf = (id: ProfileId, sessions: readonly PooledSession[]): Centre => {
+    const t = taus.byProfile[id] as { round: { median: number }; session: { median: number } };
+    const r = perSessionPooled({ estimate: (c: Centre) => c }, sessions.map((x) => ({ s: x.centre, weight: x.weight, round: x.round })), { mean: root.value, sd: Number.MAX_VALUE }, { session: held(t.session.median), round: held(t.round.median) }, nu);
     return { value: r.value, se: r.spread };
-  });
+  };
+  const owns = members.map((m): Centre => ownOf(m.id, m.sessions));
   // 3. the parent's value μ and the between spread τ_b on a grid: μ under its root prior (a zero point: fixed), τ_b under its prior on its log
   const fixedMu = parent.kind === 'zeroPoint';
   const ms = fixedMu ? Float64Array.of(parent.value) : gridOf(root.value - PRIOR_SDS * root.total, root.value + PRIOR_SDS * root.total, MU_POINTS);
@@ -180,16 +194,26 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
   const mu = fixedMu ? { mean: parent.value, sd: 0 } : momentsOf(ms, muMarg);
   const tb = tbFixed ? { mean: tb0.value, sd: tb0.total } : momentsOf(bs, tbMarg, Math.exp);
   // 4. each profile's value pulled toward the parent (R65); its sensitivity to the population's value the §8.1 secant
-  //    over μ's own spread within the entry's range (none under a zero point)
+  //    over μ's own spread within the entry's range (none under a zero point); its sensitivity to each value its sessions
+  //    read (C62a), the §8.1 secant of the whole pooled value over that read's own spread within its range, the read
+  //    moved in every session that reads it, the parent and the profile's τs held at their fit (as pit-loss' pooled tracks)
   const fits = new Map<ProfileId, MemberFit>();
   members.forEach((m, n) => {
     if (m.id === population) return;
     const o = owns[n] as Centre;
-    const at = tShrink(o, { mean: mu.mean, tauBetween: tb.mean }, nu);
+    const pulled = (c: Centre) => tShrink(c, { mean: mu.mean, tauBetween: tb.mean }, nu);
+    const at = pulled(o);
     const sensitivity = fixedMu ? 0 : secantOf((by) => tShrink(o, { mean: mu.mean + by, tauBetween: tb.mean }, nu).value, mu.mean, mu.sd, key, at.value);
+    const reads: Record<ValueRef, number> = {};
+    let readVar = 0;
+    for (const r of m.reads ?? []) {
+      const s = secantOf((by) => pulled(ownOf(m.id, r.sessionsAt(by))).value, r.x, r.own, r.key, at.value);
+      reads[r.ref] = s;
+      readVar += (s * r.total) ** 2;
+    }
     const t = taus.byProfile[m.id] as { round: TauPosterior; session: TauPosterior };
     fits.set(m.id, {
-      value: { value: at.value, own: at.sd, total: Math.hypot(at.sd, sensitivity * mu.sd), sensitivity },
+      value: { value: at.value, own: at.sd, total: Math.sqrt(at.sd * at.sd + (sensitivity * mu.sd) ** 2 + readVar), sensitivity, reads },
       tau: t,
       sessions: m.sessions.map((x) => x.ref),
     });
@@ -241,7 +265,7 @@ function writeGroup(out: ProfileValues, key: EntryKey, population: ProfileId, na
     if (member === population) continue;
     const m = fit.members.get(member);
     if (m !== undefined) {
-      const sensitivities = parent.kind === 'population' ? { [refOf(population, key)]: m.value.sensitivity } : {};
+      const sensitivities = parent.kind === 'population' ? { ...m.value.reads, [refOf(population, key)]: m.value.sensitivity } : { ...m.value.reads };
       out[member] = {
         ...out[member],
         [key]: learnedValue({ value: m.value.value, own: m.value.own, total: m.value.total, sensitivities }, hyper, m.sessions),

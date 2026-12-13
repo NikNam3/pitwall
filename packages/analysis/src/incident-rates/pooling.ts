@@ -83,9 +83,12 @@ export function learnedValue(
   };
 }
 
-/** A profile's value of the entry and its two τs, as a group's fit gives them. */
+/**
+ * A profile's value of the entry and its two τs, as a group's fit gives them: `sensitivity` to its population's value,
+ * `reads` to each other value it read (absent: none).
+ */
 export type MemberFit = {
-  value: { value: number; own: number; total: number; sensitivity: number };
+  value: { value: number; own: number; total: number; sensitivity: number; reads?: Readonly<Record<ValueRef, number>> };
   tau: { round: TauPosterior; session: TauPosterior };
   sessions: readonly SessionRef[];
 };
@@ -142,7 +145,7 @@ export function writeGroup(
     if (m !== undefined) {
       out[member] = {
         ...out[member],
-        [key]: learnedValue({ value: m.value.value, own: m.value.own, total: m.value.total, sensitivities: { [refOf(population, key)]: m.value.sensitivity } }, hyper, m.sessions),
+        [key]: learnedValue({ value: m.value.value, own: m.value.own, total: m.value.total, sensitivities: { ...m.value.reads, [refOf(population, key)]: m.value.sensitivity } }, hyper, m.sessions),
         [k.tauRound]: tauValue(m.tau.round, ctx, { sessions: m.sessions, df: m.sessions.length }),
         [k.tauSession]: tauValue(m.tau.session, ctx, { sessions: m.sessions, df: m.sessions.length }),
       };
