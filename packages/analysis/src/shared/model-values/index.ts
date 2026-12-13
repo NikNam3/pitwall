@@ -300,6 +300,15 @@ export function slickCompoundsOf(sets: readonly DeepReadonly<Pick<TyreSet, 'visu
 }
 
 /**
+ * The sets each car held as of the laps `laps` (a projection cut at a frame; simulator switch S1 Q2, ruled at S2; C43):
+ * per car slot, its newest current lap's recorded `tyreSets` with the fitted set's index, as `fixed.setsNow` holds them;
+ * a realism-hidden car's stay `unknown('realism')` (C8). Stub of S2's test phase: the implement phase fills it.
+ */
+export function setsAsOf(laps: DeepReadonly<readonly LapRecord[]>): NonNullable<AsOfView['fixed']['setsNow']> {
+  throw new Error(`setsAsOf: not implemented (${laps.length} laps)`);
+}
+
+/**
  * The sets the cars hold at the end of a session whose laps are `laps` (ruling Q1 d; C23): each car's newest current lap
  * with known `tyreSets`, cars in slot order, each car's sets in the game's order: the list `setsNow` gives at the end.
  */
