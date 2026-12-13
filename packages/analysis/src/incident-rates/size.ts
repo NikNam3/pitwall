@@ -195,19 +195,21 @@ function sizeFamily(
             const c = centre(xs);
             return c === undefined ? [] : [{ centre: c, weight: e.weight, round: e.round, ref: e.ref }];
           });
+        // a profile without data rests on no read (C86: its value is its parent's): only members with sessions read theirs
         const members = named
+          .map((id) => ({ id, sessions: sessionsOf(id, (xs) => centreOf(xs, id, read)) }))
+          .filter((m) => m.sessions.length > 0)
           .map(
-            (id): Member => ({
+            ({ id, sessions }): Member => ({
               id,
-              sessions: sessionsOf(id, (xs) => centreOf(xs, id, read)),
+              sessions,
               reads: centreReads(id, read).map((r): MemberRead => {
                 const v = read(r.profile, r.key);
                 if (v === undefined || !v.value.known) throw new Error(`incident-rates: no learned ${r.key} for ${r.profile}`);
                 return { ref: refOf(r.profile, r.key), key: r.key, x: v.value.value, own: v.own, total: v.total, sessionsAt: (by) => sessionsOf(id, (xs) => r.centreAt(xs, by)) };
               }),
             }),
-          )
-          .filter((m) => m.sessions.length > 0);
+          );
         writeGroup(out, spec.key, population, named, fitGroup(spec.key, population, members, prior, ctx.hyper.nu, scale), prior, ctx.hyper, false);
       }
       return out;
