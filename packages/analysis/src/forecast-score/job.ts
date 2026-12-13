@@ -4,10 +4,11 @@
 // rebuilds every case frame's as-of view and outputs (`caseFrames`: the round outputs once per input, per frame the rest
 // of the refined values and the forecast units, `runAsOf`), builds the starting point there (`forecast-field`; the
 // forecast tables' policies are the rivals' plain policies on it), runs the plain forecast (`raceForecast`) and scores
-// it against what happened. A case whose forecast needs values of a tyre type the race model holds none of
+// it against what happened; with `predictiveRaces` > 0 each forecast case also over that many drawn races (S2, A24). A
+// case whose forecast needs values of a tyre type the race model holds none of
 // (`needsMissingValues`) is `unknown('notReceived')`, not scored (the user's ruling 2026-12-12; C3). No state between
 // runs (C31).
-import { carDriverSpans } from '@pitwall/domain';
+import { carDriverSpans, unknown } from '@pitwall/domain';
 import type {
   CarId,
   DecisionRecord,
@@ -39,9 +40,11 @@ import {
 } from '@pitwall/engine/readers';
 import { raceForecast } from '../race-forecast/index.ts';
 import { fieldPositions } from '../race-monte-carlo/field.ts';
+import { scenarioModel } from '../race-monte-carlo/model.ts';
 import type { FieldInput } from '../race-monte-carlo/types.ts';
 import { RACE_INTERACTION_CONFIG } from '../race-interaction/config.ts';
 import { buildStartingPoint, FORECAST_UNITS } from '../shared/forecast-field/index.ts';
+import { setsAsOf } from '../shared/model-values/index.ts';
 import { REFINED_AS_OF, refinedAsOfReads, ROUND_AS_OF } from '../shared/refine/as-of.ts';
 import { leaderLapAt } from '../gaps/index.ts';
 import { neutralisationKind, neutralisedSpans, isClosed } from '../shared/neutralised.ts';
@@ -52,20 +55,20 @@ import { crpsSummary, rankedProbabilityScore } from './crps.ts';
 import { actualStops, naturalExperiments, type Case, type ForecastScoreConfig } from './experiments.ts';
 import { forecastCases, forecastPolicies, HORIZONS, needsMissingValues, type ForecastCase, type Horizon } from './forecasts.ts';
 import { raceLaps } from './laps.ts';
-import { breakdownRows, coverageRows, pitRow, scored, scoreTable, slicer, summary } from './tables.ts';
+import { breakdownRows, coverageRows, pitRow, predictiveOf, scored, scoreTable, slicer, summary } from './tables.ts';
 
 /**
  * The job's input: the projection's declared lists and span machines (their `appendedAt` included) and their open spans
  * now, the run's fixed inputs, the run snapshot and basis in force now (C39, C51: the view's; supervisor ruling Q1 b),
- * the session's values an as-of view needs (`fixed`, with `setsNow` and `weatherNow` null: a past frame has none, R17),
- * and each slot's driver name by car slot (the breakdown's `driver` slice, race-model Plan 1 Task F4).
+ * the session's values an as-of view needs (`fixed`, with `setsNow` and `weatherNow` null: each case frame takes its
+ * sets from the cut projection, `setsAsOf`; a past frame has no weather now, R17), and each slot's driver name by car
+ * slot (the breakdown's `driver` slice, race-model Plan 1 Task F4). No old priors or linked drivers (simulator switch
+ * S2): the forecast reads the run snapshot only.
  */
 export type ScoreInput = {
   history: Projection;
   situation: Situation;
   config: EngineView['config'];
-  priors: EngineView['priors'];
-  drivers: EngineView['drivers'];
   profiles: EngineView['profiles'];
   track: EngineView['track'];
   basis: EngineView['basis'];
@@ -92,32 +95,33 @@ const FRAME_UNITS: readonly AsOfUnit[] = FORECAST_UNITS.filter((u) => !ROUND_AS_
 /**
  * The job's as-of rebuild over `input` (see `CaseFrames`). The as-of view of a case frame: the input's projection cut
  * there (`projectionAsOf`), the race clock then, the run snapshot, basis and config of the input (in force now), the
- * session's fixed values (no sets or weather now: a past frame has none, R17).
+ * session's fixed values with the sets each car held as of the frame (`setsAsOf` of the cut projection's laps; S1 Q2,
+ * ruled at S2) and no weather now (a past frame has none, R17). No old priors or linked drivers (S2): the run snapshot only.
  */
 export function caseFrames(input: ScoreInput): CaseFrames {
   const { history, situation } = input;
   let now: SessionTime = 0;
   for (const l of history.laps) now = Math.max(now, l.completedAt);
-  const asOfView = (h: Projection, s: Situation, frame: FrameNumber | 'now', at: SessionTime, outputs: ReadonlyMap<CalculatorId, unknown>): AsOfView => ({
+  const asOfView = (h: Projection, s: Situation, frame: FrameNumber | 'now', at: SessionTime, fixed: AsOfView['fixed'], outputs: ReadonlyMap<CalculatorId, unknown>): AsOfView => ({
     config: input.config,
-    priors: input.priors,
-    drivers: input.drivers,
+    priors: unknown('notApplicable'),
+    drivers: [],
     profiles: input.profiles,
     track: input.track,
     basis: input.basis,
-    fixed: input.fixed,
+    fixed,
     history: h,
     situation: s,
     frame,
     at,
     outputs,
   });
-  const rounds = runAsOf(ROUND_UNITS, asOfView(history, situation, 'now', now, new Map()));
+  const rounds = runAsOf(ROUND_UNITS, asOfView(history, situation, 'now', now, input.fixed, new Map()));
   return {
     rounds,
     at(frame, time) {
       const cut = projectionAsOf({ history, situation }, frame);
-      const view = asOfView(cut.history, cut.situation, frame, time, rounds);
+      const view = asOfView(cut.history, cut.situation, frame, time, { ...input.fixed, setsNow: setsAsOf(cut.history.laps) }, rounds);
       const outputs = runAsOf(FRAME_UNITS, view);
       return { view: { ...view, outputs }, outputs };
     },
@@ -142,11 +146,12 @@ const OWN_MACHINES: readonly MachineId[] = ['car-driver', 'session-phase-race', 
 
 /**
  * The job's reads (C41): the lists, live areas and span machines it and the forecast units read, and every list and span
- * machine the refined values as of a frame read (`refinedAsOfReads`); `drivers` for the old drivers' path.
+ * machine the refined values as of a frame read (`refinedAsOfReads`). Not `drivers` (simulator switch S2): the job
+ * hands its as-of views no linked drivers, the run snapshot only.
  */
 export const SCORE_READS: Dependency[] = (() => {
-  const own: Dependency[] = ['laps', 'stints', 'pitStops', 'miniSectors', 'events', 'decisions', 'drivers', 'session', 'identity', ...OWN_MACHINES.map((m) => `spans:${m}` as Dependency)];
-  const units = [...FORECAST_UNITS.flatMap((u) => u.reads), ...refinedAsOfReads].filter((r): r is Exclude<Dependency, object> => typeof r === 'string');
+  const own: Dependency[] = ['laps', 'stints', 'pitStops', 'miniSectors', 'events', 'decisions', 'session', 'identity', ...OWN_MACHINES.map((m) => `spans:${m}` as Dependency)];
+  const units = [...FORECAST_UNITS.flatMap((u) => u.reads), ...refinedAsOfReads].filter((r): r is Exclude<Dependency, object> => typeof r === 'string' && r !== 'drivers');
   return [...new Set<Dependency>([...own, ...units])];
 })();
 
@@ -191,8 +196,6 @@ export function prepareScore(view: EngineView): ScoreInput {
     history,
     situation: { weekendPhase: view.situation.weekendPhase, byMachine: open } as Situation,
     config: view.config,
-    priors: view.priors,
-    drivers: view.drivers,
     profiles: view.profiles,
     track: view.track,
     basis: view.basis,
@@ -218,8 +221,10 @@ function horizonsOf(config: ForecastScoreConfig): Horizon[] {
 type Built = { start: Known<StartingPoint> };
 
 /**
- * The scoreboard over `input` (runs in a worker). The plain forecast draws nothing, so `rng` is unused in 4.3a and the
- * report is deterministic. Each table splits its cases AI and human by the car's `car-driver` span at the case's
+ * The scoreboard over `input` (runs in a worker). The plain forecast draws nothing; the CRPS and, with `predictiveRaces`
+ * > 0, each forecast case's drawn races (`predictiveSamples`, after every point score) draw from `rng`, so the report
+ * is the same for the same generator (C2, C38). A case with any undrawn race carries no samples and is counted in
+ * `drawnUnknown` (A24). Each table splits its cases AI and human by the car's `car-driver` span at the case's
  * predict frame (membership, C26); a case's `lap` is its predict lap (rejoin, undercut, SC stop: the stop lap; a
  * forecast: L).
  */
@@ -319,6 +324,9 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
   }
   type Scored = { c: ForecastCase; lapTime: ScoreCase; position: ScoreCase; baseline: ScoreCase };
   const allForecasts: Scored[] = [];
+  // per predict lap its forecast's inputs and scored cases: the drawn races (`predictiveRaces`) run the same forecast
+  type Group = { sp: StartingPoint; policies: Policy[]; toLap: number; scored: Scored[] };
+  const groups: Group[] = [];
   const fixed = input.fixed;
   const ours = fixed.playerCar.known ? ourCars({ playerCar: fixed.playerCar.value, teammateCar: fixed.teammateCar.known ? fixed.teammateCar.value : undefined }) : [];
   for (const [lap, cases] of byLap) {
@@ -336,6 +344,8 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
     if (needsMissingValues(sp, policies, (k) => !ours.includes(k as CarId))) continue;
     const toLap = lap + Math.max(...cases.map((c) => c.horizon));
     const result = raceForecast(sp, policies, { id: 0, plain: true, neutralisations: [] }, rng, { trace: true, toLap });
+    const group: Group = { sp, policies, toLap, scored: [] };
+    groups.push(group);
     for (const c of cases) {
       // no stop of the car's own forecast policy in L…L+h before the race's last lap (SP4.3b Task 11g): the baseline
       // never predicts a stop, and stop timing is scored by the experiments
@@ -345,12 +355,14 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
       const position = entry?.position[c.carId] ?? 0;
       if (entry === undefined || position === 0) continue;
       const common = { carId: c.carId, driver: driverAt(c.predictFrame, c.carId), lap, slices: sliceAt(c.carId, c.predictFrame) };
-      allForecasts.push({
+      const s: Scored = {
         c,
         lapTime: scored({ ...common, predicted: entry.lapTimeMs[c.carId] as number, actual: c.actualLapTimeMs }),
         position: scored({ ...common, predicted: position, actual: c.actualPosition }),
         baseline: scored({ ...common, predicted: c.baselinePosition, actual: c.actualPosition }),
-      });
+      };
+      allForecasts.push(s);
+      group.scored.push(s);
     }
   }
 
@@ -420,6 +432,23 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
     undercut: scoreTable('undercut', 'ms', scoreAll(experiments.undercut), at),
     scStop: scoreTable('scStop', 'ms', scoreAll(experiments.scStop), at),
   };
+  // the drawn races, after every point score (the generator's other draws as with none): each forecast case's samples
+  const drawnUnknown = new Set<string>();
+  if (config.predictiveRaces > 0) {
+    for (const g of groups) {
+      const scoredNow = g.scored.filter((s) => inForce(s.c.predictFrame));
+      if (scoredNow.length === 0) continue;
+      const samples = predictiveSamples(g.sp, g.policies, g.toLap, scoredNow.map((s) => s.c), config.predictiveRaces, rng);
+      scoredNow.forEach((s, i) => {
+        const of = samples?.[i];
+        if (samples === undefined) drawnUnknown.add(caseKey(s.c));
+        else if (of !== undefined) {
+          s.lapTime.predictive = predictiveOf(of.lapTimeMs, s.lapTime.actual);
+          s.position.predictive = predictiveOf(of.position, s.position.actual);
+        }
+      });
+    }
+  }
   const forecastTables: ForecastScoreReport['forecasts'] = horizons.flatMap((horizon) =>
     (['wear', 'age'] as const).map((basis) => {
       const of = forecasts.filter((f) => f.c.horizon === horizon && f.c.basis === basis);
@@ -452,5 +481,35 @@ export function run(input: ScoreInput, rng: Rng): ForecastScoreReport {
     coverage: sliced.flatMap(({ table, horizon }) => coverageRows(table.name, horizon, table.cases)),
     pit: sliced.flatMap(({ table }) => pitRow(table.name, table.cases) ?? []),
     ...(leftOut > 0 && { casesBeforeDecision: leftOut }),
+    ...(drawnUnknown.size > 0 && { drawnUnknown: drawnUnknown.size }),
   };
+}
+
+/** One forecast case's samples over the drawn races: its car's lap time and position at its target lap in each. */
+type CaseSamples = { lapTimeMs: number[]; position: number[] };
+
+/**
+ * The forecast of `sp` under `policies` to `toLap` run on `races` drawn races (review A24; C2, C50): race `i` the
+ * scenario `i` with no neutralisation (as the point forecast), its lap draws and its drawn race model (`scenarioModel`),
+ * under one base seed from `rng`. Per case of `cases`, its car's lap time and position at the case's target lap in each
+ * race it still runs then. `undefined` when any race is undrawn (A24: never a point model in a drawn one's place).
+ */
+function predictiveSamples(sp: StartingPoint, policies: readonly Policy[], toLap: number, cases: readonly ForecastCase[], races: number, rng: Rng): (CaseSamples | undefined)[] | undefined {
+  const base = rng.int(0, 2_147_483_647);
+  const forecastRng: Rng = { next: () => 0, int: () => base };
+  const out = cases.map((): CaseSamples => ({ lapTimeMs: [], position: [] }));
+  for (let i = 0; i < races; i++) {
+    const { model, drawn } = scenarioModel(sp, base, i);
+    if (!drawn) return undefined;
+    const result = raceForecast(sp, policies, { id: i, plain: false, neutralisations: [] }, forecastRng, { trace: true, toLap, model });
+    cases.forEach((c, k) => {
+      const entry = result.trace?.find((e) => e.lap === c.targetLap);
+      const position = entry?.position[c.carId] ?? 0;
+      if (entry === undefined || position === 0) return;
+      const of = out[k] as CaseSamples;
+      of.lapTimeMs.push(entry.lapTimeMs[c.carId] as number);
+      of.position.push(position);
+    });
+  }
+  return out.map((of) => (of.position.length > 0 ? of : undefined));
 }

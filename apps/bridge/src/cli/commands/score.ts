@@ -51,6 +51,8 @@ type JsonReport = {
   breakdown: Report['breakdown'];
   coverage: Report['coverage'];
   pit: Report['pit'];
+  casesBeforeDecision?: number;
+  drawnUnknown?: number;
 };
 /**
  * An old report of `--compare` may come from before the CRPS (SP4.3b1 Task 22) or before the like-for-like scores
@@ -114,6 +116,8 @@ function jsonReport(report: Report): JsonReport {
     breakdown: report.breakdown,
     coverage: report.coverage,
     pit: report.pit,
+    ...(report.casesBeforeDecision !== undefined && { casesBeforeDecision: report.casesBeforeDecision }),
+    ...(report.drawnUnknown !== undefined && { drawnUnknown: report.drawnUnknown }),
   };
 }
 
@@ -205,6 +209,8 @@ function reportLines(report: JsonReport, old: OldReport | undefined): string[] {
     }
     lines.push(...crpsLines(`h${f.horizon} ${f.basis} crps`, f.crps, f.sameCases, was));
   }
+  // the forecast cases whose drawn races were unknown (`predictiveRaces` > 0; A24): no samples
+  lines.push(`drawnUnknown ${report.drawnUnknown ?? 0}`);
   return lines;
 }
 
@@ -402,7 +408,9 @@ export function scoreFlags(values: { profiles?: string | undefined; defaults?: s
  * result of the final leader lap and prints one table per experiment and per forecast horizon and basis, AI and human
  * apart, and under each sliced table its breakdown (race-model Plan 1 Task F4). A run whose last job run was cancelled
  * prints the latest report it received (R50); one without any job result prints the all-zero report (R33), exit 0
- * either way. `--json` writes the whole report (breakdown, coverage and PIT included), every table without its cases;
+ * either way. Its last line counts the forecast cases whose drawn races were unknown (`drawnUnknown`, simulator switch
+ * S2). `--json` writes the whole report (breakdown, coverage, PIT and the counts of cases left out included), every
+ * table without its cases;
  * `--compare` prints each number beside the old one with its change. `--profiles`, `--defaults` and `--leave-out-learn`
  * choose the profiles it runs on (`scoreSnapshot`, M10); the session's final association applies. Stores nothing (C32,
  * C47): no session files, nothing beside the recording or under the data dir (only `--leave-out-learn`'s read of the
