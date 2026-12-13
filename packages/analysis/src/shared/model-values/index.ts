@@ -160,7 +160,13 @@ const roleProfiles = (roles: DeepReadonly<ModelRoles>): Set<ProfileId> => {
  * output is absent or unknown leaves its refs out, so they read unknown (C3; ruling Q3 a); an unknown value likewise.
  * Plain (C50, C51). Unknown only without profiles (C3).
  */
-export function pointValuesOf(view: DeepReadonly<AsOfView>, roles: DeepReadonly<ModelRoles>, target: 'live' | 'next'): Known<PointValues> {
+// Simulator switch H2 (test phase): `_estimators` is a type-only stub; the implement phase reads only their refined outputs.
+export function pointValuesOf(
+  view: DeepReadonly<AsOfView>,
+  roles: DeepReadonly<ModelRoles>,
+  target: 'live' | 'next',
+  _estimators?: readonly Estimator<unknown>[],
+): Known<PointValues> {
   if (!view.profiles.known) return view.profiles;
   const named = roleProfiles(roles);
   const wanted = (profile: ProfileId): boolean => named.has(profile) || POPULATION_KINDS.has(profileKindOf(profile));
