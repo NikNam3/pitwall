@@ -17,6 +17,7 @@ import { PIT_LOSS } from '../../src/pit-loss/index.ts';
 import { trackWetnessCalculator } from '../../src/track-wetness/calculator.ts';
 import { TRACK_WETNESS } from '../../src/track-wetness/index.ts';
 import { guardedQuick } from '../situated.ts';
+import { onModel } from '../track-wetness/support.ts';
 
 const crossover = guardedQuick(crossoverCalculator);
 
@@ -36,18 +37,22 @@ const aiCar = (paceMs: number, over: Partial<GeneratorCar> = {}): GeneratorCar =
 const field = (over: (i: number) => Partial<GeneratorCar> = () => ({})): GeneratorCar[] => Array.from({ length: 8 }, (_, i) => aiCar(90_000 + 150 * i, over(i)));
 const params = (cars: GeneratorCar[], over: Partial<GeneratorParams>): GeneratorParams => ({ ...GENERATOR_DEFAULTS, cars: cars.length, field: cars, ...over });
 
-/** Crossover and track-wetness at `frame`: the outputs they read computed at the same frame. */
+/**
+ * Crossover and track-wetness at `frame`: the outputs they read computed at the same frame, on the race model (since
+ * simulator switch Task W track-wetness's slick scale reads the model's values: `onModel`, the empty run snapshot and
+ * the refined outputs over it, as the scheduler hands them over).
+ */
 function atFrame(race: BuilderRace, frame: number): { crossover: CrossoverOutput; wetness: TrackWetness } {
-  const base = race.viewAt(frame);
+  const base = onModel(race.viewAt(frame));
+  const withOutputs = (more: [string, unknown][]): EngineView => ({ ...base, outputs: new Map([...base.outputs, ...more]) as EngineView['outputs'] });
   const degradation = degradationCalculator.compute(base);
-  const wetness = trackWetnessCalculator.compute(race.viewAt(frame, { outputs: new Map([[DEGRADATION, degradation]]) }));
+  const wetness = trackWetnessCalculator.compute(withOutputs([[DEGRADATION, degradation]]));
   const pitLoss = pitLossCalculator.compute(base);
-  const outputs = new Map<string, unknown>([
+  const view = withOutputs([
     [DEGRADATION, degradation],
     [TRACK_WETNESS, wetness],
     [PIT_LOSS, pitLoss],
   ]);
-  const view = race.viewAt(frame, { outputs: outputs as EngineView['outputs'] });
   return { crossover: crossover.compute(view), wetness };
 }
 
