@@ -39,7 +39,7 @@ import {
 import type { CategoricalObservation, DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import { stopClasses } from '../shared/slices/index.ts';
 import { PIT_STOP_BEHAVIOUR } from './behaviour.ts';
 import { DRIVER_LEVEL_ODDS, LEVEL_JITTER_MS, LEVEL_MS, LEVEL_ODDS } from './entries.ts';
@@ -262,10 +262,12 @@ const movedRead =
 /**
  * A role's session observation `own` (`lessRoutine`) with its sensitivities (math §8.1, R18): to each value it read the
  * one helper's secant over that value's own spread within its range, the observation again at the read's two points
- * (C43). A secant one of whose points gives no observation is none; a zero one is left out.
+ * (C43), on the observed value's scale (R96; `observed` its key). A secant one of whose points gives no observation is
+ * none; a zero one is left out.
  */
-const observedSecants = (s: SessionStops, r: RoleStops, xs: readonly number[], read: ReadValue, own: Own): Record<ValueRef, number> => {
+const observedSecants = (observed: EntryKey, s: SessionStops, r: RoleStops, xs: readonly number[], read: ReadValue, own: Own): Record<ValueRef, number> => {
   const out: Record<ValueRef, number> = {};
+  const scale = scaleOf(declarationOf(observed), own.value);
   for (const ref of [...own.reads].sort()) {
     const at = ref.indexOf('|');
     const [profile, key] = [ref.slice(0, at), ref.slice(at + 1)];
@@ -273,7 +275,7 @@ const observedSecants = (s: SessionStops, r: RoleStops, xs: readonly number[], r
     const x = numberOf(rv);
     if (rv === undefined || x === undefined) continue;
     const f = (by: number): number => lessRoutine(s, r, xs, runReader(movedRead(read, profile, key, by)))?.value ?? Number.NaN;
-    const d = secantOf(f, x, rv.own, key, own.value);
+    const d = secantOf(f, x, rv.own, key, own.value, scale);
     if (d !== 0 && Number.isFinite(d)) out[ref] = d;
   }
   return out;
@@ -463,7 +465,8 @@ function pullStage(o: { key: EntryKey; pop: ProfileId; named: readonly ProfileId
     const p = pulled(w, population.value);
     const sensitivities: Record<ValueRef, number> = {};
     // the sensitivities (math §8.1, R18): the one helper's secants over the read's own spread within its range
-    if (o.zero === undefined) sensitivities[popRef] = secantOf((by) => pulled(w, population.value + by).value, population.value, population.sd, key, p.value);
+    const scale = scaleOf(declarationOf(key), p.value);
+    if (o.zero === undefined) sensitivities[popRef] = secantOf((by) => pulled(w, population.value + by).value, population.value, population.sd, key, p.value, scale);
     let readVar = 0;
     if (w.again !== undefined) {
       for (const ref of [...w.reads].sort()) {
@@ -476,7 +479,7 @@ function pullStage(o: { key: EntryKey; pop: ProfileId; named: readonly ProfileId
           const again = (w.again as NonNullable<OwnOf['again']>)(moved);
           return again === undefined ? p.value : pulled(again, population.value).value;
         };
-        const sens = secantOf(at, x, rv.own, rk);
+        const sens = secantOf(at, x, rv.own, rk, p.value, scale);
         if (sens === 0) continue;
         sensitivities[ref] = sens;
         readVar += (sens * rv.total) ** 2;
@@ -631,7 +634,7 @@ function residualEstimator(spec: Spec): Estimator<PitStopStat> {
           const xs = spec.xs(r);
           const own = lessRoutine(session, r, xs, reader);
           if (own === null) continue;
-          values[refOf(r.profile, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: observedSecants(session, r, xs, read, own) };
+          values[refOf(r.profile, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: observedSecants(key, session, r, xs, read, own) };
         }
       }
       return { values, blocks: [] };

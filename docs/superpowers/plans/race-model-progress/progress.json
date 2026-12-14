@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-12T00:27+01:00",
+ "updated": "2026-12-14T16:55+01:00",
  "branch": "race-model/switch",
  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
  "plans": [
@@ -478,38 +478,38 @@
     {
      "id": "SW-B",
      "name": "Builders, raceModelOf, stop laps",
-     "state": "review",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
     },
     {
      "id": "SW-C",
      "name": "Simulator on the model",
-     "state": "review",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
     },
     {
      "id": "SW-D",
      "name": "Starting point, strategy input",
-     "state": "review",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
     },
     {
      "id": "SW-T",
      "name": "Old recordings, bridge ports",
-     "state": "review",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
     },
     {
      "id": "SW-W",
      "name": "track-wetness off old params",
-     "state": "review",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
     },
     {
      "id": "SW-E",
      "name": "Strategy DP",
-     "state": "review",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
     },
     {
      "id": "SW-F",
@@ -520,20 +520,20 @@
     {
      "id": "SW-G",
      "name": "tyre-model on profiles",
-     "state": "review",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
     },
     {
      "id": "SW-H",
      "name": "Interaction, noise, hazard",
-     "state": "implement",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
     },
     {
      "id": "SW-U",
      "name": "Stop-cost displays",
-     "state": "review",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
     },
     {
      "id": "SW-I",
@@ -544,20 +544,20 @@
     {
      "id": "SW-S1",
      "name": "Score: as-of rebuild",
-     "state": "review",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
     },
     {
      "id": "SW-GX",
      "name": "Held compounds and sets (forecast field, rivals)",
-     "state": "review",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
     },
     {
      "id": "SW-L",
      "name": "Round and session levels on their value's scale (R95)",
-     "state": "review",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
     },
     {
      "id": "SW-J",
@@ -574,19 +574,110 @@
     {
      "id": "SW-F2",
      "name": "Rejoin and whole stop on stop-cost (F follow-up)",
-     "state": "implement",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
     },
     {
      "id": "SW-X",
      "name": "Batch fix: seat source, closure wet laps, NaN row, §8.1 secants",
-     "state": "test",
-     "updated": "2026-12-12T00:27+01:00"
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-TB",
+     "name": "Bridge names a late compound by an association decision (C62c, user 12 Dec)",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-GM",
+     "name": "Group merge probes: reaction cases, drawn-model finite values",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-TU",
+     "name": "A tyre type without values is unknown, never \"no set\" (user 12 Dec, C3)",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-IM",
+     "name": "§8.1 secant helper at every sensitivity site (imperfection blow-up)",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-H2",
+     "name": "H follow-ups: R1 test frames by change tags, pointValuesOf estimators",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-TU2",
+     "name": "Simulators throw on a stop needing missing values; forecast-score leaves such cases out",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-TU3",
+     "name": "Fixtures list every set of the allocation (used ones unavailable, wet sets)",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-IM2",
+     "name": "§8.1 secants: incident-rates, race-interaction, wear-terms",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-IM3",
+     "name": "Missing stored sensitivities (big-mistake size, racecraft; C62a)",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
     },
     {
      "id": "SW-S2",
      "name": "Score: rest",
-     "state": "todo"
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-RW",
+     "name": "Rewound frame runs as a clean run (from H2)",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-GF",
+     "name": "tyre-model limit test port",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-GN",
+     "name": "G meets switch: no-set, registries, job re-trigger",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-IMC",
+     "name": "Estimator checker on the §8.1 secant",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-IMO",
+     "name": "Observe secants: fuel, pit-loss, pit-stop, race-hazard",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-IMR",
+     "name": "Observe secants: tyre-pace, wear-factors (fast refits)",
+     "state": "test",
+     "updated": "2026-12-14T16:55+01:00"
     },
     {
      "id": "SW-Y",
@@ -625,5 +716,5 @@
    ]
   }
  ],
- "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Merged into switch: P0, P1, A, Q, R, K, B, I, F, J, O. Group branch (C, D, T, GX, L, E) in its related run before it joins switch with S1. Running: H, F2 implement, X test. Then S2, Y, Z (gates, UI screenshots for the user, review, Euler)."
+ "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Integration branch race-model/sw-h2 now holds switch + H2, IM3, RW, W, U, G, GN, IMC/IMO, S2. Its related run had 203 failures: ~130 'no set' (fixed: tyre terms are the race model's alone), registries and guards (fixed), the estimator checker moved to the §8.1 secant (fixed; four units moved), a rewound frame no longer re-triggered jobs (fixed, C30), slow sc-call test views (fixed). Your answer (a): tyre-pace and wear-factors keep refit secants, made fast (warm start, observe ≤ 3× the base fit): IMR running. Then the integration related run, merge to switch, Y (cleanup), Z (gates, UI screenshots for you, C89 review, Euler handoff). About 4–5 h of run time left."
 }

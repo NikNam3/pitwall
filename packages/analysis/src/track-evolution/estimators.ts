@@ -64,7 +64,7 @@ import {
 import { ALL_ENTRIES, entryOf } from '../shared/entries/index.ts';
 import { linearTau, noDataTauValue, profileTaus, shrink, storedTau, tauPosterior, tauValue as sharedTauValue, type LinearGroup, type LinearStat, type Prior, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { linearMarginal, roundIndex } from '../shared/estimation/linear.ts';
-import { rangeOf, secantPoints } from '../shared/refine/secant.ts';
+import { declarationOf, rangeOf, scaleOf, secantOf, secantPoints } from '../shared/refine/secant.ts';
 import { LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { cleanLap, membershipSourceOf } from '../shared/slices/index.ts';
@@ -673,6 +673,8 @@ function estimate(s: EvoStat, prior: ReadValue, read: ReadValue, ctx: EstimatorC
     // every read value the rows rest on; `betaAt(by)` the block with the read moved by `by` (null: no such block there)
     const sens: Record<ValueRef, number>[] = keys.map(() => ({}));
     const varOf = keys.map(() => 0);
+    // each value's secant on its scale (R96; the fuel effect a positive quantity's, on the log), through the one helper
+    const scales = keys.map((k, i) => scaleOf(declarationOf(k), base.beta[i] as number));
     const addSens = (ref: ValueRef, key: EntryKey, x: number, own: number, total: number, betaAt: (by: number) => readonly number[] | null): void => {
       const [from, to] = secantPoints(x, own, rangeOf(key));
       const at = (by: number): readonly number[] | null => (by === 0 ? base.beta : betaAt(by));
@@ -680,7 +682,7 @@ function estimate(s: EvoStat, prior: ReadValue, read: ReadValue, ctx: EstimatorC
       const hi = at(to);
       if (lo === null || hi === null) return;
       keys.forEach((_, i) => {
-        const s0 = ((hi[i] as number) - (lo[i] as number)) / (to - from);
+        const s0 = secantOf((by) => ((by === from ? lo : by === to ? hi : base.beta)[i] as number), x, own, key, base.beta[i] as number, scales[i]);
         if (s0 === 0 || !Number.isFinite(s0)) return;
         (sens[i] as Record<ValueRef, number>)[ref] = s0;
         varOf[i] = (varOf[i] as number) + (s0 * total) ** 2;

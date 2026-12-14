@@ -10,13 +10,16 @@
 // Use, in the test file (vi.mock is hoisted; the factory imports this module itself):
 //
 //   vi.mock('../../src/shared/refine/secant.ts', async (original) => (await import('../shared/refine/secant-spy.ts')).spiedSecant(await original()));
-import type { EntryKey, ProfileId, ProfileValue, ValueRef } from '@pitwall/domain';
+import type { DrawScale, EntryKey, ProfileId, ProfileValue, ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, ProfileValues, ReadValue } from '@pitwall/engine/readers';
 import { expect } from 'vitest';
-import { rangeOf, secantPoints } from './secant.ts';
+import { rangeOf, riseOn, secantPoints } from './secant.ts';
 
-/** One recorded `secantOf` call: the result as a function of the read's shift, the read's value, own spread and key. */
-export type SecantCall = { f: (shift: number) => number; x: number; own: number; key: EntryKey | undefined };
+/**
+ * One recorded `secantOf` call: the result as a function of the read's shift, the read's value, own spread and key, the
+ * result at the read's own value where the caller gave it (`f0`) and the result's scale (R96; absent: linear).
+ */
+export type SecantCall = { f: (shift: number) => number; x: number; own: number; key: EntryKey | undefined; f0?: number; scale?: DrawScale };
 
 /** Every call since the last `resetSecants`. */
 export const SECANT_CALLS: SecantCall[] = [];
@@ -25,14 +28,14 @@ export const resetSecants = (): void => {
   SECANT_CALLS.length = 0;
 };
 
-type SecantModule = { secantOf: (f: (shift: number) => number, x: number, own: number, key: EntryKey | undefined, f0?: number) => number };
+type SecantModule = { secantOf: (f: (shift: number) => number, x: number, own: number, key: EntryKey | undefined, f0?: number, scale?: DrawScale) => number };
 
 /** The helper's module with `secantOf` recording each call (`SECANT_CALLS`), answering as the helper does. */
 export const spiedSecant = <M extends SecantModule>(m: M): M => ({
   ...m,
-  secantOf: (f: (shift: number) => number, x: number, own: number, key: EntryKey | undefined, f0?: number): number => {
-    SECANT_CALLS.push({ f, x, own, key });
-    return m.secantOf(f, x, own, key, f0);
+  secantOf: (f: (shift: number) => number, x: number, own: number, key: EntryKey | undefined, f0?: number, scale?: DrawScale): number => {
+    SECANT_CALLS.push({ f, x, own, key, ...(f0 !== undefined && { f0 }), ...(scale !== undefined && { scale }) });
+    return m.secantOf(f, x, own, key, f0, scale);
   },
 });
 
@@ -59,12 +62,16 @@ export function readOf(ref: ValueRef, out: ProfileValues, read: ReadValue, fitte
   return v === undefined || x === undefined ? undefined : { key, x, own: v.own };
 }
 
-/** Math §8.1's secant of `f` over the read's points (the test's own rule), its numerator and its points. */
-export function secantAt(f: (shift: number) => number, r: Read): { secant: number; rise: number; scale: number; points: [number, number] } {
+/**
+ * Math §8.1's secant of `f` over the read's points (the test's own rule), its numerator and its points; on the result's
+ * `scale` (R96: a log-scale result's on the log at v̂ = `f0`, else `f(0)`; a share's on the logit; absent: linear).
+ */
+export function secantAt(f: (shift: number) => number, r: Read, on: { scale?: DrawScale; f0?: number } = {}): { secant: number; rise: number; scale: number; points: [number, number] } {
   const [from, to] = secantPoints(r.x, r.own, r.key);
   const lo = f(from);
   const hi = f(to);
-  return { secant: (hi - lo) / (to - from), rise: hi - lo, scale: Math.max(1, Math.abs(lo), Math.abs(hi)), points: [from, to] };
+  const rise = on.scale === undefined || on.scale === 'linear' ? hi - lo : riseOn(on.scale, lo, hi, on.f0 ?? f(0));
+  return { secant: rise / (to - from), rise, scale: Math.max(1, Math.abs(lo), Math.abs(hi), Math.abs(rise)), points: [from, to] };
 }
 
 /**
@@ -75,7 +82,7 @@ export function expectSecant(got: number, r: Read, label: string): void {
   const calls = SECANT_CALLS.filter((c) => c.key === r.key && c.x === r.x);
   expect(calls.length, `${label}: a secant of the one helper at ${r.key} = ${r.x}`).toBeGreaterThan(0);
   for (const c of calls) expect(c.own, `${label}: the step is the read's own spread`).toBe(r.own);
-  const tried = calls.map((c) => secantAt(c.f, r));
+  const tried = calls.map((c) => secantAt(c.f, r, c));
   const match = tried.some((t) => Math.abs(got * (t.points[1] - t.points[0]) - t.rise) <= 1e-9 * t.scale);
   expect(match, `${label}: ${got} against the secants ${tried.map((t) => t.secant).join(', ')}`).toBe(true);
 }
@@ -154,7 +161,7 @@ export function expectEdgeSecant(out: ProfileValues, e: EdgeRead): void {
   const label = `${e.profile} ${e.key} ← ${e.ref} (past its edge)`;
   const calls = SECANT_CALLS.filter((c) => c.key === e.edge.key && c.x === e.edge.x && c.own === e.edge.own);
   expect(calls.length, `${label}: a secant of the one helper at ${e.edge.key} = ${e.edge.x} over the moved spread ${e.edge.own}`).toBeGreaterThan(0);
-  const tried = calls.map((c) => secantAt(c.f, e.edge));
+  const tried = calls.map((c) => secantAt(c.f, e.edge, c));
   const match = tried.some((t) => Math.abs((got as number) * (t.points[1] - t.points[0]) - t.rise) <= 1e-9 * t.scale);
   expect(match, `${label}: ${got} against the secants ${tried.map((t) => t.secant).join(', ')}`).toBe(true);
 }
