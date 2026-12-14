@@ -62,14 +62,25 @@ const SIMULATE: Readonly<Record<string, (rng: ReturnType<typeof createRng>) => {
   [IDS.lossScale]: simulateScale,
 };
 
-/** The best of `PASSES` timed calls of `run`, after one warm-up call. */
-const best = (run: () => void): number => {
+/** The calls of `run` one timed pass makes: doubled until a pass of the base takes at least 5 ms (short passes flake). */
+const batchFor = (run: () => void): number => {
+  let n = 1;
+  for (;;) {
+    const start = performance.now();
+    for (let k = 0; k < n; k++) run();
+    if (performance.now() - start >= 5 || n >= 1 << 16) return n;
+    n *= 2;
+  }
+};
+
+/** The best of `PASSES` timed passes of `n` calls of `run`, after one warm-up call: the time of one call. */
+const best = (run: () => void, n = 1): number => {
   run();
   let min = Infinity;
   for (let k = 0; k < PASSES; k++) {
     const start = performance.now();
-    run();
-    min = Math.min(min, performance.now() - start);
+    for (let j = 0; j < n; j++) run();
+    min = Math.min(min, (performance.now() - start) / n);
   }
   return min;
 };
@@ -88,8 +99,9 @@ describe('tyre-pace observe budget: refit secants at most 3 × the base fit (mat
       expect(obs.some((o) => o.kind === 'normal' && Object.keys(o.sensitivities).length > 0)).toBe(true);
 
       const fit = BASE_FIT[id] as (typeof BASE_FIT)[string];
-      const baseMs = best(() => fit(stat, read));
-      const observeMs = best(() => e.observe(stat, read, CTX));
+      const n = batchFor(() => fit(stat, read));
+      const baseMs = best(() => fit(stat, read), n);
+      const observeMs = best(() => e.observe(stat, read, CTX), n);
       console.info(`[tyre-pace observe budget] ${id}: observe ${observeMs.toFixed(2)} ms, base fit ${baseMs.toFixed(2)} ms, ratio ${(observeMs / baseMs).toFixed(2)} (target ≤ ${RATIO})`);
       expect(observeMs).toBeLessThanOrEqual(RATIO * baseMs);
     }, 300_000);
