@@ -3,7 +3,9 @@
 // imperfections near-constant (σ 200 ms, no mistakes), where the score job's CRPS never returned. From about lap 5 the
 // two-layer draw of `imperfection.distribution` gave driver roles a gamma shape of Infinity (and 1e129 beside a scale
 // of 1e-74), and the race forecast's gamma sampler never accepted a try on an infinite shape. The refined point values
-// stay finite there; the drawn ones do not.
+// stay finite there; the drawn ones do not. Since IMX a drawn model lacking a car falls back to the point model
+// (`drawn: false`); with the log-scale secants (R96) and levels (R97) every scenario is drawn (simulator switch LG).
+import type { RaceModel } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import { GENERATOR_DEFAULTS, type GeneratorParams } from '../../../../test-support/race-generator/index.ts';
 import { FORECAST_SCORE_CONFIG } from '../../src/forecast-score/config.ts';
@@ -29,19 +31,52 @@ function nonFinite(x: unknown, path: string, out: string[]): string[] {
   return out;
 }
 
+/** Per trigger frame: the starting point's race model and every scenario's (`scenarioModel`), built once for the file. */
+type Models = { frame: number; known: boolean; point?: RaceModel; scenarios: { model: RaceModel; drawn: boolean }[] }[];
+
+let models: Models | undefined;
+const modelsOfRace = (): Models => {
+  if (models !== undefined) return models;
+  const race = generated(PARAMS, 2);
+  const frames = caseFrames(inputAt(race));
+  models = leaderLapFrames(race).map((frame) => {
+    const { view, outputs } = frames.at(frame, race.viewAt(frame).live.sessionTime);
+    const start = buildStartingPoint(view, outputs);
+    if (!start.known) return { frame, known: false, scenarios: [] };
+    const scenarios = Array.from({ length: FORECAST_SCORE_CONFIG.defaults.crpsScenarios }, (_, k) => scenarioModel(start.value, 0, k));
+    return { frame, known: true, ...(start.value.model !== undefined && { point: start.value.model }), scenarios };
+  });
+  return models;
+};
+
 describe('forecast-score: the race models of a race of near-constant imperfections', () => {
   it('at every trigger frame the point model and every scenario model hold finite values (C3)', () => {
-    const race = generated(PARAMS, 2);
-    const frames = caseFrames(inputAt(race));
     const found: string[] = [];
-    for (const frame of leaderLapFrames(race)) {
-      const { view, outputs } = frames.at(frame, race.viewAt(frame).live.sessionTime);
-      const start = buildStartingPoint(view, outputs);
-      expect(start.known, `the starting point at frame ${frame}`).toBe(true);
-      if (!start.known) continue;
-      nonFinite(start.value.model, `frame ${frame}, point`, found);
-      for (let k = 0; k < FORECAST_SCORE_CONFIG.defaults.crpsScenarios; k++) nonFinite(scenarioModel(start.value, 0, k).model, `frame ${frame}, scenario ${k}`, found);
+    for (const m of modelsOfRace()) {
+      expect(m.known, `the starting point at frame ${m.frame}`).toBe(true);
+      if (!m.known) continue;
+      nonFinite(m.point, `frame ${m.frame}, point`, found);
+      m.scenarios.forEach((s, k) => nonFinite(s.model, `frame ${m.frame}, scenario ${k}`, found));
     }
     expect(found, 'non-finite model values').toEqual([]);
+  }, 120_000);
+
+  // R96, R97 (simulator switch LG): the drawn values stay finite and known, so no scenario falls back to the point model
+  // (IMX Q-A a: a drawn model lacking a car the point model holds is the point model, `drawn: false`)
+  it('at every trigger frame every scenario model is drawn and holds every car the point model holds', () => {
+    const undrawn: string[] = [];
+    let scenarios = 0;
+    for (const m of modelsOfRace()) {
+      expect(m.known, `the starting point at frame ${m.frame}`).toBe(true);
+      if (!m.known || m.point === undefined) continue;
+      const point = m.point;
+      m.scenarios.forEach((s, k) => {
+        scenarios += 1;
+        const lacking = point.cars.flatMap((car, i) => (car !== null && s.model.cars[i] === null ? [i] : []));
+        if (!s.drawn || lacking.length > 0) undrawn.push(`frame ${m.frame}, scenario ${k}${lacking.length > 0 ? ` (lacks cars ${lacking.join(', ')})` : ''}`);
+      });
+    }
+    expect(scenarios, 'scenarios built').toBeGreaterThan(0);
+    expect(undrawn, `${undrawn.length} of ${scenarios} scenario models not drawn`).toEqual([]);
   }, 120_000);
 });

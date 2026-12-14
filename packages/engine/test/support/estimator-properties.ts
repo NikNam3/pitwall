@@ -43,8 +43,7 @@ export type CheckProperty =
 export class EstimatorCheckError extends Error {
   readonly property: CheckProperty;
   constructor(estimator: string, property: CheckProperty, detail: string) {
-    super(`${estimator}: ${property}: ${detail}`);
-    this.name = 'EstimatorCheckError';
+    super(`${estimator}: ${property}: ${detail}`);    this.name = 'EstimatorCheckError';
     this.property = property;
   }
 }
@@ -486,7 +485,9 @@ const withoutOwn = (values: Readonly<ProfileValues>, profile: ProfileId, keys: r
  * 7. `observeSensitivities` (contract change 5, math §8.1): over the first 10 draws, each session's `observe` (`read`
  *    over the draw's values) has, for every normal observation and every block value, each sensitivity equal to the
  *    §8.1 secant of its value over the read's own spread, within its declared range (one-sided where a side leaves it,
- *    shrunk where both do; simulator switch IM, IMC; to 1e-6 · max(1, |s|));
+ *    shrunk where both do; simulator switch IM, IMC; to 1e-6 · max(1, |s|)), on the value's scale (R96, by R93's rule over
+ *    its entry: a positive quantity's on the log, `v̂ · Δ ln v / Δ read`, a share's on the logit, `v̂ (1 − v̂) · Δ logit v /
+ *    Δ read`, every other in its unit; a non-finite secant fails);
  *    a sensitivity to a value `read` does not hold is to a fixed input and not checked;
  * 8. `observeRecovery`: over every draw that plants session values (`sessionTruth`), for each entry, at least 90 % of the
  *    planted θ_s lie within 2 spreads of their session's observation (normal: √variance; counts: the rate's Poisson
@@ -636,16 +637,39 @@ const within2 = (o: Observation, truth: number): boolean => {
   return Math.abs(o.events / o.exposure - truth) <= (2 * Math.sqrt(o.exposure * Math.max(truth, 0))) / o.exposure;
 };
 
-/** Each observed value of `observe(s, read)` with its sensitivities (normal values and block values; counts carry no value). */
-const observedValues = (out: ReturnType<Estimator<unknown>['observe']>): { at: string; value: number; sensitivities: Readonly<Record<ValueRef, number>> }[] => [
-  ...(Object.entries(out.values) as [ValueRef, Observation][]).flatMap(([ref, o]) => (o.kind === 'normal' ? [{ at: ref, value: o.value, sensitivities: o.sensitivities }] : [])),
-  ...out.blocks.flatMap((b, k) => b.refs.map((ref, m) => ({ at: `block ${k} ${ref}`, value: b.values[m] ?? Number.NaN, sensitivities: b.sensitivities[ref] ?? {} }))),
+/** Each observed value of `observe(s, read)` (its ref) with its sensitivities (normal values and block values; counts carry no value). */
+const observedValues = (out: ReturnType<Estimator<unknown>['observe']>): { at: string; ref: ValueRef; value: number; sensitivities: Readonly<Record<ValueRef, number>> }[] => [
+  ...(Object.entries(out.values) as [ValueRef, Observation][]).flatMap(([ref, o]) => (o.kind === 'normal' ? [{ at: ref, ref, value: o.value, sensitivities: o.sensitivities }] : [])),
+  ...out.blocks.flatMap((b, k) => b.refs.map((ref, m) => ({ at: `block ${k} ${ref}`, ref, value: b.values[m] ?? Number.NaN, sensitivities: b.sensitivities[ref] ?? {} }))),
 ];
 
+/** A key's declaration among `entries` (a `#<setting>` key: its pooled key's); none: undefined. */
+const declarationIn = (entries: readonly EntryDeclaration[], key: EntryKey): EntryDeclaration | undefined => entries.find((x) => x.key === key) ?? entries.find((x) => x.key === key.split('#')[0]);
+
 /** A read key's declared range among `entries` (a `#<setting>` key: its pooled key's); none: unbounded. */
-const rangeIn = (entries: readonly EntryDeclaration[], key: EntryKey): readonly [number, number] => {
-  const d = entries.find((x) => x.key === key) ?? entries.find((x) => x.key === key.split('#')[0]);
-  return d?.range ?? [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
+const rangeIn = (entries: readonly EntryDeclaration[], key: EntryKey): readonly [number, number] => declarationIn(entries, key)?.range ?? [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
+
+/**
+ * The scale an observed value's secant is taken on (R96, by R93's rule over its entry's declaration among `entries`): a
+ * share (unit `share`) with v̂ in (0, 1) on the logit, a positive quantity (its range within [0, ∞)) with v̂ > 0 on the
+ * log, every other (or an undeclared key) linear.
+ */
+const resultScaleOf = (entries: readonly EntryDeclaration[], key: EntryKey, vHat: number): 'log' | 'logit' | 'linear' => {
+  const d = declarationIn(entries, key);
+  if (d === undefined) return 'linear';
+  if (d.unit === 'share') return vHat > 0 && vHat < 1 ? 'logit' : 'linear';
+  return d.range[0] >= 0 && vHat > 0 ? 'log' : 'linear';
+};
+
+/**
+ * The §8.1 secant's rise from `down` to `up` on the result's scale (R96): a log-scale value's `v̂ · (ln up − ln down)`, a
+ * share's `v̂ (1 − v̂) · (logit up − logit down)`, every other `up − down` (a shifted value outside the scale's domain
+ * gives a non-finite rise: C3, a bug the check reports).
+ */
+const riseOn = (scale: 'log' | 'logit' | 'linear', down: number, up: number, vHat: number): number => {
+  if (scale === 'log') return vHat * (Math.log(up) - Math.log(down));
+  if (scale === 'logit') return vHat * (1 - vHat) * (Math.log(up / (1 - up)) - Math.log(down / (1 - down)));
+  return up - down;
 };
 
 /**
@@ -664,10 +688,14 @@ const secantPointsOf = (x: number, own: number, [lo, hi]: readonly [number, numb
   return points[1] > points[0] ? points : [-small, small];
 };
 
-/** The first sensitivity of `observe(s, ·)` that differs from the §8.1 secant of its value, if any. */
+/**
+ * The first sensitivity of `observe(s, ·)` that differs from the §8.1 secant of its value, if any: on the value's scale
+ * (R96; `resultScaleOf`), a log-scale value's on the log, a share's on the logit, every other in its unit.
+ */
 const sensitivityBroken = <S>(e: Estimator<S>, s: S, values: Readonly<ProfileValues>, ctx: EstimatorCtx, entries: readonly EntryDeclaration[]): string | undefined => {
   const base = observedValues(e.observe(s, lookupIn(values), ctx) as ReturnType<Estimator<unknown>['observe']>);
   for (const o of base) {
+    const scale = resultScaleOf(entries, keyOfRef(o.ref), o.value);
     for (const [ref, sens] of Object.entries(o.sensitivities) as [ValueRef, number][]) {
       const profile = ref.slice(0, ref.indexOf('|'));
       const key = keyOfRef(ref);
@@ -682,8 +710,8 @@ const sensitivityBroken = <S>(e: Estimator<S>, s: S, values: Readonly<ProfileVal
       const up = shifted(to);
       const down = shifted(from);
       if (up === undefined || down === undefined) return `${o.at} disappears when ${ref} moves`;
-      const numeric = (up - down) / (to - from);
-      if (Math.abs(numeric - sens) > 1e-6 * Math.max(1, Math.abs(sens))) return `${o.at}: sensitivity to ${ref} ${sens}, secant ${numeric}`;
+      const numeric = riseOn(scale, down, up, o.value) / (to - from);
+      if (!(Math.abs(numeric - sens) <= 1e-6 * Math.max(1, Math.abs(sens)))) return `${o.at}: sensitivity to ${ref} ${sens}, secant ${numeric}${scale === 'linear' ? '' : ` (on the ${scale}, R96)`}`;
     }
   }
   return undefined;
