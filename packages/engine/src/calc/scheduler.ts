@@ -9,7 +9,7 @@ import { priorsOf } from './priors.ts';
 import { profilesOf } from './run-snapshot.ts';
 import { driversOf } from './profiles.ts';
 import { RegistryError, type CalculatorRegistry } from './registry.ts';
-import type { Cadence, Calculator, CalculatorId, ChangeTrigger, EngineView, InsightChange } from './types.ts';
+import { isJobTrigger, type Cadence, type Calculator, type CalculatorId, type ChangeTrigger, type EngineView, type InsightChange } from './types.ts';
 
 /**
  * What the scheduler is given per frame: an `EngineView` without the calculator outputs, which it keeps itself, with
@@ -407,7 +407,8 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
         continue;
       }
       if (force === undefined) {
-        const due = slot.lastRunAt === undefined || isDue(calc.cadence, slot.lastRunAt, slot, pending, input, keys);
+        // a job's trigger is due on a rewind (C30: every running job cancelled and re-triggered); a calculator is not
+        const due = slot.lastRunAt === undefined || (isJobTrigger(calc.id) && pending.delta.rewound !== undefined) || isDue(calc.cadence, slot.lastRunAt, slot, pending, input, keys);
         if (!due || (slot.lastRunAt !== undefined && !isAffected(calc, slot, pending, keys))) continue;
       }
 

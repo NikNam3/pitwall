@@ -1,11 +1,11 @@
 // The jobs of one feed (review F2): declared in features, triggered by the scheduler, run in worker threads.
-import type { CalculatorId, Job, QuickCalculator, SchedulerResult } from '@pitwall/engine/readers';
+import { jobCalculatorId, type CalculatorId, type Job, type QuickCalculator, type SchedulerResult } from '@pitwall/engine/readers';
 import type { Feature } from '../features/feature.ts';
 import { JobRunner, type ComputedFor, type JobResult } from './job-runner.ts';
 import type { WorkerLimit } from './worker-limit.ts';
 
-/** The quick calculator that triggers the job `jobId`. */
-export const jobCalculatorId = (jobId: string): CalculatorId => `job:${jobId}`;
+/** The quick calculator that triggers the job `jobId` (the engine spells it, C51). */
+export { jobCalculatorId };
 
 export type JobDeclarationErrorReason = 'unbound' | 'undeclared';
 
