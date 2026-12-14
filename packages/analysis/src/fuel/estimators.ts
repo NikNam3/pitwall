@@ -52,7 +52,7 @@ import { isNeutralisedLap, LAP_CLASSES_CONFIG, neutralisedMsByKind, type LapClas
 import { entryOf } from '../shared/entries/index.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { fieldReferences, type LapResidual } from '../shared/field-reference/index.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 // the batch form (one pass per session); `dryLap` is one lap of it
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
@@ -1013,7 +1013,8 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
     // the sensitivities (math §8.1, R18): the one helper's secants over the read's own spread within its range; a zero
     // point (exact) has none
     const sensitivities: Record<ValueRef, number> = {};
-    if (zero === undefined) sensitivities[popRef] = secantOf((by) => pulled(o, population.value + by).value, population.value, population.sd, key, p.value);
+    const scale = scaleOf(declarationOf(key), p.value);
+    if (zero === undefined) sensitivities[popRef] = secantOf((by) => pulled(o, population.value + by).value, population.value, population.sd, key, p.value, scale);
     let readVar = 0;
     for (const ref of [...d.reads].sort()) {
       const [profile, rk] = [ref.slice(0, ref.indexOf('|')), ref.slice(ref.indexOf('|') + 1)];
@@ -1026,7 +1027,7 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
         if (again === undefined) return p.value;
         return pulled(ownValue(again.groups, tauPriors(tausOf(id)), nu), population.value).value;
       };
-      const sens = secantOf(at, x, rv.own, rk);
+      const sens = secantOf(at, x, rv.own, rk, p.value, scale);
       if (sens === 0) continue;
       sensitivities[ref] = sens;
       readVar += (sens * rv.total) ** 2;
@@ -1087,7 +1088,7 @@ function observedSecants(spec: Spec, session: SessionFuel, read: ReadValue, ctx:
     };
     for (const [profile, own] of base) {
       if (!own.moves.includes(r)) continue;
-      const d = secantOf((by) => valueAt(by, profile), x, rv.own, rk, own.value);
+      const d = secantOf((by) => valueAt(by, profile), x, rv.own, rk, own.value, scaleOf(declarationOf(spec.key), own.value));
       if (d === 0 || !Number.isFinite(d)) continue;
       const sens = out.get(profile) ?? {};
       sens[r] = d;

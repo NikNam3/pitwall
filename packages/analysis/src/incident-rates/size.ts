@@ -15,7 +15,7 @@ import { perSessionPooled } from '../shared/estimation/per-session.ts';
 import { profileTaus } from '../shared/estimation/profile-taus.ts';
 import { logNormal } from '../shared/estimation/quadrature.ts';
 import { robust } from '../shared/estimation/robust.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import { tMarginal, tShrink } from '../shared/estimation/student.ts';
 import { tauLogLik } from '../shared/estimation/tau.ts';
 import type { SessionSizes } from './counts.ts';
@@ -124,11 +124,12 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
     const o = owns[n] as Centre;
     const pulled = (c: Centre) => tShrink(c, { mean: mu.mean, tauBetween: tb.mean }, nu);
     const at = pulled(o);
-    const sensitivity = secantOf((by) => tShrink(o, { mean: mu.mean + by, tauBetween: tb.mean }, nu).value, mu.mean, mu.sd, key, at.value);
+    const resultScale = scaleOf(declarationOf(key), at.value);
+    const sensitivity = secantOf((by) => tShrink(o, { mean: mu.mean + by, tauBetween: tb.mean }, nu).value, mu.mean, mu.sd, key, at.value, resultScale);
     const reads: Record<ValueRef, number> = {};
     let readVar = 0;
     for (const r of m.reads) {
-      const s = secantOf((by) => pulled(ownOf(m.id, r.sessionsAt(by))).value, r.x, r.own, r.key, at.value);
+      const s = secantOf((by) => pulled(ownOf(m.id, r.sessionsAt(by))).value, r.x, r.own, r.key, at.value, resultScale);
       reads[r.ref] = s;
       readVar += (s * r.total) ** 2;
     }
@@ -274,7 +275,7 @@ export function sizeEstimator(spec: SizeSpec, sigma: { id: EstimatorId; key: Ent
       const c = sizeCentre(xs, s);
       // its sensitivity to the read log spread: the §8.1 secant of the size over that value's own spread, within its range
       const own = (read(p, sigma.key) as NonNullable<ReturnType<ReadValue>>).own;
-      const dSigma = secantOf((by) => sizeCentre(xs, s + by).value, s, own, sigma.key, c.value);
+      const dSigma = secantOf((by) => sizeCentre(xs, s + by).value, s, own, sigma.key, c.value, scaleOf(declarationOf(spec.key), c.value));
       return { kind: 'normal', value: c.value, variance: c.se * c.se, df: Math.max(0, xs.length - 1), sensitivities: { [refOf(p, sigma.key)]: dSigma } };
     },
     // the pooled size rests on the profile's read log spread (C62a): its sessions' centres at it shifted

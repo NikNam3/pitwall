@@ -63,7 +63,7 @@ import {
 } from '../shared/estimation/index.ts';
 import { stopStretches } from '../shared/pit-stretch/index.ts';
 import { exitBoundariesOf, pitExitsOf } from '../shared/pit-stretch/exit-boundary.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import { stopClasses, stopCondition, type StopCondition } from '../shared/slices/index.ts';
 import { PIT_LOSS_BEHAVIOUR } from './behaviour.ts';
 import { fileLayerOf } from './file-layer.ts';
@@ -779,7 +779,8 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
     const p = pulled(o, parent.at);
     // the sensitivities (math §8.1, R18): the one helper's secants over the read's own spread within its range
     const sensitivities: Record<ValueRef, number> = {};
-    sensitivities[parent.ref] = secantOf((by) => pulled(o, parent.at + by).value, parent.at, parent.sd, parent.ref.slice(parent.ref.indexOf('|') + 1), p.value);
+    const scale = scaleOf(declarationOf(key), p.value);
+    sensitivities[parent.ref] = secantOf((by) => pulled(o, parent.at + by).value, parent.at, parent.sd, parent.ref.slice(parent.ref.indexOf('|') + 1), p.value, scale);
     let readVar = 0;
     const sessionsOf = s.filter((session) => session.track === id);
     for (const ref of [...d.reads].sort()) {
@@ -794,7 +795,7 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
         if (groupsAt === undefined) return p.value;
         return pulled(ownValue(key, groupsAt.groups, t, nu), parent.at).value;
       };
-      const sens = secantOf(shifted, x, rv.own, rk);
+      const sens = secantOf(shifted, x, rv.own, rk, p.value, scale);
       sensitivities[ref] = sens;
       readVar += (sens * rv.total) ** 2;
     }
@@ -831,7 +832,7 @@ const observedSecants = (spec: Spec, session: SessionStops, read: ReadValue, val
     const x = numberOf(rv);
     if (rv === undefined || x === undefined) continue;
     const f = (by: number): number => spec.own(session, runReader(movedRead(read, profile, key, by)))?.value ?? Number.NaN;
-    const d = secantOf(f, x, rv.own, key, value);
+    const d = secantOf(f, x, rv.own, key, value, scaleOf(declarationOf(spec.key), value));
     if (d !== 0 && Number.isFinite(d)) out[ref] = d;
   }
   return out;

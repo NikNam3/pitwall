@@ -27,7 +27,7 @@ import type { DeepReadonly, Estimator, EstimatorCtx, FrameRange, Observation, Pr
 import { membershipSourceOf } from '../shared/slices/index.ts';
 import { isNeutralisedLap, LAP_CLASSES_CONFIG, neutralisedMsByKind } from '../lap-classes/index.ts';
 import { entryOf } from '../shared/entries/index.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { dryLaps } from '../shared/slices/dry.ts';
 import { greenWearPct, WEAR_FACTORS_ESTIMATORS } from '../wear-factors/index.ts';
@@ -215,10 +215,10 @@ const movedRead =
 
 /**
  * The session's own value of compound `code`'s factor at the values `read` gives, with its §8.1 secants to each of them
- * (`SessionObs`): the fit again at each read's two points (`movedRead`), through the one helper (C43). A secant one of
- * whose points gives no fit is none.
+ * (`SessionObs`): the fit again at each read's two points (`movedRead`), through the one helper (C43); the factor's own
+ * secant on its scale (R96; `observed` its key). A secant one of whose points gives no fit is none.
  */
-function sessionObs(s: SessionN, code: number, tyre: ProfileId, stage: Stage, read: ReadValue, otherKey: EntryKey): SessionObs | undefined {
+function sessionObs(s: SessionN, code: number, tyre: ProfileId, stage: Stage, read: ReadValue, observed: EntryKey, otherKey: EntryKey): SessionObs | undefined {
   const refs = new Map<ValueRef, readonly [ProfileId, EntryKey]>();
   const recording: ReadValue = (profile, key, session) => {
     const v = read(profile, key, session);
@@ -230,7 +230,9 @@ function sessionObs(s: SessionN, code: number, tyre: ProfileId, stage: Stage, re
   const dy: Record<ValueRef, number> = {};
   const dv: Record<ValueRef, number> = {};
   const dk: Record<ValueRef, number> = {};
-  const put = (into: Record<ValueRef, number>, ref: ValueRef, d: number): void => {
+  const kHat = Math.exp(base.y);
+  const kScale = scaleOf(declarationOf(observed), kHat);
+  const put =(into: Record<ValueRef, number>, ref: ValueRef, d: number): void => {
     if (d !== 0 && Number.isFinite(d)) into[ref] = d;
   };
   for (const [ref, [profile, key]] of [...refs].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -244,7 +246,7 @@ function sessionObs(s: SessionN, code: number, tyre: ProfileId, stage: Stage, re
     };
     put(dy, ref, secantOf((by) => at(by)?.y ?? Number.NaN, x, rv.own, key, base.y));
     put(dv, ref, secantOf((by) => at(by)?.v ?? Number.NaN, x, rv.own, key, base.v));
-    put(dk, ref, secantOf((by) => Math.exp(at(by)?.y ?? Number.NaN), x, rv.own, key, Math.exp(base.y)));
+    put(dk, ref, secantOf((by) => Math.exp(at(by)?.y ?? Number.NaN), x, rv.own, key, kHat, kScale));
   }
   return { ...base, dy, dv, dk };
 }
@@ -381,7 +383,7 @@ function stageData(spec: Spec, s: NStat, stage: Stage, read: ReadValue): { named
     if (!(session.weight > 0) || session.laps.length === 0) continue;
     for (const [code, profile] of session.tyres) {
       if (!SLICKS.has(code) || isDeferred(entry, profile, spec.key)) continue;
-      const o = sessionObs(session, code, profile, stage, read, spec.otherKey);
+      const o = sessionObs(session, code, profile, stage, read, spec.key, spec.otherKey);
       if (o === undefined) continue;
       let d = data.get(profile);
       if (d === undefined) {
@@ -563,7 +565,8 @@ function estimateField(spec: Spec, s: NStat, prior: ReadValue, read: ReadValue, 
     let variance = p.sd * p.sd;
     // the sensitivities (math §8.1): the one helper's secants, each over the read value's own spread within its range
     const pv = population.value;
-    const sPop = secantOf((by) => pulled(o, pv.value + by).value, pv.value, pv.total, key, p.value);
+    const scale = scaleOf(declarationOf(key), p.value);
+    const sPop = secantOf((by) => pulled(o, pv.value + by).value, pv.value, pv.total, key, p.value, scale);
     sensitivities[refOf(pop, key)] = sPop;
     variance += (sPop * pv.total) ** 2;
     const at = { round: t.round.median, session: t.session.median };
@@ -575,7 +578,7 @@ function estimateField(spec: Spec, s: NStat, prior: ReadValue, read: ReadValue, 
       const x = numberOf(rv);
       if (rv === undefined || x === undefined) continue;
       const f = (by: number): number => pulled(glsValue(shifted(d.groups, r, by), at), pv.value).value;
-      const sens = secantOf(f, x, rv.own, rk);
+      const sens = secantOf(f, x, rv.own, rk, undefined, scale);
       if (sens === 0 || !Number.isFinite(sens)) continue;
       sensitivities[r] = sens;
       variance += (sens * rv.total) ** 2;
@@ -654,7 +657,7 @@ function neutralisedEstimator(spec: Spec): Estimator<NStat> {
         for (const [code, profile] of session.tyres) {
           if (!SLICKS.has(code) || isDeferred(entry, profile, key)) continue;
           // in a run every car's laps (Q4 a, math §3.2)
-          const o = sessionObs(session, code, profile, 'all', read, spec.otherKey);
+          const o = sessionObs(session, code, profile, 'all', read, key, spec.otherKey);
           if (o === undefined) continue;
           // in the entry's unit (review F2): the variance linearised at the factor; each sensitivity the factor's own secant
           const x = Math.exp(o.y);

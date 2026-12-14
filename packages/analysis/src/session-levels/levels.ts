@@ -40,7 +40,7 @@
 import { currentLaps, known, type ChainedValue, type EntryKey, type LapRecord, type ProfileId, type ProfileValue, type RaceLength, type SessionKind, type SessionRef, type StintRecord, type ValueRef } from '@pitwall/domain';
 import { type DeepReadonly, type Estimator, type EstimatorCtx, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
 import { ALL_ENTRIES } from '../shared/entries/index.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import {
   chainCovariance,
   noDataTauValue,
@@ -705,8 +705,9 @@ function estimate(stat: LevelsStat, read: ReadValue, ctx: EstimatorCtx): Profile
     const fit = delta;
     const fixedTau = new Map(tracks1.map((t) => [t.id, tauW.get(t.id) as number]));
     // each a §8.1 secant over the read's own spread, within its declared range
+    const scale = scaleOf(declarationOf(DELTA), fit.value);
     const addSens = (ref: ValueRef, key: EntryKey, x: number, own: number, moved: (h: number) => number): void => {
-      const s0 = secantOf(moved, x, own, key, fit.value);
+      const s0 = secantOf(moved, x, own, key, fit.value, scale);
       if (s0 !== 0 && Number.isFinite(s0)) deltaSens[ref] = s0;
     };
     for (const [ref, u] of [...used].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -768,8 +769,9 @@ function estimate(stat: LevelsStat, read: ReadValue, ctx: EstimatorCtx): Profile
     const fit = tShrink({ value: own.mean, se: own.sd }, { mean: popT, tauBetween: tb }, nu);
     const sens: Record<ValueRef, number> = {};
     // each a §8.1 secant over the read's own spread, within its declared range
+    const scale = scaleOf(declarationOf(BASE), fit.value);
     const addSens = (ref: ValueRef, key: EntryKey, x: number, own: number, moved: (h: number) => number): void => {
-      const s0 = secantOf(moved, x, own, key, fit.value);
+      const s0 = secantOf(moved, x, own, key, fit.value, scale);
       if (s0 !== 0 && Number.isFinite(s0)) sens[ref] = s0;
     };
     addSens(deltaRef, DELTA, deltaHat, deltaValue.own, (h) => at({ deltaChange: h }));
