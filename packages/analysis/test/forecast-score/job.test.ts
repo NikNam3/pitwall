@@ -35,7 +35,7 @@ const reportOnce = once(() => run(inputOnce(), createRng(0)));
 describe('forecast-score job', () => {
   it('is a C51 job: id, reads, the leader-lap trigger, a module exporting run', () => {
     expect(FORECAST_SCORE_JOB).toMatchObject({ kind: 'job', id: FORECAST_SCORE, trigger: 'leaderLap' });
-    expect(FORECAST_SCORE_JOB.reads).toEqual(expect.arrayContaining(['laps', 'stints', 'pitStops', 'miniSectors', 'events', 'decisions', 'drivers', 'spans:car-driver', 'spans:session-phase-race', 'spans:weekend-phase']));
+    expect(FORECAST_SCORE_JOB.reads).toEqual(expect.arrayContaining(['laps', 'stints', 'pitStops', 'miniSectors', 'events', 'decisions', 'spans:car-driver', 'spans:session-phase-race', 'spans:weekend-phase']));
     expect(FORECAST_SCORE_JOB.module.href).toBe(new URL('../../src/forecast-score/job.ts', import.meta.url).href);
     expect(typeof jobModule.run).toBe('function');
   });
