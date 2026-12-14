@@ -1,683 +1,720 @@
 {
-  "updated": "2026-12-13T13:50+01:00",
-  "branch": "race-model/switch",
-  "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
-  "plans": [
+ "updated": "2026-12-14T16:55+01:00",
+ "branch": "race-model/switch",
+ "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
+ "plans": [
+  {
+   "n": 1,
+   "name": "Foundation",
+   "doc": "docs/superpowers/plans/2026-11-22-race-model-plan-1-foundation.md",
+   "status": "written",
+   "ready": {
+    "for": "Plan 2 can be written",
+    "after": [
+     "F1",
+     "F2",
+     "F5",
+     "F8",
+     "M1",
+     "M2",
+     "M3",
+     "M4",
+     "M11"
+    ],
+    "handoff": "docs/superpowers/plans/2026-11-22-race-model-handoff-plan-2.md",
+    "reachedAt": "2026-11-22T22:13+01:00"
+   },
+   "tasks": [
     {
-      "n": 1,
-      "name": "Foundation",
-      "doc": "docs/superpowers/plans/2026-11-22-race-model-plan-1-foundation.md",
-      "status": "written",
-      "ready": {
-        "for": "Plan 2 can be written",
-        "after": [
-          "F1",
-          "F2",
-          "F5",
-          "F8",
-          "M1",
-          "M2",
-          "M3",
-          "M4",
-          "M11"
-        ],
-        "handoff": "docs/superpowers/plans/2026-11-22-race-model-handoff-plan-2.md",
-        "reachedAt": "2026-11-22T22:13+01:00"
-      },
-      "tasks": [
-        {
-          "id": "F1",
-          "name": "Types and contracts",
-          "state": "merged",
-          "updated": "2026-11-22T19:14+01:00"
-        },
-        {
-          "id": "F2",
-          "name": "Storage schema 8",
-          "state": "merged",
-          "updated": "2026-11-22T20:24+01:00"
-        },
-        {
-          "id": "F5",
-          "name": "Ratings file",
-          "state": "merged",
-          "updated": "2026-11-22T19:50+01:00"
-        },
-        {
-          "id": "F8",
-          "name": "Entry catalogue + skeletons",
-          "state": "merged",
-          "updated": "2026-11-22T21:30+01:00"
-        },
-        {
-          "id": "M1",
-          "name": "view.profiles + estimator registry",
-          "state": "merged",
-          "updated": "2026-11-22T20:32+01:00"
-        },
-        {
-          "id": "M2",
-          "name": "Statistic families",
-          "state": "merged",
-          "updated": "2026-11-22T20:14+01:00"
-        },
-        {
-          "id": "M3",
-          "name": "Slices, rounds, conditions",
-          "state": "merged",
-          "updated": "2026-11-22T21:03+01:00"
-        },
-        {
-          "id": "M4",
-          "name": "Profile store",
-          "state": "merged",
-          "updated": "2026-11-22T21:35+01:00"
-        },
-        {
-          "id": "M11",
-          "name": "Held-out check harness",
-          "state": "merged",
-          "updated": "2026-11-22T22:08+01:00"
-        },
-        {
-          "id": "F3",
-          "name": "Garage panel mockups",
-          "state": "merged",
-          "updated": "2026-11-22T15:59+01:00"
-        },
-        {
-          "id": "F4",
-          "name": "forecast-score breakdown",
-          "state": "merged",
-          "updated": "2026-11-22T20:14+01:00"
-        },
-        {
-          "id": "F6",
-          "name": "Mistake detector",
-          "state": "merged",
-          "updated": "2026-11-22T21:22+01:00"
-        },
-        {
-          "id": "F7",
-          "name": "Stretch helper",
-          "state": "merged",
-          "updated": "2026-11-22T19:50+01:00"
-        }
-      ]
+     "id": "F1",
+     "name": "Types and contracts",
+     "state": "merged",
+     "updated": "2026-11-22T19:14+01:00"
     },
     {
-      "n": 2,
-      "name": "Estimators, consumers, checks",
-      "doc": "docs/superpowers/plans/2026-11-22-race-model-plan-2-estimators.md",
-      "status": "written",
-      "ready": {
-        "for": "Plan 3 can be written",
-        "after": [
-          "M5",
-          "M6",
-          "M7",
-          "M10",
-          "M13",
-          "X1",
-          "C7",
-          "E1",
-          "E2",
-          "E3",
-          "E4",
-          "E5",
-          "E7",
-          "E11",
-          "E8",
-          "E9",
-          "E10",
-          "E12",
-          "E13",
-          "E14",
-          "E15",
-          "E16",
-          "E17",
-          "E18"
-        ],
-        "handoff": "docs/superpowers/plans/2026-11-22-race-model-handoff-plan-3.md",
-        "reachedAt": null
-      },
-      "tasks": [
-        {
-          "id": "P0",
-          "name": "Plan 2 contracts",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "P1",
-          "name": "P0 logic",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "W1",
-          "name": "Weather recorder",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "S1",
-          "name": "Check data",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "S2",
-          "name": "Item 23 spike",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "M12",
-          "name": "Stored-slice reader",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "M2b",
-          "name": "Student-t levels, age weights",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "L1",
-          "name": "Shared measurement helpers",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "M8",
-          "name": "Refinement through levels",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "M7a",
-          "name": "Chain runner",
-          "state": "merged",
-          "updated": "2026-11-25T10:46+01:00"
-        },
-        {
-          "id": "M5",
-          "name": "Run snapshot",
-          "state": "merged",
-          "updated": "2026-11-24T20:30+01:00"
-        },
-        {
-          "id": "M6",
-          "name": "Roles and association",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "M13",
-          "name": "Seat-link migration",
-          "state": "merged",
-          "updated": "2026-11-25T08:57+01:00"
-        },
-        {
-          "id": "M9",
-          "name": "Garage panel",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "U1",
-          "name": "Plan board race length",
-          "state": "merged",
-          "updated": "2026-11-24T20:30+01:00"
-        },
-        {
-          "id": "E1",
-          "name": "pit-stop",
-          "state": "merged",
-          "updated": "2026-11-24T20:30+01:00"
-        },
-        {
-          "id": "E2",
-          "name": "pit-loss",
-          "state": "merged",
-          "updated": "2026-11-25T02:50+01:00"
-        },
-        {
-          "id": "E3",
-          "name": "tyre-pace",
-          "state": "merged",
-          "updated": "2026-11-25T10:46+01:00"
-        },
-        {
-          "id": "E4",
-          "name": "track-evolution",
-          "state": "merged",
-          "updated": "2026-11-26T08:34+01:00"
-        },
-        {
-          "id": "E5",
-          "name": "session-levels τ_S",
-          "state": "merged",
-          "updated": "2026-11-26T08:34+01:00"
-        },
-        {
-          "id": "E7",
-          "name": "car-pace",
-          "state": "merged",
-          "updated": "2026-11-26T08:34+01:00"
-        },
-        {
-          "id": "E11",
-          "name": "driver-pace offset",
-          "state": "merged",
-          "updated": "2026-11-26T08:34+01:00"
-        },
-        {
-          "id": "E8",
-          "name": "session-levels levels",
-          "state": "merged",
-          "updated": "2026-11-26T08:34+01:00"
-        },
-        {
-          "id": "E9",
-          "name": "driver-pace slope, race mode",
-          "state": "merged",
-          "updated": "2026-11-26T08:34+01:00"
-        },
-        {
-          "id": "E10",
-          "name": "tyre-warmup",
-          "state": "merged",
-          "updated": "2026-11-26T08:34+01:00"
-        },
-        {
-          "id": "E12",
-          "name": "wear-factors",
-          "state": "merged",
-          "updated": "2026-11-25T10:46+01:00"
-        },
-        {
-          "id": "E13",
-          "name": "wear-terms",
-          "state": "merged",
-          "updated": "2026-11-25T15:50+01:00"
-        },
-        {
-          "id": "E14",
-          "name": "fuel",
-          "state": "merged",
-          "updated": "2026-11-25T08:57+01:00"
-        },
-        {
-          "id": "E15",
-          "name": "race-hazard",
-          "state": "merged",
-          "updated": "2026-11-24T20:30+01:00"
-        },
-        {
-          "id": "E16",
-          "name": "incident-rates",
-          "state": "merged",
-          "updated": "2026-11-24T20:30+01:00"
-        },
-        {
-          "id": "E17",
-          "name": "race-interaction",
-          "state": "merged",
-          "updated": "2026-11-25T08:57+01:00"
-        },
-        {
-          "id": "E18",
-          "name": "imperfection",
-          "state": "merged",
-          "updated": "2026-11-26T02:04+01:00"
-        },
-        {
-          "id": "C1",
-          "name": "lap-model",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "C2",
-          "name": "stop-cost",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "C3",
-          "name": "tyre-model",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "C4",
-          "name": "race-hazard consumer",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "C5",
-          "name": "race-interaction consumer",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "C6",
-          "name": "driver-noise",
-          "state": "merged",
-          "updated": "2026-11-24T14:31+01:00"
-        },
-        {
-          "id": "C7",
-          "name": "Two-layer MC draw",
-          "state": "merged",
-          "updated": "2026-11-26T02:04+01:00"
-        },
-        {
-          "id": "M7",
-          "name": "Learning in the bridge",
-          "state": "merged",
-          "updated": "2026-11-26T02:04+01:00"
-        },
-        {
-          "id": "M10",
-          "name": "Score with given profiles",
-          "state": "merged",
-          "updated": "2026-11-26T02:04+01:00"
-        },
-        {
-          "id": "X1",
-          "name": "Closure check",
-          "state": "merged",
-          "updated": "2026-11-26T20:42+01:00"
-        },
-        {
-          "id": "FX-CHAIN",
-          "name": "FIXRUN5 chain",
-          "state": "done",
-          "updated": "2026-12-10T23:29+01:00"
-        },
-        {
-          "id": "FX-CHECK",
-          "name": "FIXRUN5 check",
-          "state": "done",
-          "updated": "2026-12-10T23:29+01:00"
-        },
-        {
-          "id": "FX-TERMS",
-          "name": "FIXRUN5 terms",
-          "state": "done",
-          "updated": "2026-12-10T23:29+01:00"
-        },
-        {
-          "id": "FX-NOISE",
-          "name": "FIXRUN5 noise",
-          "state": "done",
-          "updated": "2026-12-10T23:29+01:00"
-        },
-        {
-          "id": "H3",
-          "name": "Handoff Plan 3",
-          "state": "test",
-          "updated": "2026-11-28T19:44+01:00"
-        },
-        {
-          "id": "H4",
-          "name": "Close Plan 2",
-          "state": "todo",
-          "updated": "2026-11-24T01:01+01:00"
-        }
-      ]
+     "id": "F2",
+     "name": "Storage schema 8",
+     "state": "merged",
+     "updated": "2026-11-22T20:24+01:00"
     },
     {
-      "n": 3,
-      "name": "Simulator switch (3a)",
-      "doc": "docs/superpowers/plans/2026-12-11-race-model-simulator-switch.md",
-      "status": "written",
-      "ready": null,
-      "tasks": [
-        {
-          "id": "SW-P0",
-          "name": "Docs: R89–R93",
-          "state": "merged",
-          "updated": "2026-12-11T02:04+01:00"
-        },
-        {
-          "id": "SW-P1",
-          "name": "Plain model types",
-          "state": "merged",
-          "updated": "2026-12-11T02:04+01:00"
-        },
-        {
-          "id": "SW-A",
-          "name": "Wet term, ModelValues, grid slots",
-          "state": "merged",
-          "updated": "2026-12-11T04:03+01:00"
-        },
-        {
-          "id": "SW-Q",
-          "name": "Refined values as of a frame",
-          "state": "merged",
-          "updated": "2026-12-11T03:42+01:00"
-        },
-        {
-          "id": "SW-R",
-          "name": "ratingGuess learned",
-          "state": "merged",
-          "updated": "2026-12-11T04:15+01:00"
-        },
-        {
-          "id": "SW-K",
-          "name": "No throw on unknown reads (C3)",
-          "state": "merged",
-          "updated": "2026-12-11T04:21+01:00"
-        },
-        {
-          "id": "SW-B",
-          "name": "Builders, raceModelOf, stop laps",
-          "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
-        },
-        {
-          "id": "SW-C",
-          "name": "Simulator on the model",
-          "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
-        },
-        {
-          "id": "SW-D",
-          "name": "Starting point, strategy input",
-          "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
-        },
-        {
-          "id": "SW-T",
-          "name": "Old recordings, bridge ports",
-          "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
-        },
-        {
-          "id": "SW-W",
-          "name": "track-wetness off old params",
-          "state": "review",
-          "updated": "2026-12-12T00:27+01:00"
-        },
-        {
-          "id": "SW-E",
-          "name": "Strategy DP",
-          "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
-        },
-        {
-          "id": "SW-F",
-          "name": "Stop-cost readers",
-          "state": "merged",
-          "updated": "2026-12-12T00:27+01:00"
-        },
-        {
-          "id": "SW-G",
-          "name": "tyre-model on profiles",
-          "state": "review",
-          "updated": "2026-12-12T00:27+01:00"
-        },
-        {
-          "id": "SW-H",
-          "name": "Interaction, noise, hazard",
-          "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
-        },
-        {
-          "id": "SW-U",
-          "name": "Stop-cost displays",
-          "state": "review",
-          "updated": "2026-12-12T00:27+01:00"
-        },
-        {
-          "id": "SW-I",
-          "name": "Refined as-of series (user 11 Dec, closed at (a): refined stay quick; incremental later)",
-          "state": "merged",
-          "updated": "2026-12-12T00:27+01:00"
-        },
-        {
-          "id": "SW-S1",
-          "name": "Score: as-of rebuild",
-          "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
-        },
-        {
-          "id": "SW-GX",
-          "name": "Held compounds and sets (forecast field, rivals)",
-          "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
-        },
-        {
-          "id": "SW-L",
-          "name": "Round and session levels on their value's scale (R95)",
-          "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
-        },
-        {
-          "id": "SW-J",
-          "name": "Pit-exit stretch end as a track-profile entry (R94)",
-          "state": "merged",
-          "updated": "2026-12-12T00:27+01:00"
-        },
-        {
-          "id": "SW-O",
-          "name": "Driver stop odds joint fit fast (§8.1 secants)",
-          "state": "merged",
-          "updated": "2026-12-12T00:27+01:00"
-        },
-        {
-          "id": "SW-F2",
-          "name": "Rejoin and whole stop on stop-cost (F follow-up)",
-          "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
-        },
-        {
-          "id": "SW-X",
-          "name": "Batch fix: seat source, closure wet laps, NaN row, §8.1 secants",
-          "state": "merged",
-          "updated": "2026-12-12T20:15+01:00"
-        },
-        {
-          "id": "SW-TB",
-          "name": "Bridge names a late compound by an association decision (C62c, user 12 Dec)",
-          "state": "merged",
-          "updated": "2026-12-13T13:50+01:00"
-        },
-        {
-          "id": "SW-GM",
-          "name": "Group merge probes: reaction cases, drawn-model finite values",
-          "state": "merged",
-          "updated": "2026-12-13T13:50+01:00"
-        },
-        {
-          "id": "SW-TU",
-          "name": "A tyre type without values is unknown, never \"no set\" (user 12 Dec, C3)",
-          "state": "merged",
-          "updated": "2026-12-13T13:50+01:00"
-        },
-        {
-          "id": "SW-IM",
-          "name": "§8.1 secant helper at every sensitivity site (imperfection blow-up)",
-          "state": "merged",
-          "updated": "2026-12-13T13:50+01:00"
-        },
-        {
-          "id": "SW-H2",
-          "name": "H follow-ups: R1 test frames by change tags, pointValuesOf estimators",
-          "state": "test",
-          "updated": "2026-12-13T13:50+01:00"
-        },
-        {
-          "id": "SW-TU2",
-          "name": "Simulators throw on a stop needing missing values; forecast-score leaves such cases out",
-          "state": "merged",
-          "updated": "2026-12-13T13:50+01:00"
-        },
-        {
-          "id": "SW-TU3",
-          "name": "Fixtures list every set of the allocation (used ones unavailable, wet sets)",
-          "state": "merged",
-          "updated": "2026-12-13T13:50+01:00"
-        },
-        {
-          "id": "SW-IM2",
-          "name": "§8.1 secants: incident-rates, race-interaction, wear-terms",
-          "state": "merged",
-          "updated": "2026-12-13T13:50+01:00"
-        },
-        {
-          "id": "SW-IM3",
-          "name": "Missing stored sensitivities (big-mistake size, racecraft; C62a)",
-          "state": "test",
-          "updated": "2026-12-13T13:50+01:00"
-        },
-        {
-          "id": "SW-S2",
-          "name": "Score: rest",
-          "state": "todo"
-        },
-        {
-          "id": "SW-Y",
-          "name": "Old fields removed",
-          "state": "todo"
-        },
-        {
-          "id": "SW-Z",
-          "name": "Gates, review, Euler handoff",
-          "state": "todo"
-        }
-      ]
+     "id": "F5",
+     "name": "Ratings file",
+     "state": "merged",
+     "updated": "2026-11-22T19:50+01:00"
     },
     {
-      "n": 4,
-      "name": "Euler run, migrate, accept (3b)",
-      "doc": null,
-      "status": "notWritten",
-      "ready": null,
-      "tasks": [
-        {
-          "id": "I1",
-          "name": "Euler run (score, ablate)",
-          "state": "todo"
-        },
-        {
-          "id": "I2",
-          "name": "Migrate and remove",
-          "state": "todo"
-        },
-        {
-          "id": "I3",
-          "name": "Acceptance",
-          "state": "todo"
-        }
-      ]
+     "id": "F8",
+     "name": "Entry catalogue + skeletons",
+     "state": "merged",
+     "updated": "2026-11-22T21:30+01:00"
+    },
+    {
+     "id": "M1",
+     "name": "view.profiles + estimator registry",
+     "state": "merged",
+     "updated": "2026-11-22T20:32+01:00"
+    },
+    {
+     "id": "M2",
+     "name": "Statistic families",
+     "state": "merged",
+     "updated": "2026-11-22T20:14+01:00"
+    },
+    {
+     "id": "M3",
+     "name": "Slices, rounds, conditions",
+     "state": "merged",
+     "updated": "2026-11-22T21:03+01:00"
+    },
+    {
+     "id": "M4",
+     "name": "Profile store",
+     "state": "merged",
+     "updated": "2026-11-22T21:35+01:00"
+    },
+    {
+     "id": "M11",
+     "name": "Held-out check harness",
+     "state": "merged",
+     "updated": "2026-11-22T22:08+01:00"
+    },
+    {
+     "id": "F3",
+     "name": "Garage panel mockups",
+     "state": "merged",
+     "updated": "2026-11-22T15:59+01:00"
+    },
+    {
+     "id": "F4",
+     "name": "forecast-score breakdown",
+     "state": "merged",
+     "updated": "2026-11-22T20:14+01:00"
+    },
+    {
+     "id": "F6",
+     "name": "Mistake detector",
+     "state": "merged",
+     "updated": "2026-11-22T21:22+01:00"
+    },
+    {
+     "id": "F7",
+     "name": "Stretch helper",
+     "state": "merged",
+     "updated": "2026-11-22T19:50+01:00"
     }
-  ],
-  "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Merged: everything through the group, X, TB, TU/TU2/TU3 (your tyre answer: missing values are unknown, never 'no set'), IM/IM2 (every sensitivity on the one §8.1 helper; the exploding imperfection draws are fixed). Running: the combined related run, H2 and IM3 (test phases). Then W, U, G merges, S2, Y, Z (gates, UI screenshots for the user, C89 review, Euler handoff). About 5 h of run time left."
+   ]
+  },
+  {
+   "n": 2,
+   "name": "Estimators, consumers, checks",
+   "doc": "docs/superpowers/plans/2026-11-22-race-model-plan-2-estimators.md",
+   "status": "written",
+   "ready": {
+    "for": "Plan 3 can be written",
+    "after": [
+     "M5",
+     "M6",
+     "M7",
+     "M10",
+     "M13",
+     "X1",
+     "C7",
+     "E1",
+     "E2",
+     "E3",
+     "E4",
+     "E5",
+     "E7",
+     "E11",
+     "E8",
+     "E9",
+     "E10",
+     "E12",
+     "E13",
+     "E14",
+     "E15",
+     "E16",
+     "E17",
+     "E18"
+    ],
+    "handoff": "docs/superpowers/plans/2026-11-22-race-model-handoff-plan-3.md",
+    "reachedAt": null
+   },
+   "tasks": [
+    {
+     "id": "P0",
+     "name": "Plan 2 contracts",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "P1",
+     "name": "P0 logic",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "W1",
+     "name": "Weather recorder",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "S1",
+     "name": "Check data",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "S2",
+     "name": "Item 23 spike",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "M12",
+     "name": "Stored-slice reader",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "M2b",
+     "name": "Student-t levels, age weights",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "L1",
+     "name": "Shared measurement helpers",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "M8",
+     "name": "Refinement through levels",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "M7a",
+     "name": "Chain runner",
+     "state": "merged",
+     "updated": "2026-11-25T10:46+01:00"
+    },
+    {
+     "id": "M5",
+     "name": "Run snapshot",
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
+    },
+    {
+     "id": "M6",
+     "name": "Roles and association",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "M13",
+     "name": "Seat-link migration",
+     "state": "merged",
+     "updated": "2026-11-25T08:57+01:00"
+    },
+    {
+     "id": "M9",
+     "name": "Garage panel",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "U1",
+     "name": "Plan board race length",
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
+    },
+    {
+     "id": "E1",
+     "name": "pit-stop",
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
+    },
+    {
+     "id": "E2",
+     "name": "pit-loss",
+     "state": "merged",
+     "updated": "2026-11-25T02:50+01:00"
+    },
+    {
+     "id": "E3",
+     "name": "tyre-pace",
+     "state": "merged",
+     "updated": "2026-11-25T10:46+01:00"
+    },
+    {
+     "id": "E4",
+     "name": "track-evolution",
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
+    },
+    {
+     "id": "E5",
+     "name": "session-levels τ_S",
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
+    },
+    {
+     "id": "E7",
+     "name": "car-pace",
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
+    },
+    {
+     "id": "E11",
+     "name": "driver-pace offset",
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
+    },
+    {
+     "id": "E8",
+     "name": "session-levels levels",
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
+    },
+    {
+     "id": "E9",
+     "name": "driver-pace slope, race mode",
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
+    },
+    {
+     "id": "E10",
+     "name": "tyre-warmup",
+     "state": "merged",
+     "updated": "2026-11-26T08:34+01:00"
+    },
+    {
+     "id": "E12",
+     "name": "wear-factors",
+     "state": "merged",
+     "updated": "2026-11-25T10:46+01:00"
+    },
+    {
+     "id": "E13",
+     "name": "wear-terms",
+     "state": "merged",
+     "updated": "2026-11-25T15:50+01:00"
+    },
+    {
+     "id": "E14",
+     "name": "fuel",
+     "state": "merged",
+     "updated": "2026-11-25T08:57+01:00"
+    },
+    {
+     "id": "E15",
+     "name": "race-hazard",
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
+    },
+    {
+     "id": "E16",
+     "name": "incident-rates",
+     "state": "merged",
+     "updated": "2026-11-24T20:30+01:00"
+    },
+    {
+     "id": "E17",
+     "name": "race-interaction",
+     "state": "merged",
+     "updated": "2026-11-25T08:57+01:00"
+    },
+    {
+     "id": "E18",
+     "name": "imperfection",
+     "state": "merged",
+     "updated": "2026-11-26T02:04+01:00"
+    },
+    {
+     "id": "C1",
+     "name": "lap-model",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "C2",
+     "name": "stop-cost",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "C3",
+     "name": "tyre-model",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "C4",
+     "name": "race-hazard consumer",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "C5",
+     "name": "race-interaction consumer",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "C6",
+     "name": "driver-noise",
+     "state": "merged",
+     "updated": "2026-11-24T14:31+01:00"
+    },
+    {
+     "id": "C7",
+     "name": "Two-layer MC draw",
+     "state": "merged",
+     "updated": "2026-11-26T02:04+01:00"
+    },
+    {
+     "id": "M7",
+     "name": "Learning in the bridge",
+     "state": "merged",
+     "updated": "2026-11-26T02:04+01:00"
+    },
+    {
+     "id": "M10",
+     "name": "Score with given profiles",
+     "state": "merged",
+     "updated": "2026-11-26T02:04+01:00"
+    },
+    {
+     "id": "X1",
+     "name": "Closure check",
+     "state": "merged",
+     "updated": "2026-11-26T20:42+01:00"
+    },
+    {
+     "id": "FX-CHAIN",
+     "name": "FIXRUN5 chain",
+     "state": "done",
+     "updated": "2026-12-10T23:29+01:00"
+    },
+    {
+     "id": "FX-CHECK",
+     "name": "FIXRUN5 check",
+     "state": "done",
+     "updated": "2026-12-10T23:29+01:00"
+    },
+    {
+     "id": "FX-TERMS",
+     "name": "FIXRUN5 terms",
+     "state": "done",
+     "updated": "2026-12-10T23:29+01:00"
+    },
+    {
+     "id": "FX-NOISE",
+     "name": "FIXRUN5 noise",
+     "state": "done",
+     "updated": "2026-12-10T23:29+01:00"
+    },
+    {
+     "id": "H3",
+     "name": "Handoff Plan 3",
+     "state": "test",
+     "updated": "2026-11-28T19:44+01:00"
+    },
+    {
+     "id": "H4",
+     "name": "Close Plan 2",
+     "state": "todo",
+     "updated": "2026-11-24T01:01+01:00"
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "name": "Simulator switch (3a)",
+   "doc": "docs/superpowers/plans/2026-12-11-race-model-simulator-switch.md",
+   "status": "written",
+   "ready": null,
+   "tasks": [
+    {
+     "id": "SW-P0",
+     "name": "Docs: R89–R93",
+     "state": "merged",
+     "updated": "2026-12-11T02:04+01:00"
+    },
+    {
+     "id": "SW-P1",
+     "name": "Plain model types",
+     "state": "merged",
+     "updated": "2026-12-11T02:04+01:00"
+    },
+    {
+     "id": "SW-A",
+     "name": "Wet term, ModelValues, grid slots",
+     "state": "merged",
+     "updated": "2026-12-11T04:03+01:00"
+    },
+    {
+     "id": "SW-Q",
+     "name": "Refined values as of a frame",
+     "state": "merged",
+     "updated": "2026-12-11T03:42+01:00"
+    },
+    {
+     "id": "SW-R",
+     "name": "ratingGuess learned",
+     "state": "merged",
+     "updated": "2026-12-11T04:15+01:00"
+    },
+    {
+     "id": "SW-K",
+     "name": "No throw on unknown reads (C3)",
+     "state": "merged",
+     "updated": "2026-12-11T04:21+01:00"
+    },
+    {
+     "id": "SW-B",
+     "name": "Builders, raceModelOf, stop laps",
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-C",
+     "name": "Simulator on the model",
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-D",
+     "name": "Starting point, strategy input",
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-T",
+     "name": "Old recordings, bridge ports",
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-W",
+     "name": "track-wetness off old params",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-E",
+     "name": "Strategy DP",
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-F",
+     "name": "Stop-cost readers",
+     "state": "merged",
+     "updated": "2026-12-12T00:27+01:00"
+    },
+    {
+     "id": "SW-G",
+     "name": "tyre-model on profiles",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-H",
+     "name": "Interaction, noise, hazard",
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-U",
+     "name": "Stop-cost displays",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-I",
+     "name": "Refined as-of series (user 11 Dec, closed at (a): refined stay quick; incremental later)",
+     "state": "merged",
+     "updated": "2026-12-12T00:27+01:00"
+    },
+    {
+     "id": "SW-S1",
+     "name": "Score: as-of rebuild",
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-GX",
+     "name": "Held compounds and sets (forecast field, rivals)",
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-L",
+     "name": "Round and session levels on their value's scale (R95)",
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-J",
+     "name": "Pit-exit stretch end as a track-profile entry (R94)",
+     "state": "merged",
+     "updated": "2026-12-12T00:27+01:00"
+    },
+    {
+     "id": "SW-O",
+     "name": "Driver stop odds joint fit fast (§8.1 secants)",
+     "state": "merged",
+     "updated": "2026-12-12T00:27+01:00"
+    },
+    {
+     "id": "SW-F2",
+     "name": "Rejoin and whole stop on stop-cost (F follow-up)",
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-X",
+     "name": "Batch fix: seat source, closure wet laps, NaN row, §8.1 secants",
+     "state": "merged",
+     "updated": "2026-12-12T20:15+01:00"
+    },
+    {
+     "id": "SW-TB",
+     "name": "Bridge names a late compound by an association decision (C62c, user 12 Dec)",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-GM",
+     "name": "Group merge probes: reaction cases, drawn-model finite values",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-TU",
+     "name": "A tyre type without values is unknown, never \"no set\" (user 12 Dec, C3)",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-IM",
+     "name": "§8.1 secant helper at every sensitivity site (imperfection blow-up)",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-H2",
+     "name": "H follow-ups: R1 test frames by change tags, pointValuesOf estimators",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-TU2",
+     "name": "Simulators throw on a stop needing missing values; forecast-score leaves such cases out",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-TU3",
+     "name": "Fixtures list every set of the allocation (used ones unavailable, wet sets)",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-IM2",
+     "name": "§8.1 secants: incident-rates, race-interaction, wear-terms",
+     "state": "merged",
+     "updated": "2026-12-13T13:50+01:00"
+    },
+    {
+     "id": "SW-IM3",
+     "name": "Missing stored sensitivities (big-mistake size, racecraft; C62a)",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-S2",
+     "name": "Score: rest",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-RW",
+     "name": "Rewound frame runs as a clean run (from H2)",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-GF",
+     "name": "tyre-model limit test port",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-GN",
+     "name": "G meets switch: no-set, registries, job re-trigger",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-IMC",
+     "name": "Estimator checker on the §8.1 secant",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-IMO",
+     "name": "Observe secants: fuel, pit-loss, pit-stop, race-hazard",
+     "state": "integration",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-IMR",
+     "name": "Observe secants: tyre-pace, wear-factors (fast refits)",
+     "state": "test",
+     "updated": "2026-12-14T16:55+01:00"
+    },
+    {
+     "id": "SW-Y",
+     "name": "Old fields removed",
+     "state": "todo"
+    },
+    {
+     "id": "SW-Z",
+     "name": "Gates, review, Euler handoff",
+     "state": "todo"
+    }
+   ]
+  },
+  {
+   "n": 4,
+   "name": "Euler run, migrate, accept (3b)",
+   "doc": null,
+   "status": "notWritten",
+   "ready": null,
+   "tasks": [
+    {
+     "id": "I1",
+     "name": "Euler run (score, ablate)",
+     "state": "todo"
+    },
+    {
+     "id": "I2",
+     "name": "Migrate and remove",
+     "state": "todo"
+    },
+    {
+     "id": "I3",
+     "name": "Acceptance",
+     "state": "todo"
+    }
+   ]
+  }
+ ],
+ "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Integration branch race-model/sw-h2 now holds switch + H2, IM3, RW, W, U, G, GN, IMC/IMO, S2. Its related run had 203 failures: ~130 'no set' (fixed: tyre terms are the race model's alone), registries and guards (fixed), the estimator checker moved to the §8.1 secant (fixed; four units moved), a rewound frame no longer re-triggered jobs (fixed, C30), slow sc-call test views (fixed). Your answer (a): tyre-pace and wear-factors keep refit secants, made fast (warm start, observe ≤ 3× the base fit): IMR running. Then the integration related run, merge to switch, Y (cleanup), Z (gates, UI screenshots for you, C89 review, Euler handoff). About 4–5 h of run time left."
 }
