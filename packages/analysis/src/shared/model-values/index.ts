@@ -14,7 +14,6 @@ import {
   known,
   profileKindOf,
   unknown,
-  type CarId,
   type EntryKey,
   type Known,
   type LapRecord,
@@ -300,13 +299,32 @@ export function slickCompoundsOf(sets: readonly DeepReadonly<Pick<TyreSet, 'visu
 }
 
 /**
- * The sets the cars hold at the end of a session whose laps are `laps` (ruling Q1 d; C23): each car's newest current lap
- * with known `tyreSets`, cars in slot order, each car's sets in the game's order: the list `setsNow` gives at the end.
+ * The sets each car held as of the laps `laps` (a projection cut at a frame; simulator switch S1 Q2, ruled at S2; C43):
+ * per car slot, its newest current lap's recorded `tyreSets` with the fitted set's index, as `fixed.setsNow` holds them;
+ * a realism-hidden car's stay `unknown('realism')` (C8), never an older lap's (ruling S2 Q1 a). A slot below the highest
+ * car with no lap: `unknown('notReceived')`; sets without one flagged fitted: the fitted index 0.
+ */
+export function setsAsOf(laps: DeepReadonly<readonly LapRecord[]>): NonNullable<AsOfView['fixed']['setsNow']> {
+  const newest: DeepReadonly<LapRecord>[] = [];
+  for (const l of currentLaps(laps as readonly LapRecord[])) {
+    const had = newest[l.carId];
+    if (had === undefined || l.lapNumber >= had.lapNumber) newest[l.carId] = l;
+  }
+  return Array.from(newest, (l): NonNullable<AsOfView['fixed']['setsNow']>[number] => {
+    if (l === undefined) return unknown('notReceived');
+    if (!l.tyreSets.known) return l.tyreSets;
+    const sets = l.tyreSets.value;
+    return known({ sets, fittedIdx: Math.max(0, sets.findIndex((s) => s.fitted)) }, l.tyreSets.at);
+  });
+}
+
+/**
+ * The sets the cars hold at the end of a session whose laps are `laps` (ruling Q1 d; C23): `setsAsOf` flattened, each
+ * car's newest current lap's known sets, cars in slot order, each car's sets in the game's order: the list `setsNow`
+ * gives at the end.
  */
 export function setsAtEndOf(laps: DeepReadonly<readonly LapRecord[]>): readonly DeepReadonly<TyreSet>[] {
-  const newest = new Map<CarId, readonly DeepReadonly<TyreSet>[]>();
-  for (const l of currentLaps(laps as readonly LapRecord[])) if (l.tyreSets.known) newest.set(l.carId, l.tyreSets.value);
-  return [...newest].sort(([a], [b]) => a - b).flatMap(([, s]) => s);
+  return setsAsOf(laps).flatMap((s) => (s.known ? s.value.sets : []));
 }
 
 /**

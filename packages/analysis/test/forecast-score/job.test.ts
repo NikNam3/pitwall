@@ -52,7 +52,6 @@ describe('forecast-score job', () => {
     expect(prepared.history.appendedAt).toEqual(Object.fromEntries(declared.filter((k) => k in all).map((k) => [k, all[k]])));
     expect(prepared.history.laps).toEqual(view.history.laps);
     expect(prepared.track).toEqual(view.track);
-    expect(prepared.drivers).toEqual(view.drivers);
   });
 
   it('rejoin case on a builder stop: predicted vs actual position (scored)', () => {

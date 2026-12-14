@@ -153,6 +153,30 @@ export function breakdownRows(row: string, horizon: number | null, cases: readon
   return rows;
 }
 
+/** The `p` quantile of sorted samples (linear between the order statistics, the samples' own at 0 and 1). */
+function quantile(sorted: readonly number[], p: number): number {
+  const h = (sorted.length - 1) * p;
+  const lo = Math.floor(h);
+  const a = sorted[lo] as number;
+  const b = sorted[Math.min(lo + 1, sorted.length - 1)] as number;
+  return a + (h - lo) * (b - a);
+}
+
+/**
+ * The predictive distribution of `samples` (one per drawn race, at least one) against `actual`: the PIT (the share of
+ * samples below the actual, ties counted half) and the central 50 % and 90 % intervals.
+ */
+export function predictiveOf(samples: readonly number[], actual: number): Predictive {
+  const sorted = [...samples].sort((a, b) => a - b);
+  let below = 0;
+  for (const s of sorted) below += s < actual ? 1 : s === actual ? 0.5 : 0;
+  return {
+    pit: below / sorted.length,
+    interval50: [quantile(sorted, 0.25), quantile(sorted, 0.75)],
+    interval90: [quantile(sorted, 0.05), quantile(sorted, 0.95)],
+  };
+}
+
 /** The cases whose forecast has samples. */
 const withSamples = (cases: readonly ScoreCase[]) => cases.filter((c): c is ScoreCase & { predictive: Predictive } => c.predictive !== undefined);
 

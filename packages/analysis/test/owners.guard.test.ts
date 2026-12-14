@@ -261,7 +261,8 @@ const OWNERS: OwnerRow[] = [
     judgement: "the game's set fields (degradation through shared/tyre-prior)",
     owner: 'tyre-model',
     source: (u) => codeNames(u, ['lapDeltaMs', 'fittedIdx', 'lifeSpanLaps']) || codeMatches(u, SET_USABLE_LIFE),
-    allowed: ['shared/tyre-prior.ts', 'track-wetness', 'wear-factors', 'tyre-pace'],
+    // simulator switch S2: `setsAsOf` (shared/model-values) rebuilds `setsNow` (its fitted index) from the laps' recorded sets
+    allowed: ['shared/tyre-prior.ts', 'shared/model-values', 'track-wetness', 'wear-factors', 'tyre-pace'],
   },
   // SP4.3c Task 12 fix round 2 (C43): which set is fresh (new, `wearPct === 0`) is decided by `tyre-model` and the shared
   // pick `bestFreshSet` of `shared/tyre-prior.ts` alone.
