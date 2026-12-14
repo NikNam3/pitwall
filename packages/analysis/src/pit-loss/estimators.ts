@@ -25,12 +25,13 @@
 //    without data of its own is exactly its parent ± its between spread (C86), its τs the population's (R61).
 //
 // The observations: the lane loss is the robust centre of the session's routine stops of its condition, each stop's
-// Huber cutoff k · σ from the track's learned lane noise σ (R71's σ_stop superseded), with its sensitivity to σ. A stop's
+// Huber cutoff k · σ from the track's learned lane noise σ (R71's σ_stop superseded). A stop's
 // share is its part before the line (less its stationary time when its box lies before the line, ruling Q2) over the
 // track's learned lane loss of its condition (R44); the share noise is the robust spread of a session's shares around
 // their own centre (a session with one stop gives none); the in-lap share is the Huber centre of a session's shares,
 // its cutoff k · σ_share and its variance σ_share² / n_eff from the track's learned share noise (never the session's own
-// scatter), with its sensitivities to σ_share and to the lane losses.
+// scatter). Each observation's sensitivity to a value it reads (`observe`) is the §8.1 secant of the observation over
+// that value's own spread within its range (the one helper, R18; C43): the observation again at the read's two points.
 import {
   carActivityRaceSpans,
   known,
@@ -243,7 +244,7 @@ const discount = (s: PitLossStat, factor: number): PitLossStat => (factor === 1 
 // The sessions' own observations
 
 /** A session's own value of one entry for its track (in the entry's unit, review F2), or none. */
-type Own = { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> };
+type Own = { value: number; variance: number; df: number };
 
 const refOf = (profile: ProfileId, key: EntryKey): ValueRef => `${profile}|${key}`;
 
@@ -293,10 +294,9 @@ const median = (xs: readonly number[]): number => {
  * σ_stop (R71): the root of Σ ψ_{c_i}(x_i − μ) = 0, found by reweighting from the median and then solved exactly for its
  * split into stops inside and outside their cutoffs, μ = (Σ_in x_i + Σ_out sign_i · c_i) / n_in. Its variance
  * Σ h_i σ_i² / (Σ h_i)² with the Huber weights h_i = min(1, c_i / |x_i − μ|) (σ² / n_eff for one σ, as `pit-stop`'s
- * stop time); its sensitivity to σ_j (math §8.1) from the estimating equation: k · sign_j / n_in for a stop outside its
- * cutoff, none inside.
+ * stop time).
  */
-function centreOf(xs: readonly number[], sigmas: readonly number[]): { value: number; variance: number; dSigma: number[] } {
+function centreOf(xs: readonly number[], sigmas: readonly number[]): { value: number; variance: number } {
   const n = xs.length;
   const c = sigmas.map((s) => HUBER_K * s);
   let mu = median(xs);
@@ -315,9 +315,8 @@ function centreOf(xs: readonly number[], sigmas: readonly number[]): { value: nu
     if (moved <= 1e-12 * (1 + Math.abs(mu))) break;
   }
   // the exact root for the split the reweighting found (repeated while the split moves)
-  let inside: boolean[] = [];
   for (let it = 0; it < MAX_ITERATIONS; it++) {
-    inside = xs.map((x, i) => Math.abs(x - mu) <= (c[i] as number));
+    const inside = xs.map((x, i) => Math.abs(x - mu) <= (c[i] as number));
     let nIn = 0;
     let sum = 0;
     for (let i = 0; i < n; i++) {
@@ -332,7 +331,6 @@ function centreOf(xs: readonly number[], sigmas: readonly number[]): { value: nu
     mu = next;
     if (same) break;
   }
-  const nIn = inside.filter(Boolean).length;
   let sh = 0;
   let shs = 0;
   for (let i = 0; i < n; i++) {
@@ -341,8 +339,7 @@ function centreOf(xs: readonly number[], sigmas: readonly number[]): { value: nu
     sh += h;
     shs += h * (sigmas[i] as number) ** 2;
   }
-  const dSigma = xs.map((x, i) => (inside[i] === true || nIn === 0 ? 0 : (HUBER_K * Math.sign(x - mu)) / nIn));
-  return { value: mu, variance: shs / (sh * sh), dSigma };
+  return { value: mu, variance: shs / (sh * sh) };
 }
 
 type Spec = {
@@ -363,7 +360,7 @@ type Spec = {
 /**
  * A lane loss's session observation: the robust centre of the session's routine stops of condition `c`, each stop's
  * cutoff k · σ and the variance Σhσ²/(Σh)² from the track's learned lane noise σ (run5 revision §2.4; R71's σ_stop
- * superseded), its sensitivity to σ from the estimating equation.
+ * superseded).
  */
 const laneOwn = (c: StopCondition) => (s: SessionStops, read: Reader): Own | null => {
   const stops = s.stops.filter((x) => x.condition === c);
@@ -374,10 +371,7 @@ const laneOwn = (c: StopCondition) => (s: SessionStops, read: Reader): Own | nul
     stops.map((x) => x.laneMs),
     stops.map(() => noise.x),
   );
-  const sensitivities: Record<ValueRef, number> = {};
-  const dSigma = r.dSigma.reduce((sum, d) => sum + d, 0);
-  if (dSigma !== 0) sensitivities[refOf(s.track, LANE_NOISE_KEY)] = dSigma;
-  return { value: r.value, variance: r.variance, df: noise.df, sensitivities };
+  return { value: r.value, variance: r.variance, df: noise.df };
 };
 
 /**
@@ -390,7 +384,7 @@ const laneNoiseOwn = (s: SessionStops): Own | null => {
   const dof = groups.reduce((sum, g) => sum + g.length, 0) - groups.length;
   const spread = pooledHuberSpread(groups);
   if (!(spread > 0) || dof < 1) return null;
-  return { value: spread, variance: (HUBER_PROPOSAL_2.variance * spread * spread) / dof, df: dof, sensitivities: {} };
+  return { value: spread, variance: (HUBER_PROPOSAL_2.variance * spread * spread) / dof, df: dof };
 };
 
 /** A session's routine stops with a part before the line, each with its share: that part over the track's learned lane loss of its condition (R44). */
@@ -412,57 +406,34 @@ const sharesOf = (s: SessionStops, read: Reader): Shares | null => {
 /**
  * The in-lap share's session observation (ruling Q1 A): the Huber centre of the session's shares, each stop's cutoff
  * k · σ_share from the track's learned share noise; its variance σ_share² / n_eff (σ_share² / n with every stop inside
- * its cutoff), never the session's own scatter; its sensitivity to σ_share from the estimating equation (none while no
- * stop lies beyond its cutoff) and to each lane loss through the stops inside their cutoffs (dμ/dL = Σ_in dx_i/dL / n_in).
+ * its cutoff), never the session's own scatter.
  */
 const shareOwn = (s: SessionStops, read: Reader): Own | null => {
   const of = sharesOf(s, read);
   if (of === null || of.shares.length === 0) return null;
-  const { stops, lanes, shares } = of;
+  const { shares } = of;
   const noise = read(s.track, SHARE_NOISE_KEY);
   if (noise === null) return null;
   const r = centreOf(
     shares,
     shares.map(() => noise.x),
   );
-  const c = HUBER_K * noise.x;
-  const inside = shares.map((x) => Math.abs(x - r.value) <= c);
-  const nIn = inside.filter(Boolean).length;
-  const sensitivities: Record<ValueRef, number> = {};
-  const dSigma = r.dSigma.reduce((sum, d) => sum + d, 0);
-  if (dSigma !== 0) sensitivities[refOf(s.track, SHARE_NOISE_KEY)] = dSigma;
-  if (nIn > 0) {
-    stops.forEach((x, i) => {
-      if (inside[i] !== true) return;
-      const ref = refOf(s.track, laneKey(x.condition));
-      sensitivities[ref] = (sensitivities[ref] ?? 0) - (shares[i] as number) / (lanes.get(x.condition) as number) / nIn;
-    });
-  }
-  return { value: r.value, variance: r.variance, df: noise.df, sensitivities };
+  return { value: r.value, variance: r.variance, df: noise.df };
 };
 
 /**
  * The share noise's session observation (ruling Q1 A): the spread of the session's shares around their own robust centre
  * (so around the session's own share, never another's); a session with one stop gives none. Its variance proposal 2's
- * sampling variance, n − 1 for the centre it is taken around; its sensitivity to each lane loss the §8.1 secant over the
- * lane loss's own spread within its range (the one helper, R18; the spread scales as 1 / L with the shares of one
- * condition).
+ * sampling variance, n − 1 for the centre it is taken around.
  */
 const shareNoiseOwn = (s: SessionStops, read: Reader): Own | null => {
   const of = sharesOf(s, read);
   if (of === null) return null;
-  const { stops, lanes, shares } = of;
+  const { shares } = of;
   const n = shares.length;
   const spread = huberSpread(shares);
   if (!(spread > 0)) return null;
-  const sensitivities: Record<ValueRef, number> = {};
-  for (const [c, lane] of lanes) {
-    const key = laneKey(c);
-    const own = read(s.track, key)?.own ?? 0;
-    const at = (by: number): number => huberSpread(stops.map((x, i) => (x.condition === c ? ((x.inLapMs as number) / (lane + by)) : (shares[i] as number))));
-    sensitivities[refOf(s.track, key)] = secantOf(at, lane, own, key, spread);
-  }
-  return { value: spread, variance: (HUBER_PROPOSAL_2.variance * spread * spread) / (n - 1), df: n - 1, sensitivities };
+  return { value: spread, variance: (HUBER_PROPOSAL_2.variance * spread * spread) / (n - 1), df: n - 1 };
 };
 
 /**
@@ -476,7 +447,6 @@ const stretchEndOwn = (s: SessionStops): Own | null => {
     value: median(s.exits.map((x) => x.share)),
     variance: s.exits.reduce((sum, x) => sum + x.variance, 0) / s.exits.length,
     df: Math.min(...s.exits.map((x) => x.df)),
-    sensitivities: {},
   };
 };
 
@@ -838,6 +808,35 @@ function estimateTracks(spec: Spec, s: PitLossStat, prior: ReadValue, read: Read
   return out;
 }
 
+/** `read` with `profile`'s value of `key` moved by `by` (a read value's secant point). */
+const movedRead =
+  (read: ReadValue, profile: ProfileId, key: EntryKey, by: number): ReadValue =>
+  (p, k, session) => {
+    const v = read(p, k, session);
+    if (p !== profile || k !== key || v === undefined || !v.value.known) return v;
+    return { ...v, value: known(v.value.value + by, v.value.at) };
+  };
+
+/**
+ * A session's observation's sensitivities (math §8.1, R18): to each value it reads (`readRefs`) the one helper's secant
+ * over that value's own spread within its range, the observation again at the read's two points (C43). A secant one of
+ * whose points gives no observation is none; a zero one is left out.
+ */
+const observedSecants = (spec: Spec, session: SessionStops, read: ReadValue, value: number): Record<ValueRef, number> => {
+  const out: Record<ValueRef, number> = {};
+  for (const ref of [...spec.readRefs(session)].sort()) {
+    const at = ref.indexOf('|');
+    const [profile, key] = [ref.slice(0, at), ref.slice(at + 1)];
+    const rv = read(profile, key);
+    const x = numberOf(rv);
+    if (rv === undefined || x === undefined) continue;
+    const f = (by: number): number => spec.own(session, runReader(movedRead(read, profile, key, by)))?.value ?? Number.NaN;
+    const d = secantOf(f, x, rv.own, key, value);
+    if (d !== 0 && Number.isFinite(d)) out[ref] = d;
+  }
+  return out;
+};
+
 /**
  * The estimator of `spec` (C62a): parents per entry-keys §3, a track's the track population's same key, the population a
  * root; a file-defaulted entry's (R85) a track's file value (`{ file: true }`), its file layer the population's, roots.
@@ -877,7 +876,7 @@ function pitLossEstimator(spec: Spec): Estimator<PitLossStat> {
       for (const session of s) {
         const own = spec.own(session, reader);
         if (own === null) continue;
-        values[refOf(session.track, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: own.sensitivities };
+        values[refOf(session.track, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: observedSecants(spec, session, read, own.value) };
       }
       return { values, blocks: [] };
     },

@@ -227,8 +227,8 @@ const levelRefs = (track: ProfileId): { levels: ValueRef[]; jitter: ValueRef } =
 // ---------------------------------------------------------------------------------------------------------------------
 // The estimators' own observations (repair, release-gap)
 
-/** A session's own value of one entry for one role (in the entry's unit, review F2), the values it moved with and read. */
-type Own = { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number>; reads: readonly ValueRef[] };
+/** A session's own value of one entry for one role (in the entry's unit, review F2) and the values it read. */
+type Own = { value: number; variance: number; df: number; reads: readonly ValueRef[] };
 
 /**
  * `xs` minus the role's routine stop as the mixture gives it (R44, R87: `routineReference` at the track's levels and
@@ -246,11 +246,37 @@ const lessRoutine = (s: SessionStops, r: RoleStops, xs: readonly number[], read:
   const z = trackOdds.map((x, j) => x + (roleOdds[j] as number));
   const ref = routineReference(levels, jitter, z);
   const mean = xs.reduce((a, x) => a + x, 0) / xs.length;
-  const sensitivities: Record<ValueRef, number> = {};
-  LEVEL_MS.forEach((k, i) => (sensitivities[refOf(track, k)] = -(ref.dLevel[i] as number)));
-  LEVEL_ODDS.forEach((k, j) => (sensitivities[refOf(track, k)] = -(ref.dOdds[j] as number)));
-  DRIVER_LEVEL_ODDS.forEach((k, j) => (sensitivities[refOf(r.profile, k)] = -(ref.dOdds[j] as number)));
-  return { value: mean - ref.mean, variance: ref.variance / xs.length, df: jitterDf, sensitivities, reads: [...(Object.keys(sensitivities) as ValueRef[]), refOf(track, LEVEL_JITTER_MS)] };
+  const reads = [...LEVEL_MS.map((k) => refOf(track, k)), ...LEVEL_ODDS.map((k) => refOf(track, k)), ...DRIVER_LEVEL_ODDS.map((k) => refOf(r.profile, k)), refOf(track, LEVEL_JITTER_MS)];
+  return { value: mean - ref.mean, variance: ref.variance / xs.length, df: jitterDf, reads };
+};
+
+/** `read` with `profile`'s value of `key` moved by `by` (a read value's secant point). */
+const movedRead =
+  (read: ReadValue, profile: ProfileId, key: EntryKey, by: number): ReadValue =>
+  (p, k, session) => {
+    const v = read(p, k, session);
+    if (p !== profile || k !== key || v === undefined || !v.value.known) return v;
+    return { ...v, value: known(v.value.value + by, v.value.at) };
+  };
+
+/**
+ * A role's session observation `own` (`lessRoutine`) with its sensitivities (math §8.1, R18): to each value it read the
+ * one helper's secant over that value's own spread within its range, the observation again at the read's two points
+ * (C43). A secant one of whose points gives no observation is none; a zero one is left out.
+ */
+const observedSecants = (s: SessionStops, r: RoleStops, xs: readonly number[], read: ReadValue, own: Own): Record<ValueRef, number> => {
+  const out: Record<ValueRef, number> = {};
+  for (const ref of [...own.reads].sort()) {
+    const at = ref.indexOf('|');
+    const [profile, key] = [ref.slice(0, at), ref.slice(at + 1)];
+    const rv = read(profile, key);
+    const x = numberOf(rv);
+    if (rv === undefined || x === undefined) continue;
+    const f = (by: number): number => lessRoutine(s, r, xs, runReader(movedRead(read, profile, key, by)))?.value ?? Number.NaN;
+    const d = secantOf(f, x, rv.own, key, own.value);
+    if (d !== 0 && Number.isFinite(d)) out[ref] = d;
+  }
+  return out;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -602,9 +628,10 @@ function residualEstimator(spec: Spec): Estimator<PitStopStat> {
       const reader = runReader(read);
       for (const session of s) {
         for (const r of session.roles) {
-          const own = lessRoutine(session, r, spec.xs(r), reader);
+          const xs = spec.xs(r);
+          const own = lessRoutine(session, r, xs, reader);
           if (own === null) continue;
-          values[refOf(r.profile, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: own.sensitivities };
+          values[refOf(r.profile, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: observedSecants(session, r, xs, read, own) };
         }
       }
       return { values, blocks: [] };
