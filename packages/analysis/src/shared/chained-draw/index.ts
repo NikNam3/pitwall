@@ -251,7 +251,10 @@ type Plan = {
   levelScale: Int8Array;
   levelValue: Int32Array;
   levelRefs: ValueRef[];
-  /** Per level 1 where its term is its value alone (R97 applies), else 0 (R95's combination of the linear level). */
+  /**
+   * Per level 1 where its term is its value alone (R97), 2 where a log-scale term has other members (R98: layer 1's log
+   * deviation its members' own, weighted), else 0 (a share's term with other members: R95's combination of the linear level).
+   */
   levelOwn: Uint8Array;
   /** Per log-scale level (R95) `k = σ_w / σ_lin` and ½ σ_w², `σ_lin` the level's linear spread (its posterior sd). */
   levelK: Float64Array;
@@ -490,12 +493,14 @@ const compile = (input: ChainedInput): Plan => {
       return vi === undefined ? LINEAR : l.scale === undefined ? (scale[vi] as number) : scaleCode(l.scale) === scale[vi] ? (scale[vi] as number) : LINEAR;
     }),
   );
-  // R97 (math §12) for a log or logit term that is its value alone; a term with other members keeps R95's combination of
-  // the linear `D − Σ c δ_m` (open question of simulator switch LG: R97's layer-1 draw of such a term can leave the log)
+  // R97 (math §12) for a log or logit term that is its value alone; R98 for a log-scale term with other members (its
+  // layer-1 log deviation from its members' own logs, weighted); a share's term with other members keeps R95's combination
+  // of the linear `D − Σ c δ_m`
   const levelOwn = Uint8Array.from(
-    input.levels.map((l) => {
+    input.levels.map((l, li) => {
       const members = termMembersOf(l, (ref) => valueIndex.has(ref));
-      return members.length === 1 && (members[0] as { ref: ValueRef }).ref === l.ref ? 1 : 0;
+      if (members.length === 1 && (members[0] as { ref: ValueRef }).ref === l.ref) return 1;
+      return levelScale[li] === LOG ? 2 : 0;
     }),
   );
   // a log-scale level's constants (R95): its value's layer-1 rule with the level's own linear spread
@@ -651,6 +656,7 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
       for (let j = 0; j < l.vIdx.length; j++) members += (l.vA[j] as number) * (delta[l.vIdx[j] as number] as number);
       level[k] = d + members;
       if (p.levelScale[k] !== LINEAR && p.levelOwn[k] === 1) onScale[k] = levelOnScale(p, k, d, members);
+      else if (p.levelScale[k] === LOG && p.levelOwn[k] === 2) onScale[k] = (p.levelK[k] as number) * d - (p.levelHalf[k] as number) - layerOneLog(p, k, l, delta);
       continue;
     }
     level[k] = rateDraw(l, delta, level, normal);
@@ -685,6 +691,24 @@ const levelOnScale = (p: Plan, k: number, d: number, members: number): number =>
 };
 
 /**
+ * A log-scale term's layer-1 log deviation from its members (R98, math §12): `ln(layer 1 / v̂) = Σ_m c_m · v̂_m ·
+ * ln(draw_m / v̂_m) / v̂`, a member not drawn on the log contributing `c_m · δ_m / v̂` (`l.vA` = −c, as `members`). Finite
+ * always, exact for a product of factors, R97's for one member.
+ */
+const layerOneLog = (p: Plan, k: number, l: NormalLevel, delta: Float64Array): number => {
+  const vHat = p.mean[p.levelValue[k] as number] as number;
+  let sum = 0;
+  for (let j = 0; j < l.vIdx.length; j++) {
+    const m = l.vIdx[j] as number;
+    const c = -(l.vA[j] as number);
+    const dm = delta[m] as number;
+    const vm = p.mean[m] as number;
+    sum += c * (p.scale[m] === LOG ? vm * Math.log((vm + dm) / vm) : dm);
+  }
+  return sum / vHat;
+};
+
+/**
  * A drawn value `v` with its level (R43, R95, R97: a level follows its value's layer-1 rule): a count level `x`
  * multiplies, `v · exp(x)`; a log-scale value's level on the log `y` (`levelOnScale`) multiplies, `v · exp(y)`; a
  * share's adds on the logit, `logistic(logit v + y)`; every other's `x` adds. A log or logit term with other members
@@ -695,7 +719,7 @@ const withLevel = (p: Plan, vi: number, li: number, v: number, x: number, y: num
   if ((p.levels[li] as NormalLevel | RateLevel).rate) return v * Math.exp(x);
   const sc = p.levelScale[li] as number;
   if (sc === LINEAR) return v + x;
-  if (p.levelOwn[li] === 1) return sc === LOG ? v * Math.exp(y) : logistic(logit(v) + y);
+  if (p.levelOwn[li] === 1 || (sc === LOG && p.levelOwn[li] === 2)) return sc === LOG ? v * Math.exp(y) : logistic(logit(v) + y);
   const vHat = p.mean[vi] as number;
   if (sc === LOG) return v * Math.exp((p.levelK[li] as number) * x - (p.levelHalf[li] as number));
   return logistic(logit(v) + x / (vHat * (1 - vHat)));
