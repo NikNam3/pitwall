@@ -7,7 +7,6 @@ import {
   known,
   MINI_SECTORS,
   NOISE_COMPOUNDS,
-  tyreIndex,
   unknown,
   type CarId,
   type CarNoise,
@@ -337,7 +336,6 @@ export function buildStartingPoint(view: AsOfView, outputs: ReadonlyMap<Calculat
     sp.human[k] = isHumanDriver(driver === 'unknown' ? undefined : driver, config.unknownDriverIsHuman) ? 1 : 0;
     // the wear rate is the race model's (its mean rate, R90; review B8; the one owner, C43, simulator switch GN): the
     // fitted compound is needed, so a model without its values leaves the starting point unknown (TU: notReceived)
-    const model = tyreModel[id];
     const modelWear = modelWearOf(race.model, k, compound);
     const rate = modelWear?.ratePct ?? need.of(unknown('notReceived'));
     // wear: the worst corner where every corner is visible, else tyre age × the car's rate at its worst corner (the
@@ -370,14 +368,9 @@ export function buildStartingPoint(view: AsOfView, outputs: ReadonlyMap<Calculat
     // pace that holds the car's fuel (`fuelIncluded`, B9) gets no fuel term on top: the lap model's fuel is 0
     if (fuelIncluded) sp.fuelKg[k] = 0;
     else sp.fuelKg[k] = own === undefined ? need.of(fuelOf(lap)) : need.of(fuelOf({ ...own, lapNumber: own.lapNumber + 1, fuelAtStartKg: own.fuelAtEndKg }));
-    // ν's sd per lap is degradation's (its current stint's posterior, else its default), per % of wear on each compound
-    const current = stints.at(-1);
-    const nuSd = current === undefined ? degConfig.defaultNuSdMs : current.cov.known ? Math.sqrt(Math.max(0, current.cov.value[1][1])) : need.of(current.nuSdMs);
-    tyreTermsInto(sp, k, model, nuSd, need, race, compound, rate);
     // the fitted set's laps to the limit (the one owner, `lapsToLimitFrom` on the race model, from the wear now, review
-    // B8; floored; at or past it 0), else tyre-model's; −1 while unknown
-    const fittedLimit = modelWear === undefined ? model?.fittedLapsToLimit : known(lapsToLimitFrom(race.model, race.context, k, compound, sp.wearPct[k] ?? 0), 0);
-    sp.fittedLapsToLimit[k] = fittedLimit?.known === true && !Number.isNaN(fittedLimit.value) ? Math.max(0, Math.floor(fittedLimit.value)) : -1;
+    // B8; floored; at or past it 0); −1 while unknown
+    sp.fittedLapsToLimit[k] = fittedLapsOf(race, k, compound, sp.wearPct[k] ?? 0);
     noiseInto(sp, k, carNoise, noise, need);
     stopInto(sp, k, stops[id], stops[id]?.window.known === true ? stops[id].window.value : undefined, config.assumeOwesStop);
 
@@ -544,9 +537,8 @@ export function buildGridStart(view: AsOfView, outputs: ReadonlyMap<CalculatorId
     // a base pace that holds the car's fuel (`fuelIncluded`, B9) gets no fuel term on top
     sp.fuelKg[k] = fuelIncluded ? 0 : lapsTotal * burn;
 
-    // a fresh set: age 0, no wear, the compound's laps to the limit; ν's sd degradation's default (no stint yet)
-    tyreTermsInto(sp, k, model, degConfig.defaultNuSdMs, need, race);
-    sp.fittedLapsToLimit[k] = fitted !== 'free' && fitted.known ? (sp.tyre.lapsToLimit[tyreIndex(k, sp.compound[k] as number)] ?? -1) : -1;
+    // a fresh set: age 0, no wear, the compound's laps to the limit
+    sp.fittedLapsToLimit[k] = fitted !== 'free' && fitted.known ? fittedLapsOf(race, k, NOISE_COMPOUNDS[sp.compound[k] as number] as NoiseCompound, 0) : -1;
     noiseInto(sp, k, carNoise, noise, need);
     stopInto(sp, k, stop, windowOn(stop, fitted !== 'free' && fitted.known ? compound : undefined), config.assumeOwesStop);
   });
@@ -642,12 +634,6 @@ function allocated(view: AsOfView, f: Frame): StartingPoint {
     mistakeSigmaLog: f64(),
     bigEventRate: f64(),
     retireRate: f64(),
-    tyre: {
-      wearRatePct: new Float64Array(cars * NOISE_COMPOUNDS.length),
-      degMsPerLap: new Float64Array(cars * NOISE_COMPOUNDS.length),
-      degSdMs: new Float64Array(cars * NOISE_COMPOUNDS.length),
-      lapsToLimit: new Int16Array(cars * NOISE_COMPOUNDS.length).fill(-1),
-    },
     stopLow: new Int16Array(cars),
     stopMid: new Int16Array(cars),
     stopHigh: new Int16Array(cars),
@@ -674,26 +660,13 @@ function byCar(laps: readonly LapRecord[], cars: number): LapRecord[][] {
 }
 
 /**
- * Car `k`'s tyre terms, each compound its own (after a stop the car runs on the new compound's, `tyreIndex`): the race
- * model's mean wear rate, ν's sd (`nuSd`) per % of wear, a fresh set's laps to the limit (`lapsToLimitFrom`, the one
- * owner, review B8; R90); `compound`'s rate `rate` where the caller has it already. A compound the model holds no
- * values of is unavailable (simulator switch GN; TU): rate 0, laps to the limit −1, never a reason for the starting
- * point to be unknown (a reader that needs it answers notReceived). The loss per % of wear: `tyre-model`'s where known,
- * else 0 (no reader; Task Y deletes it).
+ * Car `k`'s laps to the limit on `compound` from wear `wearPct` (the one owner, `lapsToLimitFrom` on the race model,
+ * review B8; R90; floored, at or past it 0); −1 where the model holds no wear of the compound (simulator switch GN, TF:
+ * the tyre is unavailable; a reader that needs it answers notReceived, TU).
  */
-function tyreTermsInto(sp: StartingPoint, k: number, model: DeepReadonly<TyreModelCar> | undefined, nuSd: number, need: Needs, race: ModelParts, compound?: NoiseCompound, rate?: number): void {
-  for (let i = 0; i < NOISE_COMPOUNDS.length; i++) {
-    const c = NOISE_COMPOUNDS[i] as NoiseCompound;
-    const t = tyreIndex(k, i);
-    const loss = model?.compounds[c]?.lossMsPerPct.value;
-    const own = modelWearOf(race.model, k, c);
-    const r = c === compound && rate !== undefined ? rate : (own?.ratePct ?? 0);
-    sp.tyre.wearRatePct[t] = r;
-    sp.tyre.degMsPerLap[t] = loss?.known === true ? loss.value : 0;
-    sp.tyre.degSdMs[t] = r > 0 ? nuSd / r : 0;
-    const limit = own === undefined ? -1 : lapsToLimitFrom(race.model, race.context, k, c, 0);
-    sp.tyre.lapsToLimit[t] = Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : -1;
-  }
+function fittedLapsOf(race: ModelParts, k: number, compound: NoiseCompound, wearPct: number): number {
+  const laps = lapsToLimitFrom(race.model, race.context, k, compound, wearPct);
+  return Number.isFinite(laps) ? Math.max(0, Math.floor(laps)) : -1;
 }
 
 /** Car `k`'s driver terms from `driver-noise` (the AI field's where the car's own is unknown). */

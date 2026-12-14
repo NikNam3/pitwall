@@ -6,7 +6,7 @@
 // it a chance), TU's check answers `unknown('notReceived')` (`./missing-values.test.ts` for a type our car holds).
 // The small generator race of `./support.ts` at the leader's lap 4, our cars' sets `SETS` without the soft; the generated
 // rivals show no set and no lap records one, so no car holds a soft set.
-import { NOISE_COMPOUNDS, tyreIndex, unknown, type StartingPoint } from '@pitwall/domain';
+import { NOISE_COMPOUNDS, unknown, type StartingPoint } from '@pitwall/domain';
 import { createRng } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { hasCompoundValues } from '../../src/race-forecast/field.ts';
@@ -16,7 +16,6 @@ import { once, OURS, RACE, SETS, viewAt } from './support.ts';
 
 const LAP = 4;
 const SEED = 2_025;
-const SOFT = NOISE_COMPOUNDS.indexOf('soft');
 
 /** Our cars' sets without a soft. */
 const NO_SOFT = SETS.filter((s) => s.visualCompound !== 'soft');
@@ -83,7 +82,6 @@ describe('a compound no car holds a set of is unavailable, never a reason for th
       running++;
       expect(hasCompoundValues(start.model, k, 'soft'), `car ${k}: no soft values`).toBe(false);
       expect(start.model.cars[k]?.wear.soft, `car ${k}: no soft wear`).toBeNull();
-      expect(start.tyre.lapsToLimit[tyreIndex(k, SOFT)], `car ${k}: no fresh soft's laps to the limit`).toBe(-1);
       // the compound each car runs is built as before
       const own = NOISE_COMPOUNDS[start.compound[k] as number]!;
       expect(hasCompoundValues(start.model, k, own), `car ${k}: its ${own}'s values`).toBe(true);

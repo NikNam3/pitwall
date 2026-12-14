@@ -1,7 +1,7 @@
 // The 70 % limit (SP4.3c spec §5.2 "a hard rule", plan Task 12 rows 7 and 10; Review Focus 2; C43): `tyre-model` gives
 // the rate and the limit, and every reader (`tyre-life`, `pit-window`, `forecast-field`) shows the same laps to it, run
 // as a chain on one builder view: tyre-model → tyre-life → pit-window, and the starting point from tyre-model's output.
-import { carId, NOISE_COMPOUNDS, tyreIndex, type MiniSectorCrossing, type PitWindow, type StartingPoint } from '@pitwall/domain';
+import { carId, NOISE_COMPOUNDS, type MiniSectorCrossing, type PitWindow, type StartingPoint } from '@pitwall/domain';
 import { asOfNow, type EngineView } from '@pitwall/engine/readers';
 import { lapsToLimitFrom } from '../../src/shared/race-model/index.ts';
 import { describe, expect, it } from 'vitest';
@@ -138,20 +138,16 @@ describe('row 7: wear 50 %, rate 4 → 5 laps to the limit in every reader', () 
     const ctx = sp.context;
     expect(model && ctx, 'the starting point carries its model and context').toBeTruthy();
     const medium = NOISE_COMPOUNDS.indexOf('medium');
-    const t = tyreIndex(0, medium);
     expect(sp.compound[0]).toBe(medium);
     expect(sp.wearPct[0]).toBeCloseTo(50, 9);
     expect(ctx!.limitPct, "tyre-model's limit").toBe(70);
-    expect(sp.tyre.wearRatePct[t], "the model's rate").toBeCloseTo(model!.cars[0]!.wear.medium!.ratePct, 9);
     // the same planted rate and the same laps to the limit as every other reader (Task G: the rate the race model's)
     expect(model!.cars[0]!.wear.medium!.ratePct, 'the planted rate').toBeCloseTo(RATE, 9);
     expect(sp.fittedLapsToLimit[0], "the fitted set's laps left").toBe(Math.max(0, Math.floor(lapsToLimitFrom(model!, ctx!, 0, 'medium', 50))));
     expect(sp.fittedLapsToLimit[0], 'the laps left tyre-model gives').toBe(Math.floor(valueOf(tm[carId(0)]!.fittedLapsToLimit)));
-    // each compound its own (B5): a fresh set's laps to the limit per compound, every one the model knows (the allocation lists them all)
-    for (const c of ['medium', 'hard'] as const) {
-      expect(model!.cars[0]!.wear[c], `the model's ${c}`).not.toBeNull();
-      expect(sp.tyre.lapsToLimit[tyreIndex(0, NOISE_COMPOUNDS.indexOf(c))], `a fresh ${c}`).toBe(Math.floor(lapsToLimitFrom(model!, ctx!, 0, c, 0)));
-    }
+    // each compound its own (B5): the model knows every compound the allocation lists (a reader takes a fresh set's laps
+    // to the limit from it, `lapsToLimitFrom`; TF: the per-compound fields are gone)
+    for (const c of ['medium', 'hard'] as const) expect(model!.cars[0]!.wear[c], `the model's ${c}`).not.toBeNull();
   });
 });
 

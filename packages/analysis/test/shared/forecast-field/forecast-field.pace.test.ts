@@ -6,7 +6,7 @@
 //  - The raw-lap fallback is deleted: a running car without a known base pace (no paced stint) is no made-up pace from
 //    its newest lap; the build is `insufficientData` (C3: forecast-field's `Needs`, a missing value makes the whole
 //    starting point unknown). A retired car is not run by the simulators, so its pace is not needed.
-import { carId, known, NOISE_COMPOUNDS, tyreIndex, unknown, type CarId, type LapInput, type LapRecord, type OpenSpan, type StartingPoint } from '@pitwall/domain';
+import { carId, known, NOISE_COMPOUNDS, unknown, type CarId, type LapInput, type LapRecord, type OpenSpan, type StartingPoint } from '@pitwall/domain';
 import { asOfNow, type AsOfView, type CalculatorId, type Projection } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { DEGRADATION, type DegradationOutput, type StintDegradation } from '../../../src/degradation/index.ts';
@@ -50,7 +50,8 @@ function lapInputOf(sp: StartingPoint, car: CarId): LapInput {
   const compound = NOISE_COMPOUNDS[sp.compound[car]!]!;
   return {
     paceMs: sp.paceMs[car]!,
-    degMsPerLap: sp.tyre.degMsPerLap[tyreIndex(car, sp.compound[car]!)]!,
+    // the tyre term enters both sides of every comparison here alike (the per-compound fields are gone, TF)
+    degMsPerLap: 0,
     wearPct: sp.wearPct[car]!,
     fuelKg: sp.fuelKg[car]!,
     compound,

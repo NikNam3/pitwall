@@ -17,7 +17,6 @@ import {
   known,
   MINI_SECTORS,
   NOISE_COMPOUNDS,
-  tyreIndex,
   unknown,
   type CarId,
   type Corners,
@@ -81,12 +80,6 @@ function valueOf(sp: Known<StartingPoint>, what: string): StartingPoint {
   return sp.value;
 }
 
-/** A known number of tyre-model's; throws (failing the test) on an unknown one. */
-function numberOf(k: Known<number>, what: string): number {
-  if (!k.known) throw new Error(`${what}: unknown (${k.reason})`);
-  return k.value;
-}
-
 /** The leader's crossing of the line that starts its lap `n`: the frame N, the leader and the time. */
 function leaderCrossing(n: number): { frame: FrameNumber; leader: CarId; at: number } {
   const frame = g.race.framesOfLap(n)[0]!;
@@ -109,9 +102,6 @@ const fractionApart = (a: number, b: number): number => {
 function expectFinite(sp: StartingPoint): void {
   for (const [name, values] of arraysOf(sp)) {
     for (let i = 0; i < values.length; i++) expect(Number.isFinite(values[i]), `${name}[${i}]`).toBe(true);
-  }
-  for (const [name, values] of Object.entries(sp.tyre)) {
-    for (let i = 0; i < values.length; i++) expect(Number.isFinite(values[i]), `tyre.${name}[${i}]`).toBe(true);
   }
 }
 
@@ -188,45 +178,22 @@ describe('forecast-field (Task 16)', () => {
     expect(stints).toBeGreaterThan(0);
   });
 
-  // ported in the simulator switch (Task D; P1, review B8; R90): the wear rate is the race model's (the mean of the four
-  // corners), the laps to the limit `lapsToLimitFrom`'s on it (the one owner: the worst corner by the corner shares); the
-  // loss per % stays tyre-model's until the old fields go (Task Y)
-  it("the tyre terms per car and compound: the model's wear rate, lapsToLimitFrom's laps to the limit, tyre-model's loss per %", () => {
+  // ported in the simulator switch (Task D; P1, review B8; R90; TF: the per-compound tyre fields are gone, every reader
+  // reads the race model): the fitted set's laps left are `lapsToLimitFrom`'s on the model (the one owner)
+  it("the fitted set's laps left are lapsToLimitFrom's on the race model, from the car's wear now", () => {
     const view = liveViewAt(g.race.framesOfLap(7)[0]!);
     const outputs = upstreamOf(view, plainNoise(PARAMS.cars, HUMANS, view.at));
     const sp = valueOf(buildStartingPoint(view, outputs), 'lap 7');
     const race = sp.model!;
     const ctx = sp.context!;
     expect(race, 'the starting point carries its model').toBeDefined();
-    const model = outputs.get(TYRE_MODEL) as TyreModelOutput;
     let compared = 0;
     for (let car = 0; car < PARAMS.cars; car++) {
-      const m = model[carId(car)];
-      expect(m, `car ${car}: tyre-model's entry`).toBeDefined();
-      const own = race.cars[car];
-      expect(own, `car ${car}: its model`).not.toBeNull();
-      for (let i = 0; i < NOISE_COMPOUNDS.length; i++) {
-        const compound = NOISE_COMPOUNDS[i]!;
-        const terms = m!.compounds[compound];
-        const what = `car ${car}, ${compound}`;
-        const t = tyreIndex(car, i);
-        const wear = own!.wear[compound];
-        // a compound the model has no values of is unavailable (review A8; Task GN, the user's ruling 2026-12-12): no
-        // terms, no laps to the limit, never a reason for the build to be unknown
-        if (wear === null) {
-          expect(sp.tyre.lapsToLimit[t], `${what}: no laps to the limit`).toBe(-1);
-          continue;
-        }
-        // degradation per % wear (ruling R18) is tyre-model's loss per %
-        expect(sp.tyre.degMsPerLap[t], `${what}: loss per %`).toBeCloseTo(numberOf(terms.lossMsPerPct.value, `${what} loss`), 9);
-        expect(sp.tyre.degSdMs[t]!, `${what}: σ`).toBeGreaterThanOrEqual(0);
-        expect(sp.tyre.wearRatePct[t], `${what}: the model's wear rate`).toBeCloseTo(wear.ratePct, 9);
-        expect(sp.tyre.lapsToLimit[t], `${what}: a fresh set's laps to the limit`).toBe(Math.floor(lapsToLimitFrom(race, ctx, car, compound, 0)));
-        compared++;
-      }
+      expect(race.cars[car], `car ${car}: its model`).not.toBeNull();
       // the fitted set's laps left (one owner, B8): from the car's wear now on its compound, at or past the limit 0
       const fitted = NOISE_COMPOUNDS[sp.compound[car]!]!;
       expect(sp.fittedLapsToLimit[car], `car ${car}: the fitted set's laps left`).toBe(Math.max(0, Math.floor(lapsToLimitFrom(race, ctx, car, fitted, sp.wearPct[car]!))));
+      compared++;
     }
     expect(compared).toBeGreaterThan(0);
     expectFinite(sp);
@@ -289,7 +256,6 @@ describe('forecast-field (Task 16)', () => {
     const worst = Math.max(shares.fl, shares.fr, shares.rl, shares.rr);
 
     expect(NOISE_COMPOUNDS[sp.compound[rival]!]).toBe('medium');
-    expect(sp.tyre.wearRatePct[tyreIndex(rival, sp.compound[rival]!)]).toBeCloseTo(rate, 9);
     expect(sp.tyreAge[rival]).toBeGreaterThan(0);
     expect(sp.wearPct[rival]).toBeCloseTo(sp.tyreAge[rival]! * rate * worst, 9);
     expectFinite(sp);
