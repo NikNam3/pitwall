@@ -206,7 +206,8 @@ const UNIT_CURVES: readonly LossCurveMs[] = CURVE_KEYS.map((_, j) => CURVE_KEYS.
 type Mode = { humans: boolean; slopeShift: number };
 
 /** A session's own T: θ (ms), its variance, its cars and laps; `d` its derivative in each read value; `dShift` in the slope shift. */
-type Own = { theta: number; v: number; cars: number; laps: number; d: Map<ValueRef, number>; dShift: number };
+/** `parts`: per read value its partials of θ's numerator and denominator (θ = A / B, each linear in every read). */
+type Own = { theta: number; v: number; cars: number; laps: number; d: Map<ValueRef, number>; dShift: number; A: number; B: number; parts: Map<ValueRef, [dA: number, dB: number]> };
 
 /** One car slot's laps on one tyre in one role: its read values and its sums. */
 type Group = {
@@ -355,10 +356,13 @@ function ownT(s: LevelSession, read: ReadValue, mode: Mode): Own | undefined {
   const v = ((ss / (B * B)) * cars) / (cars - 1);
   // dθ/dq = (∂A/∂q − θ ∂B/∂q) / B
   const d = new Map<ValueRef, number>();
+  const parts = new Map<ValueRef, [number, number]>();
   const add = (ref: ValueRef, dA: number, dB: number): void => {
     const x0 = (dA - theta * dB) / B;
     if (x0 === 0 || !Number.isFinite(x0)) return;
     d.set(ref, (d.get(ref) ?? 0) + x0);
+    const [a0, b0] = parts.get(ref) ?? [0, 0];
+    parts.set(ref, [a0 + dA, b0 + dB]);
   };
   const rl = s.raceLength;
   add(refOf(s.track, keyAt(FUEL_EFFECT, rl)), -fuelSum, 0);
@@ -379,7 +383,7 @@ function ownT(s: LevelSession, read: ReadValue, mode: Mode): Own | undefined {
     add(refOf(g.tyre, WARMUP_KEYS[0]), -g.age0, 0);
     add(refOf(g.tyre, WARMUP_KEYS[1]), -g.age1, 0);
   }
-  return { theta, v, cars, laps, d, dShift: (-theta * shiftB) / B };
+  return { theta, v, cars, laps, d, dShift: (-theta * shiftB) / B, A, B, parts };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -822,13 +826,31 @@ function estimate(stat: LevelsStat, read: ReadValue, ctx: EstimatorCtx): Profile
 // ---------------------------------------------------------------------------------------------------------------------
 // observe: each session's own T (contract change 5, math §8.1)
 
+/**
+ * A session's own T's sensitivities (math §8.1, R96): per read value the secant over its own spread within its declared
+ * range of θ(h) = (A + ∂A h) / (B + ∂B h), exact as θ's numerator and denominator are linear in each read; on T's scale.
+ */
+function observedSecants(own: Own, read: ReadValue): Record<ValueRef, number> {
+  const out: Record<ValueRef, number> = {};
+  const scale = scaleOf(declarationOf(BASE), own.theta);
+  for (const [ref, [dA, dB]] of own.parts) {
+    const at = ref.indexOf('|');
+    const value = read(ref.slice(0, at), ref.slice(at + 1));
+    const x = numberOf(value);
+    if (value === undefined || x === undefined) continue;
+    const s0 = secantOf((h) => (own.A + dA * h) / (own.B + dB * h), x, value.own, ref.slice(at + 1), own.theta, scale);
+    if (s0 !== 0 && Number.isFinite(s0)) out[ref] = s0;
+  }
+  return out;
+}
+
 function observe(stat: LevelsStat, read: ReadValue): { values: Record<ValueRef, Observation>; blocks: [] } {
   const values: Record<ValueRef, Observation> = {};
   for (const s of stat) {
     if (s.track === POPULATION) continue;
     const own = ownT(s, read, { humans: true, slopeShift: 0 });
     if (own === undefined || !(own.v > 0)) continue;
-    values[refOf(s.track, BASE)] = { kind: 'normal', value: own.theta, variance: own.v, df: own.cars - 1, sensitivities: Object.fromEntries(own.d) };
+    values[refOf(s.track, BASE)] = { kind: 'normal', value: own.theta, variance: own.v, df: own.cars - 1, sensitivities: observedSecants(own, read) };
   }
   return { values, blocks: [] };
 }
