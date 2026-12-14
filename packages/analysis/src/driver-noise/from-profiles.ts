@@ -13,15 +13,18 @@ type Fields = { scale: Known<number>; shape: Known<number>; bigRatePerLap: Known
 /**
  * The imperfection's values of car `car`'s driver role now (the role `roles` names, C62c, R55), each on its own: the
  * imperfection's scale and shape, the incident rates' big-mistake rate and size and retirement rate, each at the race's
- * setting where its entry has one (R68); a negative value (outside every entry's range) is no value. Unknown as a whole
- * only without a driver profile.
+ * setting where its entry has one (R68); a negative value (outside every entry's range) is no value; a value that is
+ * not finite (Infinity, NaN) is no usable value (`insufficientData`, C3: a value is a number or unknown). Unknown as a
+ * whole only without a driver profile.
  */
 function fieldsFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, car: CarId): Known<Fields> {
   const profile = driverProfileOf(roles, car);
   if (profile === null) return unknown('notApplicable');
   const read = (key: EntryKey): Known<number> => {
     const v = m.read(profile, key, roles.raceLength);
-    return !v.known || v.value >= 0 ? v : unknown('notApplicable');
+    if (!v.known) return v;
+    if (!Number.isFinite(v.value)) return unknown('insufficientData');
+    return v.value >= 0 ? v : unknown('notApplicable');
   };
   return known(
     {
@@ -39,7 +42,8 @@ function fieldsFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, car: CarId)
  * Car `car`'s imperfection for the role `roles` names now, from a source of values (simulator switch Task B; math §2.7,
  * R91): the gamma's scale and shape, `meanMs` its mean E[ε] = scale · shape (the family is the gamma, the imperfection
  * estimator's), the big-mistake rate and size (drawn at the size, no spread: no entry declares its log spread, R92), the
- * retirement rate per lap. Unknown when any of them is (C3).
+ * retirement rate per lap. Unknown when any of them is (C3), and `insufficientData` when the mean is not finite (finite
+ * scale and shape whose product overflows: no usable value either, C3).
  */
 export function imperfectionFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>, car: CarId): Known<CarModel['imperfection']> {
   const f = fieldsFrom(m, roles, car);
@@ -47,10 +51,9 @@ export function imperfectionFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>
   const { scale, shape, bigRatePerLap, bigSizeMs, retireRatePerLap } = f.value;
   for (const v of [scale, shape, bigRatePerLap, bigSizeMs, retireRatePerLap]) if (!v.known) return v;
   const n = (v: Known<number>): number => (v as { value: number }).value;
-  return known(
-    { scale: n(scale), shape: n(shape), meanMs: n(scale) * n(shape), bigRatePerLap: n(bigRatePerLap), bigSizeMs: n(bigSizeMs), retireRatePerLap: n(retireRatePerLap) },
-    0,
-  );
+  const meanMs = n(scale) * n(shape);
+  if (!Number.isFinite(meanMs)) return unknown('insufficientData');
+  return known({ scale: n(scale), shape: n(shape), meanMs, bigRatePerLap: n(bigRatePerLap), bigSizeMs: n(bigSizeMs), retireRatePerLap: n(retireRatePerLap) }, 0);
 }
 
 /**
