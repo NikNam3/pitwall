@@ -29,10 +29,22 @@ export const secantPoints = (x: number, own: number, key: EntryKey): [from: numb
   return hi - x >= x - lo ? [0, hi - x] : [lo - x, 0];
 };
 
-/** The secant of `f` over the read's two points (math §8.1). */
-export const secantOf = (f: (shift: number) => number, x: number, own: number, key: EntryKey): number => {
+/** The secant of `f` over the read's two points (math §8.1), on the result's scale where `on` names it (R96). */
+export const secantOf = (f: (shift: number) => number, x: number, own: number, key: EntryKey, on: { scale?: DrawScale; f0?: number } = {}): number => {
   const [from, to] = secantPoints(x, own, key);
-  return (f(to) - f(from)) / (to - from);
+  return riseOn(on.scale, f(from), f(to), on.f0 ?? f(0)) / (to - from);
+};
+
+/**
+ * The result `ref`'s (a value ref or an entry key) scale and value for a secant (R93, R96), as the tests state the rule:
+ * a `share` with v̂ in (0, 1) on the logit, a positive quantity (range from 0 or above) with v̂ > 0 on the log, else linear.
+ */
+export const onResult = (ref: string, f0: number): { scale: DrawScale; f0: number } => {
+  const key = (ref.includes('|') ? ref.slice(ref.indexOf('|') + 1) : ref) as EntryKey;
+  const e = entryOf(key) ?? entryOf(key.split('#')[0] as EntryKey);
+  if (e === undefined) throw new Error(`no declared entry ${key}`);
+  const scale: DrawScale = e.unit === 'share' ? (f0 > 0 && f0 < 1 ? 'logit' : 'linear') : e.range[0] >= 0 && f0 > 0 ? 'log' : 'linear';
+  return { scale, f0 };
 };
 
 /**

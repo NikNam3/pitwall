@@ -29,7 +29,7 @@ import {
   type EdgeRead,
   type Read,
 } from '../shared/refine/secant-spy.ts';
-import { secantPoints } from '../shared/refine/secant.ts';
+import { onResult, secantPoints } from '../shared/refine/secant.ts';
 import {
   BIG_MISTAKE_SIZE,
   CTX,
@@ -209,7 +209,7 @@ describe('incident-rates: a session’s big-mistake size observation to the read
       const r = c.read as Read;
       if (c.name.includes('one-sided')) expect(secantPoints(r.x, r.own, r.key)).toContain(0);
       const got = valueAt(r.x, r.own).sensitivities[SIGMA_REF];
-      const want = secantAt((by) => valueAt(r.x + by, r.own).value, r);
+      const want = secantAt((by) => valueAt(r.x + by, r.own).value, r, onResult(SIZE_REF, valueAt(r.x, r.own).value));
       expect(got, 'a sensitivity to the log spread').toBeDefined();
       expect(Math.abs((got as number) * (want.points[1] - want.points[0]) - want.rise), `${got} against the secant ${want.secant}`).toBeLessThanOrEqual(1e-9 * want.scale);
     });
