@@ -116,7 +116,8 @@ export function withScCall(given: EngineView, spec: ScViewSpec = {}): EngineView
   const outputs = new Map(view.outputs);
   // ported at the group merge (simulator switch GM, Task H): `race-hazard` is computed on the profiles and its own refined
   // outputs (`raceHazardFromProfiles`), so the view's own output (made before the run snapshot) is made again on them
-  if (spec.hazard === undefined) outputs.set(RACE_HAZARD, hazardOn(view));
+  // (a view `viewAtFrame` built holds it already, on the same profiles: made once)
+  if (spec.hazard === undefined && !outputs.has(RACE_HAZARD)) outputs.set(RACE_HAZARD, hazardOn(view));
   outputs.set(REJOIN, spec.rejoin ?? rejoinOutput());
   const config = { ...view.config, [SC_CALL_CONFIG.key]: { maxScenarioPolicies: CAP, ...spec.scConfig } };
   if (spec.phase === undefined) return { ...view, outputs, config };

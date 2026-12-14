@@ -25,7 +25,7 @@ import { FeedJobs, jobCalculatorId } from '../../../src/jobs/feed-jobs.ts';
 import { jobSeed, type JobResult } from '../../../src/jobs/job-runner.ts';
 import { demandOf } from '../../../src/pipeline/demand.ts';
 import { NO_DRIVERS, NO_PRIORS } from '../../../../../test-support/builders/index.ts';
-import { generated, OURS, PARAMS } from '../../../../../packages/analysis/test/strategy/support.ts';
+import { generated, HAZARD_UNKNOWN, OURS, PARAMS } from '../../../../../packages/analysis/test/strategy/support.ts';
 import { ALL_NOT_APPLICABLE, blockOf, knownsOf, optionOf, optionsOf, scViewAtFrame, type ScViewSpec } from '../../../../../packages/analysis/test/sc-call/support.ts';
 import { calculatorsFor, declaredProfilesOf, featureOf } from '../strategy/support.ts';
 
@@ -57,7 +57,8 @@ function changedOf(prev: EngineView | undefined, cur: EngineView): Set<string> {
 }
 
 /** The view after `frame` with `spec`; the scheduler computes every output itself. */
-const viewOf = (frame: FrameNumber, spec: ScViewSpec = {}): EngineView => scViewAtFrame(RACE, frame, spec);
+// the feed's input only (`inputOf` drops the outputs; the scheduler computes race-hazard itself): no hazard is made per frame
+const viewOf = (frame: FrameNumber, spec: ScViewSpec = {}): EngineView => scViewAtFrame(RACE, frame, { hazard: HAZARD_UNKNOWN, ...spec });
 
 /**
  * The scheduler's input after `frame`, its change tags from the frame before, its delta optionally replaced: the run
