@@ -230,12 +230,11 @@ export function fitOdds(events: readonly OddsEvent[], start: readonly number[]):
 
 /**
  * A driver role's routine stop as the mixture gives it (R87): its expected stationary time m = Σ_i p_i L_i at the
- * log-odds `z` (the track's + the role's), its variance Σ_i p_i (L_i − m)² + j², and the derivatives of m: ∂m/∂L_i = p_i,
- * ∂m/∂z_j = p_j (L_j − m).
+ * log-odds `z` (the track's + the role's) and its variance Σ_i p_i (L_i − m)² + j².
  */
-export const routineReference = (levels: readonly number[], jitter: number, z: readonly number[]): { mean: number; variance: number; dLevel: number[]; dOdds: number[] } => {
+export const routineReference = (levels: readonly number[], jitter: number, z: readonly number[]): { mean: number; variance: number } => {
   const p = probabilities(z);
   const mean = p.reduce((a, pi, i) => a + pi * (levels[i] as number), 0);
   const variance = p.reduce((a, pi, i) => a + pi * ((levels[i] as number) - mean) ** 2, 0) + jitter * jitter;
-  return { mean, variance, dLevel: p, dOdds: z.map((_, j) => (p[j] as number) * ((levels[j] as number) - mean)) };
+  return { mean, variance };
 };

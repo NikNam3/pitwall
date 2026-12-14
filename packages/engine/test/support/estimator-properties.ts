@@ -36,7 +36,7 @@ export type CheckProperty =
   | 'othersUnchanged' // adding a profile with no data moves another profile's estimate
   | 'noDataTaus' // a profile with no data of its own holds a level τ other than its population's (R61)
   | 'recovery' // fewer than 90 % of the draws' estimates lie within 2 total spreads of the simulated truth
-  | 'observeSensitivities' // an observation's sensitivity differs from the central finite difference of its value (1e-6)
+  | 'observeSensitivities' // an observation's sensitivity differs from the §8.1 secant of its value over the read's own spread (1e-6)
   | 'observeRecovery'; // fewer than 90 % of the planted session values θ_s lie within 2 spreads of their observation
 
 /** What `checkEstimator` throws: the estimator, the broken property and what broke it. */
@@ -485,7 +485,8 @@ const withoutOwn = (values: Readonly<ProfileValues>, profile: ProfileId, keys: r
  *    the estimate (a truth the estimate lacks or holds unknown counts as missed);
  * 7. `observeSensitivities` (contract change 5, math §8.1): over the first 10 draws, each session's `observe` (`read`
  *    over the draw's values) has, for every normal observation and every block value, each sensitivity equal to the
- *    central finite difference of its value in that read value (step 1e-5 · max(1, |value|); to 1e-6 · max(1, |s|));
+ *    §8.1 secant of its value over the read's own spread, within its declared range (one-sided where a side leaves it,
+ *    shrunk where both do; simulator switch IM, IMC; to 1e-6 · max(1, |s|));
  *    a sensitivity to a value `read` does not hold is to a fixed input and not checked;
  * 8. `observeRecovery`: over every draw that plants session values (`sessionTruth`), for each entry, at least 90 % of the
  *    planted θ_s lie within 2 spreads of their session's observation (normal: √variance; counts: the rate's Poisson
@@ -598,7 +599,7 @@ export function checkEstimator<S>(e: Estimator<S>, opts: EstimatorCheck<S>): voi
   measured.slice(0, 10).forEach((ms, i) => {
     const values = valuesOf(i);
     ms.forEach((s, j) => {
-      const broken = sensitivityBroken(e, s, values, ctx);
+      const broken = sensitivityBroken(e, s, values, ctx, opts.entries);
       if (broken !== undefined) fail('observeSensitivities', `draw ${i}, session ${j}: ${broken}`);
     });
   });
@@ -641,8 +642,30 @@ const observedValues = (out: ReturnType<Estimator<unknown>['observe']>): { at: s
   ...out.blocks.flatMap((b, k) => b.refs.map((ref, m) => ({ at: `block ${k} ${ref}`, value: b.values[m] ?? Number.NaN, sensitivities: b.sensitivities[ref] ?? {} }))),
 ];
 
-/** The first sensitivity of `observe(s, ·)` that differs from the central finite difference of its value, if any. */
-const sensitivityBroken = <S>(e: Estimator<S>, s: S, values: Readonly<ProfileValues>, ctx: EstimatorCtx): string | undefined => {
+/** A read key's declared range among `entries` (a `#<setting>` key: its pooled key's); none: unbounded. */
+const rangeIn = (entries: readonly EntryDeclaration[], key: EntryKey): readonly [number, number] => {
+  const d = entries.find((x) => x.key === key) ?? entries.find((x) => x.key === key.split('#')[0]);
+  return d?.range ?? [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
+};
+
+/**
+ * The §8.1 secant's two points of a read `x` (own spread `own`) within `range`, as shifts, as analysis's one helper
+ * (`shared/refine/secant.ts` `secantPoints`) gives them; restated here since the engine imports no analysis (C1).
+ */
+const secantPointsOf = (x: number, own: number, [lo, hi]: readonly [number, number]): [number, number] => {
+  const small = 1e-4 * Math.max(1, Math.abs(x));
+  const step = own > 0 ? own : small;
+  const down = x - step >= lo;
+  const up = x + step <= hi;
+  if (down && up) return [-step, step];
+  if (up) return [0, step];
+  if (down) return [-step, 0];
+  const points: [number, number] = hi - x >= x - lo ? [0, hi - x] : [lo - x, 0];
+  return points[1] > points[0] ? points : [-small, small];
+};
+
+/** The first sensitivity of `observe(s, ·)` that differs from the §8.1 secant of its value, if any. */
+const sensitivityBroken = <S>(e: Estimator<S>, s: S, values: Readonly<ProfileValues>, ctx: EstimatorCtx, entries: readonly EntryDeclaration[]): string | undefined => {
   const base = observedValues(e.observe(s, lookupIn(values), ctx) as ReturnType<Estimator<unknown>['observe']>);
   for (const o of base) {
     for (const [ref, sens] of Object.entries(o.sensitivities) as [ValueRef, number][]) {
@@ -651,16 +674,16 @@ const sensitivityBroken = <S>(e: Estimator<S>, s: S, values: Readonly<ProfileVal
       const at = values[profile]?.[key];
       const x = numberOf(at);
       if (at === undefined || x === undefined) continue;
-      const h = 1e-5 * Math.max(1, Math.abs(x));
+      const [from, to] = secantPointsOf(x, at.own, rangeIn(entries, key));
       const shifted = (by: number): number | undefined => {
         const moved = { ...values, [profile]: { ...values[profile], [key]: { ...at, value: { known: true, value: x + by, at: 0 } } } } as ProfileValues;
         return observedValues(e.observe(s, lookupIn(moved), ctx) as ReturnType<Estimator<unknown>['observe']>).find((p) => p.at === o.at)?.value;
       };
-      const up = shifted(h);
-      const down = shifted(-h);
+      const up = shifted(to);
+      const down = shifted(from);
       if (up === undefined || down === undefined) return `${o.at} disappears when ${ref} moves`;
-      const numeric = (up - down) / (2 * h);
-      if (Math.abs(numeric - sens) > 1e-6 * Math.max(1, Math.abs(sens))) return `${o.at}: sensitivity to ${ref} ${sens}, finite difference ${numeric}`;
+      const numeric = (up - down) / (to - from);
+      if (Math.abs(numeric - sens) > 1e-6 * Math.max(1, Math.abs(sens))) return `${o.at}: sensitivity to ${ref} ${sens}, secant ${numeric}`;
     }
   }
   return undefined;
