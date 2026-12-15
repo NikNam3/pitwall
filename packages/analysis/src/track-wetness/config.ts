@@ -27,4 +27,8 @@ export const TRACK_WETNESS_CONFIG = defineConfig('track-wetness', {
    * Singapore's rain onset, 8,501 ± 109 ms/lap); track-wetness's own value, not imported.
    */
   startRainWetnessMs: 8_500,
+  /** The soft's fresh-set offset against medium without a track file's, in ms (the calibration path's prior, `priorOffsets`; moved from forecast-field, simulator switch Y Q3 a). Source: research 13 §1 (assumed). */
+  defaultSoftOffsetMs: -600,
+  /** The hard's fresh-set offset against medium without a track file's, in ms (the calibration path's prior, `priorOffsets`). Source: research 13 §1 (assumed). */
+  defaultHardOffsetMs: 500,
 });

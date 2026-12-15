@@ -22,7 +22,7 @@ const CAR = carId(4);
  * fix is a key beyond these (the keys the simulator switch deleted, Task Y, are left out: no longer declared).
  */
 const KEYS_BEFORE = [
-  'placementToleranceMs', 'defaultSoftOffsetMs', 'defaultHardOffsetMs', 'interOffsetMs', 'wetOffsetMs', 'interMsPerWetnessMs',
+  'placementToleranceMs', 'interOffsetMs', 'wetOffsetMs', 'interMsPerWetnessMs',
   'wetMsPerWetnessMs', 'priorWetnessSdMs', 'assumeOwesStop',
 ];
 const DEFAULTS = FORECAST_FIELD_CONFIG.defaults as Record<string, number | string | boolean>;

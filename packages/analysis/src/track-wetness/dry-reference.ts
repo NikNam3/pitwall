@@ -17,7 +17,7 @@ import { LAP_CLASSES_CONFIG, type LapClassOptions } from '../lap-classes/index.t
 import { PER_LAP_RATE_CONFIG } from '../per-lap-rate/index.ts';
 import { configOf } from '../shared/config-of.ts';
 import { tyreLapValuesFrom } from '../lap-model/from-profiles.ts';
-import { FORECAST_FIELD_CONFIG } from '../shared/forecast-field/config.ts';
+import { TRACK_WETNESS_CONFIG } from './config.ts';
 import { wetParamsOf } from '../shared/forecast-field/wet-params.ts';
 import type { ModelValues } from '../shared/model-values/index.ts';
 import { median } from '../shared/stats.ts';
@@ -63,7 +63,7 @@ export function slickOffsetsFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>
 
 /**
  * The calibration path's prior offsets of soft and hard against medium (moved here from `lap-model-params.ts`, review
- * B12; calibration is Plan 3b): the track file's (relative to its medium), else forecast-field's config defaults (C47).
+ * B12; calibration is Plan 3b): the track file's (relative to its medium), else track-wetness's config defaults (C47).
  */
 export function priorOffsets(view: Pick<AsOfView, 'track' | 'config'>): Record<'soft' | 'hard', number> {
   const track = view.track;
@@ -71,7 +71,7 @@ export function priorOffsets(view: Pick<AsOfView, 'track' | 'config'>): Record<'
     const { soft, medium, hard } = track.value.defaults.compoundOffsetsMs.value.value;
     return { soft: soft - medium, hard: hard - medium };
   }
-  const c = configOf(FORECAST_FIELD_CONFIG, view);
+  const c = configOf(TRACK_WETNESS_CONFIG, view);
   return { soft: c.defaultSoftOffsetMs, hard: c.defaultHardOffsetMs };
 }
 

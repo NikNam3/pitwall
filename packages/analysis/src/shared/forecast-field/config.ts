@@ -1,15 +1,11 @@
 // Defaults of `forecast-field` (SP4.3a spec 6.1, 6.2, 8): the "as of" placement, the stand-ins of the starting point,
-// the wet values (`wetParamsOf`), the calibration path's prior slick offsets (`priorOffsets`) and the grid start's
+// the wet values (`wetParamsOf`) and the grid start's
 // rival odds and fresh sets.
 import { defineConfig } from '@pitwall/engine/readers';
 
 export const FORECAST_FIELD_CONFIG = defineConfig('forecast-field', {
   /** The "as of" build's lap fraction and gap may differ from the live build's by less than this (ms). Source: pitwall estimate (spec 6.1). */
   placementToleranceMs: 1500,
-  /** The soft's fresh-set offset against medium without a track file's, in ms (the calibration path's prior, `priorOffsets`). Source: research 13 §1 (assumed). */
-  defaultSoftOffsetMs: -600,
-  /** The hard's fresh-set offset against medium without a track file's, in ms (the calibration path's prior, `priorOffsets`). Source: research 13 §1 (assumed). */
-  defaultHardOffsetMs: 500,
   /** The inter's offset against medium on a dry track, in ms (the wetness term adds the rest). Source: spike 4.3b-defaults (research 19 §4): Singapore's slick/inter crossover at 6–8 s inter excess, with interMsPerWetnessMs 0.5; one crossover, thin; the three wet values hold together */
   interOffsetMs: 3500,
   /** The wet's offset against medium on a dry track, in ms. Source: spike 4.3b-defaults (research 19 §4): Miami's wet/inter meeting at 12.5 s inter excess, with interOffsetMs 3500 and interMsPerWetnessMs 0.5; one race, thin */
