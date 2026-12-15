@@ -8,7 +8,7 @@ The simulator switch is done on **`race-model/switch`** (head: see "Branch head"
 
 ## Branch head
 
-- `race-model/switch` at **f512cf80** (2026-12-15 evening; pushed). After the C89 review at 4ce0cc1b: the budget work
+- `race-model/switch` at **562d0888** (2026-12-15 night; pushed): f512cf80 plus `pitwall score --exclude` and `--predictive-races` and the Euler scoring job (no change in `packages/`; 226 related tests, typecheck, lint, depcruise). After the C89 review at 4ce0cc1b: the budget work
   (ledger entries 13:10 and 16:35): the chained draw keeps layer 1's draw on its scale (a far-tail draw threw; regression
   test `term-scale`), the starting point's race model in one pass over the laps, the imperfection's gamma in the lap-draw
   table, the engine's profiles view kept per snapshot and association, refined passes without per-key rescans, undercut's
@@ -30,8 +30,15 @@ The simulator switch is done on **`race-model/switch`** (head: see "Branch head"
 
 ## What the run scores
 
-- `pitwall score <recording> --leave-out-learn --json <out.json>` on **every stored race**, with `forecast-score.predictiveRaces` > 0 in the run's `config.json`. Each forecast case then draws that many scenarios. Start with the value the speed budget allows on one node. `--leave-out-learn` first learns from every other round's stored sessions, then runs on that (leave-one-out); it stores nothing.
-- `--compare <main.json>` against the same command on main's head, so every number sits beside the old one.
+- **Job:** `scripts/euler/score.sbatch` on the switch; steps in `scripts/euler/README.md`, "Scoring the forecasts": pack the switch and main, rebuild, smoke (the shortest and the biggest race), then the full run. It prints every switch number beside main's and fails when a race has forecast cases but no coverage.
+- **Switch:** `pitwall score <recording> --leave-out-learn --exclude exclude-start-practice.json --predictive-races <n> --json … --compare <main.json>`. `--leave-out-learn` first learns from every other round's stored sessions, without the excluded ones, then runs on that (leave-one-out); it stores nothing. `--predictive-races` is the number of drawn races per forecast case (coverage). `predictiveRaces` in `config.json` does **not** work here: score takes a recording's config from its own sidecar, and 289 of the 292 recordings have one (checked 2026-12-15).
+- **Main (baseline):** plain `pitwall score <recording> --json …`. Main's score job reads no learned profile (`profiles: unknown('notApplicable')`, `forecast-score/job.ts`) and opens no database, so it needs no leave-out learning, no exclude list and no data dir of its own. It scores with the priors and driver profiles recorded beside each recording, which is not leave-one-out.
+- **Races:** 220 of the 251 stored races are the excluded start practice; of the other 31, those with at least 4 laps are scored (14 or 15 recordings, counted after the rebuild; both feeds of a two-feed race). 8 are Texas (5 races); outside it only Singapore (60 laps) and Las Vegas (50) are long dry races, beside short runs at Las Vegas (6) and Suzuka (10): "no worse on the other races" rests mainly on those two.
+- **No practice or qualifying evidence, on either side:** `pitwall score` runs without storage, so `view.basis` is empty and the switch's refinement from the round's other sessions is not scored. OPEN, for the user: accept it for this run, or give score the stored basis first.
+- **Old track sidecars are moved aside on Euler's copy** (the job does it). Sidecars written before 2026-12-11 have no `pitLaneLossMs`; without it, and with no other round on the track to learn it from, the switch has no starting point and scores nothing (Las Vegas 2026-11-21, 6 laps: all 40 cases lost with its sidecar, every starting point known without it). Without a sidecar each checkout reads its committed track file (C62b).
+- **Case counts are compared with main's:** the summary marks a race with fewer cases than main. Known: the two-car Texas sessions of 2026-11-18/19 (`c1b5b465…`, three recordings) lose the cases after their stop, because a replay names tyre profiles only for the compounds known at the start (live, the bridge commits an association decision for a late one, C62c; these recordings predate it). The other dry races name every compound at the start (checked 2026-12-15). The wet Silverstone and Miami races have no dry case on either side.
+- **Trial on the laptop (2026-12-15, two short recordings, 20 drawn races):** the job ran end to end; Las Vegas 6 laps: 40 cases on both sides, 243 s and 2.5 GB on the switch, 163 s on main. Its accuracy says nothing: the learning had two tiny sessions.
+- **Not measured yet:** wall time and memory of a score on a full-length race. `score.sbatch`'s time, memory and `PAR` defaults are guesses until the smoke.
 - **Target (design §16, `docs/superpowers/specs/2026-11-20-race-model-profiles-design.md`):**
   - better on Texas in every row;
   - no worse on the other stored races, each scored leave-one-out;
@@ -48,7 +55,7 @@ The simulator switch is done on **`race-model/switch`** (head: see "Branch head"
 ## Before the run: what changes on the data
 
 - **Copies only (review B18).** The branch runs only on a copy of the data dir and the recordings, never on `~/.local/share/pitwall`. G's migration, a learned `ratingGuess` and the rules-version rebuild cannot be undone cleanly by main.
-- **Rules-version rebuild (C61, C90).** The switch changes modules that can change the log, so the rules version differs from main's. The first read rebuilds every stored session from its recording. Run `pitwall reprocess --workers n` on the copy first, offline, with `n` up to the node's cores (HPC only: memory "No HPC jobs on the laptop").
+- **Rules-version rebuild (C61, C90).** The switch changes modules that can change the log, so the rules version differs from main's. The first read rebuilds every stored session from its recording. Run `rebuild.sbatch` first (`pitwall reprocess --workers n` on Euler's copy; HPC only: memory "No HPC jobs on the laptop"). `score.sbatch` checks it and stops when a session is stale.
 - **Old recordings forecast on declared defaults (R92).** A recording without a snapshot sidecar (every recording before Plan 2's M5) replays with an empty snapshot: every key is its declared default. `--leave-out-learn` gives each race learned profiles in its place. Plan 3b decodes the old sidecars where the keys match.
 - **A new AI driver (plan B9 a).** An AI driver first seen after the last learning run reads `β_guess` (R85) until the next learning run fills its profile. In the leave-one-out scores this happens only for a driver who appears in one race alone.
 
