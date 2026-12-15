@@ -47,7 +47,9 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
 // TF, LG with R96–R98, IMR) change the stream (before them `5b16aaa6…cc1a`); two runs, with and without the sidecar, agree.
 // Task Y (2026-12-15): the old fields gone, a rival's weather switch names its compounds (Q1 c), the generator's weather
 // list: before `9460802d…d847`; two runs, with and without the sidecar, agree.
-const REFERENCE = '50ba671f170953f38aeefe1541cbe62218db2e3106a3879f49e358748d424833';
+// Undercut's maxScenarioPolicies 16,000 → 8,000 (2026-12-15, the effective config the feed publishes): before
+// `50ba671f…4833`; two runs, with and without the sidecar, agree.
+const REFERENCE = '8362767e566fa6c299474a34a5e73015001adc0603653ef1cab4467e6af0208c';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */
