@@ -76,7 +76,7 @@ WITH_RECORDINGS=1 scripts/euler/pack.sh <ethz-user> main
 tar xzf pitwall-<switch-sha>.tar.gz && bash pitwall-<switch-sha>/scripts/euler/setup.sh <switch-sha>
 tar xzf pitwall-<main-sha>.tar.gz && bash pitwall-<main-sha>/scripts/euler/setup.sh <main-sha> pitwall-main
 R=$(sbatch --parsable ~/pitwall/scripts/euler/rebuild.sbatch)          # ~/pitwall is the switch: its rules version
-sbatch --dependency=afterok:$R --cpus-per-task=4 --mem-per-cpu=4G --time=24:00:00 --export=ALL,SMOKE=1 ~/pitwall/scripts/euler/score.sbatch
+sbatch --dependency=afterok:$R --cpus-per-task=2 --mem-per-cpu=4G --time=08:00:00 --export=ALL,SMOKE=1 ~/pitwall/scripts/euler/score.sbatch
 # after a clean smoke, PAR (races at once), RACES, --time and --mem-per-cpu from what it measured
 sbatch --export=ALL,PAR=<n>,RACES=<n> ~/pitwall/scripts/euler/score.sbatch
 ```

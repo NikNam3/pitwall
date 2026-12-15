@@ -8,7 +8,7 @@
 # number stands beside main's (`--compare`). Main's score job reads no learned profile and no stored session, so main
 # runs plain; the switch learns from every other round first (`--leave-out-learn`, without the excluded sessions) and
 # draws RACES races per forecast case. Needs the stored sessions current under the switch's rules version (rebuild.sbatch).
-#   smoke first:  sbatch --cpus-per-task=4 --mem-per-cpu=4G --time=24:00:00 --export=ALL,SMOKE=1 ~/pitwall/scripts/euler/score.sbatch
+#   smoke first:  sbatch --cpus-per-task=2 --mem-per-cpu=4G --time=08:00:00 --export=ALL,SMOKE=1 ~/pitwall/scripts/euler/score.sbatch
 #                 the shortest and the biggest recording, one after the other: wall time and peak RSS per score (*.err)
 #   then:         sbatch --export=ALL,PAR=<races at once>,RACES=<n> ~/pitwall/scripts/euler/score.sbatch
 # PAR: a score runs on ~2 threads (the replay, then its job's worker). The time, memory and PAR defaults are guesses
