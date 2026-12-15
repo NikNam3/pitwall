@@ -26,7 +26,8 @@ const crpsCases = (report: ForecastScoreReport): number =>
 
 describe('forecast-score budget', () => {
   it(`budget: the job at lap 70 of the long-race builder, snapshot-sized, under ${TARGET_MS / 1_000} s`, () => {
-    const view = withSensitivities(longRaceView(race.lastFrame));
+    // the cars' sets as a live race's view carries them (a forecast case needs the sets now)
+    const view = withSensitivities(longRaceView(race.lastFrame, { gameSets: true }));
     expect(view.profiles.known && Object.keys(view.profiles.value.values).length, 'every role profile').toBeGreaterThanOrEqual(20);
     expect(view.basis?.sessions.length, 'two basis sessions').toBe(2);
     const input = structuredClone(prepareScore({ ...view, history: withAppendFrames(view.history) }));

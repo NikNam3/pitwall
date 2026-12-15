@@ -20,8 +20,10 @@ import {
 import { IDLE_FEED } from '../../../../../test-support/builders/index.ts';
 import { withDeclaredProfiles } from '../../../../../test-support/builders/declared-profiles.ts';
 import { longRace } from '../../../../../test-support/builders/long-race.ts';
+import { ACTUAL as RACE_ACTUAL } from '../../../../../test-support/race-generator/record.ts';
 import { segmentPackets } from '../../../../../test-support/segments.ts';
 import * as analysis from '../../../src/index.ts';
+import { withGameSets } from '../../tyre-model/support.ts';
 import { basisOf, stored } from './support.ts';
 
 const ROOT = join(import.meta.dirname, '../../../../..');
@@ -111,13 +113,28 @@ const basisFor = (view: EngineView): BasisContext => {
 export const LONG_RACE_TRACK = 26;
 
 /**
- * The long race's view after `frame` on `LONG_RACE_TRACK` (its committed track file in `view.track`), with the declared
- * run snapshot (`withDeclaredProfiles`) and two basis sessions.
+ * `view` with the game's sets on every lap and live car (`withGameSets`), each set's actual compound the one the long
+ * race's laps run on its visual compound (soft C3, medium C2, as the race generator's): a real session's sets and laps
+ * agree, so the start association names every compound the race model reads (C62c).
  */
-export function longRaceView(frame: FrameNumber, o: { from?: FrameNumber; outputs?: ReadonlyMap<CalculatorId, unknown> } = {}): EngineView {
+function withRaceSets(view: EngineView): EngineView {
+  const sets = withGameSets(view);
+  const remap = <S extends { visualCompound: string; actualCompound: unknown }>(s: S): S =>
+    s.visualCompound in RACE_ACTUAL ? { ...s, actualCompound: RACE_ACTUAL[s.visualCompound as keyof typeof RACE_ACTUAL] } : s;
+  const laps = sets.history.laps.map((l) => (l.tyreSets.known ? { ...l, tyreSets: { ...l.tyreSets, value: l.tyreSets.value.map(remap) } } : l));
+  const cars = sets.live.cars.map((c) => (c.tyres.sets.known ? { ...c, tyres: { ...c.tyres, sets: { ...c.tyres.sets, value: { ...c.tyres.sets.value, sets: c.tyres.sets.value.sets.map(remap) } } } } : c));
+  return { ...sets, history: { ...sets.history, laps } as EngineView['history'], live: { ...sets.live, cars } as EngineView['live'] };
+}
+
+/**
+ * The long race's view after `frame` on `LONG_RACE_TRACK` (its committed track file in `view.track`), with the declared
+ * run snapshot (`withDeclaredProfiles`) and two basis sessions. `gameSets`: the cars' sets as a live race's view carries
+ * them (`withRaceSets`), written before the snapshot is declared, so its association names their compounds.
+ */
+export function longRaceView(frame: FrameNumber, o: { from?: FrameNumber; outputs?: ReadonlyMap<CalculatorId, unknown>; gameSets?: boolean } = {}): EngineView {
   const v = race.viewAt(frame, { ...(o.from !== undefined && { from: o.from }), ...(o.outputs !== undefined && { outputs: o.outputs }) });
   const onTrack: EngineView = { ...v, live: { ...v.live, session: { ...v.live.session, trackId: LONG_RACE_TRACK } }, track: committedTrack(LONG_RACE_TRACK) };
-  const declared = withDeclaredProfiles(onTrack);
+  const declared = withDeclaredProfiles(o.gameSets === true ? withRaceSets(onTrack) : onTrack);
   return { ...declared, basis: basisFor(declared) };
 }
 

@@ -11,7 +11,6 @@ import type { EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { STRATEGY_JOB } from '../../../src/strategy/index.ts';
 import { longRaceView, race, withSensitivities } from '../refine/as-of-support.ts';
-import { withGameSets } from '../../tyre-model/support.ts';
 import { refinedOutputsOf } from './model-support.ts';
 
 const WARM = 2;
@@ -34,8 +33,9 @@ const best = (run: () => unknown): number => {
 describe('the strategy input budget (A13, B11)', () => {
   it(`budget: prepare ≤ ${PREPARE_MS} ms; its structured clone ≤ ${CLONE_MS} ms and ≤ 4 MB, at lap 50 of the long race, snapshot-sized`, () => {
     const frame = race.framesOfLap(50)[1] as FrameNumber;
-    // the cars' current sets (the game's: the builder's cars hold none), as a live race's view carries them
-    const base = withGameSets(withSensitivities(longRaceView(frame)));
+    // the cars' current sets (the game's: the builder's cars hold none), as a live race's view carries them, before the
+    // run snapshot is declared (its association names their compounds)
+    const base = withSensitivities(longRaceView(frame, { gameSets: true }));
     const view: EngineView = { ...base, outputs: new Map([...base.outputs, ...refinedOutputsOf(base)]) };
     const input = STRATEGY_JOB.prepare(view);
     expect(input.start.known, input.start.known ? '' : input.start.reason).toBe(true);
