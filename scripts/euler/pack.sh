@@ -6,7 +6,8 @@ U=$1; C=${2:-race-model/integ}
 # EULER_HOST: an ssh alias to use instead (e.g. one with a ControlMaster in ~/.ssh/config)
 H=${EULER_HOST:-$U@euler.ethz.ch}
 R=$(git -C "$(dirname "$0")/../.." rev-parse --show-toplevel)
-D=$R/.superpowers/sdd/2026-11-22-race-model/check-data
+# the check data lies in the main checkout, also when this runs from a worktree
+D=${CHECK_DATA:-$(dirname "$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)")/.superpowers/sdd/2026-11-22-race-model/check-data}
 SHA=$(git -C "$R" rev-parse --short "$C")
 # the commit's code, plus this checkout's scripts/euler (the scripts live on main, the code on the commit named)
 git -C "$R" archive --format=tar --prefix="pitwall-$SHA/" "$C" > "/tmp/pitwall-$SHA.tar"

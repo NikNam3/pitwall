@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Euler LOGIN node, once per commit: Node 22 in ~/opt, pnpm through corepack, install, generated files.
-# usage: bash ~/pitwall-<sha>/scripts/euler/setup.sh <sha>
+# usage: bash ~/pitwall-<sha>/scripts/euler/setup.sh <sha> [link, default pitwall]: ~/<link> points at the commit
+# (score.sbatch reads main's checkout at ~/pitwall-main)
 set -euo pipefail
-SHA=$1; NODE=v22.22.2
+SHA=$1; LINK=${2:-pitwall}; NODE=v22.22.2
 cd "$HOME"
 if [ ! -x "$HOME/opt/node/bin/node" ]; then
   mkdir -p opt && cd opt
@@ -30,5 +31,5 @@ const left = d.prepare('SELECT count(*) c FROM sessions WHERE pwrec_path IS NOT 
 console.log('recording paths moved: ' + n + ', not under ' + to + ': ' + left);
 if (left > 0) process.exit(1);
 "
-ln -sfn "$HOME/pitwall-$SHA" "$HOME/pitwall"
-echo "setup done: ~/pitwall -> pitwall-$SHA, node $(node -v), pnpm $(pnpm -v). Next: sbatch ~/pitwall/scripts/euler/smoke.sbatch"
+ln -sfn "$HOME/pitwall-$SHA" "$HOME/$LINK"
+echo "setup done: ~/$LINK -> pitwall-$SHA, node $(node -v), pnpm $(pnpm -v). Next: sbatch ~/pitwall/scripts/euler/smoke.sbatch"

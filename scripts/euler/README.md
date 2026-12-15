@@ -64,6 +64,25 @@ sbatch --dependency=afterany:$N ~/pitwall/scripts/euler/closure.sbatch    # the 
 
 Every job passes `--exclude <data>/exclude-start-practice.json` when that file is in the data dir. The rebuild runs `reprocess --workers` with one worker thread per CPU it asks for (16; `--export=ALL,WORKERS=n` to change), about 0.6 GB per worker since REBUILDLEAN (a replay runs no feature).
 
+## Scoring the forecasts (`score.sbatch`)
+
+`pitwall score` on every stored race with at least 4 laps that is not in the exclude list (`score-races.ts`; about 15 recordings), on main and on the switch, every switch number beside main's. Main's score job reads no learned profile and no stored session, so main runs plain: one data dir serves both. The switch learns from every other round first, without the excluded sessions, and draws `RACES` races per forecast case for the coverage rows.
+
+```sh
+# laptop, from the switch's worktree (its scripts/euler go with both commits)
+WITH_RECORDINGS=1 scripts/euler/pack.sh <ethz-user> race-model/switch
+WITH_RECORDINGS=1 scripts/euler/pack.sh <ethz-user> main
+# Euler login node
+tar xzf pitwall-<switch-sha>.tar.gz && bash pitwall-<switch-sha>/scripts/euler/setup.sh <switch-sha>
+tar xzf pitwall-<main-sha>.tar.gz && bash pitwall-<main-sha>/scripts/euler/setup.sh <main-sha> pitwall-main
+R=$(sbatch --parsable ~/pitwall/scripts/euler/rebuild.sbatch)          # ~/pitwall is the switch: its rules version
+sbatch --dependency=afterok:$R --cpus-per-task=4 --mem-per-cpu=4G --time=24:00:00 --export=ALL,SMOKE=1 ~/pitwall/scripts/euler/score.sbatch
+# after a clean smoke, PAR (races at once), RACES, --time and --mem-per-cpu from what it measured
+sbatch --export=ALL,PAR=<n>,RACES=<n> ~/pitwall/scripts/euler/score.sbatch
+```
+
+Results: `~/pitwall-out/score-<jobid>/`: `summary.txt` (per race and horizon: cases, mean absolute error, bias, coverage, main's numbers in brackets), `switch/*.json` and `main/*.json` (the whole reports, with the breakdown per slice), `*.err` (wall time, peak RSS). The job fails when a score fails, a race has cases on main but none on the switch, or cases without coverage rows; it marks a race with fewer cases than main. It moves the recordings' old `.track.json` sidecars to `~/pitwall-data/track-sidecars/` (they lack `pitLaneLossMs`), so each checkout's committed track files are read. Main's reports are kept per commit in `score-main-pitwall-<sha>/` and not run again.
+
 ## Time limits, memory and the queue
 
 Our fairshare decays with a 21-day half-life (`PriorityDecayHalfLife`), and fairshare outweighs everything else in the priority, so after a few chains our jobs sit at priority 1 and start only when the scheduler backfills them into gaps. Short limits backfill sooner: each job asks for about 1.5–2× its last run (rebuild 30 min for 7:38, smoke 3 h for ~1:40, check 2:30 for ~1:00, closure 1 h for 26 min; job 23838959-63, 23841795-800). If a job's real time grows, raise its `--time` with it; a waiting job's limit can be lowered without resubmitting it (`scontrol update JobId=<id> TimeLimit=hh:mm:ss`).
