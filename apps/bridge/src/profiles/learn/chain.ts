@@ -29,12 +29,12 @@ import {
   termMembers,
   termVariance,
   ZERO_POINTS,
-  fileStatedNumber,
   type LapState,
   type RoundObservation,
   type TermSlot,
 } from '@pitwall/analysis';
 import {
+  fileStatedNumber,
   isDeferred,
   isPerRaceLength,
   known,

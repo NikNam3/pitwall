@@ -12,7 +12,7 @@
 // fitted by Gauss–Newton at each f_b on a grid even in log f_b (its log-normal prior), c integrated out by Laplace;
 // f_b's posterior median and 95 % interval as every τ (`tauValue`); c at that median ± its posterior sd. No filed track
 // with data: both their priors (C86).
-import { known, type EntryKey, type ProfileId, type ProfileValue, type ValueRef } from '@pitwall/domain';
+import { fileStatedNumber, known, type EntryKey, type ProfileId, type ProfileValue, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, EstimatorCtx, ReadValue } from '@pitwall/engine/readers';
 import { entryOf, FILE_LAYER_SUFFIXES } from '../shared/entries/index.ts';
 import { tauValue, type TauPrior } from '../shared/estimation/index.ts';
@@ -21,14 +21,6 @@ import { gridPosterior } from '../shared/estimation/tau.ts';
 const TRACK_POPULATION: ProfileId = 'track:population';
 
 const numberOf = (v: DeepReadonly<ProfileValue> | undefined): number | undefined => (v !== undefined && v.value.known ? v.value.value : undefined);
-
-/**
- * The number a committed file states in `v` (R85, ruling Q4 a): a declared value whose source names its file; `undefined`
- * for any other value (an entry's `otherwise`, the track population's mean over the files, a learned or overridden one).
- * Only such a value takes the file layer: here, learning's file parent and the rediscovery check's file-stated start.
- */
-export const fileStatedNumber = (v: DeepReadonly<ProfileValue> | undefined): number | undefined =>
-  v !== undefined && v.source.kind === 'declared' && v.source.file !== undefined ? numberOf(v) : undefined;
 
 const logit = (p: number): number => Math.log(p / (1 - p));
 const expit = (x: number): number => 1 / (1 + Math.exp(-x));

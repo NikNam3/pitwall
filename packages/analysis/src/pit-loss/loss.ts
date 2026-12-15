@@ -1,21 +1,14 @@
 // The loss of one stop (spec 4.3, TUM): in-lap + out-lap − 2 × the car's reference lap before the stop (`pace-delta`'s
-// `referencePaceMs`, SP4.3c O12); the stationary time above the session's median is removed and kept apart. Shared by
-// the calculator (this session's stops) and the priors aggregate (each source session's stops).
+// `referencePaceMs`, SP4.3c O12); the stationary time above the session's median is removed and kept apart. The
+// calculator's observations of this session's stops.
 import { known, unknown, type CarId, type Known, type LapRecord, type Ms, type PitLossStop, type PitStopRecord } from '@pitwall/domain';
 import type { DeepReadonly } from '@pitwall/engine/readers';
 import type { LapClassOptions } from '../lap-classes/index.ts';
 import { referencePaceMs } from '../pace-delta/index.ts';
 import { median } from '../shared/stats.ts';
-import type { PIT_LOSS_CONFIG } from './config.ts';
 
-/** The effective `pit-loss` config (C47). */
-export type PitLossConfig = typeof PIT_LOSS_CONFIG.defaults;
-
-/**
- * The `pit-loss` config with the reference window (`pace-delta.windowLaps`) and the `classifyLap` options of the stops'
- * session (its weekend phase and `lap-classes`' config).
- */
-export type PitLossOptions = PitLossConfig & { window: number; classes: LapClassOptions };
+/** The reference window (`pace-delta.windowLaps`) and the `classifyLap` options of the stops' session (its weekend phase and `lap-classes`' config). */
+export type PitLossOptions = { window: number; classes: LapClassOptions };
 
 /** A stop's in-lap and out-lap and the car's reference lap (`referencePaceMs` before the in-lap). */
 type StopLaps = { inLap: DeepReadonly<LapRecord>; outLap: DeepReadonly<LapRecord>; referenceMs: Ms };
@@ -41,16 +34,6 @@ export function stopLoss(stop: DeepReadonly<PitStopRecord>, carLaps: readonly De
   const laps = stopLaps(stop, carLaps, opts);
   if (laps === undefined) return unknown('insufficientData');
   return known(Math.round(laps.inLap.lapTimeMs + laps.outLap.lapTimeMs - 2 * laps.referenceMs), laps.outLap.completedAt);
-}
-
-/**
- * The share of a stop's loss `lossMs` paid on its in-lap (SP4.3b Task 11c): (in-lap − the car's reference lap) / the
- * loss. Without the stop's laps, or with a loss that is not positive: none.
- */
-export function inLapShareOf(stop: DeepReadonly<PitStopRecord>, carLaps: readonly DeepReadonly<LapRecord>[], lossMs: Ms, opts: PitLossOptions): number | undefined {
-  const laps = stopLaps(stop, carLaps, opts);
-  if (laps === undefined || lossMs <= 0) return undefined;
-  return (laps.inLap.lapTimeMs - laps.referenceMs) / lossMs;
 }
 
 /**

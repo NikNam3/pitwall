@@ -12,7 +12,7 @@ import { createRng } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { scoreAll } from '../../src/race-monte-carlo/index.ts';
 import { createRun, policiesIn, scenarioOf } from '../../src/race-monte-carlo/scenarios.ts';
-import { LAP_MODEL, startingPoint } from '../race-forecast/start.ts';
+import { LAP_SPEC, startingPoint } from '../race-forecast/start.ts';
 import { carOf, hazard, mcInput, RIVAL_RULES, ZERO_HAZARD } from './support.ts';
 
 const LAPS = 10;
@@ -30,14 +30,14 @@ const ODDS_2: StartOption[] = [
 ];
 
 /** The compound offsets differ, so a start compound changes a car's race time. */
-const OFFSETS = { ...LAP_MODEL, compoundOffsetMs: { soft: -400, medium: 0, hard: 300, inter: 0, wet: 0 } };
+const OFFSETS = { ...LAP_SPEC, compoundOffsetMs: { soft: -400, medium: 0, hard: 300, inter: 0, wet: 0 } };
 
 /**
  * A quiet four-car grid of `LAPS` laps, our car slot 0; rivals 1, 2 and 3 with a stop ahead in the starting point's
  * window 4–6 (which no drawn option of cars 1 and 2 equals). `start` as given (default `null`).
  */
 function grid(start: StartingPoint['start'] = null, o: { compound0?: NoiseCompound } = {}): StartingPoint {
-  const s = startingPoint({ lapsTotal: LAPS, cars: [{ compound: o.compound0 ?? 'medium' }, {}, {}, {}], ours: [0], lapModel: OFFSETS });
+  const s = startingPoint({ lapsTotal: LAPS, cars: [{ compound: o.compound0 ?? 'medium' }, {}, {}, {}], ours: [0], lapSpec: OFFSETS });
   for (const k of [1, 2, 3]) {
     s.stopLow[k] = 4;
     s.stopMid[k] = 5;

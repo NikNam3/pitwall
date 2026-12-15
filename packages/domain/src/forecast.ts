@@ -1,5 +1,5 @@
-// The forecast's plain inputs and outputs (SP4.3a spec 6, C50): the starting point `forecast-field` builds, the lap
-// model's parameters and one car's lap, the policies and scenarios `race-forecast` runs, and its result. Plain and
+// The forecast's plain inputs and outputs (SP4.3a spec 6, C50): the starting point `forecast-field` builds (its race
+// model, simulator switch), the policies and scenarios `race-forecast` runs, and its result. Plain and
 // structured-cloneable (a job's input, C51); every array is indexed by car slot.
 import type { NoiseCompound } from './analyses/driver-noise.ts';
 import type { RaceInteraction } from './analyses/race-interaction.ts';
@@ -37,17 +37,6 @@ export type StartingPoint = {
   tyreAge: Int16Array;
   wearPct: Float64Array;
   fuelKg: Float64Array;
-  /** kg per lap: the car's measured burn, else its fuel over the laps left (`shared/fuel-burn.ts`, SP4.3c O15). */
-  fuelBurnKgPerLap: Float64Array;
-  paceMs: Float64Array;
-  paceSdMs: Float64Array;
-  sigmaMs: Float64Array;
-  rho: Float64Array;
-  mistakeRate: Float64Array;
-  mistakeMedianMs: Float64Array;
-  mistakeSigmaLog: Float64Array;
-  bigEventRate: Float64Array;
-  retireRate: Float64Array;
   stopLow: Int16Array;
   stopMid: Int16Array;
   stopHigh: Int16Array;
@@ -67,13 +56,11 @@ export type StartingPoint = {
    * the forecast's accuracy (SP4.3b spec §7.1, S12); unknown where no forecast reached the view (C3).
    */
   weather: Known<{ byLap: { lap: number; rainPct: number }[]; accuracy: 'perfect' | 'approximate' }>;
-  /** `inLapShare`: the part of a stop's loss paid on the in lap, the rest on the out lap (SP4.3b spec §4.2, F2). */
-  track: { brakingZones: Float64Array; drsZones: DrsZone[]; pitLossMs: { green: number; vsc: number; sc: number; inLapShare: number } };
+  track: { brakingZones: Float64Array; drsZones: DrsZone[] };
   /** DRS: a car within `rangeMs` of the car ahead at a detection point may open it, from lap `fromLap` (SP4.3b spec §4.2, F7). */
   drs: { rangeMs: Ms; fromLap: number };
   /** Built by `forecast-field` (plan review P9, C50). */
   interaction: RaceInteraction;
-  lapModel: LapModelParams;
   /**
    * The grid start (SP4.3d spec §7.2); `null` for a start inside the race. `freeCompound[k] = 1`: car k's start
    * compound comes from its policy's `startCompound`; `odds[k]`: car k's start compound is drawn from these options
@@ -126,39 +113,6 @@ export type LevelDraw = {
 
 /** One drawn start option of a rival on the grid: its compound, its chance and its stop laps on it (SP4.3d spec §7.2). */
 export type StartOption = { compound: NoiseCompound; p: number; stopLow: number; stopMid: number; stopHigh: number };
-
-/** The lap model's parameters (spec 6.2). */
-export type LapModelParams = {
-  compoundOffsetMs: Record<NoiseCompound, number>;
-  /** 30 ms per kg (fixed prior). */
-  fuelMsPerKg: number;
-  /** The convex tyre term starts at about 40 % wear. */
-  convexFromPct: number;
-  convexMsPerPct2: number;
-  /** The convex shape is a flagged prior. */
-  convexFlagged: true;
-  coldTyreMs: [lap1: number, lap2: number];
-  coldTyreWetFactor: number;
-  neutralised: Record<'sc' | 'vsc', { paceFactor: number; wearFactor: number; fuelFactor: number }>;
-  wetnessMsPerMs: Record<TyreType, number>;
-};
-
-/** One car's lap as the lap model takes it. */
-export type LapInput = {
-  paceMs: number;
-  degMsPerLap: number;
-  wearPct: number;
-  fuelKg: number;
-  compound: NoiseCompound;
-  lapOnSet: number;
-  neutralised: 'none' | 'vsc' | 'sc';
-  wetnessMs: number;
-  /** The one wet rule's verdict for this lap (SP4.3c O3). */
-  wet: boolean;
-  scatterMs: number;
-  mistakeMs: number;
-};
-
 
 /**
  * One scenario: its id (the draws' stream key), whether it draws nothing (`plain`), and its neutralisations.

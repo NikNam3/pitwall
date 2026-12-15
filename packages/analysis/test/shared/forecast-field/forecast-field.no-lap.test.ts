@@ -1,8 +1,7 @@
 // A car without a lap in the starting point (SP4.3c Task 13 fix round 2, ruling R47; C3, C43). Which car's lap stands
 // in for a car without any lap is `degradation`'s judgement alone: its field stand-in (`standIn`) names the car
 // (`fromCarId`: the most laps, the first to complete its newest). `forecast-field` takes a lap-less car's compound,
-// tyre age and lap record from that car, and its pace from the stand-in's base pace; it picks no stand-in lap of its
-// own. The race order and the leader for placement and gaps stay `gaps`' (a live build) or the crossings' (another
+// tyre age and lap record from that car; it picks no stand-in lap of its own. The race order and the leader for placement and gaps stay `gaps`' (a live build) or the crossings' (another
 // judgement): here gaps' leader is a different car from the stand-in's, so the two must not be confused.
 import { carId, NOISE_COMPOUNDS, type CarId, type LapRecord, type StartingPoint } from '@pitwall/domain';
 import { asOfNow, type AsOfView, type CalculatorId, type Projection } from '@pitwall/engine/readers';
@@ -78,15 +77,11 @@ describe("a car without a lap takes degradation's stand-in car (SP4.3c Task 13 f
     expect(Array.from(sp.order)).toEqual(order);
   });
 
-  it("a lap-less car takes fromCarId's compound and tyre age (not gaps' leader's), and the stand-in's base pace", () => {
+  it("a lap-less car takes fromCarId's compound and tyre age (not gaps' leader's)", () => {
     const sp = valueOf(buildStartingPoint(view, outputs), 'lap 2');
-    if (!degradation.standIn.known) throw new Error('no stand-in');
-    const standIn = degradation.standIn.value;
     for (const k of noLap) {
       expect(NOISE_COMPOUNDS[sp.compound[k]!], `car ${k}: compound`).toBe(STAND_IN_COMPOUND);
       expect(sp.tyreAge[k], `car ${k}: tyre age`).toBe(STAND_IN_AGE);
-      // the pace on the reference compound: the stand-in's base pace less its compound's offset
-      expect(sp.paceMs[k]! + sp.lapModel.compoundOffsetMs[STAND_IN_COMPOUND], `car ${k}: pace`).toBeCloseTo(standIn.basePaceMs, 6);
     }
   });
 });

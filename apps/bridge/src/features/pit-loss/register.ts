@@ -1,4 +1,4 @@
-import { PIT_LOSS_CONFIG, PIT_LOSS_ENTRIES, PIT_LOSS_ESTIMATORS, PIT_LOSS_LEVEL_CALCULATORS, pitLossCalculator, pitLossRefinedCalculator } from '@pitwall/analysis';
+import { PIT_LOSS_ENTRIES, PIT_LOSS_ESTIMATORS, PIT_LOSS_LEVEL_CALCULATORS, pitLossCalculator, pitLossRefinedCalculator } from '@pitwall/analysis';
 import { defineFeature } from '../feature.ts';
 
 /**
@@ -12,7 +12,7 @@ export default defineFeature({
   name: 'pit-loss',
   calculators: [pitLossCalculator, ...PIT_LOSS_LEVEL_CALCULATORS, pitLossRefinedCalculator],
   topics: [],
-  config: [PIT_LOSS_CONFIG],
+  config: [],
   entries: PIT_LOSS_ENTRIES,
   estimators: PIT_LOSS_ESTIMATORS,
 });

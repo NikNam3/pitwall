@@ -23,8 +23,9 @@ describe('forecast-field config (F1, C47)', () => {
 
   it('config.json overrides a forecast-field value; the other fields keep their defaults', () => {
     const root = mkdtempSync(join(tmpdir(), 'pitwall-forecast-field-config-'));
-    writeFileSync(join(root, 'config.json'), JSON.stringify({ [KEY]: { scPaceFactor: 1.7 } }));
+    // ported in Task Y: `scPaceFactor` left the section (a race-model entry now); any declared key serves
+    writeFileSync(join(root, 'config.json'), JSON.stringify({ [KEY]: { priorWetnessSdMs: 1_700 } }));
     const config = loadFeatureConfig(root, FEATURES);
-    expect(config[KEY]).toEqual({ ...FORECAST_FIELD_CONFIG.defaults, scPaceFactor: 1.7 });
+    expect(config[KEY]).toEqual({ ...FORECAST_FIELD_CONFIG.defaults, priorWetnessSdMs: 1_700 });
   });
 });

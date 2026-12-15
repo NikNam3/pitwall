@@ -2,7 +2,7 @@
 // stop of the player car's driver role as `stop-cost` gives it (C43: its lane loss, in-lap share and the stop mixture's
 // mean stationary time, `meanStationaryMs`) with the lane value's source (`laneSourceOf`, review A15), and the observed
 // stops as `pit-loss` gives them (each stop's loss and use, each condition's median stationary time and counted stops).
-// `lossMs` stays `pit-loss`'s until Task Y removes it (ruling Q3 b). No judgement of its own.
+// No judgement of its own.
 import { known, unknown, type Known, type Ms, type PitCondition, type PitLossEstimate, type StopCost } from '@pitwall/domain';
 import type { DeepReadonly, QuickCalculator } from '@pitwall/engine/readers';
 import { PIT_LOSS, PIT_CONDITIONS, type PitLossOutput } from '../pit-loss/index.ts';

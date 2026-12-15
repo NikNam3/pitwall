@@ -5,10 +5,6 @@
 // (`raceModelOf(modelValuesOf(points), roles, context)`, the one builder, C43) and `profileDraws` (`chainedInput` over
 // `MODEL_ESTIMATORS`). The generated race carries the empty run snapshot (`withDeclaredProfiles`, R92); the refined
 // outputs are the as-of calculators' on it (`REFINED_AS_OF`). Behaviour only: no value of today's output is pinned.
-//
-// Ported here (C82): the tests of forecast-field's config keys the switch retires (Task Y deletes them: the cold-tyre
-// terms, the SC and VSC factors, the dry compound offsets, the grid gap per place): what they set is now a model value
-// the roles name, so overriding the old keys leaves the model as it is.
 import { carId, NOISE_COMPOUNDS, unknown, type CarId, type NoiseCompound, type StartingPoint } from '@pitwall/domain';
 import { asOfNow, runAsOf, type AsOfView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
@@ -22,8 +18,7 @@ import { TRACK_WETNESS } from '../../../src/track-wetness/index.ts';
 import { cornerShareOf, usableLifeOf } from '../../../src/tyre-model/from-profiles.ts';
 import { TYRE_MODEL, TYRE_MODEL_CONFIG } from '../../../src/tyre-model/index.ts';
 import type { TrackWetness, TyreModelOutput } from '@pitwall/domain';
-import { WEEKEND_PACE } from '../../../src/weekend-pace/index.ts';
-import { generated, materialised, PARAMS, plainNoise, plainWeekendPace, upstreamOf } from './support.ts';
+import { generated, materialised, PARAMS, plainNoise, upstreamOf } from './support.ts';
 
 const HUMANS = [6, 7];
 const g = generated();
@@ -39,8 +34,7 @@ const viewAtLap = (lap: number, over: Partial<AsOfView> = {}): AsOfView => mater
 
 /** The build on `view` with its upstream outputs, and the view the builder reads them through (its `outputs` the upstream's). */
 function build(view: AsOfView): { sp: StartingPoint; withOutputs: AsOfView } {
-  // on the grid the old pace field reads weekend-pace (kept until Task Y): a plain one for every car
-  const outputs = new Map([...upstreamOf(view, plainNoise(PARAMS.cars, HUMANS, view.at)), [WEEKEND_PACE, plainWeekendPace(PARAMS.cars)]]);
+  const outputs = new Map(upstreamOf(view, plainNoise(PARAMS.cars, HUMANS, view.at)));
   const sp = valueOf(buildStartingPoint(view, outputs), `the starting point at ${view.at}`);
   return { sp, withOutputs: { ...view, outputs } };
 }
@@ -79,28 +73,6 @@ describe("the starting point's race model (simulator switch Task D)", () => {
     }
     // per car its corner shares per compound (R90, user A19 b)
     for (let k = 0; k < sp.cars; k++) expect(ctx.cornerShare[k], `car ${k}: corner shares`).toEqual(cornerShareOf(withOutputs, carId(k)));
-  });
-
-  it('the old config keys no longer act: the cold-tyre terms, SC and VSC factors, dry compound offsets and grid gap move nothing of the model (Task Y deletes them)', () => {
-    const base = build(viewAtLap(6)).sp;
-    const retired = {
-      coldTyreLap1Ms: 9_999,
-      coldTyreLap2Ms: 9_999,
-      coldTyreWetFactor: 9,
-      scPaceFactor: 3,
-      scWearFactor: 3,
-      scFuelFactor: 3,
-      vscPaceFactor: 3,
-      vscWearFactor: 3,
-      vscFuelFactor: 3,
-      defaultSoftOffsetMs: -9_999,
-      defaultHardOffsetMs: 9_999,
-      gridGapMsPerPlace: 9_999,
-    };
-    const view = viewAtLap(6);
-    const moved = build({ ...view, config: { ...view.config, 'forecast-field': retired } }).sp;
-    expect(moved.model).toEqual(base.model);
-    expect(moved.points).toEqual(base.points);
   });
 
   it('a planted refined value reaches the model: the points are the refined outputs the builder is given, not recomputed', () => {

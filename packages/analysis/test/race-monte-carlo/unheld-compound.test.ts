@@ -5,15 +5,15 @@
 // `unknown('notReceived')` (the strategy job's `../strategy/missing-values.test.ts`). The rivals' filter decides nothing
 // from the model's values. Hand-built starting points with the rivals' plans (`./rival-plan.ts`, as
 // `rival-plain-policy.test.ts`).
-import { type LapModelParams, type NoiseCompound, type StartingPoint } from '@pitwall/domain';
+import { type NoiseCompound, type StartingPoint } from '@pitwall/domain';
 import { describe, expect, it } from 'vitest';
 import { rivalNextCompound } from '../../src/race-monte-carlo/index.ts';
-import { LAP_MODEL, startingPoint } from '../race-forecast/start.ts';
+import { LAP_SPEC, startingPoint, type LapSpec } from '../race-forecast/start.ts';
 import { withRivalPlans, type PlannedStart } from './rival-plan.ts';
 
 /** Compound offsets and wetness slopes under which a wet track makes the inter, then the wet, faster than a slick. */
-const MODEL: LapModelParams = {
-  ...LAP_MODEL,
+const MODEL: LapSpec = {
+  ...LAP_SPEC,
   compoundOffsetMs: { soft: -500, medium: 0, hard: 500, inter: 5_000, wet: 9_000 },
   wetnessMsPerMs: { slick: 1, inter: 0.5, wet: 0.25 },
 };
@@ -39,7 +39,7 @@ function field(): PlannedStart {
     lap: LAP,
     lapsTotal: TOTAL,
     ours: [0],
-    lapModel: MODEL,
+    lapSpec: MODEL,
     cars: [{ gapMs: 0 }, { gapMs: 3_000 }, { gapMs: 6_000, compound: 'soft' }, { gapMs: 9_000 }, { gapMs: 12_000 }],
   });
   return withRivalPlans(start, {

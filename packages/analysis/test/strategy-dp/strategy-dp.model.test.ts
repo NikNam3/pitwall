@@ -46,7 +46,7 @@ describe('strategy-dp: a lap is lapFormulaMs on the point model', () => {
       tyreAge: 4,
       wearPct: 8,
       fuelKg: 20,
-      fuelBurnKgPerLap: 1.5,
+      burnKgPerLap: 1.5,
       degMsPerLap: 40,
       wearRatePct: { medium: 2 },
       role,
@@ -161,7 +161,7 @@ describe('strategy-dp: the neutralised rows (review N7)', () => {
     totalLaps: 14,
     lap: { ...LAP, fuelMsPerKg: 35, neutralised: { sc: SC, vsc: VSC } },
     // a car term and a wet track: the neutralised lap holds neither
-    car: { compound: 'medium', tyreAge: 2, wearPct: 5, fuelKg: 30, fuelBurnKgPerLap: 1.6, degMsPerLap: 50, wearRatePct: { medium: 2.5 }, lap: { car: 0.01 } },
+    car: { compound: 'medium', tyreAge: 2, wearPct: 5, fuelKg: 30, burnKgPerLap: 1.6, degMsPerLap: 50, wearRatePct: { medium: 2.5 }, lap: { car: 0.01 } },
     sets: NO_SETS,
     wetnessByLap: Array.from({ length: 9 }, () => 800),
     active,
@@ -229,7 +229,7 @@ describe('strategy-dp: a grid start\'s laps 1 and 2 carry the standing start (R8
     fromLap: 1,
     totalLaps: 6,
     lap: { ...LAP, fuelMsPerKg: 30, coldTyreMs: [900, 300] },
-    car: { compound: 'medium', fuelKg: 12, fuelBurnKgPerLap: 1.5, degMsPerLap: 20, wearRatePct: { medium: 2 }, start: START, slot: SLOT },
+    car: { compound: 'medium', fuelKg: 12, burnKgPerLap: 1.5, degMsPerLap: 20, wearRatePct: { medium: 2 }, start: START, slot: SLOT },
     sets: grid ? { medium: 1 } : NO_SETS,
   });
 
@@ -279,7 +279,7 @@ describe('strategy-dp: the fuel follows the model\'s burn (A12 a)', () => {
     const MS_PER_KG = 100;
     // 30 kg over 25 laps would be 1.2 kg a lap: every burn here differs from it; 1.8 runs dry before the flag (never below 0)
     for (const burn of [0, 0.7, 1.8]) {
-      const input = dpInput({ totalLaps: 25, lap: { ...LAP, fuelMsPerKg: MS_PER_KG }, car: { fuelKg: 30, fuelBurnKgPerLap: burn }, sets: NO_SETS });
+      const input = dpInput({ totalLaps: 25, lap: { ...LAP, fuelMsPerKg: MS_PER_KG }, car: { fuelKg: 30, burnKgPerLap: burn }, sets: NO_SETS });
       const kgLaps = Array.from({ length: 25 }, (_, i) => Math.max(0, 30 - burn * i)).reduce((s, kg) => s + kg, 0);
       close(solveDp(input).continue.expectedMs, 25 * lapValuesOf(input, 'medium').baseMs + MS_PER_KG * kgLaps, `burn ${burn}`);
     }

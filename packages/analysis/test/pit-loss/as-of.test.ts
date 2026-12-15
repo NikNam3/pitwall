@@ -34,8 +34,8 @@ const TRACK: EngineView['track'] = known(zandvoortTrack(), 0);
 const compute = (view: EngineView): PitLossOutput =>
   pitLossCalculator.compute(guardedView(view, pitLossCalculator.reads, { unit: PIT_LOSS })) as PitLossOutput;
 
-/** The fact lists of the projection (the log's, `FACT_LISTS`). */
-const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock'] as const;
+/** The fact lists of the projection the generator records (the log's, `FACT_LISTS`; `weather` since Task Y). */
+const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock', 'weather'] as const;
 
 /** `p` with the append frame of every entry, by the generator's rule (above). */
 function withAppendFrames(p: Projection): Projection {

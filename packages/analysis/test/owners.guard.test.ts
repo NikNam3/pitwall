@@ -211,12 +211,6 @@ const WET_PARAM_KEYS = ['interOffsetMs', 'wetOffsetMs', 'interMsPerWetnessMs', '
 /** A unit's own definition of one of `names` (`function name`, `const name =`): an owner function defined anywhere else is a copy. */
 const definitionOf = (names: readonly string[]): RegExp => new RegExp(`\\bfunction\\s+(?:${names.join('|')})\\b|\\b(?:const|let|var)\\s+(?:${names.join('|')})\\s*=`);
 
-/**
- * Units a row names that a task of the simulator switch creates (`shared/race-model`, Task B): unknown to the guard until
- * their folder exists. Emptied by Task Y.
- */
-const PENDING_UNITS: ReadonlySet<string> = new Set(['shared/race-model']);
-
 /** `code` without its string and template literals (a note that quotes "70" is no literal of the limit). */
 const withoutStrings = (code: string): string => code.replace(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g, "''");
 
@@ -473,7 +467,7 @@ describe('owners guard (spec §5.8)', () => {
 
   it('every row names a known owner and known allowed readers', () => {
     const names = new Set(UNITS.map((u) => u.unit));
-    const unknownNames = OWNERS.flatMap((row) => [row.owner, ...row.allowed].filter((n) => !names.has(n) && !PENDING_UNITS.has(n)).map((n) => `${row.judgement}: ${n}`));
+    const unknownNames = OWNERS.flatMap((row) => [row.owner, ...row.allowed].filter((n) => !names.has(n)).map((n) => `${row.judgement}: ${n}`));
     expect(unknownNames).toEqual([]);
   });
 
@@ -533,7 +527,7 @@ describe('owners guard (spec §5.8)', () => {
     });
 
     it("Task 13 pattern: a pace from lap times less fuel or a field median, in code only; degradation's fuel correction matches", () => {
-      expect(PACE_FROM_LAPS.test(codeOf('sp.paceMs[k] = lap.lapTimeMs - (fuel.known ? lapModel.fuelMsPerKg * fuel.value : 0);'))).toBe(true);
+      expect(PACE_FROM_LAPS.test(codeOf('pace[k] = lap.lapTimeMs - (fuel.known ? params.fuelMsPerKg * fuel.value : 0);'))).toBe(true);
       expect(PACE_FROM_LAPS.test(codeOf('const residual = record.lapTimeMs - nth(fieldMedian, lap);'))).toBe(true);
       expect(PACE_FROM_LAPS.test(codeOf('known(Math.round(lap.lapTimeMs - config.gammaMsPerKg * fuel.value), at)'))).toBe(true);
       expect(PACE_FROM_LAPS.test(codeOf('// lap.lapTimeMs - fieldMedian\nconst d = lap.lapTimeMs - fastest;'))).toBe(false);
@@ -574,7 +568,7 @@ describe('owners guard (spec §5.8)', () => {
       expect(BURN_FROM_FUEL.test(codeOf('f.burnKg[c] = lapsLeft > 0 ? (f.fuelKg[c] ?? 0) / lapsLeft : 0;'))).toBe(true);
       expect(BURN_FROM_FUEL.test(codeOf('const burn = burnPerLapKg(laps, options);'))).toBe(false);
       expect(BURN_FROM_FUEL.test(codeOf('const lapsOfFuel = fuelKg / burn;'))).toBe(false);
-      expect(BURN_FROM_FUEL.test(codeOf('const burn = start.fuelBurnKgPerLap[c] ?? 0;'))).toBe(false);
+      expect(BURN_FROM_FUEL.test(codeOf('const burn = model.cars[c]?.burn.kgPerLap ?? 0;'))).toBe(false);
       // the readers call the owners: race-forecast and battle the one pass chance
       for (const name of ['race-forecast', 'battle']) {
         const u = unit(name);

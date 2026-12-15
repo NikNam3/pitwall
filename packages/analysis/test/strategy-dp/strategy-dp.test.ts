@@ -45,7 +45,7 @@ const pmfArb = fc.array(fc.integer({ min: 1, max: 10 }), { minLength: 1, maxLeng
  * A lap model with every term drawn; neutralised laps wear and burn as green ones (the brute force follows each path's
  * own wear; the neutralised factors are pinned on certain neutralisations, `strategy-dp.model.test.ts`).
  */
-const lapModelArb: fc.Arbitrary<LapSpec> = fc
+const lapSpecArb: fc.Arbitrary<LapSpec> = fc
   .record({
     offsets: fc.tuple(fc.integer({ min: -500, max: 800 }), fc.integer({ min: -500, max: 800 }), fc.integer({ min: -500, max: 800 })),
     fuelMsPerKg: fc.integer({ min: 0, max: 40 }),
@@ -104,7 +104,7 @@ const smallRaceArb: fc.Arbitrary<DpInput> = fc
   .record({
     laps: fc.integer({ min: 2, max: 10 }),
     fromLap: fc.integer({ min: 1, max: 20 }),
-    lap: lapModelArb,
+    lap: lapSpecArb,
     compound: dryArb,
     tyreAge: fc.integer({ min: 0, max: 10 }),
     rates: fc.tuple(scaled(0, 40, 10), scaled(0, 40, 10), scaled(0, 40, 10)),
@@ -175,7 +175,7 @@ const raceArb: fc.Arbitrary<DpInput> = fc
   .record({
     laps: fc.integer({ min: 2, max: 30 }),
     fromLap: fc.integer({ min: 1, max: 30 }),
-    lap: lapModelArb,
+    lap: lapSpecArb,
     compound: dryArb,
     tyreAge: fc.integer({ min: 0, max: 20 }),
     degMsPerLap: fc.integer({ min: 0, max: 80 }),
@@ -558,12 +558,12 @@ describe('strategy-dp: edges', () => {
   });
 });
 
-// SP4.3c Task 15 (O15, C43): the DP burns the starting point's burn (`carParams.fuelBurnKgPerLap`, from
-// `shared/fuel-burn.ts`), not its own `fuel ÷ laps left` (`state.ts`'s fuel by lap).
+// SP4.3c Task 15 (O15, C43): the DP burns the race model's burn (`burn.kgPerLap`, from `shared/fuel-burn.ts`), not its
+// own `fuel ÷ laps left` (`state.ts`'s fuel by lap).
 describe('strategy-dp: the fuel burn (SP4.3c Task 15, O15)', () => {
   const MS_PER_KG = 100;
-  const fuelled = (fuelBurnKgPerLap: number) =>
-    dpInput({ totalLaps: 25, fromLap: 1, lap: { ...LAP, fuelMsPerKg: MS_PER_KG }, car: { degMsPerLap: 0, fuelKg: 30, fuelBurnKgPerLap }, sets: NO_SETS });
+  const fuelled = (burnKgPerLap: number) =>
+    dpInput({ totalLaps: 25, fromLap: 1, lap: { ...LAP, fuelMsPerKg: MS_PER_KG }, car: { degMsPerLap: 0, fuelKg: 30, burnKgPerLap }, sets: NO_SETS });
 
   it('a car burning 1.8 kg/lap with 30 kg left plans 16 laps of fuel: 16 full burns, 1.2 kg on lap 17, empty after', () => {
     const r = solveDp(fuelled(1.8));

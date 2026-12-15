@@ -9,9 +9,9 @@
 // - "On the grid" is the race's view at the leader's first frame (`frameOf(race, 1, 0)`; Task 7: the starting point
 //   builds on the race's grid before the leader's lap 2) with its open `session-phase-race` span recast as `grid` (or
 //   `formation`); the builder opens `startLights` at once. This file's grid rows need Task 7 merged.
-// - On the grid no car has a race lap, so its pace is `weekend-pace`'s (C3: without one the start is unknown; ruling
-//   R28): the grid view carries an earlier qualifying session of the weekend (`view.basis`, C62), every race car
-//   matched by its team and race number and holding valid qualifying laps.
+// - On the grid no car has a race lap: the grid view carries an earlier qualifying session of the weekend
+//   (`view.basis`, C62), every race car matched by its team and race number and holding valid qualifying laps. (Task Y:
+//   `weekend-pace`, which took the grid pace from them, is gone; the race model's lap values are the pace.)
 // - "On racing" is the view at the leader's lap 3 as `slots.test.ts` takes it (its span `racing`).
 // - The fitted compound of our car is its fitted set's visual compound (`tyre-model`'s `fittedCompound`, R22): the
 //   first set of the view's sets (`fittedIdx` 0). "Played with the fitted compound": the slot's candidate starts on the
@@ -54,7 +54,7 @@ function inPhase(view: EngineView, kind: 'grid' | 'formation'): EngineView {
   return { ...view, situation: { ...view.situation, byMachine } as EngineView['situation'] };
 }
 
-/** A qualifying lap of car `car` (valid, on softs, a qualifying fuel load), as `weekend-pace`'s tests build them. */
+/** A qualifying lap of car `car` (valid, on softs, a qualifying fuel load). */
 const qualiLap = (car: CarId, lapNumber: number, lapTimeMs: number): LapRecord =>
   lap({ carId: car, lapNumber, lapTimeMs, completedAt: lapNumber * 100_000 + car * 1_000, actualCompound: 'C4', visualCompound: 'soft', fuelAtStartKg: { known: true, value: 10, at: lapNumber * 100_000 }, valid: { lap: true, sectors: [true, true, true] } });
 

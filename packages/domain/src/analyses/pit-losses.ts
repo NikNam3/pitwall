@@ -9,17 +9,12 @@ import type { Ms } from '../units.ts';
 export type PitCondition = PitStopRecord['flag'];
 
 /**
- * The pit loss of one condition: the blend of the session's stops and the prior (spec 4.3), the median stationary time
- * of the session's stops, how many stops of the session it rests on, and its source with the blend's parts.
- */
-/**
- * `inLapShare`: the share of the loss paid on the in-lap, this session's stops blended with the prior (SP4.3b Task 11c);
- * from the simulator switch (review N9, R87, B17) the stop cost's share for the player car's driver role.
- * `laneMs`, `stationaryMeanMs`: the stop cost's lane loss and its stationary mixture's mean for the player car's driver
- * role (`stop-cost`, simulator switch Task F); optional until `pit-losses` fills them, `lossMs` goes in Task Y.
+ * The stop of one condition for the player car's driver role (`stop-cost`, simulator switch Task F; review N9, R87, B17):
+ * `laneMs` its lane loss, `inLapShare` the share of the lane loss paid on the in-lap, `stationaryMeanMs` its stationary
+ * mixture's mean, `source` the lane value's; and the session's observations: the median stationary time of its stops,
+ * how many stops of the session counted.
  */
 export type PitLossEstimate = {
-  lossMs: Known<Ms>;
   laneMs?: Known<Ms>;
   inLapShare: Known<number>;
   stationaryMeanMs?: Known<Ms>;

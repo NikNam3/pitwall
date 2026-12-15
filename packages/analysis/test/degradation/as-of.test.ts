@@ -23,8 +23,8 @@ const PARAMS: GeneratorParams = {
   sc: { fromLap: 8, toLap: 9 },
 };
 
-/** The fixed lists of the projection (log/log.ts `FACT_LISTS`). */
-const LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock'] as const;
+/** The fixed lists of the projection the generator records (log/log.ts `FACT_LISTS`; `weather` since Task Y). */
+const LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock', 'weather'] as const;
 
 /**
  * The race's final projection with its append frames (`appendedAt`, keyed like the log's), as the engine keeps it: each

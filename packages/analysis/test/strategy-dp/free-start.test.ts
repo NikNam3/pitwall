@@ -19,7 +19,7 @@ const pmfArb = fc.array(fc.integer({ min: 1, max: 10 }), { minLength: 1, maxLeng
 });
 
 /** A lap model with the compound offsets, fuel, convex and cold terms drawn (the brute-force harness's, ported). */
-const lapModelArb: fc.Arbitrary<LapSpec> = fc
+const lapSpecArb: fc.Arbitrary<LapSpec> = fc
   .record({
     offsets: fc.tuple(fc.integer({ min: -500, max: 800 }), fc.integer({ min: -500, max: 800 }), fc.integer({ min: -500, max: 800 })),
     fuelMsPerKg: fc.integer({ min: 0, max: 40 }),
@@ -53,7 +53,7 @@ const worldArb = fc.record({
 const freeStartArb: fc.Arbitrary<DpInput> = fc
   .record({
     laps: fc.integer({ min: 2, max: 10 }),
-    lap: lapModelArb,
+    lap: lapSpecArb,
     compound: dryArb,
     tyreAge: fc.integer({ min: 0, max: 10 }),
     rates: fc.tuple(scaled(0, 40, 10), scaled(0, 40, 10), scaled(0, 40, 10)),

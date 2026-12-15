@@ -1,5 +1,5 @@
-// `pit-loss` (spec 4.3, 4.4): the scheduled run of its as-of form (`as-of.ts`, spec 6.1) at the current frame. A quick
-// calculator (C31): no accumulator holds priors.
+// `pit-loss` (spec 4.3): the scheduled run of its as-of form (`as-of.ts`, spec 6.1) at the current frame. A quick
+// calculator (C31).
 import { asOfNow, type QuickCalculator } from '@pitwall/engine/readers';
 import { pitLossAsOf } from './as-of.ts';
 import { PIT_LOSS, type PitLossOutput } from './index.ts';

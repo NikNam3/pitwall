@@ -166,7 +166,7 @@ export type CarSpec = {
   /** Per compound the corner shares a set of it wears with (R90); every corner 1 for the rest. */
   cornerShare?: Partial<Record<NoiseCompound, Corners<number>>>;
   /** kg per lap (the model's burn); by default the fuel over the laps left. */
-  fuelBurnKgPerLap?: number;
+  burnKgPerLap?: number;
   /** The car's driver role; `ai` by default. */
   role?: 'ai' | 'human';
   /** Its role's stop-level mixture (R87) under every condition; one level at `STATIONARY_MS` by default. */
@@ -267,7 +267,7 @@ function carModelOf(spec: DpSpec, lapSpec: LapSpec, n: number): CarModel {
     slot: c.slot ?? null,
     wear,
     cornerShare: Object.fromEntries(NOISE_COMPOUNDS.map((k) => [k, { ...(c.cornerShare?.[k] ?? EVEN) }])) as CarModel['cornerShare'],
-    burn: { kgPerLap: c.fuelBurnKgPerLap ?? (c.fuelKg ?? 0) / n, scFactor: n2.sc.fuelFactor, vscFactor: n2.vsc.fuelFactor },
+    burn: { kgPerLap: c.burnKgPerLap ?? (c.fuelKg ?? 0) / n, scFactor: n2.sc.fuelFactor, vscFactor: n2.vsc.fuelFactor },
     imperfection: { scale: 0, shape: 1, meanMs: 0, bigRatePerLap: 0, bigSizeMs: 0, retireRatePerLap: 0, ...c.imperfection },
     racecraft: 0,
     stop: { green: stopIn('green'), vsc: stopIn('vsc'), sc: stopIn('sc') },

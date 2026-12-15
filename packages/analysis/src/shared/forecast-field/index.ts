@@ -30,7 +30,6 @@ import {
   type TyreModelCar,
   type TyreModelOutput,
   type UnknownReason,
-  type WeekendPace,
 } from '@pitwall/domain';
 import { projectionAsOf, runAsOf, type AsOfUnit, type AsOfView, type CalculatorId, type DeepReadonly } from '@pitwall/engine/readers';
 import { degradationAsOf, degradationCalculator } from '../../degradation/calculator.ts';
@@ -39,10 +38,8 @@ import { fuelResolver } from '../../degradation/stint-fit.ts';
 import { driverNoiseCalculator } from '../../driver-noise/calculator.ts';
 import { GAPS, type GapsOutput } from '../../gaps/index.ts';
 import { DRIVER_NOISE, driverNoiseAsOf } from '../../driver-noise/index.ts';
-import { classifyLap, LAP_CLASSES_CONFIG } from '../../lap-classes/index.ts';
+import { LAP_CLASSES_CONFIG } from '../../lap-classes/index.ts';
 import { PER_LAP_RATE_CONFIG } from '../../per-lap-rate/index.ts';
-import { pitLossCalculator } from '../../pit-loss/calculator.ts';
-import { inLapSharePrior, PIT_LOSS, PIT_LOSS_CONFIG, pitLossAsOf, type PitLossOutput } from '../../pit-loss/index.ts';
 import { raceInteractionCalculator } from '../../race-interaction/calculator.ts';
 import { RACE_INTERACTION_CONFIG } from '../../race-interaction/config.ts';
 import { RACE_INTERACTION, raceInteractionAsOf } from '../../race-interaction/index.ts';
@@ -56,10 +53,9 @@ import { tyreModelAsOf, tyreModelCalculator } from '../../tyre-model/calculator.
 import { TYRE_MODEL_CONFIG } from '../../tyre-model/config.ts';
 import { cornerShareOf, raceUsableLifeOf } from '../../tyre-model/from-profiles.ts';
 import { TYRE_MODEL } from '../../tyre-model/id.ts';
-import { WEEKEND_PACE, weekendPaceAsOf, weekendPaceCalculator } from '../../weekend-pace/index.ts';
 import { carId, IMPORTED, ourCars, type ModelContext, type ModelRoles, type PointValues, type RaceModel, type TrackHazard } from '@pitwall/domain';
 import { configOf as interactionConfigOf, defaultCurve } from '../../race-interaction/bands.ts';
-import { hasCompoundValues, startLapOf } from '../../race-forecast/index.ts';
+import { hasCompoundValues } from '../../race-forecast/index.ts';
 import { chainedInput } from '../chained-draw/index.ts';
 import { configOf } from '../config-of.ts';
 import { burnPerLapKg, planBurnKgPerLap } from '../fuel-burn.ts';
@@ -69,26 +65,22 @@ import { gridSlotsOf } from '../neutralised.ts';
 import { lapsToLimitFrom, raceModelOf } from '../race-model/index.ts';
 import { REFINED_AS_OF } from '../refine/as-of.ts';
 import { FORECAST_FIELD_CONFIG } from './config.ts';
-import { lapModelParams } from './lap-model-params.ts';
 import { distanceAsOf, distanceOf, leaderTimeAt, leaderTimes, newestCrossings, orderOf } from './placement.ts';
 import { wetParamsOf } from './wet-params.ts';
 import { lobbyFactorAt } from '../../race-hazard/lobby.ts';
 import { stretchEndFractionOf } from '../../stop-cost/whole-stop.ts';
 
 export * from './config.ts';
-export { lapModelParams } from './lap-model-params.ts';
 
 /**
  * The units whose as-of forms the starting point reads, as `runAsOf` runs them (in their reads' order): the refined and
  * round calculators the race model reads (`REFINED_AS_OF`, simulator switch Task Q; review B3), then the observation
- * units: degradation, weekend-pace, pit-loss, track-wetness, tyre-model, tyre-life, driver-noise, rival-stops,
- * race-interaction (DRS and `minGapMs`).
+ * units: degradation (the field's stand-in lap), track-wetness, tyre-model, tyre-life, driver-noise (the driver),
+ * rival-stops, race-interaction (DRS and `minGapMs`).
  */
 export const FORECAST_UNITS: readonly AsOfUnit[] = [
   ...REFINED_AS_OF,
   { id: DEGRADATION, reads: degradationCalculator.reads, asOf: degradationAsOf },
-  { id: WEEKEND_PACE, reads: weekendPaceCalculator.reads, asOf: weekendPaceAsOf },
-  { id: PIT_LOSS, reads: pitLossCalculator.reads, asOf: pitLossAsOf },
   { id: TRACK_WETNESS, reads: trackWetnessCalculator.reads, asOf: trackWetnessAsOf },
   { id: TYRE_MODEL, reads: tyreModelCalculator.reads, asOf: tyreModelAsOf },
   { id: TYRE_LIFE, reads: tyreLifeCalculator.reads, asOf: tyreLifeAsOf },
@@ -211,6 +203,20 @@ function modelWearOf(model: DeepReadonly<RaceModel>, k: number, compound: NoiseC
 }
 
 /**
+ * Car `k`'s base lap T in `model` (`LapValues.baseMs`, the same on every compound of the car), 0 where the model holds no
+ * lap of it: the lap time the forecast's samples are mapped onto laps with (`weatherOf`, unknown at 0, C3).
+ */
+function baseLapMsOf(model: DeepReadonly<RaceModel>, k: number): number {
+  const car = model.cars[k];
+  if (car === null || car === undefined) return 0;
+  for (const c of NOISE_COMPOUNDS) {
+    const lap = car.lap[c];
+    if (lap !== null) return lap.baseMs;
+  }
+  return 0;
+}
+
+/**
  * Why a running car's model cannot read its compound now, `null` where it can (C3): without its model
  * `insufficientData`; without the values of its known compound (no tyre role names it yet) `notReceived` (the user's
  * ruling 2026-12-12). A drawn or free compound is the draw's or the policy's: its values are checked where a job needs
@@ -225,11 +231,11 @@ function unmodelled(model: DeepReadonly<RaceModel>, k: number, compound: NoiseCo
 
 /**
  * The starting point at `view`'s frame from the units' `outputs`. Each car is placed by its newest crossing and the
- * time since at its current pace. A live build (`gaps`' output among `outputs`, SP4.3c Task 13, O10) takes the order
+ * time since at its newest lap's time. A live build (`gaps`' output among `outputs`, SP4.3c Task 13, O10) takes the order
  * and the gaps at the last common crossing from `gaps` and carries each gap forward to the view's time; an as-of build
  * extrapolates both from the crossings. Before the leader's lap 2 the grid start (`buildGridStart`, SP4.3d2 Task 7)
- * with the race's order, each car's fitted compound (`tyre-model`'s; unknown: drawn), nothing free. A car without a
- * green race lap of its own takes `weekend-pace`'s pace where it knows one (call 9). `notApplicable` outside the race.
+ * with the race's order, each car's fitted compound (`tyre-model`'s; unknown: drawn), nothing free. Each car's laps are
+ * the race model's (simulator switch). `notApplicable` outside the race.
  */
 export function buildStartingPoint(view: AsOfView, outputs: ReadonlyMap<CalculatorId, unknown>): Known<StartingPoint> {
   if (view.situation.weekendPhase.kind !== 'race') return unknown('notApplicable');
@@ -272,14 +278,9 @@ export function buildStartingPoint(view: AsOfView, outputs: ReadonlyMap<Calculat
   const noise = outputs.get(DRIVER_NOISE) as DeepReadonly<DriverNoise> | undefined;
   const stops = (outputs.get(RIVAL_STOPS) as DeepReadonly<RivalStops> | undefined) ?? {};
   const wetness = outputs.get(TRACK_WETNESS) as DeepReadonly<TrackWetness> | undefined;
-  const pitLoss = outputs.get(PIT_LOSS) as DeepReadonly<PitLossOutput> | undefined;
   const interaction = outputs.get(RACE_INTERACTION) as RaceInteraction | undefined;
-  const weekendPace = outputs.get(WEEKEND_PACE) as DeepReadonly<WeekendPace> | undefined;
   if (noise === undefined || interaction === undefined) return unknown('insufficientData');
-  const lapModel = lapModelParams(view, outputs);
   const need = new Needs();
-  const lapsByCar = byCar(laps, cars);
-  const lapClasses = configOf(LAP_CLASSES_CONFIG, view);
 
   // a realism-hidden fuel load: degradation's rule (our car's at the same lap, C43)
   const player = fixed.playerCar;
@@ -299,12 +300,11 @@ export function buildStartingPoint(view: AsOfView, outputs: ReadonlyMap<Calculat
   if (!parts.known) return parts;
   const race = parts.value;
   // a start inside the race (the grid start: `buildGridStart`)
-  const sp: StartingPoint = { ...allocated(view, { lap: leaderNewest.lap, lapsTotal, cars, order, retired, interaction, lapModel, wetness, pitLoss, need, start: null }), ...race };
+  const sp: StartingPoint = { ...allocated(view, { lap: leaderNewest.lap, lapsTotal, cars, order, retired, interaction, wetness, start: null }), ...race };
   // the declared stand-ins (C3, final review F4): an unknown compound's, an unknown driver's; a car without a lap takes
-  // degradation's field stand-in (SP4.3c Task 13, R47, C43: which car's lap stands in is degradation's): its pace, and
-  // the compound, tyre age and lap record of the car it names (`fromCarId`)
+  // degradation's field stand-in (SP4.3c Task 13, R47, C43: which car's lap stands in is degradation's): the compound,
+  // tyre age and lap record of the car it names (`fromCarId`)
   const unknownCompound = unknownCompoundOf(config);
-  const stintsBy = degradation?.stints ?? {};
   const standIn = degradation?.standIn.known === true ? degradation.standIn.value : undefined;
   const standInLap: LapRecord | undefined = standIn === undefined ? undefined : newestLap[standIn.fromCarId];
 
@@ -343,35 +343,12 @@ export function buildStartingPoint(view: AsOfView, outputs: ReadonlyMap<Calculat
     const w = lap.wearAtEndPct;
     const worstRate = modelWear === undefined ? rate : modelWear.ratePct * modelWear.worst;
     sp.wearPct[k] = stopped ? 0 : own !== undefined && w.fl.known && w.fr.known && w.rl.known && w.rr.known ? Math.max(w.fl.value, w.fr.value, w.rl.value, w.rr.value) : tyreAge * worstRate;
-    // pace on the reference compound (the lap model adds the compound's offset): `degradation`'s base pace alone (O2,
-    // SP4.3c Task 13: its fit or its newest lap; for a car without a lap the field's stand-in); a running car without
-    // one makes the build unknown (C3), a retired car is not run
-    const stints = stintsBy[id] ?? [];
-    const paced = [...stints].reverse().find((s) => s.basePaceMs.known);
-    let fuelIncluded = false;
-    // a car without a green race lap of its own (call 9): `weekend-pace`'s pace where it knows one (fuel-free, on the
-    // reference compound), else the rules below as before
-    const early = weekendPace?.[id];
-    if (early?.known === true && !(lapsByCar[k] ?? []).some((l) => classifyLap(l, { isRace: true, ...lapClasses }).forBands)) {
-      sp.paceMs[k] = early.value.paceMs;
-      sp.paceSdMs[k] = early.value.sdMs;
-    } else if (paced !== undefined && paced.basePaceMs.known) {
-      sp.paceMs[k] = paced.basePaceMs.value - offsetOf(lapModel.compoundOffsetMs, paced.visual);
-      sp.paceSdMs[k] = paced.cov.known ? Math.sqrt(Math.max(0, paced.cov.value[0][0])) : config.fallbackPaceSdMs;
-      fuelIncluded = paced.fuelIncluded;
-    } else if (own === undefined && standIn !== undefined) {
-      sp.paceMs[k] = standIn.basePaceMs - offsetOf(lapModel.compoundOffsetMs, standIn.compound);
-      sp.paceSdMs[k] = config.fallbackPaceSdMs;
-      fuelIncluded = standIn.fuelIncluded;
-    } else if (retired[k] === 0) need.of(unknown('insufficientData'));
-    // fuel at the end of the lap: as the fuel at the start of the next (degradation's rule for a hidden load); a base
-    // pace that holds the car's fuel (`fuelIncluded`, B9) gets no fuel term on top: the lap model's fuel is 0
-    if (fuelIncluded) sp.fuelKg[k] = 0;
-    else sp.fuelKg[k] = own === undefined ? need.of(fuelOf(lap)) : need.of(fuelOf({ ...own, lapNumber: own.lapNumber + 1, fuelAtStartKg: own.fuelAtEndKg }));
+    // fuel at the end of the lap: as the fuel at the start of the next (degradation's rule for a hidden load, C43); an
+    // unknown fuel makes the build unknown (C3)
+    sp.fuelKg[k] = own === undefined ? need.of(fuelOf(lap)) : need.of(fuelOf({ ...own, lapNumber: own.lapNumber + 1, fuelAtStartKg: own.fuelAtEndKg }));
     // the fitted set's laps to the limit (the one owner, `lapsToLimitFrom` on the race model, from the wear now, review
     // B8; floored; at or past it 0); −1 while unknown
     sp.fittedLapsToLimit[k] = fittedLapsOf(race, k, compound, sp.wearPct[k] ?? 0);
-    noiseInto(sp, k, carNoise, noise, need);
     stopInto(sp, k, stops[id], stops[id]?.window.known === true ? stops[id].window.value : undefined, config.assumeOwesStop);
 
     lapMs[k] = lap.lapTimeMs;
@@ -396,13 +373,6 @@ export function buildStartingPoint(view: AsOfView, outputs: ReadonlyMap<Calculat
       // gap now as the crossings extrapolate it less the gap at the car's newest crossing
       sp.gapMs[k] = own + (t === undefined || tc === undefined ? 0 : at - t - (c.at - tc));
     } else sp.gapMs[k] = t === undefined ? 0 : Math.max(0, at - t);
-  }
-
-  // the burn the simulators use (O15): the car's measured burn, else its fuel over its whole laps left from where it
-  // starts (a whole count: the as-of and the live builds differ only in lap fraction and gap)
-  const burnOptions = { lapClasses, rate: configOf(PER_LAP_RATE_CONFIG, view) };
-  for (let k = 0; k < cars; k++) {
-    sp.fuelBurnKgPerLap[k] = planBurnKgPerLap(burnPerLapKg(lapsByCar[k] ?? [], burnOptions), sp.fuelKg[k] ?? 0, lapsTotal - startLapOf(sp, k) + 1);
   }
 
   sp.sets = setsOf(view, tyreModel, cars);
@@ -431,13 +401,13 @@ const START_COMPOUNDS = ['soft', 'medium', 'hard'] as const satisfies readonly N
 
 /**
  * The race's starting point on the grid (SP4.3d2 Task 7, spec §7.2; the one builder, C50): lap 1, the cars in `grid`'s
- * order, each `gridGapMsPerPlace` per place behind the leader, at the line; every car on a fresh set with the fuel for
+ * order, every car at gap 0 (the slot acts through lap 1's start term, R92); every car on a fresh set with the fuel for
  * the race's laps at the shared burn (`planBurnKgPerLap`, C43: its measured burn, else our car's, else degradation's
  * fallback); a `'free'` car's start compound its policy's (`start.freeCompound`), an unknown one's drawn from
  * `start.odds` (the config's `rivalStartOdds*` restricted to the compounds it has a fresh set of where `tyre-model`
- * shows its sets, each with `rival-stops`' `byStartCompound` window); each car's pace from `weekend-pace` (C43), else
- * degradation's stand-in, else the build is `unknown('insufficientData')` (C3); the weather the race's forecast
- * (qualifying's `nextForecast`, the race's own on its grid) mapped onto laps by the grid leader's pace.
+ * shows its sets, each with `rival-stops`' `byStartCompound` window); each car's laps the race model's; the weather the
+ * race's forecast (qualifying's `nextForecast`, the race's own on its grid) mapped onto laps by the grid leader's base lap
+ * (the race model's T).
  */
 export function buildGridStart(view: AsOfView, outputs: ReadonlyMap<CalculatorId, unknown>, opts: GridStartOptions): Known<StartingPoint> {
   const lapsTotal = opts.laps;
@@ -446,10 +416,8 @@ export function buildGridStart(view: AsOfView, outputs: ReadonlyMap<CalculatorId
   const noise = outputs.get(DRIVER_NOISE) as DeepReadonly<DriverNoise> | undefined;
   const interaction = outputs.get(RACE_INTERACTION) as RaceInteraction | undefined;
   if (noise === undefined || interaction === undefined) return unknown('insufficientData');
-  const degradation = outputs.get(DEGRADATION) as DeepReadonly<DegradationOutput> | undefined;
   const stops = (outputs.get(RIVAL_STOPS) as DeepReadonly<RivalStops> | undefined) ?? {};
   const tyreModel = (outputs.get(TYRE_MODEL) as DeepReadonly<TyreModelOutput> | undefined) ?? {};
-  const pace = (outputs.get(WEEKEND_PACE) as DeepReadonly<WeekendPace> | undefined) ?? {};
 
   // the session's slots (car-status's, C17) and the grid's; a slot not on the grid is not run
   let cars = 0;
@@ -465,7 +433,6 @@ export function buildGridStart(view: AsOfView, outputs: ReadonlyMap<CalculatorId
   if (!parts.known) return parts;
   const race = parts.value;
   const need = new Needs();
-  const lapModel = lapModelParams(view, outputs);
   const freeCompound = new Uint8Array(cars);
   const odds: (StartOption[] | null)[] = Array.from({ length: cars }, () => null);
   const sp: StartingPoint = {
@@ -476,17 +443,13 @@ export function buildGridStart(view: AsOfView, outputs: ReadonlyMap<CalculatorId
       order,
       retired,
       interaction,
-      lapModel,
       wetness: outputs.get(TRACK_WETNESS) as DeepReadonly<TrackWetness> | undefined,
-      pitLoss: outputs.get(PIT_LOSS) as DeepReadonly<PitLossOutput> | undefined,
-      need,
       start: { freeCompound, odds },
     }),
     ...race,
   };
 
   const unknownCompound = unknownCompoundOf(config);
-  const standIn = degradation?.standIn.known === true ? degradation.standIn.value : undefined;
   const degConfig = configOf(DEGRADATION_CONFIG, view);
   // the fuel: the car's measured burn, else our car's (degradation's rule for a hidden load, C43), else the fallback
   const burnOptions = { lapClasses: configOf(LAP_CLASSES_CONFIG, view), rate: configOf(PER_LAP_RATE_CONFIG, view) };
@@ -519,27 +482,11 @@ export function buildGridStart(view: AsOfView, outputs: ReadonlyMap<CalculatorId
     const driver = carNoise?.driver ?? 'unknown';
     sp.human[k] = isHumanDriver(driver === 'unknown' ? undefined : driver, config.unknownDriverIsHuman) ? 1 : 0;
 
-    // pace on the reference compound, fuel-free: weekend-pace's (C43), else degradation's field stand-in (C3)
-    const own = pace[id];
-    let fuelIncluded = false;
-    if (own?.known === true) {
-      sp.paceMs[k] = own.value.paceMs;
-      sp.paceSdMs[k] = own.value.sdMs;
-    } else if (standIn !== undefined) {
-      sp.paceMs[k] = standIn.basePaceMs - offsetOf(lapModel.compoundOffsetMs, standIn.compound);
-      sp.paceSdMs[k] = config.fallbackPaceSdMs;
-      fuelIncluded = standIn.fuelIncluded;
-    } else need.of(unknown('insufficientData'));
-
     const measured = burnPerLapKg(lapsByCar[k] ?? [], burnOptions);
-    const burn = planBurnKgPerLap(measured.known ? measured : ourBurn, lapsTotal * degConfig.fallbackBurnKgPerLap, lapsTotal);
-    sp.fuelBurnKgPerLap[k] = burn;
-    // a base pace that holds the car's fuel (`fuelIncluded`, B9) gets no fuel term on top
-    sp.fuelKg[k] = fuelIncluded ? 0 : lapsTotal * burn;
+    sp.fuelKg[k] = lapsTotal * planBurnKgPerLap(measured.known ? measured : ourBurn, lapsTotal * degConfig.fallbackBurnKgPerLap, lapsTotal);
 
     // a fresh set: age 0, no wear, the compound's laps to the limit
     sp.fittedLapsToLimit[k] = fitted !== 'free' && fitted.known ? fittedLapsOf(race, k, NOISE_COMPOUNDS[sp.compound[k] as number] as NoiseCompound, 0) : -1;
-    noiseInto(sp, k, carNoise, noise, need);
     stopInto(sp, k, stop, windowOn(stop, fitted !== 'free' && fitted.known ? compound : undefined), config.assumeOwesStop);
   });
   for (let k = 0; k < cars; k++) if (retired[k] === 1) sp.compound[k] = NOISE_COMPOUNDS.indexOf(unknownCompound);
@@ -550,7 +497,7 @@ export function buildGridStart(view: AsOfView, outputs: ReadonlyMap<CalculatorId
   // the race's forecast: in qualifying the next session's samples (spec §7.3), on the race's grid its own
   const w = view.fixed.weatherNow;
   const samples = view.situation.weekendPhase.kind === 'race' ? w?.forecast : w?.nextForecast;
-  sp.weather = weatherOf(samples, w?.forecastAccuracy, view.at, 1, lapsTotal, 0, sp.paceMs[opts.grid[0] as number] ?? 0);
+  sp.weather = weatherOf(samples, w?.forecastAccuracy, view.at, 1, lapsTotal, 0, baseLapMsOf(race.model, opts.grid[0] as number));
   return known(sp, view.at);
 }
 
@@ -595,16 +542,14 @@ function unknownCompoundOf(config: (typeof FORECAST_FIELD_CONFIG)['defaults']): 
 }
 
 /** The parts of a starting point its builder decides; `allocated` fills the rest with zeros and the shared terms. */
-type Frame = Pick<StartingPoint, 'lap' | 'lapsTotal' | 'cars' | 'order' | 'retired' | 'interaction' | 'lapModel' | 'start'> & {
+type Frame = Pick<StartingPoint, 'lap' | 'lapsTotal' | 'cars' | 'order' | 'retired' | 'interaction' | 'start'> & {
   wetness: DeepReadonly<TrackWetness> | undefined;
-  pitLoss: DeepReadonly<PitLossOutput> | undefined;
-  need: Needs;
 };
 
 /**
  * A starting point of `f.cars` cars, every per-car term 0 (no limit known: −1; no odds or switch: null) for its builder
- * to fill; the wetness (track-wetness's), the track (`trackOf`, its missing terms through `f.need`), the one DRS rule
- * (race-interaction's, F7); the weather unknown until the cars are placed (`weatherOf`).
+ * to fill; the wetness (track-wetness's), the track (`trackOf`), the one DRS rule (race-interaction's, F7); the weather
+ * unknown until the cars are placed (`weatherOf`).
  */
 function allocated(view: AsOfView, f: Frame): StartingPoint {
   const { cars } = f;
@@ -624,16 +569,6 @@ function allocated(view: AsOfView, f: Frame): StartingPoint {
     tyreAge: new Int16Array(cars),
     wearPct: f64(),
     fuelKg: f64(),
-    fuelBurnKgPerLap: f64(),
-    paceMs: f64(),
-    paceSdMs: f64(),
-    sigmaMs: f64(),
-    rho: f64(),
-    mistakeRate: f64(),
-    mistakeMedianMs: f64(),
-    mistakeSigmaLog: f64(),
-    bigEventRate: f64(),
-    retireRate: f64(),
     stopLow: new Int16Array(cars),
     stopMid: new Int16Array(cars),
     stopHigh: new Int16Array(cars),
@@ -644,10 +579,9 @@ function allocated(view: AsOfView, f: Frame): StartingPoint {
     sets: {},
     wetness: wetnessOf(f.wetness, config.priorWetnessSdMs),
     weather: unknown('notReceived'),
-    track: trackOf(view, f.pitLoss, f.need, inLapSharePrior(view.track, configOf(PIT_LOSS_CONFIG, view).inLapShare)),
+    track: trackOf(view),
     drs: { rangeMs: drsConfig.drsRangeMs, fromLap: drsConfig.drsFromLap },
     interaction: f.interaction,
-    lapModel: f.lapModel,
     start: f.start,
   };
 }
@@ -667,20 +601,6 @@ function byCar(laps: readonly LapRecord[], cars: number): LapRecord[][] {
 function fittedLapsOf(race: ModelParts, k: number, compound: NoiseCompound, wearPct: number): number {
   const laps = lapsToLimitFrom(race.model, race.context, k, compound, wearPct);
   return Number.isFinite(laps) ? Math.max(0, Math.floor(laps)) : -1;
-}
-
-/** Car `k`'s driver terms from `driver-noise` (the AI field's where the car's own is unknown). */
-function noiseInto(sp: StartingPoint, k: number, carNoise: DeepReadonly<CarNoise> | undefined, noise: DeepReadonly<DriverNoise>, need: Needs): void {
-  sp.sigmaMs[k] = need.of(carNoise?.sigmaMs);
-  sp.rho[k] = need.of(carNoise?.rho);
-  sp.mistakeRate[k] = need.of(carNoise?.mistakeRatePerLap, noise.aiField.mistakeRatePerLap.known ? noise.aiField.mistakeRatePerLap.value : undefined);
-  const size = carNoise?.mistakeSize;
-  if (size?.known === true) {
-    sp.mistakeMedianMs[k] = size.value.medianMs;
-    sp.mistakeSigmaLog[k] = size.value.sigmaLog;
-  } else need.of(size === undefined ? undefined : unknown(size.reason));
-  sp.bigEventRate[k] = need.of(carNoise?.bigEventRatePerLap, noise.aiField.bigEventRatePerLap.known ? noise.aiField.bigEventRatePerLap.value : undefined);
-  sp.retireRate[k] = need.of(carNoise?.retireRatePerLap, noise.aiField.retireRatePerLap.known ? noise.aiField.retireRatePerLap.value : undefined);
 }
 
 /** A stop window as the starting point holds it. */
@@ -770,32 +690,18 @@ function gapsAtCrossing(gaps: DeepReadonly<GapsOutput>, leaderLapMs: number): Ma
   return out;
 }
 
-/** An offset of the lap model for a stint's visual compound (0 for one it does not tell apart). */
-const offsetOf = (offsets: Record<NoiseCompound, number>, visual: string): number => (isNoiseCompound(visual) ? offsets[visual] : 0);
-
 /** The track's wetness (track-wetness's state); without a known state, the declared prior: dry with `priorSdMs` (C3, ruling R40). */
 function wetnessOf(wetness: DeepReadonly<TrackWetness> | undefined, priorSdMs: number): StartingPoint['wetness'] {
   const state = wetness?.state;
   return state?.known === true ? { wetnessMs: state.value.wetnessMs, sdMs: state.value.sdMs, wet: wetness?.wet.known === true && wetness.wet.value } : { wetnessMs: 0, sdMs: priorSdMs, wet: false };
 }
 
-/**
- * The track: braking zones (their starts) and DRS zones from the track file, the pit loss per condition from pit-loss
- * (else the track file's default), and the in-lap's share of it: pit-loss's green share (SP4.3b Task 11c; a neutralised
- * stop is scored with its own loss, split by green's share), else pit-loss's prior `priorShare` (the track file's share,
- * else pit-loss's config's: `inLapSharePrior`, SP4.3b Task 26).
- */
-function trackOf(view: AsOfView, pitLoss: DeepReadonly<PitLossOutput> | undefined, need: Needs, priorShare: number): StartingPoint['track'] {
-  const inLapShare = need.of(pitLoss?.conditions.green.inLapShare, priorShare);
+/** The track: braking zones (their starts) and DRS zones from the track file. A stop's cost is the race model's (`stop-cost`, C43). */
+function trackOf(view: AsOfView): StartingPoint['track'] {
   const track = view.track.known ? view.track.value : undefined;
   const braking = track?.brakingZones.known === true ? track.brakingZones.value.map((z) => z.start) : [];
   const drs: DrsZone[] = track?.drsZones.known === true ? track.drsZones.value.map((z) => ({ detection: z.detection, start: z.start, end: z.end })) : [];
-  const lossOf = (c: 'green' | 'vsc' | 'sc'): number => {
-    const own = pitLoss?.conditions[c].lossMs;
-    const fallback = track?.defaults.pitLossMs[c];
-    return need.of(own, fallback?.known === true ? fallback.value.value : undefined);
-  };
-  return { brakingZones: Float64Array.from(braking), drsZones: drs, pitLossMs: { green: lossOf('green'), vsc: lossOf('vsc'), sc: lossOf('sc'), inLapShare } };
+  return { brakingZones: Float64Array.from(braking), drsZones: drs };
 }
 
 /** Our cars' sets left (the shared `ourCars` rule, C43): `tyre-model`'s used sets, where it knows them. */

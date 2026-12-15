@@ -17,11 +17,12 @@ const HUMANS = [6, 7];
 /** The car each row changes: competing, not the leader. */
 const CAR = carId(4);
 
-/** forecast-field's config keys before the fix (R40's set included): a stand-in declared by the fix is a key beyond these. */
+/**
+ * forecast-field's config keys before the fix (R40's set included) that it still declares: a stand-in declared by the
+ * fix is a key beyond these (the keys the simulator switch deleted, Task Y, are left out: no longer declared).
+ */
 const KEYS_BEFORE = [
-  'placementToleranceMs', 'fallbackPaceSdMs', 'minWearRatePctPerLap', 'compoundOffsetPriorSdMs', 'defaultSoftOffsetMs', 'defaultHardOffsetMs',
-  'interOffsetMs', 'wetOffsetMs', 'convexFromPct', 'convexMsPerPct2', 'coldTyreLap1Ms', 'coldTyreLap2Ms', 'coldTyreWetFactor', 'scPaceFactor',
-  'scWearFactor', 'scFuelFactor', 'vscPaceFactor', 'vscWearFactor', 'vscFuelFactor', 'slickMsPerWetnessMs', 'interMsPerWetnessMs',
+  'placementToleranceMs', 'defaultSoftOffsetMs', 'defaultHardOffsetMs', 'interOffsetMs', 'wetOffsetMs', 'interMsPerWetnessMs',
   'wetMsPerWetnessMs', 'priorWetnessSdMs', 'assumeOwesStop',
 ];
 const DEFAULTS = FORECAST_FIELD_CONFIG.defaults as Record<string, number | string | boolean>;

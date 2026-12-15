@@ -18,12 +18,13 @@ import {
   type SessionTime,
   type Span,
   type StintRecord,
+  type WeatherRecord,
 } from '../../packages/domain/src/index.ts';
 import { ALL_CHANGE_TAGS, projectionLengths, type EngineView, type LogLengths, type Projection } from '../../packages/engine/src/index.ts';
 import { carState, engineView, lap as lapRecord, neutralisation, RACE_PHASES } from '../builders/index.ts';
 import type { BuilderRace } from '../builders/long-race.ts';
 import type { GeneratorParams } from './types.ts';
-import { FRAME_MS, fuelAtStart, setOf, START_MS, type SimResult } from './simulate.ts';
+import { FRAME_MS, fuelAtStart, setOf, START_MS, wetnessOn, type SimResult } from './simulate.ts';
 
 /** The actual compound each visual one is in a generated race (its laps and stints). */
 export const ACTUAL: Record<NoiseCompound, ActualCompound> = { soft: 'C3', medium: 'C2', hard: 'C1', inter: 'inter', wet: 'wet' };
@@ -204,14 +205,31 @@ export function record(p: GeneratorParams, sim: SimResult): BuilderRace {
     .map(({ at, car, other }) => ({ fact: { kind: 'overtake' as const, at, frame: frameAt(at), carId: carId(car), otherCarId: carId(other), params: {} }, on: frameAt(at) }))
     .sort(byAppend);
 
+  // The session's weather list as a live session records it (simulator switch GM, Q2 b): its weather on the first frame,
+  // then a record whenever the rain's timeline turns a lap wet or dry, on the frame the leader starts that lap; a dry lap
+  // `clear`, a wet one `lightRain`, the temperatures fixed.
+  const weather: Appended<WeatherRecord>[] = [];
+  let wasWet: boolean | undefined;
+  for (let n = 1; n <= p.laps; n++) {
+    const wet = wetnessOn(p, n) > 0;
+    if (wet === wasWet) continue;
+    const starts = Array.from({ length: p.cars }, (_, c) => lineAt(c, n)).filter((at): at is SessionTime => at !== undefined);
+    if (n > 1 && starts.length === 0) break;
+    const at = n === 1 ? 0 : Math.min(...starts);
+    const frame = n === 1 ? 1 : frameAt(at);
+    weather.push({ fact: { frame, at, weather: known(wet ? 'lightRain' : 'clear', at), trackTempC: known(30, at), airTempC: known(22, at) }, on: frame });
+    wasWet = wet;
+  }
+
   const spans = numbered(buildSpans(p, sim, neutral, stops, lineAt));
-  const lists = { laps, crossings, stints, pitStops, events };
+  const lists = { laps, crossings, stints, pitStops, events, weather };
   const facts = {
     laps: laps.map((e) => e.fact),
     crossings: crossings.map((e) => e.fact),
     stints: stints.map((e) => e.fact),
     pitStops: pitStops.map((e) => e.fact),
     events: events.map((e) => e.fact),
+    weather: weather.map((e) => e.fact),
   };
   const closed = new Map<MachineId, Appended<Span>[]>();
   for (const span of spans) if (isClosed(span)) (closed.get(span.machine) ?? closed.set(span.machine, []).get(span.machine)!).push({ fact: span, on: span.endFrame });
@@ -238,6 +256,7 @@ export function record(p: GeneratorParams, sim: SimResult): BuilderRace {
     stamp('stints', lists.stints, countBy(lists.stints, frame));
     stamp('pitStops', lists.pitStops, countBy(lists.pitStops, frame));
     stamp('events', lists.events, countBy(lists.events, frame));
+    stamp('weather', lists.weather, countBy(lists.weather, frame));
     return {
       laps: facts.laps.slice(0, countBy(lists.laps, frame)),
       crossings: facts.crossings.slice(0, countBy(lists.crossings, frame)),
@@ -247,7 +266,7 @@ export function record(p: GeneratorParams, sim: SimResult): BuilderRace {
       penalties: [],
       decisions: [],
       clock: [],
-      weather: [],
+      weather: facts.weather.slice(0, countBy(lists.weather, frame)),
       grid: [],
       spans: spansAt,
       appendedAt,

@@ -23,14 +23,11 @@ import {
   type RaceInteraction,
   type SessionTime,
   type StartingPoint,
-  type WeekendPace,
 } from '@pitwall/domain';
 import { asOfNow, runAsOf, type AsOfUnit, type AsOfView, type CalculatorId, type EngineView, type Projection } from '@pitwall/engine/readers';
 import { degradationAsOf, degradationCalculator } from '../../../src/degradation/calculator.ts';
 import { DEGRADATION } from '../../../src/degradation/index.ts';
 import { DRIVER_NOISE } from '../../../src/driver-noise/index.ts';
-import { pitLossCalculator } from '../../../src/pit-loss/calculator.ts';
-import { PIT_LOSS, pitLossAsOf } from '../../../src/pit-loss/index.ts';
 import { RACE_INTERACTION } from '../../../src/race-interaction/index.ts';
 import { rivalStopsCalculator } from '../../../src/rival-stops/calculator.ts';
 import { RIVAL_STOPS, rivalStopsAsOf } from '../../../src/rival-stops/index.ts';
@@ -50,8 +47,8 @@ import { lapWithGameSets, withGameSets } from '../../tyre-model/support.ts';
 // ported in SP4.3b Task 26: the track's in-lap share left out, so the config prior holds
 export const TRACK: EngineView['track'] = known(withoutInLapShare(zandvoortTrack()), 0);
 
-/** The fact lists of the projection (the log's `FACT_LISTS`). */
-export const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock'] as const;
+/** The fact lists of the projection the generator records (the log's `FACT_LISTS`; `weather` since Task Y). */
+export const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock', 'weather'] as const;
 
 /**
  * `p` with the append frame of every entry, by the generator's rule (`test-support/race-generator/record.ts`, as
@@ -124,7 +121,6 @@ export function plainInteraction(at: SessionTime = 0): RaceInteraction {
 const MERGED_UNITS: readonly AsOfUnit[] = [
   ...REFINED_AS_OF,
   { id: DEGRADATION, reads: degradationCalculator.reads, asOf: degradationAsOf },
-  { id: PIT_LOSS, reads: pitLossCalculator.reads, asOf: pitLossAsOf },
   { id: TRACK_WETNESS, reads: trackWetnessCalculator.reads, asOf: trackWetnessAsOf },
   { id: TYRE_MODEL, reads: tyreModelCalculator.reads, asOf: tyreModelAsOf },
   { id: TYRE_LIFE, reads: tyreLifeCalculator.reads, asOf: tyreLifeAsOf },
@@ -155,13 +151,6 @@ export function upstreamOf(
 export function materialised(view: AsOfView, over: Partial<AsOfView> = {}): AsOfView {
   return { ...view, fixed: { ...view.fixed }, ...over };
 }
-
-/**
- * A plain `weekend-pace` output for cars `0 … cars - 1` (each its fuel-free pace on the reference compound): what the grid
- * start's old pace field reads before any race lap (D keeps filling it until Task Y; review N1).
- */
-export const plainWeekendPace = (cars: number): WeekendPace =>
-  Object.fromEntries(Array.from({ length: cars }, (_, k) => [k, known({ paceMs: 90_000 + 100 * k, sdMs: 300, source: 'qualifying' as const, laps: 3 }, 0)]));
 
 /**
  * `view` (an as-of view, which holds no live state) with the empty run snapshot of the field `like` names
