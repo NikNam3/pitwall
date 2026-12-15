@@ -1066,3 +1066,5 @@ NEXT: user decides the fix route (question in chat); then fixes on the branch, b
   regenerate on Euler or a quiet laptop. Euler handoff head → f512cf80 with known misses (docs/superpowers/plans/
   2026-12-15-race-model-euler-run-handoff.md). Next: user starts the Euler run in a new session from the handoff; Task U
   screenshots may run meanwhile.
+
+- 2026-12-15 night: Euler rebuild 25029543 clean. Scoring smoke 25029772: switch failed (chained draw threw at a loop of learned values); R99 (user, A) on main c42dcbb1, fix d790ab47 on race-model/switch (related tests 4070 pass; loop-free draws bit-identical). New smoke 25037808, after 25029772 ends. Full scoring run NOT approved yet.
