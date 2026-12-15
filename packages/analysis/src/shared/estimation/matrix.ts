@@ -1,9 +1,13 @@
 // Small dense linear algebra the estimation families share: zero matrices and the inverse of a symmetric positive
 // definite matrix (Gauss–Jordan with partial pivoting). Pure (C2).
 
-export const zeros = (n: number): number[] => Array.from({ length: n }, () => 0);
+export const zeros = (n: number): number[] => new Array<number>(n).fill(0);
 
-export const zeroMatrix = (n: number): number[][] => Array.from({ length: n }, () => zeros(n));
+export const zeroMatrix = (n: number): number[][] => {
+  const m: number[][] = new Array<number[]>(n);
+  for (let i = 0; i < n; i++) m[i] = zeros(n);
+  return m;
+};
 
 /** The inverse of a square, non-singular matrix; a singular one is a bug: throws. The result is symmetrised. */
 export const invertSymmetric = (m: readonly (readonly number[])[]): number[][] => {

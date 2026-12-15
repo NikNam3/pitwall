@@ -131,6 +131,15 @@ const withoutSetting = (key: EntryKey): EntryKey => {
  * `.tauBetween`: another estimator's) is its own root, never a generated τ of the entry it extends (E5 round 2 Req 4).
  */
 const rootOf = (key: EntryKey): EntryKey => {
+  let root = ROOTS.get(key);
+  if (root === undefined) ROOTS.set(key, (root = rootFrom(key)));
+  return root;
+};
+
+/** Each key's root, found once (`rootOf`; the catalogue is fixed). */
+const ROOTS = new Map<EntryKey, EntryKey>();
+
+const rootFrom = (key: EntryKey): EntryKey => {
   let k = key;
   while (GENERATED.test(k)) {
     const base = k.replace(GENERATED, '');
@@ -673,13 +682,45 @@ const nuOf = (v: ProfileValue | undefined): number => (v !== undefined && v.sour
 
 /** The estimator's values a pass reads: per profile (populations included) the held keys of its entries, as the snapshot holds them. */
 const ownValues = (e: Estimator<unknown>, values: Values): Record<ProfileId, Record<EntryKey, ProfileValue>> => {
-  const entries = new Set(e.entries);
+  const byRoot = keysByRootOf(values);
   const out: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
+  // the profiles in the values' order, each one's keys in its own order (as a scan of every key finds them)
+  const found = new Map<ProfileId, Set<EntryKey>>();
+  for (const root of e.entries) {
+    for (const [profile, key] of byRoot.get(root) ?? []) {
+      let keys = found.get(profile);
+      if (keys === undefined) found.set(profile, (keys = new Set()));
+      keys.add(key);
+    }
+  }
   for (const [profile, byKey] of Object.entries(values)) {
-    const keys = Object.keys(byKey).filter((k) => entries.has(rootOf(k)));
-    if (keys.length > 0) out[profile] = Object.fromEntries(keys.map((k) => [k, byKey[k] as ProfileValue]));
+    const keys = found.get(profile);
+    if (keys === undefined) continue;
+    const own: Record<EntryKey, ProfileValue> = {};
+    for (const k of Object.keys(byKey)) if (keys.has(k)) own[k] = byKey[k] as ProfileValue;
+    out[profile] = own;
   }
   return out;
+};
+
+/** Per snapshot's values, every held key by its root (`rootOf`), made once for every estimator that reads them. */
+const KEYS_BY_ROOT = new WeakMap<Values, Map<EntryKey, [ProfileId, EntryKey][]>>();
+
+const keysByRootOf = (values: Values): Map<EntryKey, [ProfileId, EntryKey][]> => {
+  let byRoot = KEYS_BY_ROOT.get(values);
+  if (byRoot === undefined) {
+    byRoot = new Map();
+    for (const [profile, byKey] of Object.entries(values)) {
+      for (const k of Object.keys(byKey)) {
+        const root = rootOf(k);
+        let list = byRoot.get(root);
+        if (list === undefined) byRoot.set(root, (list = []));
+        list.push([profile, k]);
+      }
+    }
+    KEYS_BY_ROOT.set(values, byRoot);
+  }
+  return byRoot;
 };
 
 /** What moves (R24a, R30, R57, R68): the kind-1, not deferred values at the session's setting of the profiles the roles name. */
@@ -1278,6 +1319,8 @@ export function refinedCalculator(
     ...tags,
   ];
   const unique = reads.filter((r, i) => reads.findIndex((x) => (typeof x === 'object' && typeof r === 'object' ? x.calculator === r.calculator : x === r)) === i);
+  // the last pass (a cache: a pass is a function of its key, so the same key gives the same output, the same object)
+  let last: { key: unknown[]; out: Known<DeepReadonly<LiveOutput>> } | undefined;
   return {
     id: refinedId(e.id),
     kind: 'quick',
@@ -1311,6 +1354,10 @@ export function refinedCalculator(
       const name = sessionName(liveRef(view));
       const slice = liveSliceAsOf(view);
       const stat = spec.liveFrom === undefined ? e.measure(slice, run.ctx) : spec.liveFrom.statistic(view.outputs.get(spec.liveFrom.unit), slice);
+      // what the pass reads besides the statistic: the round's and upstream outputs, the run (snapshot values, association,
+      // setting, T, config, kind, difficulty, the race's laps, the session's progress) and the session
+      const key: unknown[] = [JSON.stringify(stat), roundOut, ...ups, ...upRounds, run.values, run.association, run.rl, run.baseMs, run.ctx.config, run.kind, run.difficulty, view.fixed.totalLaps.known ? view.fixed.totalLaps.value : null, run.progressLaps(), name];
+      if (last !== undefined && last.key.length === key.length && key.every((k, i) => k === last?.key[i])) return last.out;
       const levelValues = readsRoundPush(e) ? upRounds.map((u) => u.round as Values) : ups.map((u) => u.live as Values);
       const liveObs = new Map<ValueRef, RoundObservation[]>();
       for (const [ref, o] of observationsAt(e.observe(stat, readWith(run, levelValues), run.ctx), run)) liveObs.set(ref, [...(liveObs.get(ref) ?? []), { session: name, obs: o }]);
@@ -1355,13 +1402,16 @@ export function refinedCalculator(
           if (p.quiet !== null) memo.quiet.set(p.quiet, figures);
         });
       }
-      return known({ live: valuesWith(memo.base, live), next: valuesWith(memo.base, next), levels, nextLevels } as DeepReadonly<LiveOutput>, 0);
+      const out = known({ live: valuesWith(memo.base, live), next: valuesWith(memo.base, next), levels, nextLevels } as DeepReadonly<LiveOutput>, 0);
+      last = { key, out };
+      return out;
     }),
   };
 }
 
 /** F8's `<unit>-refined`: the union of its estimators' `live`; read only by consumers. */
 export function unitRefinedCalculator<Out extends RefinedValues>(id: CalculatorId, estimators: readonly Estimator<unknown>[]): QuickCalculator<Known<DeepReadonly<Out>>> {
+  let last: { outs: unknown[]; union: Known<DeepReadonly<Out>> } | undefined;
   return {
     id,
     kind: 'quick',
@@ -1369,14 +1419,22 @@ export function unitRefinedCalculator<Out extends RefinedValues>(id: CalculatorI
     cadence: 'frame',
     compute: withAsOf((view): Known<DeepReadonly<Out>> => {
       if (!view.profiles.known) return view.profiles;
-      const byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
+      const outs: unknown[] = [];
       for (const e of estimators) {
         const out = view.outputs.get(refinedId(e.id));
         const bad = unknownOf<DeepReadonly<Out>>(out);
         if (bad !== undefined) return bad;
+        outs.push(out);
+      }
+      // the same estimators' outputs as the last frame: the same union, the same object (a cache)
+      if (last !== undefined && last.outs.every((o, i) => o === outs[i])) return last.union;
+      const byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
+      for (const out of outs) {
         for (const [profile, byKey] of Object.entries((out as { value: DeepReadonly<LiveOutput> }).value.live)) byProfile[profile] = { ...byProfile[profile], ...(byKey as Record<EntryKey, ProfileValue>) };
       }
-      return known({ byProfile } as DeepReadonly<Out>, 0);
+      const union = known({ byProfile } as DeepReadonly<Out>, 0);
+      last = { outs, union };
+      return union;
     }),
   };
 }

@@ -1,6 +1,6 @@
 // The chain covariance (race-model math §8.1, §12; R18, R39): every total spread is a diagonal of one joint covariance.
 import type { ChainedValue, LevelDraw, ValueRef } from '@pitwall/domain';
-import { invert } from './matrix.ts';
+import { invert, zeroMatrix, zeros } from './matrix.ts';
 
 /**
  * One joint covariance, `A Aᵀ` with `A = (I − S)⁻¹ diag(σ_own)`, blocks inside (ties such as `Σ C_c = 0` kept), over
@@ -34,8 +34,8 @@ export const chainCovariance = (values: readonly ChainedValue[], levels: readonl
     if (levelIndex.has(l.ref)) throw new Error(`chainCovariance: ${l.ref} twice among the levels`);
     levelIndex.set(l.ref, nv + k);
   });
-  const b = Array.from({ length: nv }, () => Array.from({ length: nv }, () => 0));
-  const noise = Array.from({ length: n }, () => Array.from({ length: n }, () => 0));
+  const b = zeroMatrix(nv);
+  const noise = zeroMatrix(n);
   values.forEach((v, i) => {
     if (!Number.isFinite(v.own)) throw new Error(`chainCovariance: ${v.ref}'s own spread is ${v.own}`);
     for (const [ref, s] of Object.entries(v.sensitivities) as [ValueRef, number][]) {
@@ -79,7 +79,7 @@ export const chainCovariance = (values: readonly ChainedValue[], levels: readonl
     const row = nv + k;
     const members = termMembersOf(l, has);
     // the term's layer-1 deviation Σ c δ_m as a row of M, and its variance P
-    const term = Array.from({ length: n }, () => 0);
+    const term = zeros(n);
     for (const x of members) {
       const src = m[valueIndex.get(x.ref) as number] as number[];
       for (let j = 0; j < nv; j++) term[j] = (term[j] as number) + x.c * (src[j] as number);
@@ -107,7 +107,7 @@ export const chainCovariance = (values: readonly ChainedValue[], levels: readonl
   });
   // R = selection · M, then R Σ Rᵀ
   const r = select.map((picks) => {
-    const out = Array.from({ length: n }, () => 0);
+    const out = zeros(n);
     for (const p of picks) {
       const mrow = m[p] as number[];
       for (let j = 0; j < n; j++) out[j] = (out[j] as number) + (mrow[j] as number);
