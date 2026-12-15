@@ -551,7 +551,10 @@ type Frame = Pick<StartingPoint, 'lap' | 'lapsTotal' | 'cars' | 'order' | 'retir
  * to fill; the wetness (track-wetness's), the track (`trackOf`), the one DRS rule (race-interaction's, F7); the weather
  * unknown until the cars are placed (`weatherOf`).
  */
-function allocated(view: AsOfView, f: Frame): StartingPoint {
+/** A starting point but its race-model parts (`ModelParts`), which its builder adds. */
+type Allocated = Omit<StartingPoint, 'model' | 'points' | 'roles' | 'context'>;
+
+function allocated(view: AsOfView, f: Frame): Allocated {
   const { cars } = f;
   const config = configOf(FORECAST_FIELD_CONFIG, view);
   const drsConfig = configOf(RACE_INTERACTION_CONFIG, view);

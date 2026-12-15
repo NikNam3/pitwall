@@ -213,10 +213,10 @@ export type StartSpec = {
 const frac = (x: number): number => ((x % 1) + 1) % 1;
 
 /** Car slot `c`'s laps left from where it starts: the flag's lap less its start lap (`startLapOf`) plus one, less its lap fraction. */
-export const lapsLeftOf = (start: StartingPoint, c: number): number => start.lapsTotal - startLapOf(start, c) + 1 - (start.lapFraction[c] ?? 0);
+export const lapsLeftOf = (start: Pick<StartingPoint, 'lap' | 'lapsTotal' | 'order' | 'retired' | 'lapFraction'>, c: number): number => start.lapsTotal - startLapOf(start, c) + 1 - (start.lapFraction[c] ?? 0);
 
 /** Each car's burn: `burns`' where given, else its fuel over its laps left (`lapsLeftOf`). */
-const lapsLeftBurns = (start: StartingPoint, burns: readonly (number | undefined)[]): number[] =>
+const lapsLeftBurns = (start: Pick<StartingPoint, 'lap' | 'lapsTotal' | 'order' | 'retired' | 'lapFraction' | 'fuelKg' | 'cars'>, burns: readonly (number | undefined)[]): number[] =>
   Array.from({ length: start.cars }, (_, c) => {
     const lapsLeft = lapsLeftOf(start, c);
     return burns[c] ?? (lapsLeft > 0 ? (start.fuelKg[c] ?? 0) / lapsLeft : 0);
@@ -307,7 +307,7 @@ const NO_HAZARD: RaceModel['hazard'] = { byLap: [], durationLaps: { sc: [1], vsc
 const DEFAULT_LOSSES: StopLosses = { green: 22_000, vsc: 13_000, sc: 11_000, inLapShare: 0 };
 
 /** `start` with the race model and its build context of `cars` and `spec` (see the header). */
-function withModel(start: StartingPoint, cars: readonly BuiltCar[], spec: StartSpec): StartingPoint {
+function withModel(start: Omit<StartingPoint, 'model' | 'points' | 'roles' | 'context'>, cars: readonly BuiltCar[], spec: StartSpec): StartingPoint {
   const lapSpec = spec.lapSpec ?? LAP_SPEC;
   const { passDifficulty, passCurve } = passOf(start.interaction);
   const wet: WetParams = spec.wet ?? {
@@ -361,7 +361,7 @@ export function startingPoint(spec: StartSpec): StartingPoint {
     sets[slot as CarId] = (['soft', 'medium', 'hard'] as const).flatMap((compound) => Array.from({ length: 5 }, () => ({ compound, wearPct: 0 })));
   }
   const lapsTotal = spec.lapsTotal ?? 30;
-  const start: StartingPoint = {
+  const start: Omit<StartingPoint, 'model' | 'points' | 'roles' | 'context'> = {
     lap: spec.lap ?? 1,
     lapsTotal,
     cars: n,

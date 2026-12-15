@@ -15,9 +15,9 @@ export type PitCondition = PitStopRecord['flag'];
  * how many stops of the session counted.
  */
 export type PitLossEstimate = {
-  laneMs?: Known<Ms>;
+  laneMs: Known<Ms>;
   inLapShare: Known<number>;
-  stationaryMeanMs?: Known<Ms>;
+  stationaryMeanMs: Known<Ms>;
   stationaryMedianMs: Known<Ms>;
   sessionStops: number;
   source: EstimateSource;

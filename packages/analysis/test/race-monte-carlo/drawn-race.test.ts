@@ -123,8 +123,8 @@ describe('race-monte-carlo: the point model without the draw\'s inputs (review A
     expect(Array.from(a.raceTimeMs)).not.toEqual(Array.from(point.raceTimeMs));
   });
 
-  it('a starting point without any model is a bug (C3): the forecast throws', () => {
+  it('a starting point without any model is a bug (C3): the forecast throws (the type forbids it since Task Y; the guard stays for untyped input)', () => {
     const { model: _model, ...rest } = START();
-    expect(() => raceForecast(rest, noStops(rest.cars), PLAIN, createRng(1))).toThrow();
+    expect(() => raceForecast(rest as unknown as StartingPoint, noStops(rest.cars), PLAIN, createRng(1))).toThrow();
   });
 });

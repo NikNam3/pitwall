@@ -70,7 +70,7 @@ export function stopperRejoin(start: StartingPoint, car: number, condition: Stop
  * The lap car `c` is on at the start: the leader's lap `start.lap`, or the one before for a car past the leader's lap
  * fraction (behind it, not yet at the line). The forecast's one rule; `forecast-score`'s policies read it too.
  */
-export function startLapOf(start: StartingPoint, c: number): number {
+export function startLapOf(start: Pick<StartingPoint, 'lap' | 'order' | 'retired' | 'lapFraction'>, c: number): number {
   const leader = start.order.find((k) => start.retired[k] !== 1);
   const leaderFraction = leader === undefined ? 0 : (start.lapFraction[leader] ?? 0);
   return (start.lapFraction[c] ?? 0) > leaderFraction ? start.lap - 1 : start.lap;

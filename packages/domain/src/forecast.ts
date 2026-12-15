@@ -73,13 +73,13 @@ export type StartingPoint = {
    * The point race model (simulator switch; math §12): `raceModelOf` over `points`, `roles` and `context`. Optional until
    * the builder fills them (simulator switch Task D); required once the old fields go (Task Y).
    */
-  model?: RaceModel;
+  model: RaceModel;
   /** The point values the model is built from (the refined outputs' `live`, `next` in planning), `#rl` resolved. */
   points?: PointValues;
   /** The profile each role names per car slot (C62c), as the model was built with. */
   roles?: ModelRoles;
   /** What the model's builder reads besides the values (plain, fixed for the race). */
-  context?: ModelContext;
+  context: ModelContext;
 };
 
 /** One learned value of the chained draw (math §8.1, §12): its value, own spread, degrees of freedom and sensitivities by `ValueRef`. */
