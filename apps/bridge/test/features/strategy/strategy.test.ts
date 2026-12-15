@@ -54,14 +54,27 @@ function changedOf(prev: EngineView | undefined, cur: EngineView): Set<string> {
   return tags;
 }
 
-/** The view after `frame` with `spec` (the plan decisions). */
-const viewOf = (frame: FrameNumber, spec: ViewSpec = {}): EngineView => viewAtFrame(RACE, frame, spec);
+/** No plan decisions: the one default spec object, so its views are built once (`viewOf`'s memo is per spec object). */
+const NO_SPEC: ViewSpec = {};
+const VIEWS = new WeakMap<ViewSpec, Map<FrameNumber, EngineView>>();
+
+/**
+ * The view after `frame` with `spec` (the plan decisions), built once per frame and spec object: the rows read each
+ * frame's view several times (its input, the next frame's change tags, `triggerFrames`), and a view is read only.
+ */
+const viewOf = (frame: FrameNumber, spec: ViewSpec = NO_SPEC): EngineView => {
+  let views = VIEWS.get(spec);
+  if (views === undefined) VIEWS.set(spec, (views = new Map()));
+  let view = views.get(frame);
+  if (view === undefined) views.set(frame, (view = viewAtFrame(RACE, frame, spec)));
+  return view;
+};
 
 /**
  * The scheduler's input after `frame`, its change tags from the frame before, its delta optionally replaced: no priors
  * snapshot (`NO_PRIORS`, `NO_DRIVERS`), the run snapshot a recording without a snapshot sidecar enters (R92).
  */
-function inputOf(frame: FrameNumber, spec: ViewSpec = {}, delta?: SchedulerInput['delta']): SchedulerInput {
+function inputOf(frame: FrameNumber, spec: ViewSpec = NO_SPEC, delta?: SchedulerInput['delta']): SchedulerInput {
   const cur = viewOf(frame, spec);
   const prev = frame > 1 ? viewOf(frame - 1, spec) : undefined;
   const { outputs: _outputs, priors: _priors, drivers: _drivers, profiles: _profiles, ...view } = cur;
@@ -69,7 +82,7 @@ function inputOf(frame: FrameNumber, spec: ViewSpec = {}, delta?: SchedulerInput
 }
 
 /** The frames after the first whose change is one of the job's triggers: a lap record of ours, a stop, the race's session phase, a decision. */
-function triggerFrames(spec: ViewSpec = {}, upTo: FrameNumber = RACE.lastFrame): FrameNumber[] {
+function triggerFrames(spec: ViewSpec = NO_SPEC, upTo: FrameNumber = RACE.lastFrame): FrameNumber[] {
   const frames: FrameNumber[] = [];
   const ours = new Set<number>(OURS);
   for (let f = 2; f <= upTo; f++) {
