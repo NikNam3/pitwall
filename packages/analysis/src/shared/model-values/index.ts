@@ -21,6 +21,7 @@ import {
   type NoiseCompound,
   type PointValues,
   type ProfileId,
+  type ProfileValue,
   type ProfileKind,
   type ProfilesView,
   type RaceLength,
@@ -169,23 +170,93 @@ export function pointValuesOf(
 ): Known<PointValues> {
   if (!view.profiles.known) return view.profiles;
   const named = roleProfiles(roles);
+  const outs = estimators.map((e) => view.outputs.get(refinedId(e.id)));
+  const profiles = view.profiles.value as object;
+  const hit = POINTS.find((m) => m.profiles === profiles && m.estimators === estimators && m.target === target && m.rl === roles.raceLength && sameSet(m.named, named) && m.outs.every((o, i) => o === outs[i]));
+  if (hit !== undefined) return hit.result;
+  const result = pointsOf(view, roles, target, estimators, named);
+  POINTS.unshift({ profiles, estimators, target, rl: roles.raceLength, named, outs, result });
+  if (POINTS.length > POINTS_KEPT) POINTS.pop();
+  return result;
+}
+
+/**
+ * The point sets made lately, newest first: `pointValuesOf` is a plain function of the run snapshot, the roles' profiles
+ * and setting, the target and the refined outputs it reads (each the same object while its calculator has not run
+ * again), and several units read the same set on one view (C43: each through its builder).
+ */
+type PointsMemo = { profiles: object; estimators: readonly Estimator<unknown>[]; target: 'live' | 'next'; rl: RaceLength | 'unknown'; named: ReadonlySet<ProfileId>; outs: readonly unknown[]; result: Known<PointValues> };
+const POINTS: PointsMemo[] = [];
+const POINTS_KEPT = 8;
+
+const sameSet = (a: ReadonlySet<ProfileId>, b: ReadonlySet<ProfileId>): boolean => {
+  if (a.size !== b.size) return false;
+  for (const x of a) if (!b.has(x)) return false;
+  return true;
+};
+
+/** `pointValuesOf`'s set, made. */
+function pointsOf(
+  view: DeepReadonly<AsOfView>,
+  roles: DeepReadonly<ModelRoles>,
+  target: 'live' | 'next',
+  estimators: readonly Estimator<unknown>[],
+  named: ReadonlySet<ProfileId>,
+): Known<PointValues> {
+  if (!view.profiles.known) return view.profiles;
   const wanted = (profile: ProfileId): boolean => named.has(profile) || POPULATION_KINDS.has(profileKindOf(profile));
   const points: PointValues = {};
   for (const e of estimators) {
     const out = view.outputs.get(refinedId(e.id)) as Known<DeepReadonly<LiveOutput>> | undefined;
     if (out === undefined || !out.known) continue;
-    const own = new Set(e.entries);
-    for (const [profile, byKey] of Object.entries(target === 'live' ? out.value.live : out.value.next)) {
-      if (!wanted(profile)) continue;
-      for (const [key, v] of Object.entries(byKey)) {
-        if (!own.has(rootOf(key)) || !atSetting(key, roles.raceLength) || !v.value.known) continue;
-        points[`${profile}|${key}`] = v.value.value;
+    const reads = pointKeysOf(e, roles.raceLength);
+    const byProfile = target === 'live' ? out.value.live : out.value.next;
+    for (const profile in byProfile) {
+      if (!Object.hasOwn(byProfile, profile) || !wanted(profile)) continue;
+      const byKey = byProfile[profile] as DeepReadonly<Record<EntryKey, ProfileValue>>;
+      const refs = refsOf(profile);
+      for (const key in byKey) {
+        if (!Object.hasOwn(byKey, key) || !reads(key)) continue;
+        const v = (byKey[key] as DeepReadonly<ProfileValue>).value;
+        if (!v.known) continue;
+        let ref = refs.get(key);
+        if (ref === undefined) refs.set(key, (ref = `${profile}|${key}`));
+        points[ref] = v.value;
       }
     }
   }
   const entries = estimators === MODEL_ESTIMATORS ? undefined : new Set(estimators.flatMap((e) => e.entries));
   addDeferred(points, view.profiles.value as DeepReadonly<ProfilesView>, named, roles.raceLength, entries);
   return known(points, 0);
+}
+
+/** Per estimator and setting, whether a held key is a point the builder reads: one of its entries, at the setting (R68); found once per key. */
+const POINT_KEYS = new WeakMap<Estimator<unknown>, Map<RaceLength | 'unknown', (key: EntryKey) => boolean>>();
+
+function pointKeysOf(e: Estimator<unknown>, rl: RaceLength | 'unknown'): (key: EntryKey) => boolean {
+  let bySetting = POINT_KEYS.get(e);
+  if (bySetting === undefined) POINT_KEYS.set(e, (bySetting = new Map()));
+  let reads = bySetting.get(rl);
+  if (reads === undefined) {
+    const own = new Set(e.entries);
+    const known = new Map<EntryKey, boolean>();
+    reads = (key) => {
+      let r = known.get(key);
+      if (r === undefined) known.set(key, (r = own.has(rootOf(key)) && atSetting(key, rl)));
+      return r;
+    };
+    bySetting.set(rl, reads);
+  }
+  return reads;
+}
+
+/** Each profile's refs `<profile>|<key>`, made once per key (plain strings, the same for every caller). */
+const REFS = new Map<ProfileId, Map<EntryKey, ValueRef>>();
+
+function refsOf(profile: ProfileId): Map<EntryKey, ValueRef> {
+  let refs = REFS.get(profile);
+  if (refs === undefined) REFS.set(profile, (refs = new Map()));
+  return refs;
 }
 
 /**
@@ -228,6 +299,19 @@ function deferredOf(profiles: DeepReadonly<ProfilesView>, profile: ProfileId): r
 
 /** The ref a read of `key` at setting `rl` resolves to (R68): `<key>#<rl>` for a per-setting entry at a known setting, else the pooled key. */
 const refAt = (profile: ProfileId, key: EntryKey, rl: RaceLength | 'unknown'): ValueRef => {
+  let byProfile = REFS_AT.get(rl);
+  if (byProfile === undefined) REFS_AT.set(rl, (byProfile = new Map()));
+  let byKey = byProfile.get(profile);
+  if (byKey === undefined) byProfile.set(profile, (byKey = new Map()));
+  let ref = byKey.get(key);
+  if (ref === undefined) byKey.set(key, (ref = refOfRead(profile, key, rl)));
+  return ref;
+};
+
+/** `refAt`'s refs, each resolved once (a plain function of the declarations). */
+const REFS_AT = new Map<RaceLength | 'unknown', Map<ProfileId, Map<EntryKey, ValueRef>>>();
+
+const refOfRead = (profile: ProfileId, key: EntryKey, rl: RaceLength | 'unknown'): ValueRef => {
   if (rl === 'unknown' || key.includes('#')) return `${profile}|${key}`;
   const e = entryOf(key);
   return e !== undefined && isPerRaceLength(e) ? `${profile}|${key}#${rl}` : `${profile}|${key}`;
@@ -356,9 +440,12 @@ export function setsAtEndOf(laps: DeepReadonly<readonly LapRecord[]>): readonly 
 const slickCompounds = (view: DeepReadonly<AsOfView>): Partial<Record<Slick, ActualCompound>> => {
   const out = slickCompoundsOf((view.fixed.setsNow ?? []).flatMap((sets) => (sets.known ? sets.value.sets : [])));
   const laps = view.history.laps;
-  const recorded = slickCompoundsOf(setsAtEndOf(laps));
-  for (const visual of ['soft', 'medium', 'hard'] as const) if (out[visual] === undefined && recorded[visual] !== undefined) out[visual] = recorded[visual];
-  for (let i = laps.length - 1; i >= 0 && (out.soft === undefined || out.medium === undefined || out.hard === undefined); i--) {
+  const missing = (): boolean => out.soft === undefined || out.medium === undefined || out.hard === undefined;
+  if (missing()) {
+    const recorded = slickCompoundsOf(setsAtEndOf(laps));
+    for (const visual of ['soft', 'medium', 'hard'] as const) if (out[visual] === undefined && recorded[visual] !== undefined) out[visual] = recorded[visual];
+  }
+  for (let i = laps.length - 1; i >= 0 && missing(); i--) {
     const lap = laps[i];
     if (lap === undefined) continue;
     const visual = lap.visualCompound;

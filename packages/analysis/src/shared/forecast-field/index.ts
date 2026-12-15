@@ -51,9 +51,9 @@ import { tyreLifeCalculator } from '../../tyre-life/calculator.ts';
 import { TYRE_LIFE, tyreLifeAsOf } from '../../tyre-life/index.ts';
 import { tyreModelAsOf, tyreModelCalculator } from '../../tyre-model/calculator.ts';
 import { TYRE_MODEL_CONFIG } from '../../tyre-model/config.ts';
-import { cornerShareOf, raceUsableLifeOf } from '../../tyre-model/from-profiles.ts';
+import { cornerSharesOf, raceUsableLivesOf } from '../../tyre-model/from-profiles.ts';
 import { TYRE_MODEL } from '../../tyre-model/id.ts';
-import { carId, IMPORTED, ourCars, type ModelContext, type ModelRoles, type PointValues, type RaceModel, type TrackHazard } from '@pitwall/domain';
+import { IMPORTED, ourCars, type ModelContext, type ModelRoles, type PointValues, type RaceModel, type TrackHazard } from '@pitwall/domain';
 import { configOf as interactionConfigOf, defaultCurve } from '../../race-interaction/bands.ts';
 import { hasCompoundValues } from '../../race-forecast/index.ts';
 import { chainedInput } from '../chained-draw/index.ts';
@@ -142,12 +142,8 @@ function modelContextOf(view: AsOfView, lapsTotal: number, slots: number, grid: 
   const stretchEnd = stretchEndFractionOf(view);
   if (!stretchEnd.known) return stretchEnd;
   const lobby = lobbyFactorAt(view);
-  const usableLifeLaps = Object.fromEntries(
-    NOISE_COMPOUNDS.map((c) => {
-      const life = raceUsableLifeOf(view, c, slots);
-      return [c, life.known ? life.value : null];
-    }),
-  ) as Record<NoiseCompound, number | null>;
+  const lives = raceUsableLivesOf(view, slots);
+  const usableLifeLaps = Object.fromEntries(NOISE_COMPOUNDS.map((c) => [c, lives[c].known ? lives[c].value : null])) as Record<NoiseCompound, number | null>;
   const track = view.track.known ? view.track.value : undefined;
   const hazard = track?.defaults.hazard;
   const { level: _level, ...passCurve } = defaultCurve(interactionConfigOf(view.config));
@@ -158,7 +154,7 @@ function modelContextOf(view: AsOfView, lapsTotal: number, slots: number, grid: 
     hazardFile: hazard?.known === true ? (structuredClone(hazard.value.value) as TrackHazard) : null,
     lapsTotal,
     passCurve,
-    cornerShare: Array.from({ length: slots }, (_, k) => cornerShareOf(view, carId(k))),
+    cornerShare: cornerSharesOf(view, slots),
     slots: Array.from({ length: slots }, (_, k) => gridSlots.get(k as CarId) ?? null),
     difficulty: aiDifficulty.known ? aiDifficulty.value : null,
     stretchEndFraction: stretchEnd.value,

@@ -48,7 +48,7 @@ import { lapsByCar } from '../shared/stint-laps.ts';
 import { isFreshSet, lapsToLimitOf } from '../shared/tyre-prior.ts';
 import { TYRE_MODEL_BEHAVIOUR, type TyreModelEffect } from './behaviour.ts';
 import { TYRE_MODEL_CONFIG } from './config.ts';
-import { cornerShareOf, usableLifeOf, wearRateFrom } from './from-profiles.ts';
+import { cornerSharesOf, usableLifeOf, wearRateFrom } from './from-profiles.ts';
 
 const CORNERS = ['fl', 'fr', 'rl', 'rr'] as const;
 
@@ -347,11 +347,18 @@ function runOf(view: AsOfView, tyresOf: TyresOf) {
   };
   let wet: WetParams | undefined;
   const wetOf = (): WetParams => (wet ??= wetParamsOf(view));
+  // every car's corner shares, from one pass back over the laps (built once, on the first car's inputs)
+  let shares: readonly Record<NoiseCompound, Corners<number>>[] | undefined;
+  const sharesOf = (id: CarId): Record<NoiseCompound, Corners<number>> => {
+    const at = modelViewOf();
+    shares ??= cornerSharesOf(at, Math.max(at.fixed.setsNow?.length ?? 0, id + 1));
+    return (shares[id] ?? cornerSharesOf(at, id + 1)[id]) as Record<NoiseCompound, Corners<number>>;
+  };
 
   /** A car's inputs of every compound and its base lap: the race model's values on the car's usable lives and corner shares. */
   const inputsOf = (id: CarId): { inputs: Record<NoiseCompound, CompoundInputs>; baseMs: Known<number> } => {
     const src = sourceOf();
-    const shares = cornerShareOf(modelViewOf(), id);
+    const shares = sharesOf(id);
     const inputs = {} as Record<NoiseCompound, CompoundInputs>;
     if (!src.known) {
       for (const compound of NOISE_COMPOUNDS) inputs[compound] = { rate: src as Known<never>, shares: shares[compound], tyreLap: src as Known<never> };

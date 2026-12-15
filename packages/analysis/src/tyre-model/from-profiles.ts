@@ -15,6 +15,7 @@ import {
   type Corners,
   type EntryKey,
   type Known,
+  type LapRecord,
   type ModelContext,
   type ModelRoles,
   type NoiseCompound,
@@ -136,7 +137,8 @@ export function wearRateFrom(
 // What the build context reads of a car's tyres
 
 /** A set's noise compound: its visual compound (soft, medium, hard, inter, wet); `undefined` for none of them. */
-const noiseOf = (s: DeepReadonly<TyreSet>): NoiseCompound | undefined => (NOISE_COMPOUNDS as readonly string[]).includes(s.visualCompound) ? (s.visualCompound as NoiseCompound) : undefined;
+const NOISE_SET: ReadonlySet<string> = new Set(NOISE_COMPOUNDS);
+const noiseOf = (s: DeepReadonly<TyreSet>): NoiseCompound | undefined => (NOISE_SET.has(s.visualCompound) ? (s.visualCompound as NoiseCompound) : undefined);
 
 /**
  * The game's usable life of the sets `matches` picks for car `car` (review B10; supervisor ruling Q4): the fitted set if
@@ -145,18 +147,24 @@ const noiseOf = (s: DeepReadonly<TyreSet>): NoiseCompound | undefined => (NOISE_
  * for every car). Unknown without a matching set with a usable life (C3).
  */
 function lifeOfSets(view: DeepReadonly<AsOfView>, car: CarId, matches: (s: DeepReadonly<TyreSet>) => boolean): Known<number> {
+  const sets = carSetsOf(view, car);
+  if (!sets.known) return sets;
+  const { sets: list, fittedIdx } = sets.value;
+  const fitted = list[fittedIdx];
+  const set = fitted !== undefined && matches(fitted) ? fitted : (list.find((s) => matches(s) && s.available) ?? list.find(matches));
+  if (set === undefined || !(set.usableLifeLaps > 0)) return unknown('noSet');
+  return known(set.usableLifeLaps, sets.at);
+}
+
+/** Car `car`'s sets as `lifeOfSets` reads them: `fixed.setsNow`'s, a realism-hidden rival's our car's (ruling Q3). */
+function carSetsOf(view: DeepReadonly<AsOfView>, car: CarId): Known<DeepReadonly<{ sets: readonly TyreSet[]; fittedIdx: number }>> {
   const all = view.fixed.setsNow;
   if (all === null) return unknown('notReceived');
   let sets = all[car];
   if (sets === undefined) return unknown('notReceived');
   const player = view.fixed.playerCar;
   if (!sets.known && sets.reason === 'realism' && player.known && player.value !== car) sets = all[player.value] ?? sets;
-  if (!sets.known) return unknown(sets.reason);
-  const { sets: list, fittedIdx } = sets.value;
-  const fitted = list[fittedIdx];
-  const set = fitted !== undefined && matches(fitted) ? fitted : (list.find((s) => matches(s) && s.available) ?? list.find(matches));
-  if (set === undefined || !(set.usableLifeLaps > 0)) return unknown('noSet');
-  return known(set.usableLifeLaps, sets.at);
+  return sets;
 }
 
 /**
@@ -174,22 +182,75 @@ export function usableLifeOf(view: DeepReadonly<AsOfView>, car: CarId, compound:
  * `unknown('notReceived')`, never 0 (C3).
  */
 export function raceUsableLifeOf(view: DeepReadonly<AsOfView>, compound: NoiseCompound, slots: number): Known<number> {
-  for (let k = 0; k < slots; k++) {
-    const life = usableLifeOf(view, k as CarId, compound);
-    if (life.known) return life;
-  }
-  const laps = view.history.laps;
-  for (let i = laps.length - 1; i >= 0; i--) {
-    const sets = laps[i]?.tyreSets;
-    if (sets?.known !== true) continue;
-    const set = sets.value.find((s) => noiseOf(s) === compound && s.usableLifeLaps > 0);
-    if (set !== undefined) return known(set.usableLifeLaps, sets.at);
-  }
-  return unknown('notReceived');
+  return raceUsableLivesOf(view, slots)[compound];
 }
 
-const CORNERS = ['fl', 'fr', 'rl', 'rr'] as const;
+/** `raceUsableLifeOf` of every compound at once: each car's sets once, then the laps back to the newest set of each compound still unknown. */
+export function raceUsableLivesOf(view: DeepReadonly<AsOfView>, slots: number): Record<NoiseCompound, Known<number>> {
+  const out = {} as Record<NoiseCompound, Known<number>>;
+  let missing = NOISE_COMPOUNDS.length;
+  // each car's sets once: per compound `lifeOfSets`' pick (the fitted set, else the first available, else any)
+  const available = new Map<NoiseCompound, DeepReadonly<TyreSet>>();
+  const any = new Map<NoiseCompound, DeepReadonly<TyreSet>>();
+  for (let k = 0; k < slots && missing > 0; k++) {
+    const sets = carSetsOf(view, k as CarId);
+    if (!sets.known) continue;
+    const { sets: list, fittedIdx } = sets.value;
+    available.clear();
+    any.clear();
+    for (const set of list) {
+      const c = noiseOf(set);
+      if (c === undefined) continue;
+      if (!any.has(c)) any.set(c, set);
+      if (set.available && !available.has(c)) available.set(c, set);
+    }
+    const fitted = list[fittedIdx];
+    const fittedCompound = fitted === undefined ? undefined : noiseOf(fitted);
+    for (const compound of NOISE_COMPOUNDS) {
+      if (out[compound] !== undefined) continue;
+      const set = fittedCompound === compound ? fitted : (available.get(compound) ?? any.get(compound));
+      if (set === undefined || !(set.usableLifeLaps > 0)) continue;
+      out[compound] = known(set.usableLifeLaps, sets.at);
+      missing--;
+    }
+  }
+  const laps = view.history.laps;
+  for (let i = laps.length - 1; i >= 0 && missing > 0; i--) {
+    const sets = laps[i]?.tyreSets;
+    if (sets?.known !== true) continue;
+    for (const set of sets.value) {
+      const compound = noiseOf(set);
+      if (compound === undefined || out[compound] !== undefined || !(set.usableLifeLaps > 0)) continue;
+      out[compound] = known(set.usableLifeLaps, sets.at);
+      missing--;
+    }
+  }
+  for (const compound of NOISE_COMPOUNDS) out[compound] ??= unknown('notReceived');
+  return out;
+}
+
 const EVEN: Corners<number> = { fl: 1, fr: 1, rl: 1, rr: 1 };
+
+/** A lap's observed corner shares (corner wear / mean wear of the four) where its four corners are known and have worn; else undefined. */
+function sharesOfLap(lap: DeepReadonly<LapRecord>): Corners<number> | undefined {
+  const { fl, fr, rl, rr } = lap.wearAtEndPct;
+  if (!fl.known || !fr.known || !rl.known || !rr.known) return undefined;
+  const mean = (fl.value + fr.value + rl.value + rr.value) / 4;
+  if (!(mean > 0)) return undefined;
+  return { fl: fl.value / mean, fr: fr.value / mean, rl: rl.value / mean, rr: rr.value / mean };
+}
+
+/** A lap's noise compound (its visual compound where it is one). */
+const lapCompound = (lap: DeepReadonly<LapRecord>): NoiseCompound | undefined => (NOISE_SET.has(lap.visualCompound) ? (lap.visualCompound as NoiseCompound) : undefined);
+
+/** Car `car`'s shares per compound from what its laps showed (`observed`): the compound's, else the fitted set's compound's, else 1. */
+function sharesFrom(view: DeepReadonly<AsOfView>, car: CarId, observed: ReadonlyMap<NoiseCompound, Corners<number>>): Record<NoiseCompound, Corners<number>> {
+  const sets = view.fixed.setsNow?.[car];
+  const fittedSet = sets?.known === true ? sets.value.sets[sets.value.fittedIdx] : undefined;
+  const fitted = fittedSet === undefined ? undefined : noiseOf(fittedSet);
+  const fallback = (fitted === undefined ? undefined : observed.get(fitted)) ?? EVEN;
+  return Object.fromEntries(NOISE_COMPOUNDS.map((c) => [c, { ...(observed.get(c) ?? fallback) }])) as Record<NoiseCompound, Corners<number>>;
+}
 
 /**
  * Car `car`'s corner shares per compound (R90; user A19 b): a corner's observed share of a set's wear (corner wear /
@@ -197,25 +258,27 @@ const EVEN: Corners<number> = { fl: 1, fr: 1, rl: 1, rr: 1 };
  * fitted set's compound's, else 1 (a set before it has worn; a car whose wear realism hides, C8).
  */
 export function cornerShareOf(view: DeepReadonly<AsOfView>, car: CarId): Record<NoiseCompound, Corners<number>> {
-  const observed = new Map<NoiseCompound, Corners<number>>();
+  return cornerSharesOf(view, car + 1)[car] as Record<NoiseCompound, Corners<number>>;
+}
+
+/** `cornerShareOf` of each of the `slots` car slots, from one pass back over the laps. */
+export function cornerSharesOf(view: DeepReadonly<AsOfView>, slots: number): Record<NoiseCompound, Corners<number>>[] {
+  const observed = Array.from({ length: slots }, () => new Map<NoiseCompound, Corners<number>>());
+  let open = slots;
   const laps = view.history.laps;
-  for (let i = laps.length - 1; i >= 0 && observed.size < NOISE_COMPOUNDS.length; i--) {
+  for (let i = laps.length - 1; i >= 0 && open > 0; i--) {
     const lap = laps[i];
-    if (lap === undefined || lap.carId !== car) continue;
-    const compound = (NOISE_COMPOUNDS as readonly string[]).includes(lap.visualCompound) ? (lap.visualCompound as NoiseCompound) : undefined;
-    if (compound === undefined || observed.has(compound)) continue;
-    const wear = CORNERS.map((c) => lap.wearAtEndPct[c]);
-    if (!wear.every((w) => w.known)) continue;
-    const values = wear.map((w) => (w as { value: number }).value);
-    const mean = values.reduce((a, b) => a + b, 0) / values.length;
-    if (!(mean > 0)) continue;
-    observed.set(compound, { fl: (values[0] as number) / mean, fr: (values[1] as number) / mean, rl: (values[2] as number) / mean, rr: (values[3] as number) / mean });
+    if (lap === undefined || lap.carId < 0 || lap.carId >= slots) continue;
+    const seen = observed[lap.carId] as Map<NoiseCompound, Corners<number>>;
+    if (seen.size >= NOISE_COMPOUNDS.length) continue;
+    const compound = lapCompound(lap);
+    if (compound === undefined || seen.has(compound)) continue;
+    const shares = sharesOfLap(lap);
+    if (shares === undefined) continue;
+    seen.set(compound, shares);
+    if (seen.size === NOISE_COMPOUNDS.length) open--;
   }
-  const sets = view.fixed.setsNow?.[car];
-  const fittedSet = sets?.known === true ? sets.value.sets[sets.value.fittedIdx] : undefined;
-  const fitted = fittedSet === undefined ? undefined : noiseOf(fittedSet);
-  const fallback = (fitted === undefined ? undefined : observed.get(fitted)) ?? EVEN;
-  return Object.fromEntries(NOISE_COMPOUNDS.map((c) => [c, { ...(observed.get(c) ?? fallback) }])) as Record<NoiseCompound, Corners<number>>;
+  return observed.map((seen, k) => sharesFrom(view, k as CarId, seen));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

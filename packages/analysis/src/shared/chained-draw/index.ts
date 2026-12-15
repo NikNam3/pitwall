@@ -15,6 +15,7 @@ import {
   type LevelDraw,
   type ProfileId,
   type ProfileValue,
+  type ProfilesView,
   type RaceLength,
   type ValueRef,
 } from '@pitwall/domain';
@@ -167,7 +168,6 @@ export const chainedReads = (estimators: readonly Estimator<unknown>[]): Depende
  */
 export function chainedInput(view: DeepReadonly<AsOfView>, estimators: readonly Estimator<unknown>[], target: 'live' | 'next' = 'live'): Known<ChainedInput> {
   if (!view.profiles.known) return view.profiles;
-  const values = view.profiles.value.values as Values;
   const rl = view.fixed.raceLength;
   const levels: LevelDraw[] = [];
   const levelRefs = new Set<ValueRef>();
@@ -181,17 +181,48 @@ export function chainedInput(view: DeepReadonly<AsOfView>, estimators: readonly 
       levels.push(levelAt(l, rl));
     }
   }
+  // the levels' refs and their observations' reads: the walk's second part
+  const levelQueue: ValueRef[] = [];
+  for (const l of levels) {
+    levelQueue.push(l.ref);
+    for (const o of l.observations) for (const r of Object.keys(o.sensitivities) as ValueRef[]) levelQueue.push(r);
+  }
+  const found = drawnValuesOf(view.profiles.value as DeepReadonly<ProfilesView>, rl, levelQueue);
+  // each level moves its value on that value's scale (R93); a level naming no drawn value is linear
+  const scaled = levels.map((l) => ({ ...l, scale: found.byRef.get(l.ref)?.scale ?? 'linear' }));
+  return known({ values: found.ordered, levels: scaled }, 0);
+}
+
+/** One walk's drawn values: by ref, and in chain order (read-only: shared by every call with the same walk). */
+type Walk = { levelQueue: readonly ValueRef[]; byRef: ReadonlyMap<ValueRef, ChainedValue>; ordered: ChainedValue[] };
+
+/** The walks kept per run snapshot (its profiles view, fixed for a run, C62a) and setting; a few, newest first. */
+const WALKS = new WeakMap<object, Map<string, Walk[]>>();
+const WALKS_KEPT = 4;
+
+/**
+ * The values the draw holds (R39, R45, R60): the role profiles' values at setting `rl`, then the levels' refs and their
+ * observations' reads (`levelQueue`), then everything any of them and their blocks read, transitively, in that order
+ * (deferred refs left out, review N6), and in chain order. A pure function of the run snapshot, the setting and
+ * `levelQueue`, so a walk is kept per snapshot and found again for the same `levelQueue`.
+ */
+function drawnValuesOf(profiles: DeepReadonly<ProfilesView>, rl: RaceLength | 'unknown', levelQueue: readonly ValueRef[]): Walk {
+  let bySetting = WALKS.get(profiles);
+  if (bySetting === undefined) WALKS.set(profiles, (bySetting = new Map()));
+  let kept = bySetting.get(rl);
+  if (kept === undefined) bySetting.set(rl, (kept = []));
+  const same = (w: Walk): boolean => w.levelQueue.length === levelQueue.length && w.levelQueue.every((r, i) => r === levelQueue[i]);
+  const hit = kept.find(same);
+  if (hit !== undefined) return hit;
+  const values = profiles.values as Values;
   // the role profiles' values at the setting, then everything they, their blocks and the levels' observations read
   const queue: ValueRef[] = [];
-  for (const profile of roleProfiles(view.profiles.value.association)) {
+  for (const profile of roleProfiles(profiles.association)) {
     const byKey = Object.hasOwn(values, profile) ? values[profile] : undefined;
     if (byKey === undefined) continue;
     for (const key of Object.keys(byKey)) if (readsKey(key, rl)) queue.push(`${profile}|${key}`);
   }
-  for (const l of levels) {
-    queue.push(l.ref);
-    for (const o of l.observations) queue.push(...(Object.keys(o.sensitivities) as ValueRef[]));
-  }
+  queue.push(...levelQueue);
   const found = new Map<ValueRef, ChainedValue>();
   const missing = new Set<ValueRef>();
   for (let i = 0; i < queue.length; i++) {
@@ -206,9 +237,10 @@ export function chainedInput(view: DeepReadonly<AsOfView>, estimators: readonly 
     queue.push(...(Object.keys(c.sensitivities) as ValueRef[]));
     if (c.block !== undefined) queue.push(...(Object.keys(c.block.covariance) as ValueRef[]));
   }
-  // each level moves its value on that value's scale (R93); a level naming no drawn value is linear
-  const scaled = levels.map((l) => ({ ...l, scale: found.get(l.ref)?.scale ?? 'linear' }));
-  return known({ values: chainOrder([...found.values()]), levels: scaled }, 0);
+  const walk: Walk = { levelQueue: [...levelQueue], byRef: found, ordered: chainOrder([...found.values()]) };
+  kept.unshift(walk);
+  if (kept.length > WALKS_KEPT) kept.pop();
+  return walk;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
