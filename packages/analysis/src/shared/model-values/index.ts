@@ -169,31 +169,8 @@ export function pointValuesOf(
   estimators: readonly Estimator<unknown>[] = MODEL_ESTIMATORS,
 ): Known<PointValues> {
   if (!view.profiles.known) return view.profiles;
-  const named = roleProfiles(roles);
-  const outs = estimators.map((e) => view.outputs.get(refinedId(e.id)));
-  const profiles = view.profiles.value as object;
-  const hit = POINTS.find((m) => m.profiles === profiles && m.estimators === estimators && m.target === target && m.rl === roles.raceLength && sameSet(m.named, named) && m.outs.every((o, i) => o === outs[i]));
-  if (hit !== undefined) return hit.result;
-  const result = pointsOf(view, roles, target, estimators, named);
-  POINTS.unshift({ profiles, estimators, target, rl: roles.raceLength, named, outs, result });
-  if (POINTS.length > POINTS_KEPT) POINTS.pop();
-  return result;
+  return pointsOf(view, roles, target, estimators, roleProfiles(roles));
 }
-
-/**
- * The point sets made lately, newest first: `pointValuesOf` is a plain function of the run snapshot, the roles' profiles
- * and setting, the target and the refined outputs it reads (each the same object while its calculator has not run
- * again), and several units read the same set on one view (C43: each through its builder).
- */
-type PointsMemo = { profiles: object; estimators: readonly Estimator<unknown>[]; target: 'live' | 'next'; rl: RaceLength | 'unknown'; named: ReadonlySet<ProfileId>; outs: readonly unknown[]; result: Known<PointValues> };
-const POINTS: PointsMemo[] = [];
-const POINTS_KEPT = 8;
-
-const sameSet = (a: ReadonlySet<ProfileId>, b: ReadonlySet<ProfileId>): boolean => {
-  if (a.size !== b.size) return false;
-  for (const x of a) if (!b.has(x)) return false;
-  return true;
-};
 
 /** `pointValuesOf`'s set, made. */
 function pointsOf(

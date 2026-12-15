@@ -607,8 +607,6 @@ type Run = {
   /** The session's AI difficulty; null where the view holds none (its term's coefficient is then 0). */
   difficulty: number | null;
   progressLaps: () => number;
-  /** The progress if the pass read it (`progressLaps`), else undefined: a pass that did not read it does not depend on it. */
-  progressRead: () => number | undefined;
   fuelKg: (driver: ProfileId | null) => number;
 };
 
@@ -639,7 +637,6 @@ const runOf = (view: AsOfView, withLaps: boolean): Run => {
     kind,
     difficulty: aiDifficulty.known ? aiDifficulty.value : null,
     progressLaps,
-    progressRead: () => progress,
     // γ's coefficient: the lap's fuel load, the laps left × fuel.base × fuel.burnFactor; none outside a race or without
     // the race's laps (unknown there)
     fuelKg: (driver) => {
@@ -1322,8 +1319,6 @@ export function refinedCalculator(
     ...tags,
   ];
   const unique = reads.filter((r, i) => reads.findIndex((x) => (typeof x === 'object' && typeof r === 'object' ? x.calculator === r.calculator : x === r)) === i);
-  // the last pass (a cache: a pass is a function of its key, so the same key gives the same output, the same object)
-  let last: { stat: unknown; key: unknown[]; progress: number | undefined; out: Known<DeepReadonly<LiveOutput>> } | undefined;
   return {
     id: refinedId(e.id),
     kind: 'quick',
@@ -1357,12 +1352,6 @@ export function refinedCalculator(
       const name = sessionName(liveRef(view));
       const slice = liveSliceAsOf(view);
       const stat = spec.liveFrom === undefined ? e.measure(slice, run.ctx) : spec.liveFrom.statistic(view.outputs.get(spec.liveFrom.unit), slice);
-      // what the pass reads besides the statistic: the round's and upstream outputs, the run (snapshot values, association,
-      // setting, T, config, kind, difficulty, the race's laps, the session's progress) and the session
-      const key: unknown[] = [roundOut, ...ups, ...upRounds, run.values, run.association, run.rl, run.baseMs, run.ctx.config, run.kind, run.difficulty, view.fixed.totalLaps.known ? view.fixed.totalLaps.value : null, name];
-      // cheapest first: the identities, then the statistic, then the session's progress where the last pass read it (a
-      // pass over the laps; with every other input the same, a pass that did not read it takes the same path again)
-      if (last !== undefined && last.key.length === key.length && key.every((k, i) => k === last?.key[i]) && sameData(stat, last.stat) && (last.progress === undefined || run.progressLaps() === last.progress)) return last.out;
       const levelValues = readsRoundPush(e) ? upRounds.map((u) => u.round as Values) : ups.map((u) => u.live as Values);
       const liveObs = new Map<ValueRef, RoundObservation[]>();
       for (const [ref, o] of observationsAt(e.observe(stat, readWith(run, levelValues), run.ctx), run)) liveObs.set(ref, [...(liveObs.get(ref) ?? []), { session: name, obs: o }]);
@@ -1407,50 +1396,13 @@ export function refinedCalculator(
           if (p.quiet !== null) memo.quiet.set(p.quiet, figures);
         });
       }
-      const out = known({ live: valuesWith(memo.base, live), next: valuesWith(memo.base, next), levels, nextLevels } as DeepReadonly<LiveOutput>, 0);
-      last = { stat, key, progress: run.progressRead(), out };
-      return out;
+      return known({ live: valuesWith(memo.base, live), next: valuesWith(memo.base, next), levels, nextLevels } as DeepReadonly<LiveOutput>, 0);
     }),
   };
 }
 
-/**
- * Whether two statistics hold the same data (a refined pass's key): primitives by `Object.is`, arrays and typed arrays
- * element by element, maps and sets by their entries in order, objects by their own keys; a length or key count first.
- */
-const sameData = (a: unknown, b: unknown): boolean => {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-  if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
-  if (Array.isArray(a)) {
-    const y = b as unknown[];
-    if (a.length !== y.length) return false;
-    for (let i = 0; i < a.length; i++) if (!sameData(a[i], y[i])) return false;
-    return true;
-  }
-  if (ArrayBuffer.isView(a)) {
-    const x = a as unknown as ArrayLike<unknown>;
-    const y = b as unknown as ArrayLike<unknown>;
-    if (x.length !== y.length) return false;
-    for (let i = 0; i < x.length; i++) if (!Object.is(x[i], y[i])) return false;
-    return true;
-  }
-  if (a instanceof Map || a instanceof Set) {
-    const y = b as Map<unknown, unknown> | Set<unknown>;
-    if (a.size !== y.size) return false;
-    const xs = [...a.entries()];
-    const ys = [...y.entries()];
-    return xs.every((e, i) => sameData(e, ys[i]));
-  }
-  const ka = Object.keys(a);
-  if (ka.length !== Object.keys(b).length) return false;
-  for (const k of ka) if (!Object.hasOwn(b, k) || !sameData((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) return false;
-  return true;
-};
-
 /** F8's `<unit>-refined`: the union of its estimators' `live`; read only by consumers. */
 export function unitRefinedCalculator<Out extends RefinedValues>(id: CalculatorId, estimators: readonly Estimator<unknown>[]): QuickCalculator<Known<DeepReadonly<Out>>> {
-  let last: { outs: unknown[]; union: Known<DeepReadonly<Out>> } | undefined;
   return {
     id,
     kind: 'quick',
@@ -1458,22 +1410,14 @@ export function unitRefinedCalculator<Out extends RefinedValues>(id: CalculatorI
     cadence: 'frame',
     compute: withAsOf((view): Known<DeepReadonly<Out>> => {
       if (!view.profiles.known) return view.profiles;
-      const outs: unknown[] = [];
+      const byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
       for (const e of estimators) {
         const out = view.outputs.get(refinedId(e.id));
         const bad = unknownOf<DeepReadonly<Out>>(out);
         if (bad !== undefined) return bad;
-        outs.push(out);
-      }
-      // the same estimators' outputs as the last frame: the same union, the same object (a cache)
-      if (last !== undefined && last.outs.every((o, i) => o === outs[i])) return last.union;
-      const byProfile: Record<ProfileId, Record<EntryKey, ProfileValue>> = {};
-      for (const out of outs) {
         for (const [profile, byKey] of Object.entries((out as { value: DeepReadonly<LiveOutput> }).value.live)) byProfile[profile] = { ...byProfile[profile], ...(byKey as Record<EntryKey, ProfileValue>) };
       }
-      const union = known({ byProfile } as DeepReadonly<Out>, 0);
-      last = { outs, union };
-      return union;
+      return known({ byProfile } as DeepReadonly<Out>, 0);
     }),
   };
 }
