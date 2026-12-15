@@ -34,7 +34,7 @@
     "pwrec-cut": "node apps/bridge/src/cli/pwrec-cut.ts",
     "desktop": "pnpm --filter @pitwall/desktop start",
     "desktop:dev": "pnpm --filter @pitwall/desktop dev",
-    "gen:strategy-reference": "node scripts/gen-strategy-reference.ts"
+    "gen:strategy-reference": "node --max-old-space-size=12288 scripts/gen-strategy-reference.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
