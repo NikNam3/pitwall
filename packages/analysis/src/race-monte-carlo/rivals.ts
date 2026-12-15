@@ -57,15 +57,18 @@ function wetOf(start: StartingPoint): WetParams {
 
 /**
  * Car slot `k`'s dry offset of `compound` against the medium (the race model's fresh offsets: `baseMs · freshOffset`
- * of each, R92); 0 for the medium, an inter or a wet (their offset is the wet term's) and where the model holds no lap
- * values of either compound.
+ * of each, R92); 0 for the medium, an inter or a wet (their offset is the wet term's). A slick the model holds no lap
+ * values of (or no medium) is a bug: `rivalCompounds` names both, and a run lacking them is unknown before (Y Q1 c; C3).
  */
 function dryOffsetMs(start: StartingPoint, k: number, compound: NoiseCompound): number {
   if (compound !== 'soft' && compound !== 'hard') return 0;
-  const lap = start.model?.cars[k]?.lap;
+  const lap = start.model.cars[k]?.lap;
   const own = lap?.[compound];
   const medium = lap?.medium;
-  return own === null || own === undefined || medium === null || medium === undefined ? 0 : own.baseMs * own.freshOffset - medium.baseMs * medium.freshOffset;
+  if (own === null || own === undefined || medium === null || medium === undefined) {
+    throw new Error(`rivalPlan: car ${k} has no race-model lap values of ${own === null || own === undefined ? compound : 'medium'} (rivalCompounds names it)`);
+  }
+  return own.baseMs * own.freshOffset - medium.baseMs * medium.freshOffset;
 }
 
 /**
@@ -138,7 +141,14 @@ export function rivalCompounds(start: StartingPoint, k: number): NoiseCompound[]
   const delta = start.typeSwitch[k] ?? null;
   if (delta !== null && delta.lap < start.lapsTotal) out.add(SWITCH_COMPOUND[delta.to]);
   const range = reachableWetness(start);
-  if (range !== null) for (const t of SWITCH_TYPES) if (canBeFastest(start, t, range)) out.add(SWITCH_COMPOUND[t]);
+  if (range !== null) {
+    for (const t of SWITCH_TYPES) if (canBeFastest(start, t, range)) out.add(SWITCH_COMPOUND[t]);
+    // the weather switch compares the slick the car runs on against the medium's dry lap (`dryOffsetMs`): it needs both
+    // compounds' values (simulator switch Y, Q1 c; C3: a missing offset is never 0)
+    const own = NOISE_COMPOUNDS[start.compound[k] ?? 1] ?? 'medium';
+    if (typeOf(own) === 'slick') out.add(own);
+    if (out.has('soft') || out.has('hard')) out.add('medium');
+  }
   return [...out];
 }
 
