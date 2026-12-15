@@ -13,7 +13,7 @@
 import type { DrawScale, EntryKey, ProfileId, ProfileValue, ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, ProfileValues, ReadValue } from '@pitwall/engine/readers';
 import { expect } from 'vitest';
-import { rangeOf, riseOn, secantPoints } from './secant.ts';
+import { onResult, rangeOf, riseOn, secantPoints } from './secant.ts';
 
 /**
  * One recorded `secantOf` call: the result as a function of the read's shift, the read's value, own spread and key, the
@@ -76,13 +76,15 @@ export function secantAt(f: (shift: number) => number, r: Read, on: { scale?: Dr
 
 /**
  * `got` (a value's sensitivity to `r`) is math §8.1's secant over `r`'s own spread within its declared range: of a
- * recorded call at that read (its key and value) with that own spread, the function evaluated at the test's points.
+ * recorded call at that read (its key and value) with that own spread, the function evaluated at the test's points; on
+ * the scale the result's entry gives (`result`, R93's rule, R96; LG Q2 a), else on the scale the call names.
  */
-export function expectSecant(got: number, r: Read, label: string): void {
+export function expectSecant(got: number, r: Read, label: string, result?: { key: EntryKey; value: number }): void {
   const calls = SECANT_CALLS.filter((c) => c.key === r.key && c.x === r.x);
   expect(calls.length, `${label}: a secant of the one helper at ${r.key} = ${r.x}`).toBeGreaterThan(0);
   for (const c of calls) expect(c.own, `${label}: the step is the read's own spread`).toBe(r.own);
-  const tried = calls.map((c) => secantAt(c.f, r, c));
+  const scale = result === undefined ? undefined : onResult(result.key, result.value).scale;
+  const tried = calls.map((c) => secantAt(c.f, r, scale === undefined ? c : { ...c, scale }));
   const match = tried.some((t) => Math.abs(got * (t.points[1] - t.points[0]) - t.rise) <= 1e-9 * t.scale);
   expect(match, `${label}: ${got} against the secants ${tried.map((t) => t.secant).join(', ')}`).toBe(true);
 }
@@ -100,7 +102,7 @@ export function expectSecants(out: ProfileValues, read: ReadValue, profiles: rea
       for (const [ref, s] of Object.entries(v.sensitivities) as [ValueRef, number][]) {
         const r = readOf(ref, out, read, fitted);
         expect(r, `${p} ${k}: the read ${ref}`).toBeDefined();
-        expectSecant(s, r as Read, `${p} ${k} ← ${ref}`);
+        expectSecant(s, r as Read, `${p} ${k} ← ${ref}`, v.value.known ? { key: k, value: v.value.value } : undefined);
         checked += 1;
       }
     }
@@ -161,7 +163,9 @@ export function expectEdgeSecant(out: ProfileValues, e: EdgeRead): void {
   const label = `${e.profile} ${e.key} ← ${e.ref} (past its edge)`;
   const calls = SECANT_CALLS.filter((c) => c.key === e.edge.key && c.x === e.edge.x && c.own === e.edge.own);
   expect(calls.length, `${label}: a secant of the one helper at ${e.edge.key} = ${e.edge.x} over the moved spread ${e.edge.own}`).toBeGreaterThan(0);
-  const tried = calls.map((c) => secantAt(c.f, e.edge, c));
+  const v = out[e.profile]?.[e.key];
+  const scale = v !== undefined && v.value.known ? onResult(e.key, v.value.value).scale : undefined;
+  const tried = calls.map((c) => secantAt(c.f, e.edge, scale === undefined ? c : { ...c, scale }));
   const match = tried.some((t) => Math.abs((got as number) * (t.points[1] - t.points[0]) - t.rise) <= 1e-9 * t.scale);
   expect(match, `${label}: ${got} against the secants ${tried.map((t) => t.secant).join(', ')}`).toBe(true);
 }
