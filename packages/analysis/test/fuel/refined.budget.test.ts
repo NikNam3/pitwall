@@ -4,7 +4,7 @@
 // clear weather record (so its laps are dry, R19) and every car an AI driver; each figure is the best of several warm
 // passes, so machine load cannot flake it (docs/testing.md 6). The timer is in this test only.
 import { carDriverSpans, carId, known, type LapRecord, type Span, type WeatherRecord } from '@pitwall/domain';
-import type { EngineView, Estimator, ProfileValues } from '@pitwall/engine/readers';
+import { chainOrder, type EngineView, type Estimator, type ProfileValues } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { history } from '../../../../test-support/builders/index.ts';
 import { longRace } from '../../../../test-support/builders/long-race.ts';
@@ -55,6 +55,13 @@ const viewAt = (frame: number, outputs?: ReadonlyMap<string, unknown>): EngineVi
   return { ...v, history: { ...v.history, weather: [CLEAR] }, basis: BASIS, profiles: known({ snapshot: 'S', association: assoc, values: VALUES }, 0) };
 };
 
+/** Every round output at `frame`, in the estimators' chain order, as the scheduler hands them over (an estimator's `levelReads` read their round outputs). */
+const roundOutputsAt = (frame: number): Map<string, unknown> => {
+  const outputs = new Map<string, unknown>();
+  for (const e of chainOrder(FUEL_ESTIMATORS as readonly Estimator<unknown>[])) outputs.set(roundId(e.id), roundCalculator(e).compute(viewAt(frame, outputs)));
+  return outputs;
+};
+
 const best = (run: () => void): number => {
   run(); // warm
   let min = Infinity;
@@ -79,7 +86,8 @@ describe('fuel refinement budgets', () => {
     };
 
     it(`budget: round:${id}, three full basis sessions, at most ${ROUND_MS} ms per run`, () => {
-      const view = viewAt(race.framesOfLap(70)[0]!);
+      const frame = race.framesOfLap(70)[0]!;
+      const view = viewAt(frame, roundOutputsAt(frame));
       const calc = roundCalculator(est());
       const ms = best(() => calc.compute(view));
       console.info(`[fuel budget] round:${id}: ${ms.toFixed(2)} ms per run (target ${ROUND_MS} ms)`);
@@ -89,11 +97,11 @@ describe('fuel refinement budgets', () => {
 
     it(`budget: refined:${id} over lap 70 of the long race, at most ${REFINED_MS} ms per pass`, () => {
       const frames = race.framesOfLap(70);
-      const roundOut = roundCalculator(est()).compute(viewAt(frames[0]!));
-      const views = frames.map((f) => viewAt(f, new Map([[roundId(id), roundOut]])));
+      const outputs = roundOutputsAt(frames[0]!);
+      const views = frames.map((f) => viewAt(f, outputs));
       expect(views.length).toBeGreaterThan(0);
       const calc = refinedCalculator(est(), { live: ['laps'] });
-      const ms = bestPasses(calc, viewAt(frames[0]! - 1, new Map([[roundId(id), roundOut]])), views, PASSES) / views.length;
+      const ms = bestPasses(calc, viewAt(frames[0]! - 1, outputs), views, PASSES) / views.length;
       console.info(`[fuel budget] refined:${id}: ${ms.toFixed(3)} ms per pass (target ${REFINED_MS} ms)`);
       expect(ms).toBeLessThanOrEqual(REFINED_MS);
     }, 120_000);
