@@ -83,23 +83,30 @@ export function gammaOf(normals: number, uniforms: number, shape: number): numbe
     if (v <= 0) continue;
     v = v * v * v;
     const u = uniformOf(uniforms, k + 1);
-    if (Math.log(1 - u) < 0.5 * x * x + d - d * v + d * Math.log(v)) {
+    // Marsaglia and Tsang's squeeze, `1 − u < 1 − 0.0331 x⁴`, implies the log test: the same tries accepted, fewer logs
+    const x2 = x * x;
+    if (1 - u < 1 - 0.0331 * x2 * x2 || Math.log(1 - u) < 0.5 * x2 + d - d * v + d * Math.log(v)) {
       const g = d * v;
       return boosted ? g * Math.pow(1 - uniformOf(uniforms, 0), 1 / shape) : g;
     }
   }
 }
 
-/** The draws a lap's start reads first, per car and lap, in this order in `ScenarioDraws.lap` (`LAP_DRAWS` a car's lap). */
-export const LAP_DRAW = { bigEvent: 0, retire: 1 } as const;
-export const LAP_DRAWS = 2;
+/**
+ * The draws a lap's start reads, per car and lap, in this order in `ScenarioDraws.lap` (`LAP_DRAWS` a car's lap): the
+ * big-event and retirement uniforms, and the imperfection's standard gamma (`gammaOf`) with the shape it was drawn at
+ * (NaN: not drawn yet).
+ */
+export const LAP_DRAW = { bigEvent: 0, retire: 1, gamma: 2, gammaShape: 3 } as const;
+export const LAP_DRAWS = 4;
 
 /**
  * One scenario's draws under one base seed that every forecast of it reads alike: per car and lap (`car × laps + lap`)
- * the first uniform of the big-event and retirement streams (`LAP_DRAW`). They depend only on (base, scenario, car,
- * lap), never on the policies, the race model or the scenario's neutralisations or wetness, so a planner's run keeps one
- * per scenario for its candidates (common random numbers, C2) and the forecast fills it on first use (NaN: not drawn
- * yet). Pure: a value read equals the value drawn.
+ * the first uniform of the big-event and retirement streams and the imperfection's standard gamma (`LAP_DRAW`). The
+ * uniforms depend only on (base, scenario, car, lap), the gamma on those and its shape (kept with it, drawn again at
+ * another shape); never on the policies or the scenario's neutralisations or wetness, so a planner's run keeps one per
+ * scenario for its candidates (common random numbers, C2) and the forecast fills it on first use (NaN: not drawn yet).
+ * Pure: a value read equals the value drawn.
  */
 export type ScenarioDraws = { base: number; scenario: number; cars: number; laps: number; lap: Float64Array };
 
@@ -115,4 +122,6 @@ export function scenarioDrawsTable(base: number, scenario: number, cars: number,
 export function drawLap(key: number, to: Float64Array, at: number): void {
   to[at + LAP_DRAW.bigEvent] = uniformOf(mix(key, PURPOSE.bigEvent), 0);
   to[at + LAP_DRAW.retire] = uniformOf(mix(key, PURPOSE.retire), 0);
+  to[at + LAP_DRAW.gamma] = Number.NaN;
+  to[at + LAP_DRAW.gammaShape] = Number.NaN;
 }

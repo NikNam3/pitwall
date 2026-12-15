@@ -59,6 +59,8 @@ const RETIRE = PURPOSE.retire;
 const D = LAP_DRAWS;
 const D_BIG_EVENT = LAP_DRAW.bigEvent;
 const D_RETIRE = LAP_DRAW.retire;
+const D_GAMMA = LAP_DRAW.gamma;
+const D_GAMMA_SHAPE = LAP_DRAW.gammaShape;
 const W = STRIDE;
 const RETIRE_AT = SLOT.retireAt;
 const LAP_MS = SLOT.lapMs;
@@ -380,8 +382,15 @@ export function startLap(f: Field, c: number, lap: number, fromFraction: number,
     if (!f.plain) {
       // the imperfection, centred (R91): ε − E[ε], ε the role's gamma at its scale and shape
       if (imp.scale > 0) {
-        const key = keyOf(f.draws, c, lap);
-        noiseMs += imp.scale * gamma(streamAt(key, SCATTER), streamAt(key, ACCEPT), imp.shape);
+        // the standard gamma at the car's shape, drawn once per scenario, car and lap (`ScenarioDraws`)
+        let g = d[at + D_GAMMA_SHAPE] === imp.shape ? (d[at + D_GAMMA] as number) : Number.NaN;
+        if (Number.isNaN(g)) {
+          const key = keyOf(f.draws, c, lap);
+          g = gamma(streamAt(key, SCATTER), streamAt(key, ACCEPT), imp.shape);
+          d[at + D_GAMMA] = g;
+          d[at + D_GAMMA_SHAPE] = imp.shape;
+        }
+        noiseMs += imp.scale * g;
       }
       noiseMs -= imp.meanMs;
       // a big event (math §2.7): its rate per lap, its size
