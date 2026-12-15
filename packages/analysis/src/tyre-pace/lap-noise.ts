@@ -20,13 +20,30 @@ export type NoiseOf = (read: ReadValue, track: ProfileId, driver: ProfileId, ses
 export const fieldTimesFactor =
   (fieldKey: EntryKey, factorKey: EntryKey): NoiseOf =>
   (read, track, driver, session) => {
-    const field = read(track, fieldKey, session);
-    const factor = read(driver, factorKey);
-    if (field === undefined || factor === undefined || !field.value.known || !factor.value.known) return undefined;
-    const f = field.value.value;
-    const d = factor.value.value;
+    const fd = fieldAndFactor(read, track, driver, session, fieldKey, factorKey);
+    if (fd === undefined) return undefined;
+    const [f, d] = fd;
     return { value: f * d, sensitivities: { [`${track}|${fieldKey}`]: d, [`${driver}|${factorKey}`]: f } };
+  };
+
+/** The two values a family's noise reads (field, factor); undefined when either is missing. */
+function fieldAndFactor(read: ReadValue, track: ProfileId, driver: ProfileId, session: DeepReadonly<SessionRef> | undefined, fieldKey: EntryKey, factorKey: EntryKey): readonly [number, number] | undefined {
+  const field = read(track, fieldKey, session);
+  const factor = read(driver, factorKey);
+  if (field === undefined || factor === undefined || !field.value.known || !factor.value.known) return undefined;
+  return [field.value.value, factor.value.value];
+}
+
+/** `fieldTimesFactor`'s value alone (field × factor; a reader that needs no sensitivities, a secant's point). */
+export const fieldTimesFactorValue =
+  (fieldKey: EntryKey, factorKey: EntryKey) =>
+  (read: ReadValue, track: ProfileId, driver: ProfileId, session?: DeepReadonly<SessionRef>): number | undefined => {
+    const fd = fieldAndFactor(read, track, driver, session, fieldKey, factorKey);
+    return fd === undefined ? undefined : fd[0] * fd[1];
   };
 
 /** A driver role's lap noise (ms) on `track`: field × factor; `session` reads the field's session value (R88); undefined when either value is missing (C3). */
 export const driverLapNoiseMs: NoiseOf = fieldTimesFactor(FIELD_LAP_NOISE, DRIVER_LAP_NOISE);
+
+/** `driverLapNoiseMs`'s value alone. */
+export const driverLapNoiseValueMs = fieldTimesFactorValue(FIELD_LAP_NOISE, DRIVER_LAP_NOISE);

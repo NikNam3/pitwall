@@ -21,11 +21,12 @@
 // wet values never move, spreads included (R31, R57, round 2 Q3 a). `tyre-pace.lossPerPct` keeps no estimator until
 // Plan 3 (Q6 A). Kind-3 values have no session level, so their estimators observe none (math §3.2: only kind-1 levels
 // move in a run).
-import { currentLaps, isPerRaceLength, type EntryKey, type LapRecord, type ProfileId, type ProfileValue, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
+import { currentLaps, isPerRaceLength, known, type EntryKey, type LapRecord, type ProfileId, type ProfileValue, type RaceLength, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { perSessionPooled } from '../shared/estimation/index.ts';
 import type { LossCurveMs } from '../shared/lap-formula/index.ts';
 import { entryOf } from '../shared/entries/index.ts';
+import { secantOf } from '../shared/refine/secant.ts';
 import { isNewSet } from '../shared/tyre-prior.ts';
 import {
   AI_POPULATION,
@@ -66,9 +67,9 @@ import {
   type Own,
   type Role,
 } from './common.ts';
-import { driverLapNoiseMs } from './lap-noise.ts';
-import { fitNoise } from './noise-fit.ts';
-import { curveBasis, fitScales, measureRace, raceFamily, sweepInverse, type RaceSession, type RaceStat } from './race-fit.ts';
+import { driverLapNoiseMs, driverLapNoiseValueMs } from './lap-noise.ts';
+import { fitNoise, noiseFit, type NoiseValue } from './noise-fit.ts';
+import { curveBasis, fitScales, measureRace, raceFamily, scaleFit, sweepInverse, type RaceSession, type RaceStat, type ScaleReads } from './race-fit.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The statistics' algebra: sessions in the order combined
@@ -545,26 +546,37 @@ const POPULATION_OF: Readonly<Record<Role, ProfileId>> = { ai: AI_POPULATION, hu
 /** One race's observation of each driver role's lap scatter (ms), as `fitNoise` gives it. */
 const noiseOf = (race: RaceSession, read: ReadValue) => fitNoise(race, curveRead(read));
 
+/** The AI roles a race's field pools: a positive scatter on some laps. */
+const aiRolesOf = <O extends NoiseValue>(obs: ReadonlyMap<string, O>): O[] => [...obs].filter(([who, o]) => who.startsWith('ai|') && o.value > 0 && o.laps > 0).map(([, o]) => o);
+
+/** The field's scatter in one race (R84): the AI roles' log scatters, their lap-count-weighted mean, back in ms; undefined without an AI role. */
+const fieldValueOf = (obs: ReadonlyMap<string, NoiseValue>): number | undefined => {
+  const ai = aiRolesOf(obs);
+  const n = ai.reduce((s, o) => s + o.laps, 0);
+  if (ai.length === 0 || !(n > 0)) return undefined;
+  let logMean = 0;
+  for (const o of ai) logMean += (o.laps / n) * Math.log(o.value);
+  return Math.exp(logMean);
+};
+
 /**
- * The field's scatter in one race (R84, review 3 N5): the AI roles' log scatters, their lap-count-weighted mean, back in
- * ms; its variance and sensitivities by the delta method (the roles' observations independent). Null without an AI role.
+ * The field's scatter in one race (R84, review 3 N5): `fieldValueOf`, its variance and sensitivities by the delta method
+ * (the roles' observations independent). Null without an AI role.
  */
 const fieldOf = (obs: ReturnType<typeof noiseOf>): { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> } | null => {
-  const ai = [...obs].filter(([who, o]) => who.startsWith('ai|') && o.value > 0 && o.laps > 0).map(([, o]) => o);
+  const value = fieldValueOf(obs);
+  if (value === undefined) return null;
+  const ai = aiRolesOf(obs);
   const n = ai.reduce((s, o) => s + o.laps, 0);
-  if (ai.length === 0 || !(n > 0)) return null;
-  let logMean = 0;
   let logVar = 0;
   let df = 0;
   const dLog: Record<ValueRef, number> = {};
   for (const o of ai) {
     const w = o.laps / n;
-    logMean += w * Math.log(o.value);
     logVar += (w * w * o.variance) / (o.value * o.value);
     df += o.df;
     for (const [r, x] of Object.entries(o.sensitivities) as [ValueRef, number][]) dLog[r] = (dLog[r] ?? 0) + (w * x) / o.value;
   }
-  const value = Math.exp(logMean);
   const sensitivities: Record<ValueRef, number> = {};
   for (const [r, x] of Object.entries(dLog) as [ValueRef, number][]) sensitivities[r] = value * x;
   return { value, variance: value * value * logVar, df, sensitivities };
@@ -590,6 +602,54 @@ const logGroup = (o: { value: number; variance: number; sensitivities: Record<Va
   const dy: Record<ValueRef, number> = {};
   for (const [r, x] of Object.entries(o.sensitivities) as [ValueRef, number][]) dy[r] = x / o.value;
   return { y: Math.log(o.value), v: o.variance / (o.value * o.value), a: race.weight, round: race.round, ref: race.ref, dy };
+};
+
+/** One observation of a race at the values read: the keys of `sensitivities` name the values it read (their numbers the fit's own, `estimate`'s chain). */
+type RaceObs = { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number> };
+
+/** `read` with `profile`'s value of `key` moved by `by` (a read value's secant point). */
+const movedRead =
+  (read: ReadValue, profile: ProfileId, key: EntryKey, by: number): ReadValue =>
+  (p, k, session) => {
+    const v = read(p, k, session);
+    if (p !== profile || k !== key || v === undefined || !v.value.known) return v;
+    return { ...v, value: known(v.value.value + by, v.value.at) };
+  };
+
+/**
+ * One race's observations `base` (at `read`) as `observe` gives them (math §8.1, R18): each one's sensitivity to a value
+ * it read the one helper's secant over that value's own spread within its range (C43), the race's observations' values
+ * again at the read's two points (`valuesAt`: one fit per point, warm-started from the base's, shared by every
+ * observation reading it). A value `read` does not hold: the secant's limit, the fit's derivative. A secant one of whose
+ * points gives no observation is none; a zero one is left out.
+ */
+const observedSecants = (base: ReadonlyMap<ValueRef, RaceObs>, valuesAt: (read: ReadValue) => ReadonlyMap<ValueRef, number>, read: ReadValue): Record<ValueRef, Observation> => {
+  const refs = new Set<ValueRef>();
+  for (const o of base.values()) for (const ref of Object.keys(o.sensitivities) as ValueRef[]) refs.add(ref);
+  const sens = new Map<ValueRef, Record<ValueRef, number>>([...base.keys()].map((ref) => [ref, {}]));
+  for (const ref of [...refs].sort()) {
+    const at = ref.indexOf('|');
+    const [profile, key] = [ref.slice(0, at), ref.slice(at + 1)];
+    const rv = read(profile, key);
+    const x = numberOf(rv);
+    const fits = new Map<number, ReadonlyMap<ValueRef, number>>();
+    const fitAt = (by: number): ReadonlyMap<ValueRef, number> => {
+      let f = fits.get(by);
+      if (f === undefined) {
+        f = valuesAt(movedRead(read, profile, key, by));
+        fits.set(by, f);
+      }
+      return f;
+    };
+    for (const [obsRef, o] of base) {
+      if (!Object.hasOwn(o.sensitivities, ref)) continue;
+      const d = rv === undefined || x === undefined ? (o.sensitivities[ref] as number) : secantOf((by) => fitAt(by).get(obsRef) ?? Number.NaN, x, rv.own, key, o.value);
+      if (d !== 0 && Number.isFinite(d)) (sens.get(obsRef) as Record<ValueRef, number>)[ref] = d;
+    }
+  }
+  const out: Record<ValueRef, Observation> = {};
+  for (const [obsRef, o] of base) out[obsRef] = { kind: 'normal', value: o.value, variance: o.variance, df: o.df, sensitivities: sens.get(obsRef) as Record<ValueRef, number> };
+  return out;
 };
 
 const NOISE_FIT =
@@ -626,8 +686,14 @@ function fieldLapNoiseEstimator(): Estimator<RaceStat> {
       const values: Record<ValueRef, Observation> = {};
       for (const race of s) {
         if (race.track === null) continue;
-        const o = fieldOf(noiseOf(race, read));
-        if (o !== null) values[refOf(race.track, FIELD_LAP_NOISE)] = { kind: 'normal', ...o };
+        const ref = refOf(race.track, FIELD_LAP_NOISE);
+        const fit = noiseFit(race, curveRead(read));
+        const o = fieldOf(fit.obs);
+        const valuesAt = (r: ReadValue): Map<ValueRef, number> => {
+          const v = fieldValueOf(fit.at(curveRead(r)));
+          return new Map(v === undefined ? [] : [[ref, v]]);
+        };
+        Object.assign(values, observedSecants(new Map(o === null ? [] : [[ref, o]]), valuesAt, read));
       }
       return { values, blocks: [] };
     },
@@ -676,11 +742,19 @@ function driverLapNoiseEstimator(): Estimator<RaceStat> {
       for (const race of s) {
         const field = fieldRead(read, race);
         if (field === undefined) continue;
-        for (const [who, o] of noiseOf(race, read)) {
-          if (!(o.value > 0)) continue;
-          const profile = who.slice(who.indexOf('|') + 1);
-          values[refOf(profile, DRIVER_LAP_NOISE)] = { kind: 'normal', ...factorOf(o, field, race.track) };
-        }
+        const fit = noiseFit(race, curveRead(read));
+        const roleRef = (who: string): ValueRef => refOf(who.slice(who.indexOf('|') + 1), DRIVER_LAP_NOISE);
+        const base = new Map<ValueRef, RaceObs>();
+        for (const [who, o] of fit.obs) if (o.value > 0) base.set(roleRef(who), factorOf(o, field, race.track));
+        // a point's factors: its scatters ÷ its field read (`factorOf`'s value)
+        const valuesAt = (r: ReadValue): Map<ValueRef, number> => {
+          const out = new Map<ValueRef, number>();
+          const f = fieldRead(r, race);
+          if (f === undefined) return out;
+          for (const [who, o] of fit.at(curveRead(r))) if (o.value > 0) out.set(roleRef(who), o.value / f);
+          return out;
+        };
+        Object.assign(values, observedSecants(base, valuesAt, read));
       }
       return { values, blocks: [] };
     },
@@ -690,16 +764,20 @@ function driverLapNoiseEstimator(): Estimator<RaceStat> {
 // ---------------------------------------------------------------------------------------------------------------------
 // loss-scale
 
-/** One race's observation of each compound's scale, at the learned lap noise and fuel effect (`fitScales`). */
-const scalesOf = (race: RaceSession, read: ReadValue) => {
+/** What one race's scale fit reads: each compound's learned curve, each driver's learned lap noise, the learned fuel effect. */
+const scaleReadsOf = (race: RaceSession, read: ReadValue): ScaleReads => {
   const gammaKey = atSetting(FUEL_EFFECT, race.raceLength);
-  return fitScales(race, {
+  return {
     curve: curveRead(read),
     sigma: (driver) => driverLapNoiseMs(read, race.track, driver) ?? null,
+    noise: (driver) => driverLapNoiseValueMs(read, race.track, driver) ?? null,
     gamma: numberOf(read(race.track, gammaKey)) ?? 0,
     gammaKey,
-  });
+  };
 };
+
+/** One race's observation of each compound's scale, at the learned lap noise and fuel effect (`fitScales`). */
+const scalesOf = (race: RaceSession, read: ReadValue) => fitScales(race, scaleReadsOf(race, read));
 
 /** Each compound's races on the level's scale (logs): `log s ± √(var / s²)`, ∂ log s / ∂ each read value. */
 function scaleGroups(s: RaceStat, read: ReadValue): Map<ProfileId, Group[]> {
@@ -749,10 +827,15 @@ function lossScaleEstimator(): Estimator<RaceStat> {
     observe: (s, read) => {
       const values: Record<ValueRef, Observation> = {};
       for (const race of s) {
-        for (const [tyre, o] of scalesOf(race, read)) {
-          if (deferred(tyre, LOSS_SCALE)) continue;
-          values[refOf(tyre, LOSS_SCALE)] = { kind: 'normal', value: o.value, variance: o.variance, df: o.df, sensitivities: o.sensitivities };
-        }
+        const fit = scaleFit(race, scaleReadsOf(race, read));
+        const base = new Map<ValueRef, RaceObs>();
+        for (const [tyre, o] of fit.obs) if (!deferred(tyre, LOSS_SCALE)) base.set(refOf(tyre, LOSS_SCALE), o);
+        const valuesAt = (r: ReadValue): Map<ValueRef, number> => {
+          const out = new Map<ValueRef, number>();
+          for (const [tyre, s] of fit.at(scaleReadsOf(race, r))) if (!deferred(tyre, LOSS_SCALE)) out.set(refOf(tyre, LOSS_SCALE), s);
+          return out;
+        };
+        Object.assign(values, observedSecants(base, valuesAt, read));
       }
       return { values, blocks: [] };
     },
