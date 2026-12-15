@@ -1058,3 +1058,11 @@ NEXT: user decides the fix route (question in chat); then fixes on the branch, b
   tyre-warmup, driver-pace race-mode, tyre-pace loss-scale): each pass re-fits the live session's observe at 2 points per
   read (fuel sc-burn: ~22 reads → 44 mixture fits); per-estimator work in 7 units (task-sized, C80/C82) → asked user.
   Also open: pipeline 3.6 vs 2; strategy-input prepare 22–28 vs 20; race-hazard 0.13 vs 0.1; wear-factors observe ratio.
+- 17:45 USER: go to Euler (budget misses accepted). C89 self-review of the budget work: three caches kept
+  projection-derived state across passes (C31): refined last pass, unit union, pointValuesOf point sets → removed
+  (f512cf80, pushed); snapshot/catalogue-only caches stay. Quiet-machine pipeline 2.83 ms/frame (main 2.27); forecast-field
+  build 2.9 ms (known miss). Related tests 4931/4935 at load 24 (3 timeouts pass alone). Strategy reference regeneration
+  was STOPPED by Claude Code for low system memory (user's other project running): fixture stale, not read by the scores;
+  regenerate on Euler or a quiet laptop. Euler handoff head → f512cf80 with known misses (docs/superpowers/plans/
+  2026-12-15-race-model-euler-run-handoff.md). Next: user starts the Euler run in a new session from the handoff; Task U
+  screenshots may run meanwhile.

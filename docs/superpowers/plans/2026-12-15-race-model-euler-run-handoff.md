@@ -8,8 +8,25 @@ The simulator switch is done on **`race-model/switch`** (head: see "Branch head"
 
 ## Branch head
 
-- `race-model/switch` at **4ce0cc1b** (plus the C89 review's fixes, if any; the final head is in this file's last commit message and in `.superpowers/sdd/2026-11-22-race-model/progress.md`).
-- Gates on the laptop: `pnpm check` (Z), `pnpm test:budget` (Z), Task U's screenshots (user). Forecast **accuracy** is not a laptop gate (plan Q5 c; user 2026-12-14): it is this run's job.
+- `race-model/switch` at **f512cf80** (2026-12-15 evening; pushed). After the C89 review at 4ce0cc1b: the budget work
+  (ledger entries 13:10 and 16:35): the chained draw keeps layer 1's draw on its scale (a far-tail draw threw; regression
+  test `term-scale`), the starting point's race model in one pass over the laps, the imperfection's gamma in the lap-draw
+  table, the engine's profiles view kept per snapshot and association, refined passes without per-key rescans, undercut's
+  `maxScenarioPolicies` 8,000 (user, option A); `gen:strategy-reference` now runs with a 12 GB heap (the switch keeps a
+  drawn model per scenario, 50,000 scenarios peak at 7.8 GB). Every change keeps results
+  identical except undercut's cap. Verified with the related tests, typecheck, lint, depcruise (C88); `pnpm check` runs
+  before the merge to main.
+- Gates on the laptop: `pnpm check` (Z, clean at 4ce0cc1b), Task U's screenshots (user; may run while Euler scores).
+  Forecast **accuracy** is not a laptop gate (plan Q5 c; user 2026-12-14): it is this run's job.
+- **Known speed misses, accepted by the user to go to Euler (2026-12-15):** replay pipeline 2.8 ms per frame (2; main
+  2.27 also misses); forecast-field build 2.9 ms (2); strategy-input prepare 22–25 ms (20); refined per-pass budgets at
+  2.2–4 ms (2; `wear-factors.driver` ~4–5.7, also missing on main): each pass re-fits the live session's observe at two
+  points per read, per-estimator work in seven units, a task after the run; race-hazard 0.13 ms (0.1); wear-factors
+  observe ratio (3×). Speed budgets never run on Euler.
+- **The strategy reference is stale** (`test-support/fixtures/strategy-reference.json`, hashed over `packages/analysis/src`):
+  its regeneration on the laptop was stopped for low memory. It is a test fixture only (the strategy budget's "good
+  selection"); the scores do not read it. Regenerate it on Euler or a quiet laptop: `pnpm gen:strategy-reference`
+  (~31 min, ~8 GB), commit it on the branch.
 
 ## What the run scores
 
