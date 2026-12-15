@@ -1,5 +1,5 @@
 {
-  "sourceHash": "da8b3e106958a0dc16dc9c8e4af3ad6a49cade0a579bbbd14e87391069bd0cc5",
+  "sourceHash": "4e386817d5da6ab4bbfac87c6dfcbd842e21a1b01ab526bf7d3af0a528314e96",
   "generatorParams": {
     "base": "GENERATOR_DEFAULTS",
     "seed": 1,
@@ -417,27 +417,11 @@
         "policy": {
           "stops": [
             {
-              "lap": 17,
-              "compound": "medium"
+              "lap": 18,
+              "compound": "soft"
             },
             {
-              "lap": 33,
-              "compound": "hard"
-            }
-          ]
-        },
-        "source": "dp",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 17,
-              "compound": "hard"
-            },
-            {
-              "lap": 34,
+              "lap": 35,
               "compound": "medium"
             }
           ]
@@ -453,8 +437,24 @@
               "compound": "soft"
             },
             {
-              "lap": 32,
+              "lap": 35,
+              "compound": "hard"
+            }
+          ]
+        },
+        "source": "dp",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 18,
               "compound": "medium"
+            },
+            {
+              "lap": 35,
+              "compound": "soft"
             }
           ]
         },
@@ -469,23 +469,7 @@
               "compound": "medium"
             },
             {
-              "lap": 36,
-              "compound": "soft"
-            }
-          ]
-        },
-        "source": "dp",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 18,
-              "compound": "soft"
-            },
-            {
-              "lap": 32,
+              "lap": 35,
               "compound": "hard"
             }
           ]
@@ -501,7 +485,7 @@
               "compound": "hard"
             },
             {
-              "lap": 36,
+              "lap": 35,
               "compound": "soft"
             }
           ]
@@ -513,55 +497,11 @@
         "policy": {
           "stops": [
             {
-              "lap": 15,
-              "compound": "medium"
-            },
-            {
-              "lap": 29,
-              "compound": "soft"
-            },
-            {
-              "lap": 36,
-              "compound": "hard"
-            }
-          ]
-        },
-        "source": "dp",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 15,
-              "compound": "medium"
-            },
-            {
-              "lap": 29,
+              "lap": 18,
               "compound": "hard"
             },
             {
-              "lap": 43,
-              "compound": "soft"
-            }
-          ]
-        },
-        "source": "dp",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 15,
-              "compound": "hard"
-            },
-            {
-              "lap": 29,
-              "compound": "soft"
-            },
-            {
-              "lap": 36,
+              "lap": 35,
               "compound": "medium"
             }
           ]
@@ -573,15 +513,7 @@
         "policy": {
           "stops": [
             {
-              "lap": 15,
-              "compound": "hard"
-            },
-            {
-              "lap": 29,
-              "compound": "medium"
-            },
-            {
-              "lap": 43,
+              "lap": 26,
               "compound": "soft"
             }
           ]
@@ -593,15 +525,27 @@
         "policy": {
           "stops": [
             {
-              "lap": 14,
+              "lap": 26,
+              "compound": "hard"
+            }
+          ]
+        },
+        "source": "dp",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 13,
               "compound": "soft"
             },
             {
-              "lap": 22,
+              "lap": 26,
               "compound": "medium"
             },
             {
-              "lap": 36,
+              "lap": 38,
               "compound": "hard"
             }
           ]
@@ -613,15 +557,15 @@
         "policy": {
           "stops": [
             {
-              "lap": 14,
+              "lap": 13,
               "compound": "soft"
             },
             {
-              "lap": 22,
+              "lap": 26,
               "compound": "hard"
             },
             {
-              "lap": 36,
+              "lap": 38,
               "compound": "medium"
             }
           ]
@@ -633,7 +577,15 @@
         "policy": {
           "stops": [
             {
-              "lap": 30,
+              "lap": 13,
+              "compound": "medium"
+            },
+            {
+              "lap": 26,
+              "compound": "soft"
+            },
+            {
+              "lap": 38,
               "compound": "hard"
             }
           ]
@@ -645,7 +597,55 @@
         "policy": {
           "stops": [
             {
-              "lap": 30,
+              "lap": 13,
+              "compound": "medium"
+            },
+            {
+              "lap": 26,
+              "compound": "hard"
+            },
+            {
+              "lap": 38,
+              "compound": "soft"
+            }
+          ]
+        },
+        "source": "dp",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 13,
+              "compound": "hard"
+            },
+            {
+              "lap": 26,
+              "compound": "soft"
+            },
+            {
+              "lap": 38,
+              "compound": "medium"
+            }
+          ]
+        },
+        "source": "dp",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 13,
+              "compound": "hard"
+            },
+            {
+              "lap": 26,
+              "compound": "medium"
+            },
+            {
+              "lap": 38,
               "compound": "soft"
             }
           ]
@@ -658,14 +658,14 @@
           "stops": [
             {
               "lap": 1,
-              "compound": "medium"
-            },
-            {
-              "lap": 19,
               "compound": "soft"
             },
             {
-              "lap": 32,
+              "lap": 18,
+              "compound": "medium"
+            },
+            {
+              "lap": 35,
               "compound": "hard"
             }
           ]
@@ -677,44 +677,12 @@
         "policy": {
           "stops": [
             {
-              "lap": 16,
-              "compound": "medium"
+              "lap": 17,
+              "compound": "soft"
             },
             {
-              "lap": 33,
-              "compound": "hard"
-            }
-          ]
-        },
-        "source": "neighbour",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 18,
+              "lap": 35,
               "compound": "medium"
-            },
-            {
-              "lap": 34,
-              "compound": "hard"
-            }
-          ]
-        },
-        "source": "neighbour",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 15,
-              "compound": "medium"
-            },
-            {
-              "lap": 32,
-              "compound": "hard"
             }
           ]
         },
@@ -726,11 +694,11 @@
           "stops": [
             {
               "lap": 19,
-              "compound": "medium"
+              "compound": "soft"
             },
             {
               "lap": 35,
-              "compound": "hard"
+              "compound": "medium"
             }
           ]
         },
@@ -741,12 +709,12 @@
         "policy": {
           "stops": [
             {
-              "lap": 14,
-              "compound": "medium"
+              "lap": 16,
+              "compound": "soft"
             },
             {
-              "lap": 32,
-              "compound": "hard"
+              "lap": 34,
+              "compound": "medium"
             }
           ]
         },
@@ -758,11 +726,11 @@
           "stops": [
             {
               "lap": 20,
-              "compound": "medium"
+              "compound": "soft"
             },
             {
               "lap": 35,
-              "compound": "hard"
+              "compound": "medium"
             }
           ]
         },
@@ -773,17 +741,33 @@
         "policy": {
           "stops": [
             {
-              "lap": 26,
-              "compound": "hard"
+              "lap": 15,
+              "compound": "soft"
             },
             {
-              "lap": 37,
+              "lap": 32,
               "compound": "medium"
             }
           ]
         },
-        "source": "rule",
-        "rule": "mirrorAhead"
+        "source": "neighbour",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 21,
+              "compound": "soft"
+            },
+            {
+              "lap": 36,
+              "compound": "medium"
+            }
+          ]
+        },
+        "source": "neighbour",
+        "rule": null
       }
     ],
     "5": [
@@ -792,11 +776,75 @@
           "stops": [
             {
               "lap": 17,
+              "compound": "soft"
+            },
+            {
+              "lap": 34,
+              "compound": "medium"
+            }
+          ]
+        },
+        "source": "dp",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 17,
+              "compound": "soft"
+            },
+            {
+              "lap": 34,
+              "compound": "hard"
+            }
+          ]
+        },
+        "source": "dp",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 17,
               "compound": "medium"
             },
             {
-              "lap": 33,
+              "lap": 34,
+              "compound": "soft"
+            }
+          ]
+        },
+        "source": "dp",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 17,
+              "compound": "medium"
+            },
+            {
+              "lap": 34,
               "compound": "hard"
+            }
+          ]
+        },
+        "source": "dp",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 17,
+              "compound": "hard"
+            },
+            {
+              "lap": 34,
+              "compound": "soft"
             }
           ]
         },
@@ -823,11 +871,59 @@
         "policy": {
           "stops": [
             {
-              "lap": 18,
+              "lap": 25,
+              "compound": "soft"
+            }
+          ]
+        },
+        "source": "dp",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 25,
+              "compound": "hard"
+            }
+          ]
+        },
+        "source": "dp",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 13,
               "compound": "soft"
             },
             {
-              "lap": 32,
+              "lap": 25,
+              "compound": "medium"
+            },
+            {
+              "lap": 38,
+              "compound": "hard"
+            }
+          ]
+        },
+        "source": "dp",
+        "rule": null
+      },
+      {
+        "policy": {
+          "stops": [
+            {
+              "lap": 13,
+              "compound": "soft"
+            },
+            {
+              "lap": 25,
+              "compound": "hard"
+            },
+            {
+              "lap": 38,
               "compound": "medium"
             }
           ]
@@ -839,27 +935,15 @@
         "policy": {
           "stops": [
             {
-              "lap": 18,
+              "lap": 13,
               "compound": "medium"
             },
             {
-              "lap": 36,
-              "compound": "soft"
-            }
-          ]
-        },
-        "source": "dp",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 18,
+              "lap": 25,
               "compound": "soft"
             },
             {
-              "lap": 32,
+              "lap": 38,
               "compound": "hard"
             }
           ]
@@ -871,51 +955,15 @@
         "policy": {
           "stops": [
             {
-              "lap": 18,
-              "compound": "hard"
-            },
-            {
-              "lap": 36,
-              "compound": "soft"
-            }
-          ]
-        },
-        "source": "dp",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 15,
+              "lap": 13,
               "compound": "medium"
             },
             {
-              "lap": 29,
-              "compound": "soft"
-            },
-            {
-              "lap": 36,
-              "compound": "hard"
-            }
-          ]
-        },
-        "source": "dp",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 15,
-              "compound": "medium"
-            },
-            {
-              "lap": 29,
+              "lap": 25,
               "compound": "hard"
             },
             {
-              "lap": 43,
+              "lap": 38,
               "compound": "soft"
             }
           ]
@@ -927,15 +975,15 @@
         "policy": {
           "stops": [
             {
-              "lap": 15,
+              "lap": 13,
               "compound": "hard"
             },
             {
-              "lap": 29,
+              "lap": 25,
               "compound": "soft"
             },
             {
-              "lap": 36,
+              "lap": 38,
               "compound": "medium"
             }
           ]
@@ -947,79 +995,15 @@
         "policy": {
           "stops": [
             {
-              "lap": 15,
+              "lap": 13,
               "compound": "hard"
             },
             {
-              "lap": 29,
+              "lap": 25,
               "compound": "medium"
             },
             {
-              "lap": 43,
-              "compound": "soft"
-            }
-          ]
-        },
-        "source": "dp",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 14,
-              "compound": "soft"
-            },
-            {
-              "lap": 22,
-              "compound": "medium"
-            },
-            {
-              "lap": 36,
-              "compound": "hard"
-            }
-          ]
-        },
-        "source": "dp",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 14,
-              "compound": "soft"
-            },
-            {
-              "lap": 22,
-              "compound": "hard"
-            },
-            {
-              "lap": 36,
-              "compound": "medium"
-            }
-          ]
-        },
-        "source": "dp",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 30,
-              "compound": "hard"
-            }
-          ]
-        },
-        "source": "dp",
-        "rule": null
-      },
-      {
-        "policy": {
-          "stops": [
-            {
-              "lap": 30,
+              "lap": 38,
               "compound": "soft"
             }
           ]
@@ -1032,14 +1016,14 @@
           "stops": [
             {
               "lap": 1,
-              "compound": "medium"
-            },
-            {
-              "lap": 19,
               "compound": "soft"
             },
             {
-              "lap": 32,
+              "lap": 18,
+              "compound": "medium"
+            },
+            {
+              "lap": 34,
               "compound": "hard"
             }
           ]
@@ -1052,11 +1036,11 @@
           "stops": [
             {
               "lap": 16,
-              "compound": "medium"
+              "compound": "soft"
             },
             {
               "lap": 33,
-              "compound": "hard"
+              "compound": "medium"
             }
           ]
         },
@@ -1068,11 +1052,11 @@
           "stops": [
             {
               "lap": 18,
-              "compound": "medium"
+              "compound": "soft"
             },
             {
               "lap": 34,
-              "compound": "hard"
+              "compound": "medium"
             }
           ]
         },
@@ -1084,11 +1068,11 @@
           "stops": [
             {
               "lap": 15,
-              "compound": "medium"
+              "compound": "soft"
             },
             {
-              "lap": 32,
-              "compound": "hard"
+              "lap": 33,
+              "compound": "medium"
             }
           ]
         },
@@ -1100,11 +1084,11 @@
           "stops": [
             {
               "lap": 19,
-              "compound": "medium"
+              "compound": "soft"
             },
             {
               "lap": 35,
-              "compound": "hard"
+              "compound": "medium"
             }
           ]
         },
@@ -1116,11 +1100,11 @@
           "stops": [
             {
               "lap": 14,
-              "compound": "medium"
+              "compound": "soft"
             },
             {
-              "lap": 32,
-              "compound": "hard"
+              "lap": 33,
+              "compound": "medium"
             }
           ]
         },
@@ -1132,11 +1116,11 @@
           "stops": [
             {
               "lap": 20,
-              "compound": "medium"
+              "compound": "soft"
             },
             {
               "lap": 35,
-              "compound": "hard"
+              "compound": "medium"
             }
           ]
         },
@@ -1149,10 +1133,6 @@
             {
               "lap": 26,
               "compound": "hard"
-            },
-            {
-              "lap": 37,
-              "compound": "medium"
             }
           ]
         },
@@ -1163,56 +1143,55 @@
   },
   "ePos": {
     "2": [
-      4.34034,
-      4.37698,
-      4.71864,
-      4.66828,
-      4.95776,
-      4.9136,
-      4.79246,
-      4.78996,
-      4.83894,
-      4.81912,
-      4.88708,
-      4.89654,
-      7.64222,
-      8.3499,
-      6.10826,
-      4.3472,
-      4.39396,
-      4.37204,
-      4.45926,
-      4.41902,
-      4.54636,
-      5.95548
+      10.68456,
+      10.76532,
+      10.63734,
+      10.69696,
+      10.75374,
+      10.7411,
+      10.56928,
+      10.65274,
+      10.93972,
+      10.94258,
+      10.89882,
+      10.87512,
+      10.95098,
+      10.9161,
+      11.36478,
+      10.68986,
+      10.68378,
+      10.6881,
+      10.68016,
+      10.69452,
+      10.68464
     ],
     "5": [
-      4.65856,
-      4.70188,
-      5.07008,
-      5.01154,
-      5.31064,
-      5.25934,
-      5.15916,
-      5.15576,
-      5.21044,
-      5.1852,
-      5.26578,
-      5.27638,
-      7.96176,
-      8.66654,
-      6.4529,
-      4.65188,
-      4.7505,
-      4.67868,
-      4.76186,
-      4.7223,
-      4.85582,
-      6.29724
+      10.94426,
+      11.02262,
+      10.9018,
+      10.97284,
+      11.01686,
+      11.01204,
+      10.8235,
+      10.9122,
+      11.1981,
+      11.20378,
+      11.16632,
+      11.15336,
+      11.20232,
+      11.1785,
+      11.54982,
+      10.94996,
+      10.93604,
+      10.95148,
+      10.9334,
+      10.96628,
+      10.92856,
+      10.9115
     ]
   },
   "winner": {
-    "2": 0,
-    "5": 15
+    "2": 6,
+    "5": 6
   }
 }
