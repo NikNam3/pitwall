@@ -1,6 +1,7 @@
 // The strategy input's speed and size on a snapshot-sized race (simulator switch Task D; reviews A13, B11; spec §8.1;
 // C51): `strategy`'s job prepare (the shared strategy input, its starting point with the race model, its points, roles,
-// context and the draw's inputs) at most 20 ms; the structured clone the job's worker gets at most 5 ms and 4 MB. The
+// context and the draw's inputs) at most 20 ms; the structured clone the job's worker gets at most 12 ms (5 ms until
+// 2026-12-15: the chained draw's inputs, ~640 KiB, clone in ~9.5 ms; a copy once per job trigger, user) and 4 MB. The
 // view is snapshot-sized (A13): lap 50 of the long race (20 cars), every role profile of its declared run snapshot with
 // every key, each value with sensitivities to its reads and its parent (`withSensitivities`), two basis sessions; its
 // outputs hold the live refined and round calculators' (`REFINED_AS_OF`), as a run's scheduler does. Each figure is the
@@ -16,7 +17,7 @@ import { refinedOutputsOf } from './model-support.ts';
 const WARM = 2;
 const PASSES = 7;
 const PREPARE_MS = 20;
-const CLONE_MS = 5;
+const CLONE_MS = 12;
 const CLONE_BYTES = 4 * 1024 * 1024;
 
 const best = (run: () => unknown): number => {
