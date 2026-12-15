@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-14T23:30+01:00",
+  "updated": "2026-12-15T02:30+01:00",
   "branch": "race-model/switch",
   "graph": "https://claude.ai/artifact/9YB2aeARC9AJL9LpPHWQMT",
   "plans": [
@@ -676,8 +676,8 @@
         {
           "id": "SW-IMR",
           "name": "Observe secants: tyre-pace, wear-factors (fast refits)",
-          "state": "implement",
-          "updated": "2026-12-14T23:30+01:00"
+          "state": "integration",
+          "updated": "2026-12-15T02:30+01:00"
         },
         {
           "id": "SW-IMX",
@@ -740,5 +740,5 @@
       ]
     }
   ],
-  "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Integration branch race-model/sw-h2 holds switch + H2, IM3, RW, W, U, G, GN, IMC/IMO, S2, IMX, TF, LG. Tonight: your R96/R97/R98 (log-scale secants and levels) are in; drawn forecast scenarios that fell back to the point model went from 397 of 2800 to 0. Forecast accuracy against the generator left the unit tests (yours: Euler measures it). Running: IMR (fast refit secants, ~6.5 h, slow but active), LG's related-tests run. Then: scale at tyre-pace/wear-factors, full integration run, merge into switch, Y (cleanup), Z (full check, budgets, your screenshots, review, Euler handoff). About 5 h of run time left."
+  "eta": "Simulator switch (rev 4) on race-model/switch, off main until the Euler run. Integration branch race-model/sw-h2 holds every task through IMR: switch + H2, IM3, RW, W, U, G, GN, IMC/IMO, S2, IMX, TF, LG (your R96–R98), IMR. Full integration test run: 12,235 of 12,242 pass; fixed since: a lap-noise test ported to R96, the snapshot reference hash set (two runs agree). Left: three tests that time out only under load (checking alone now). IMR: tyre-pace's observe refits ~2.9× the base (was 24–40×), wear-factors ~2.1–2.4×. Next: merge into switch, then Y (cleanup) and Z (full check, budgets, your screenshots, review, Euler handoff). About 3–4 h of run time left."
 }
