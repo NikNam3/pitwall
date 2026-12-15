@@ -18,7 +18,10 @@ import { outLapRemainderMs, type SetValues } from '../lap-model/from-profiles.ts
 import { DRIVER_LEVEL_ODDS, LEVEL_JITTER_MS, LEVEL_MS, LEVEL_ODDS } from '../pit-stop/entries.ts';
 import { probabilities } from '../pit-stop/mixture.ts';
 import type { LapValues } from '../shared/lap-formula/index.ts';
+import { PIT_LOSS_ESTIMATORS } from '../pit-loss/estimators.ts';
+import { PIT_STOP_ESTIMATORS } from '../pit-stop/estimators.ts';
 import { modelReads, modelValuesOf, pointValuesOf, rolesOf, type ModelValues } from '../shared/model-values/index.ts';
+import { refinedId } from '../shared/refine/index.ts';
 import { driverProfileOf } from '../shared/race-model/roles.ts';
 
 export { STOP_COST_BEHAVIOUR, type StopCostEffect } from './behaviour.ts';
@@ -34,6 +37,9 @@ type Condition = 'green' | 'vsc' | 'sc';
 
 /** A value no source holds (C3). */
 const NONE = unknown('notApplicable');
+
+/** The estimators of every value a stop cost reads (the lane loss and in-lap share: pit-loss's; the stop mixture and release gap: pit-stop's), the only refined outputs it reads (C41). */
+const STOP_ESTIMATORS = [...PIT_LOSS_ESTIMATORS, ...PIT_STOP_ESTIMATORS];
 
 /**
  * The stopping car's stop-level mixture (R87): the track's `pit-stop.levelMs.<i>` and `.levelJitterMs` (floored at 0),
@@ -183,7 +189,8 @@ function compute(view: DeepReadonly<EngineView>): StopCostOutput {
   const asOf = asOfNow(view as EngineView);
   const roles = rolesOf(asOf);
   if (!roles.known) return roles;
-  const points = pointValuesOf(asOf, roles.value, 'live');
+  // only the stop's estimators' values (C41): building every model value at every frame cost ~7 ms a frame
+  const points = pointValuesOf(asOf, roles.value, 'live', STOP_ESTIMATORS);
   if (!points.known) return points;
   const m = modelValuesOf(points.value);
   const out: StopCosts = {};
@@ -196,7 +203,7 @@ function compute(view: DeepReadonly<EngineView>): StopCostOutput {
 export const stopCostCalculator: QuickCalculator<StopCostOutput> = {
   id: STOP_COST,
   kind: 'quick',
-  reads: ['identity', ...modelReads],
+  reads: ['identity', ...STOP_ESTIMATORS.map((e) => ({ calculator: refinedId(e.id) })), ...modelReads.filter((d) => typeof d !== 'object')],
   cadence: 'frame',
   compute,
 };

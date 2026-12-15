@@ -196,16 +196,34 @@ export function pointValuesOf(
  */
 function addDeferred(points: PointValues, profiles: DeepReadonly<ProfilesView>, named: ReadonlySet<ProfileId>, rl: RaceLength | 'unknown', entries?: ReadonlySet<EntryKey>): void {
   for (const profile of named) {
-    const values = Object.hasOwn(profiles.values, profile) ? profiles.values[profile] : undefined;
-    if (values === undefined) continue;
-    for (const [key, v] of Object.entries(values)) {
+    for (const [key, value] of deferredOf(profiles, profile)) {
       const ref: ValueRef = `${profile}|${key}`;
-      if (Object.hasOwn(points, ref) || !v.value.known || !atSetting(key, rl)) continue;
+      if (Object.hasOwn(points, ref) || !atSetting(key, rl)) continue;
       if (entries !== undefined && !entries.has(rootOf(key))) continue;
-      const e = entryOf(rootOf(key));
-      if (e !== undefined && isDeferred(e, profile, key)) points[ref] = v.value.value;
+      points[ref] = value;
     }
   }
+}
+
+/** Per profile values object, its profiles' deferred keys with known values: a run snapshot never changes (plain, read-only). */
+const DEFERRED = new WeakMap<object, Map<ProfileId, readonly (readonly [EntryKey, number])[]>>();
+
+/** `profile`'s deferred keys and their known values in `profiles` (`isDeferred`), found once per values object. */
+function deferredOf(profiles: DeepReadonly<ProfilesView>, profile: ProfileId): readonly (readonly [EntryKey, number])[] {
+  let byProfile = DEFERRED.get(profiles.values);
+  if (byProfile === undefined) DEFERRED.set(profiles.values, (byProfile = new Map()));
+  let list = byProfile.get(profile);
+  if (list === undefined) {
+    const found: (readonly [EntryKey, number])[] = [];
+    const values = Object.hasOwn(profiles.values, profile) ? profiles.values[profile] : undefined;
+    for (const [key, v] of Object.entries(values ?? {})) {
+      if (!v.value.known) continue;
+      const e = entryOf(rootOf(key));
+      if (e !== undefined && isDeferred(e, profile, key)) found.push([key, v.value.value]);
+    }
+    byProfile.set(profile, (list = found));
+  }
+  return list;
 }
 
 /** The ref a read of `key` at setting `rl` resolves to (R68): `<key>#<rl>` for a per-setting entry at a known setting, else the pooled key. */
