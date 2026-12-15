@@ -161,7 +161,14 @@ const basisKey = (basis: SchedulerInput['basis']): string =>
   basis === undefined ? '' : JSON.stringify([basis.basis, basis.sessions.map((s) => `${s.sessionUid}@${s.weekendId}`)]);
 
 /** The profiles in force as a key: the run snapshot's fingerprint and the association (none: `''`). */
-const profilesKey = (profiles: EngineView['profiles']): string => (profiles.known ? JSON.stringify([profiles.value.snapshot, profiles.value.association]) : '');
+const profilesKey = (profiles: EngineView['profiles']): string => {
+  if (!profiles.known) return '';
+  let key = PROFILES_KEYS.get(profiles.value);
+  if (key === undefined) PROFILES_KEYS.set(profiles.value, (key = JSON.stringify([profiles.value.snapshot, profiles.value.association])));
+  return key;
+};
+/** Each profiles view's key, made once (`profilesOf` hands the same view while snapshot and association stay). */
+const PROFILES_KEYS = new WeakMap<object, string>();
 
 /** Whether the basis or the profiles in force differ from those at the calculator's last run. */
 const triggerChanged = (trigger: 'basis' | 'profiles', slot: Slot, keys: PassKeys): boolean =>

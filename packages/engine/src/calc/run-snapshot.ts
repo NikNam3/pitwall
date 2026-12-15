@@ -82,13 +82,31 @@ export function profilesOf(decisions: readonly DeepReadonly<DecisionRecord>[], r
   const association = copyOf(snapshot.start);
   for (const d of decisions) if (d.kind === 'association') apply(association, d.role, d.profile);
 
+  // the same snapshot and association as the last pass: the same view (a pure function of the two), so the units that
+  // keep what a snapshot gives find it again
+  const last = LAST.get(run);
+  if (last !== undefined && last.fingerprint === fingerprint && sameAssociation(last.association, association)) return last.view;
   const named = namedBy(association);
   const values: Record<ProfileId, DeepReadonly<Record<EntryKey, ProfileValue>>> = {};
   for (const [id, entries] of Object.entries(snapshot.values)) {
     if (named.has(id) || POPULATION_KINDS.has(profileKindOf(id))) values[id] = entries;
   }
-  return known({ snapshot: fingerprint, association, values }, PROFILES_AT);
+  const view: Known<DeepReadonly<ProfilesView>> = known({ snapshot: fingerprint, association, values }, PROFILES_AT);
+  LAST.set(run, { fingerprint, association, view });
+  return view;
 }
+
+/** Per run's snapshots, the last view `profilesOf` made (a cache: the view is a function of fingerprint and association). */
+const LAST = new WeakMap<object, { fingerprint: string; association: MutableAssociation; view: Known<DeepReadonly<ProfilesView>> }>();
+
+const sameIds = (a: readonly (ProfileId | null)[], b: readonly (ProfileId | null)[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** The same association, by content. */
+const sameAssociation = (a: MutableAssociation, b: MutableAssociation): boolean => {
+  if (a.track !== b.track || !sameIds(a.car, b.car) || !sameIds(a.aiDriver, b.aiDriver) || !sameIds(a.humanDriver, b.humanDriver)) return false;
+  const ka = Object.keys(a.tyre);
+  return ka.length === Object.keys(b.tyre).length && ka.every((k) => Object.hasOwn(b.tyre, k) && (a.tyre as Record<string, unknown>)[k] === (b.tyre as Record<string, unknown>)[k]);
+};
 
 /** The value of `key` in `profile`, when the view holds it. */
 export function valueOf(view: DeepReadonly<ProfilesView>, profile: ProfileId, key: EntryKey): DeepReadonly<ProfileValue> | undefined {
