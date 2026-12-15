@@ -1045,3 +1045,16 @@ NEXT: user decides the fix route (question in chat); then fixes on the branch, b
   profileDraws 643 KiB → compact ChainedInput encoding = domain change); refined ≤ 2 ms passes + pipeline 5.1 ms/frame
   (observe's IMR secants every frame; budget times every frame, scheduler runs on change); race-hazard 0.13 ms (by design);
   wear-factors observe 3.25× (IMR). Running: vitest related on all changed src; then gen:strategy-reference, budgets.
+- 16:35 USER chose A (undercut cap down; pipeline + refined re-fit in code); clone target → 12 ms (user asked about 10;
+  I set 12: 9.5–10.9 measured). Switch pushed b641ad00: e6c62632 reference generator heap 12 GB (switch keeps a drawn
+  model per scenario, 50k → 7.8 GB peak; the OOM was not the gamma cache: it saves memory, same scores); 2d97547c undercut
+  maxScenarioPolicies 8,000 (budget PASS; snapshot-readers stream hash re-pinned bff93402: effective config); d9ff3a58
+  clone 12 ms; 545a0b9b reference regenerated (STALE again after d737ef73/b1a7017d/b641ad00: regenerate last, ~31 min);
+  d737ef73 engine profilesOf keeps one view per snapshot+association (it was new every frame: every snapshot memo missed);
+  b1a7017d refined last-pass cache, ownValues root index, rootOf memo, matrix alloc (pipeline 5.8 → ~3.6 ms/frame loaded;
+  main 2.27, target 2); b641ad00 key by structure, progress only if read. Machine shared with the user's sourcedcs
+  Playwright runs (load 5–14): several 5 s unit tests time out under it, pass alone and faster than at HEAD.
+  OPEN: refined per-pass budgets (fuel sc-burn ~3.5, burn-factor ~2.2, pit-stop ~2.3–2.7, wear-factors.driver ~4, pit-loss,
+  tyre-warmup, driver-pace race-mode, tyre-pace loss-scale): each pass re-fits the live session's observe at 2 points per
+  read (fuel sc-burn: ~22 reads → 44 mixture fits); per-estimator work in 7 units (task-sized, C80/C82) → asked user.
+  Also open: pipeline 3.6 vs 2; strategy-input prepare 22–28 vs 20; race-hazard 0.13 vs 0.1; wear-factors observe ratio.
