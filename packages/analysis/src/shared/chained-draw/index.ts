@@ -23,6 +23,7 @@ import type { AsOfView, DeepReadonly, Dependency, Estimator, Rng } from '@pitwal
 import { entryOf } from '../entries/index.ts';
 import { levelPosterior, termMembersOf } from '../estimation/chain.ts';
 import { rateLevel } from '../estimation/index.ts';
+import { invert } from '../estimation/matrix.ts';
 import { refinedId, type LiveOutput } from '../refine/index.ts';
 import { scaleOf } from '../refine/secant.ts';
 
@@ -129,24 +130,36 @@ const levelAt = (l: DeepReadonly<LevelDraw>, rl: RaceLength | 'unknown'): LevelD
   ...(l.members !== undefined && { members: l.members.map((x) => ({ ref: refAt(x.ref, rl), c: x.c })) }),
 });
 
-/** `values` in chain order: every value after each value its sensitivities name (stable otherwise); a cycle is a bug. */
-const chainOrder = (values: readonly ChainedValue[]): ChainedValue[] => {
+/**
+ * `values` in chain order, as groups: every value after each value its sensitivities name (stable otherwise), values that
+ * read each other, directly or through others (R44: an observation subtracts any learned value, also a later one's),
+ * together in one group (R99; the strongly connected components, Tarjan). A value in no loop is a group of its own.
+ */
+const chainGroups = (values: readonly ChainedValue[]): ChainedValue[][] => {
   const byRef = new Map(values.map((v) => [v.ref, v]));
-  const state = new Map<ValueRef, 1 | 2>();
-  const out: ChainedValue[] = [];
+  const found = new Map<ValueRef, number>();
+  const low = new Map<ValueRef, number>();
+  const open: ChainedValue[] = [];
+  const isOpen = new Set<ValueRef>();
+  const out: ChainedValue[][] = [];
   const visit = (v: ChainedValue): void => {
-    const s = state.get(v.ref);
-    if (s === 2) return;
-    if (s === 1) throw new Error(`chainedInput: the sensitivities of ${v.ref} form a cycle`);
-    state.set(v.ref, 1);
+    const at = found.size;
+    found.set(v.ref, at);
+    low.set(v.ref, at);
+    open.push(v);
+    isOpen.add(v.ref);
     for (const r of Object.keys(v.sensitivities) as ValueRef[]) {
       const w = byRef.get(r);
-      if (w !== undefined && r !== v.ref) visit(w);
+      if (w === undefined || r === v.ref) continue;
+      if (!found.has(r)) visit(w);
+      if (isOpen.has(r)) low.set(v.ref, Math.min(low.get(v.ref) as number, low.get(r) as number));
     }
-    state.set(v.ref, 2);
-    out.push(v);
+    if (low.get(v.ref) !== at) return;
+    const group = open.splice(open.indexOf(v));
+    for (const w of group) isOpen.delete(w.ref);
+    out.push(group);
   };
-  for (const v of values) visit(v);
+  for (const v of values) if (!found.has(v.ref)) visit(v);
   return out;
 };
 
@@ -237,7 +250,7 @@ function drawnValuesOf(profiles: DeepReadonly<ProfilesView>, rl: RaceLength | 'u
     queue.push(...(Object.keys(c.sensitivities) as ValueRef[]));
     if (c.block !== undefined) queue.push(...(Object.keys(c.block.covariance) as ValueRef[]));
   }
-  const walk: Walk = { levelQueue: [...levelQueue], byRef: found, ordered: chainOrder([...found.values()]) };
+  const walk: Walk = { levelQueue: [...levelQueue], byRef: found, ordered: chainGroups([...found.values()]).flat() };
   kept.unshift(walk);
   if (kept.length > WALKS_KEPT) kept.pop();
   return walk;
@@ -262,11 +275,19 @@ type RateObs = { events: number; logExposure: number; target: boolean; lIdx: Int
  */
 type RateLevel = { rate: true; none: boolean; obs: RateObs[]; priorSd: number; vIdx: Int32Array; vA: Float64Array; tauSession: number; nu: number };
 
+/**
+ * Values that read each other (R99): `members` at `start` of the chain order, contiguous, and `inverse` =
+ * `(I − S)⁻¹` over their reads of each other (row-major); their `sIdx` hold only their reads outside the loop.
+ */
+type Loop = { start: number; members: Int32Array; inverse: Float64Array };
+
 type Plan = {
   refs: ValueRef[];
   nv: number;
   mean: Float64Array;
   order: Int32Array;
+  /** The loops in the chain order (R99). */
+  loops: Loop[];
   sIdx: Int32Array[];
   sVal: Float64Array[];
   own: Float64Array;
@@ -367,12 +388,24 @@ const cholesky = (a: readonly number[][]): Float64Array => {
 
 /**
  * `Var(Σ c δ_m)` over layer 1 (chainCovariance's, own² on the diagonal, a block's covariance among its members):
- * `w = cᵀ (I − S)⁻¹` by back substitution in reverse chain order, then `wᵀ Σ_ε w`.
+ * `w = cᵀ (I − S)⁻¹` by back substitution in reverse chain order (a loop's members at once, R99), then `wᵀ Σ_ε w`.
  */
-const memberVariance = (members: readonly { i: number; c: number }[], nv: number, order: Int32Array, sIdx: readonly Int32Array[], sVal: readonly Float64Array[], own: Float64Array, inBlock: Int32Array, blockCov: readonly { members: Int32Array; cov: number[][] }[]): number => {
+const memberVariance = (members: readonly { i: number; c: number }[], nv: number, order: Int32Array, loops: readonly Loop[], sIdx: readonly Int32Array[], sVal: readonly Float64Array[], own: Float64Array, inBlock: Int32Array, blockCov: readonly { members: Int32Array; cov: number[][] }[]): number => {
   const w = new Float64Array(nv);
   for (const m of members) w[m.i] = (w[m.i] as number) + m.c;
+  let next = loops.length - 1;
   for (let o = nv - 1; o >= 0; o--) {
+    const loop = loops[next];
+    if (loop !== undefined && o === loop.start + loop.members.length - 1) {
+      const m = loop.members.length;
+      const at = Float64Array.from(loop.members, (i) => w[i] as number);
+      for (let a = 0; a < m; a++) {
+        let x = 0;
+        for (let c = 0; c < m; c++) x += (loop.inverse[c * m + a] as number) * (at[c] as number);
+        w[loop.members[a] as number] = x;
+      }
+      next--;
+    }
     const i = order[o] as number;
     const wi = w[i] as number;
     if (wi === 0) continue;
@@ -421,12 +454,26 @@ const compile = (input: ChainedInput): Plan => {
     half[i] = c.half;
     centre[i] = c.centre;
   });
+  const groups = chainGroups(input.values).map((g) => g.map((v) => valueIndex.get(v.ref) as number));
+  const order = Int32Array.from(groups.flat());
+  const loops: Loop[] = [];
+  const loopOf = new Int32Array(nv).fill(-1);
+  let start = 0;
+  for (const g of groups) {
+    if (g.length > 1) {
+      for (const i of g) loopOf[i] = loops.length;
+      const within = g.map((i) => g.map((j) => (i === j ? 1 : -((input.values[i] as ChainedValue).sensitivities[(input.values[j] as ChainedValue).ref] ?? 0))));
+      loops.push({ start, members: Int32Array.from(g), inverse: Float64Array.from(invert(within).flat()) });
+    }
+    start += g.length;
+  }
   input.values.forEach((v, i) => {
     const idx: number[] = [];
     const s: number[] = [];
     for (const [ref, x] of Object.entries(v.sensitivities) as [ValueRef, number][]) {
       const j = valueIndex.get(ref);
       if (j === undefined || j === i || x === 0) continue;
+      if (loopOf[i] !== -1 && loopOf[i] === loopOf[j]) continue; // within its loop: the loop's inverse
       idx.push(j);
       s.push(x);
     }
@@ -436,7 +483,6 @@ const compile = (input: ChainedInput): Plan => {
     df[i] = v.df;
     mean[i] = v.value;
   });
-  const order = Int32Array.from(chainOrder(input.values).map((v) => valueIndex.get(v.ref) as number));
   // blocks: their members' noise jointly (the Cholesky factor of the block's covariance, symmetrised)
   const inBlock = new Int32Array(nv).fill(-1);
   const byId = new Map<string, number[]>();
@@ -464,7 +510,7 @@ const compile = (input: ChainedInput): Plan => {
     // the term's deviation D from R35's posterior (math §12 as amended, R81): its prior the members' layer-1 variance
     // widened by the τs; its observations shifted only by earlier levels' draws (ruling Q1); the level D − Σ c δ_m
     const members = termMembersOf(l, (ref) => valueIndex.has(ref)).map((x) => ({ i: valueIndex.get(x.ref) as number, c: x.c }));
-    const termVar = members.length === 0 ? 0 : memberVariance(members, nv, order, sIdx, sVal, own, inBlock, blockCov);
+    const termVar = members.length === 0 ? 0 : memberVariance(members, nv, order, loops, sIdx, sVal, own, inBlock, blockCov);
     if (l.rate) {
       // a count term on the log-rate (R43): R35 linearised at its learned value v̂, as rateSessionValue (ruling C)
       const vi = valueIndex.get(l.ref);
@@ -549,6 +595,7 @@ const compile = (input: ChainedInput): Plan => {
     nv,
     mean,
     order,
+    loops,
     sIdx,
     sVal,
     own,
@@ -607,12 +654,25 @@ const sampler = (rng: Rng) => {
   return { normal, tScale };
 };
 
+/** The row-major square matrix `m` times `x`. */
+const times = (m: Float64Array, x: Float64Array): Float64Array => {
+  const n = x.length;
+  const out = new Float64Array(n);
+  for (let a = 0; a < n; a++) {
+    let y = 0;
+    for (let c = 0; c < n; c++) y += (m[a * n + c] as number) * (x[c] as number);
+    out[a] = y;
+  }
+  return out;
+};
+
 /**
  * One race's values (math §12; R39): per ref of `drawnRefs(input)`, its drawn value plus its level's draw where it has
  * one (a count level multiplies: value × exp(level), R43; a level naming no value: the level's draw).
  *
  * Layer 1: `δ_i = Σ_j s_ij δ_j + σ_own,i · z_i` in chain order, `z` Student-t with its df (normal for df 0; ruling Q3:
- * `own` a Student-t scale), a block's noise jointly (its covariance's Cholesky factor, one t mixing factor). Layer 2
+ * `own` a Student-t scale), a block's noise jointly (its covariance's Cholesky factor, one t mixing factor), values that read each other
+ * solved together (R99: `x = (I − S)⁻¹ (ε + reads outside the loop)`, each drawn on its own scale from its `x`). Layer 2
  * (math §12 as amended, R81): each term's (R45, `termMembersOf`) round and session deviation `D` from R35's posterior
  * (`levelPosterior`: prior its members' layer-1 variance widened by its round and session τ, its observations shifted
  * only by earlier levels' draws, ruling Q1), drawn as the posterior mean plus its posterior sd times a Student-t (its
@@ -655,12 +715,26 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
   // with: `v̂ + δ` loses a draw far in its tail (a share's below ~1e-17 rounds to 0)
   const delta = new Float64Array(nv);
   const arg = new Float64Array(nv);
-  for (let o = 0; o < nv; o++) {
-    const i = p.order[o] as number;
+  /** Value i's noise plus its reads' deviations (of a loop's member: its reads outside the loop). */
+  const linear = (i: number): number => {
     let d = eps[i] as number;
     const idx = p.sIdx[i] as Int32Array;
     const s = p.sVal[i] as Float64Array;
     for (let k = 0; k < idx.length; k++) d += (s[k] as number) * (delta[idx[k] as number] as number);
+    return d;
+  };
+  let nextLoop = 0;
+  let solved: Float64Array | undefined;
+  let from = 0;
+  for (let o = 0; o < nv; o++) {
+    const i = p.order[o] as number;
+    const loop = p.loops[nextLoop];
+    if (loop !== undefined && o === loop.start) {
+      solved = times(loop.inverse, Float64Array.from(loop.members, linear));
+      from = o;
+      nextLoop++;
+    }
+    const d = solved !== undefined && o < from + solved.length ? (solved[o - from] as number) : linear(i);
     const sc = p.scale[i] as number;
     if (sc === LINEAR) delta[i] = d;
     else {

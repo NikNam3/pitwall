@@ -87,6 +87,66 @@ describe('drawRace: the draws equal the chain covariance (math §8.1, §12; R39)
   });
 });
 
+describe('drawRace: values that read each other (math §8.1, §12; R44, R99)', () => {
+  // a track's base lap, learned from the fresh offset and the car offset, which are fractions of it
+  const G: ValueRef = 'track:3|track-evolution.fuelEffect';
+  const T: ValueRef = 'track:3|session-levels.base';
+  const FRESH: ValueRef = 'tyre:16|tyre-pace.freshOffset';
+  const CAR: ValueRef = 'car:0|car-pace.offset';
+  const AFTER: ValueRef = 'driver:ai:5|driver-pace.offset';
+  // the reads within the loop are strong, so a draw that dropped or lagged one misses the tolerance
+  const loop = (values: Partial<Record<'fresh' | 'base', Parameters<typeof value>[5]>> = {}): ChainedInput => ({
+    values: [
+      value(AFTER, 0, 0.5, { [T]: 0.4 }),
+      value(T, 90, 2, { [FRESH]: 0.8, [CAR]: -0.5, [G]: 0.6 }, 0, values.base),
+      value(FRESH, 5, 1, { [T]: -0.6 }, 0, values.fresh),
+      value(CAR, 1, 1.5, { [T]: 0.5 }),
+      value(G, 3, 1),
+    ],
+    levels: [],
+  });
+
+  it('the draws\' covariance equals chainCovariance where values read each other, with a level on a looped term', () => {
+    const input: ChainedInput = {
+      values: loop().values,
+      levels: [level(T, { tauRound: 1, tauSession: 1.5, members: [{ ref: T, c: 1 }, { ref: CAR, c: 2 }], observations: [{ session: 'b1', value: 1, variance: 1, sensitivities: { [T]: -1, [CAR]: -2 } }] })],
+    };
+    const refs = [AFTER, T, FRESH, CAR, G];
+    const want = chainCovariance(input.values, input.levels, refs);
+    const draws = drawMany(input, N);
+    refs.forEach((a, i) =>
+      refs.forEach((b, j) => {
+        const scale = Math.sqrt((want[i]?.[i] as number) * (want[j]?.[j] as number));
+        near(covariance(of(draws, a), of(draws, b)), want[i]?.[j] as number, scale);
+      }),
+    );
+    near(mean(of(draws, G)), 3, 1);
+  });
+
+  it('every draw solves the loop: without own spread a looped value is exactly its reads\' deviations', () => {
+    const input = loop();
+    const exact: ChainedInput = { ...input, values: input.values.map((v) => (v.ref === T || v.ref === CAR ? { ...v, own: 0 } : v)) };
+    const draws = drawMany(exact, 50);
+    for (let i = 0; i < 50; i++) {
+      const d = (ref: ValueRef, vHat: number): number => (of(draws, ref)[i] as number) - vHat;
+      expect(d(T, 90)).toBeCloseTo(0.8 * d(FRESH, 5) - 0.5 * d(CAR, 1) + 0.6 * d(G, 3), 9);
+      expect(d(CAR, 1)).toBeCloseTo(0.5 * d(T, 90), 9);
+    }
+  });
+
+  it('a log-scale value in a loop keeps its mean v̂ and its linear total spread, above 0; a value outside reads its draw − v̂', () => {
+    const linear = loop();
+    const total = Math.sqrt(chainCovariance(linear.values, [], [T])[0]?.[0] as number);
+    const input = loop({ base: { scale: 'log', total } });
+    const draws = drawMany({ ...input, values: input.values.map((v) => (v.ref === AFTER ? { ...v, own: 0 } : v)) }, N);
+    const t = of(draws, T);
+    near(mean(t), 90, total);
+    near(sd(t), total, total);
+    expect(Math.min(...t)).toBeGreaterThan(0);
+    for (let i = 0; i < 50; i++) expect(of(draws, AFTER)[i] as number).toBeCloseTo(0.4 * ((t[i] as number) - 90), 9);
+  });
+});
+
 describe('drawRace: only σ_own enters layer 1 (math §12)', () => {
   it('only σ_own enters layer 1: a later value\'s spread is not counted twice', () => {
     const X: ValueRef = 'track:3|pit-loss.laneMs.green';
