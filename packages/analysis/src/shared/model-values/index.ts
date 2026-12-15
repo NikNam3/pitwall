@@ -365,13 +365,52 @@ function cachedValues(reads: Reads, resolve: ModelValues['read']): ModelValues {
 
 /** One race's values (math §12): a ref `drawRace` drew (`refs[i]` → `draw[i]`, `drawnRefs`' order) reads its draw, every other its point. */
 export function drawnModelValues(points: DeepReadonly<PointValues>, refs: readonly ValueRef[], draw: Float64Array): ModelValues {
-  const drawn = new Map<ValueRef, number>();
-  refs.forEach((r, i) => drawn.set(r, draw[i] as number));
-  const base = modelValuesOf(points);
-  return cachedValues(new Map(), (profile, key, rl) => {
-    const d = drawn.get(refAt(profile, key, rl));
-    return d === undefined ? base.read(profile, key, rl) : known(d, 0);
-  });
+  const slots = drawSlotsOf(points, refs);
+  return {
+    read: (profile, key, rl) => {
+      const slot = slots(profile, key, rl);
+      return typeof slot === 'number' ? known(draw[slot] as number, 0) : slot;
+    },
+  };
+}
+
+/** Where a read of one race resolves (`drawnModelValues`): the index of its draw, else its point (or unknown). */
+type DrawSlot = number | Known<number>;
+
+/** Per point set and drawn refs, each read's slot, resolved once (a starting point's every race reads the same way). */
+const DRAW_SLOTS = new WeakMap<object, WeakMap<readonly ValueRef[], ModelSlots>>();
+type ModelSlots = (profile: ProfileId, key: EntryKey, rl: RaceLength | 'unknown') => DrawSlot;
+
+function drawSlotsOf(points: DeepReadonly<PointValues>, refs: readonly ValueRef[]): ModelSlots {
+  let byRefs = DRAW_SLOTS.get(points);
+  if (byRefs === undefined) DRAW_SLOTS.set(points, (byRefs = new WeakMap()));
+  let slots = byRefs.get(refs);
+  if (slots === undefined) {
+    const index = new Map<ValueRef, number>();
+    refs.forEach((r, i) => index.set(r, i));
+    const base = modelValuesOf(points);
+    const resolved = new Map<RaceLength | 'unknown', Map<ProfileId, Map<EntryKey, DrawSlot>>>();
+    let lastRl: RaceLength | 'unknown' | undefined;
+    let lastProfile: ProfileId | undefined;
+    let lastKeys: Map<EntryKey, DrawSlot> | undefined;
+    slots = (profile, key, rl) => {
+      let byKey = lastKeys;
+      if (byKey === undefined || profile !== lastProfile || rl !== lastRl) {
+        let byProfile = resolved.get(rl);
+        if (byProfile === undefined) resolved.set(rl, (byProfile = new Map()));
+        byKey = byProfile.get(profile);
+        if (byKey === undefined) byProfile.set(profile, (byKey = new Map()));
+        lastRl = rl;
+        lastProfile = profile;
+        lastKeys = byKey;
+      }
+      let slot = byKey.get(key);
+      if (slot === undefined) byKey.set(key, (slot = index.get(refAt(profile, key, rl)) ?? base.read(profile, key, rl)));
+      return slot;
+    };
+    byRefs.set(refs, slots);
+  }
+  return slots;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
