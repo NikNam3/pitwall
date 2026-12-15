@@ -30,9 +30,9 @@ The simulator switch is done on **`race-model/switch`** (head: see "Branch head"
 
 ## Run state
 
-- 2026-12-15 night: submitted on Euler: rebuild **25029543**, then the scoring smoke **25029548** (starts only after a clean rebuild; `SMOKE=1`, 100 drawn races, 4 CPUs, 16 GB, 24 h). Code: switch 562d0888 (`~/pitwall`), main 882e09f2 (`~/pitwall-main`).
+- 2026-12-15 night: submitted on Euler: rebuild **25029543**, then the scoring smoke **25029772** (starts only after a clean rebuild; `SMOKE=1`, 100 drawn races, 2 CPUs, 8 GB, 8 h; Euler bills reserved memory × run time, so requests stay near measured peaks, user 2026-12-15). Code: switch 562d0888 (`~/pitwall`), main 882e09f2 (`~/pitwall-main`).
 - The user chose to score without the practice and qualifying basis (A).
-- Next: read `~/pitwall-score-25029548.out` and `~/pitwall-out/score-25029548/`, set `PAR`, memory and time from its `*.err`, ask the user, then submit the full run.
+- Next: read `~/pitwall-score-25029772.out` and `~/pitwall-out/score-25029772/`, set `PAR`, memory and time from its `*.err`, ask the user, then submit the full run.
 
 ## What the run scores
 
