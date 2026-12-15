@@ -29,6 +29,7 @@ import { raceMonteCarlo } from '../../src/race-monte-carlo/index.ts';
 import { prepareStrategy, runStrategy, STRATEGY_CONFIG } from '../../src/strategy/index.ts';
 import type { CarId, Policy } from '@pitwall/domain';
 import { currentLapOf, jobParts, OURS, viewAt } from './support.ts';
+import { refinedOutputsOf } from '../shared/strategy-input/model-support.ts';
 
 /** The stored reference; a missing or stale one fails with "regenerate the reference". */
 function reference(): StrategyReference {
@@ -56,7 +57,9 @@ const WORST_REGRET = 0.2;
 describe('strategy budget', () => {
   // row 12, ported in Task 25 and Task 28 (the part's row is Task 28 row 5)
   it('budget: prepare under 20 ms at lap 1 of the long race', () => {
-    const view = viewAt(longRace(), 2, { frameOfLap: 0, config: { maxScenarioPolicies: STRATEGY_CONFIG.defaults.maxScenarioPolicies } });
+    const base = viewAt(longRace(), 2, { frameOfLap: 0, config: { maxScenarioPolicies: STRATEGY_CONFIG.defaults.maxScenarioPolicies } });
+    // the refined and round calculators' outputs the job reads (`STRATEGY_INPUT_READS`), as a run's scheduler hands them over
+    const view = { ...base, outputs: new Map([...base.outputs, ...refinedOutputsOf(base)]) };
     let prepareBest = Infinity;
     for (let k = 0; k < 3; k++) prepareStrategy(view);
     for (let k = 0; k < 10; k++) {
