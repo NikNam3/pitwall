@@ -618,8 +618,11 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
     const own = p.own[i] as number;
     eps[i] = own === 0 ? 0 : p.scale[i] === LINEAR ? own * normal() * tScale(p.df[i] as number) : own * normal();
   }
-  // each value's deviation from v̂ in its entry's unit (R93: a log or logit value's draw − v̂), in chain order
+  // each value's deviation from v̂ in its entry's unit (R93: a log or logit value's draw − v̂), in chain order; a log or
+  // logit value's draw also on its own scale (`arg`: `ln(draw / v̂)`, a share's `logit(draw)`), which a level combines
+  // with: `v̂ + δ` loses a draw far in its tail (a share's below ~1e-17 rounds to 0)
   const delta = new Float64Array(nv);
+  const arg = new Float64Array(nv);
   for (let o = 0; o < nv; o++) {
     const i = p.order[o] as number;
     let d = eps[i] as number;
@@ -631,7 +634,9 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
     else {
       const vHat = p.mean[i] as number;
       const w = (p.k[i] as number) * d;
-      delta[i] = (sc === LOG ? vHat * Math.exp(w - (p.half[i] as number)) : logistic((p.centre[i] as number) + w)) - vHat;
+      const a = sc === LOG ? w - (p.half[i] as number) : (p.centre[i] as number) + w;
+      arg[i] = a;
+      delta[i] = (sc === LOG ? vHat * Math.exp(a) : logistic(a)) - vHat;
     }
   }
   // layer 2
@@ -655,8 +660,8 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
       let members = 0;
       for (let j = 0; j < l.vIdx.length; j++) members += (l.vA[j] as number) * (delta[l.vIdx[j] as number] as number);
       level[k] = d + members;
-      if (p.levelScale[k] !== LINEAR && p.levelOwn[k] === 1) onScale[k] = levelOnScale(p, k, d, members);
-      else if (p.levelScale[k] === LOG && p.levelOwn[k] === 2) onScale[k] = (p.levelK[k] as number) * d - (p.levelHalf[k] as number) - layerOneLog(p, k, l, delta);
+      if (p.levelScale[k] !== LINEAR && p.levelOwn[k] === 1) onScale[k] = levelOnScale(p, k, d, ownArg(p, k, l, arg, members));
+      else if (p.levelScale[k] === LOG && p.levelOwn[k] === 2) onScale[k] = (p.levelK[k] as number) * d - (p.levelHalf[k] as number) - layerOneLog(p, k, l, delta, arg);
       continue;
     }
     level[k] = rateDraw(l, delta, level, normal);
@@ -668,26 +673,39 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
     const v = vi === -1 ? 0 : (p.mean[vi] as number) + (delta[vi] as number);
     if (li === -1) out[r] = v;
     else if (vi === -1) out[r] = level[li] as number;
-    else out[r] = withLevel(p, vi, li, v, level[li] as number, onScale[li] as number);
+    else out[r] = withLevel(p, vi, li, v, arg[vi] as number, level[li] as number, onScale[li] as number);
   }
   return out;
 }
 
 /**
- * A log or logit term's kind-1 level on its own scale (R97, math §12): R35's draw of the term by its value's layer-1
- * rule (R95: `v̂ · exp(w − ½ σ_w²)`, `w = (σ_w / σ_lin) · D`; a share's `logistic(logit v̂ + D / (v̂ (1 − v̂)))`) against
- * layer 1's draw of the term `v̂ + δ` (`members` = −δ: the term is its value alone, `levelOwn`), as the deviation on the
- * log, `ln(R35 / v̂) − ln(layer 1 / v̂)` (a share's on the logit). A layer-1 draw outside its scale's domain is a bug (C3).
+ * Layer 1's draw of a log or logit term that is its value alone (`levelOwn` 1) on the term's scale: `ln(draw / v̂)` (a
+ * share's `logit(draw)`), its value's `arg` where the term is the value at `c` 1, else from `v̂ − members` (`members` =
+ * −c δ). A draw outside the scale's domain is a bug (C3).
  */
-const levelOnScale = (p: Plan, k: number, d: number, members: number): number => {
-  const vHat = p.mean[p.levelValue[k] as number] as number;
+const ownArg = (p: Plan, k: number, l: NormalLevel, arg: Float64Array, members: number): number => {
+  const vi = p.levelValue[k] as number;
+  if (l.vIdx.length === 1 && l.vIdx[0] === vi && l.vA[0] === -1) return arg[vi] as number;
+  const vHat = p.mean[vi] as number;
   const layer1 = vHat - members;
   if (p.levelScale[k] === LOG) {
     if (!(layer1 > 0)) throw new Error(`drawRace: the term of ${p.levelRefs[k]} drew ${layer1} on layer 1 (v̂ ${vHat}), outside its log scale (R97)`);
-    return (p.levelK[k] as number) * d - (p.levelHalf[k] as number) - Math.log(layer1 / vHat);
+    return Math.log(layer1 / vHat);
   }
   if (!(layer1 > 0 && layer1 < 1)) throw new Error(`drawRace: the term of ${p.levelRefs[k]} drew ${layer1} on layer 1 (v̂ ${vHat}), outside its logit scale (R97)`);
-  return logit(vHat) + d / (vHat * (1 - vHat)) - logit(layer1);
+  return logit(layer1);
+};
+
+/**
+ * A log or logit term's kind-1 level on its own scale (R97, math §12): R35's draw of the term by its value's layer-1
+ * rule (R95: `v̂ · exp(w − ½ σ_w²)`, `w = (σ_w / σ_lin) · D`; a share's `logistic(logit v̂ + D / (v̂ (1 − v̂)))`) against
+ * layer 1's draw of the term on that scale (`layer1`, `ownArg`), as the deviation on the log, `ln(R35 / v̂) − ln(layer 1
+ * / v̂)` (a share's on the logit).
+ */
+const levelOnScale = (p: Plan, k: number, d: number, layer1: number): number => {
+  if (p.levelScale[k] === LOG) return (p.levelK[k] as number) * d - (p.levelHalf[k] as number) - layer1;
+  const vHat = p.mean[p.levelValue[k] as number] as number;
+  return logit(vHat) + d / (vHat * (1 - vHat)) - layer1;
 };
 
 /**
@@ -695,15 +713,13 @@ const levelOnScale = (p: Plan, k: number, d: number, members: number): number =>
  * ln(draw_m / v̂_m) / v̂`, a member not drawn on the log contributing `c_m · δ_m / v̂` (`l.vA` = −c, as `members`). Finite
  * always, exact for a product of factors, R97's for one member.
  */
-const layerOneLog = (p: Plan, k: number, l: NormalLevel, delta: Float64Array): number => {
+const layerOneLog = (p: Plan, k: number, l: NormalLevel, delta: Float64Array, arg: Float64Array): number => {
   const vHat = p.mean[p.levelValue[k] as number] as number;
   let sum = 0;
   for (let j = 0; j < l.vIdx.length; j++) {
     const m = l.vIdx[j] as number;
     const c = -(l.vA[j] as number);
-    const dm = delta[m] as number;
-    const vm = p.mean[m] as number;
-    sum += c * (p.scale[m] === LOG ? vm * Math.log((vm + dm) / vm) : dm);
+    sum += c * (p.scale[m] === LOG ? (p.mean[m] as number) * (arg[m] as number) : (delta[m] as number));
   }
   return sum / vHat;
 };
@@ -715,14 +731,15 @@ const layerOneLog = (p: Plan, k: number, l: NormalLevel, delta: Float64Array): n
  * (`levelOwn` 0) combines its linear level `x` by R95: `v · exp(w − ½ σ_w²)`, `w = (σ_w / σ_lin) · x`; a share's
  * `logistic(logit v + x / (v̂ (1 − v̂)))`.
  */
-const withLevel = (p: Plan, vi: number, li: number, v: number, x: number, y: number): number => {
+const withLevel = (p: Plan, vi: number, li: number, v: number, a: number, x: number, y: number): number => {
   if ((p.levels[li] as NormalLevel | RateLevel).rate) return v * Math.exp(x);
   const sc = p.levelScale[li] as number;
   if (sc === LINEAR) return v + x;
-  if (p.levelOwn[li] === 1 || (sc === LOG && p.levelOwn[li] === 2)) return sc === LOG ? v * Math.exp(y) : logistic(logit(v) + y);
+  // a log or logit level's value is drawn on that scale: `a` its draw there (`ln(v / v̂)`, a share's `logit v`)
   const vHat = p.mean[vi] as number;
-  if (sc === LOG) return v * Math.exp((p.levelK[li] as number) * x - (p.levelHalf[li] as number));
-  return logistic(logit(v) + x / (vHat * (1 - vHat)));
+  if (p.levelOwn[li] === 1 || (sc === LOG && p.levelOwn[li] === 2)) return sc === LOG ? vHat * Math.exp(a + y) : logistic(a + y);
+  if (sc === LOG) return vHat * Math.exp(a + (p.levelK[li] as number) * x - (p.levelHalf[li] as number));
+  return logistic(a + x / (vHat * (1 - vHat)));
 };
 
 /**

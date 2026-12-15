@@ -73,3 +73,25 @@ describe('drawRace: a term with no observation equals R35\'s draw whatever layer
     sameTerm(termInput(ref, 0.2, 0.3, 'linear', { tauRound: 0.3, tauSession: 0.4 }), ref);
   });
 });
+
+describe('drawRace: a term whose layer 1 lands far in its tail (forecast-score budget, 2026-12-15)', () => {
+  // the share reads OTHER (20,000 ± 400 ms) at 0.05 per ms: layer 1's logit moves by ~100 per sd of OTHER, so its draw
+  // lies far closer to 0 or 1 than 1e-17, where `v̂ + δ` rounds to the edge; the term is still R35's draw
+  const ref: ValueRef = 'track:3|pit-loss.inLapShare';
+  const far: ChainedInput = {
+    values: [value(OTHER, 20_000, 400), value(ref, 0.25, 0.1, { [OTHER]: 0.05 }, 0, { scale: 'logit' }), value(SHOW, 0, 0, { [ref]: 1 })],
+    levels: [level(ref, { tauRound: 0.1, tauSession: 0.08, scale: 'logit' })],
+  };
+
+  it("a share's term: R35's draw whatever layer 1 drew", () => {
+    sameTerm(far, ref);
+  });
+
+  it("a share's term: drawn in [0, 1] in each of 200 races, never thrown", () => {
+    const refs = drawnRefs(far);
+    for (let race = 0; race < 200; race++) {
+      const term = drawRace(far, profileRng(3, race))[refs.indexOf(ref)] as number;
+      expect(term >= 0 && term <= 1, `race ${race}: ${term}`).toBe(true);
+    }
+  });
+});
