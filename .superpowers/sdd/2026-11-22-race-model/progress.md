@@ -1013,3 +1013,24 @@ Z open:
    Big timing: forecast-field build 10.6 ms vs 2; replay pipeline 4.7 s vs 2; strategy part 8.7 s vs 7; undercut 3.8 s vs 2.5; prepare 32 vs 20 ms.
 2. Task U screenshots: `pnpm test:ui` in rm-switch → show the user (one per display, first gallery case).
 3. Then: update handoff head, progress page, memory; tell user. NO merge to main before Euler.
+
+## 2026-12-15 ~11:40 BUDGET DIAGNOSIS (session after /clear; no subagents; /tmp swept 8.5 GB → 0.3 GB)
+main budgets: 176 tests, 9 fail (scratchpad 485205012558/main-budget.json). switch: 196, 21 fail (z/switch-budget.json).
+Supervisor port 3fa1dc2c (pushed): longRaceView({ gameSets: true }) declares the snapshot after the game sets (race's own codes);
+strategy-input was notReceived (medium written as C3 after the association named C2), forecast-score had no sets.
+Causes (profiles in scratchpad 326651530307/prof-*):
+- PRE-EXISTING (fail on main too): tyre-pace "four estimators" pins a count (5 since R84); fuel round:driver-burn-noise unknown =
+  test never hands round:fuel.field-burn-noise (its levelReads); strategy reference hash → `pnpm gen:strategy-reference`;
+  imperfection.distribution 2.39→2.59 ms; wear-factors.driver 2.23→3.1–3.6 ms; pipeline 2.27→4.7–5.2 ms/frame.
+- NEW BUG: forecast-score job throws in drawRace (levelOnScale): a far-tail logit draw stored as δ = logistic(..) − v̂,
+  rebuilt as v̂ + δ → exactly 0 (cancellation) → "outside its logit scale". Fix: keep layer 1's own scale argument.
+- forecast-field build 10.6 ms (2): modelPartsOf 95 %: cornerShareOf scans all laps per car (20 × 1400), raceUsableLifeOf
+  full scans for inter/wet, pointValuesOf string work over every refined output per build, chainedInput ~4 ms.
+  → also strategy prepare 32 ms (20), strategy-input prepare 56 ms / clone 9.8 ms (20 / 5).
+- jobs (strategy part 8.7 s, planning 7.9 s, undercut 3.8 s, pit-sweep 10.2 s): imperfection gammaOf (Q7 a) ~18 % of a
+  part, redrawn per candidate though it depends only on (seed, scenario, car, lap, shape) → into the scenario's lap-draw
+  table + Marsaglia-Tsang squeeze; undercut also scenarioModel 20 % (raceModelOf string reads 4.7 s, drawRace 4.1 s; 12 runs).
+- refined ≤ 2 ms (fuel sc-burn/burn-factor, tyre-warmup, pit-stop stop-odds/driver-stop-odds, wear-factors): observe's
+  refit secants (IMR) ~1/3 of a pass; pipeline: chainCovariance 1.2 s (matrix allocs/invert per frame), deepFreeze 0.6 s.
+- race-hazard 0.126 ms (0.1): reads refined profile values now (by design); wear-factors observe 3.25× (3×, IMR).
+NEXT: user decides the fix route (question in chat); then fixes on the branch, budgets again, Task U screenshots.
