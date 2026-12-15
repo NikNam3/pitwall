@@ -11,6 +11,7 @@ import { createRng, type DeepReadonly, type Estimator, type Observation, type Pr
 import { TYRE_PACE_ESTIMATORS } from '../../src/index.ts';
 import { driverLapNoiseMs } from '../../src/tyre-pace/lap-noise.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
+import { onResult, secantOf } from '../shared/refine/secant.ts';
 import { describeNoiseFamily } from './noise-family.ts';
 import { AI_DRIVERS, aiSeats, CTX, DRIVER_LAP_NOISE, FIELD_LAP_NOISE, IDS, merged, noiseRace, plantedFieldNoise, plantedNoise, ref, SCALE_TRACK, valuesFor, type Seat } from './support.ts';
 
@@ -113,11 +114,15 @@ describe("driver-lap-noise: a role's scatter against the field's session value (
     expect(n).toBeGreaterThanOrEqual(AI_DRIVERS.length - 1);
   });
 
-  it("each observation reports its sensitivity to the field it read (R44): ∂ factor / ∂ field = − factor / field", () => {
+  it("each observation reports its sensitivity to the field it read (R44): factor = k / field, its §8.1 secant on the log (R96)", () => {
     const obs = observed(E(IDS.driverLapNoise), race);
     const d = AI_DRIVERS[4] as ProfileId;
     const o = normalOf(obs[ref(d, DRIVER_LAP_NOISE)], d);
-    expect(o.sensitivities[ref(SCALE_TRACK, FIELD_LAP_NOISE)]).toBeCloseTo(-o.value / FIELD_READ, 6);
+    const field = valuesFor(IDS.driverLapNoise)[SCALE_TRACK]?.[FIELD_LAP_NOISE];
+    if (field === undefined) throw new Error('no field read');
+    // the factor at the field's shifted value is o.value · field / (field + by), exactly
+    const want = secantOf((by) => (o.value * FIELD_READ) / (FIELD_READ + by), FIELD_READ, field.own, FIELD_LAP_NOISE, onResult(DRIVER_LAP_NOISE, o.value));
+    expect(o.sensitivities[ref(SCALE_TRACK, FIELD_LAP_NOISE)]).toBeCloseTo(want, 9);
   });
 
   it("planted factors come back in order: the 420 ms car's factor > 3 × the 60 ms car's", () => {
