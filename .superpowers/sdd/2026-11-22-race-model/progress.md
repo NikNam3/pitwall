@@ -1034,3 +1034,14 @@ Causes (profiles in scratchpad 326651530307/prof-*):
   refit secants (IMR) ~1/3 of a pass; pipeline: chainCovariance 1.2 s (matrix allocs/invert per frame), deepFreeze 0.6 s.
 - race-hazard 0.126 ms (0.1): reads refined profile values now (by design); wear-factors observe 3.25× (3×, IMR).
 NEXT: user decides the fix route (question in chat); then fixes on the branch, budgets again, Task U screenshots.
+- 13:10 USER: "fix them all yourself on the switch branch, no subagents". Done on switch (not pushed yet):
+  bfb09d96 chained draw: layer 1's draw kept on its scale (`arg`), regression test term-scale (far tail);
+  3ac3724f fuel round chain + tyre-pace count ports; f12edbf9 build: one-pass corner shares/usable lives, lazy slick
+  compounds, chainedInput walk per snapshot, pointValuesOf memo + key/ref caches (forecast-field 10.6 → <2 ms PASS);
+  f823824c gamma in the lap-draw table + squeeze (strategy part, planning, pit-sweep PASS); c627c9b1 strategy prepare
+  budget gets refined outputs (PASS); a6f1d966 drawn model reads resolved once (undercut scenario models 12.4 → 9.3 s).
+  STILL OPEN (for the user): undercut 3.5–3.8 s (2.5; lap formula replaced main's lap table: forecast ~2×; budget's own
+  rule: lower the 16,000 cap); strategy-input prepare 22 ms (20; pre-existing as-of units at lap 50), clone 9.5 ms (5;
+  profileDraws 643 KiB → compact ChainedInput encoding = domain change); refined ≤ 2 ms passes + pipeline 5.1 ms/frame
+  (observe's IMR secants every frame; budget times every frame, scheduler runs on change); race-hazard 0.13 ms (by design);
+  wear-factors observe 3.25× (IMR). Running: vitest related on all changed src; then gen:strategy-reference, budgets.
