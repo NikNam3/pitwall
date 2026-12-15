@@ -1,26 +1,24 @@
 // The grid start (SP4.3d2 Task 7, spec §7.2 calls 4, 8, 9; contract C3, C43, C50): `forecast-field`'s second entry,
 // `buildGridStart(view, outputs, { laps, grid, fittedCompound })`, the one builder of the race's starting point on the
-// grid (C50). Its order is the grid, its gaps `gridGapMsPerPlace` per place, every car on a fresh set, the fuel the
+// grid (C50). Its order is the grid, every car at gap 0 (below), every car on a fresh set, the fuel the
 // entered laps at the shared burn (`planBurnKgPerLap`, C43); a car whose `fittedCompound` is `'free'` gets
 // `start.freeCompound` (the DP chooses it), a car whose compound is unknown `start.odds` (config `rivalStartOdds`
 // restricted to the compounds it has a fresh set of, where its sets are visible, each with `rival-stops`'
-// `byStartCompound` window); each car's pace from `weekend-pace`; the weather from the next session's forecast
-// (`nextForecast`) mapped onto laps by the grid leader's pace. `buildStartingPoint` on a race view before the leader's
-// lap 2 builds through it with the race's order, each car's fitted compound, nothing free; in the race a car without a
-// green race lap of its own keeps `weekend-pace`'s pace.
+// `byStartCompound` window); each car's laps the race model's; the weather from the next session's forecast
+// (`nextForecast`) mapped onto laps by the grid leader's base lap (the race model's T, Task Y). `buildStartingPoint` on
+// a race view before the leader's lap 2 builds through it with the race's order, each car's fitted compound, nothing free.
 //
 // How these tests read the interface (the test agent's decisions, Task 7):
 // - the grid start's `lap` is 1 and the race is played from it to `laps` (`race-forecast`'s trace: laps 1 … laps);
 // - a rival's tyre sets are visible where `tyre-model`'s `freshSets` are known (C43: availability is tyre-model's); a
-//   compound with 0 fresh sets has no set; `rivalStartOdds` is read only through its effect (options summing to 1);
-// - `weekend-pace`'s output is given as a plain `WeekendPace` (Task 6b's unit is written apart), under `WEEKEND_PACE`.
+//   compound with 0 fresh sets has no set; `rivalStartOdds` is read only through its effect (options summing to 1).
 //
 // Ported in the simulator switch (Task D; R92; reviews A9, B6): the grid start places every car at gap 0 in grid order
 // (the gap per place is gone: the slot acts only through lap 1's start term); each car's slot is `gridSlotsOf`'s (the one
 // owner, C43): before lights out its place in the grid order the builder is given, after it the `grid` facts (a pit-lane
 // starter `null`). The qualifying view carries the empty run snapshot of its field (`withDeclaredProfiles`, R92), every
 // car's sets (the game's usable lives) and the refined outputs as of it (`REFINED_AS_OF`).
-import { ActualCompound, carId, IMPORTED, known, NOISE_COMPOUNDS, unknown, type CarId, type ForecastSample, type GridRecord, type Known, type LapRecord, type NoiseCompound, type RaceAssumptions, type RivalStop, type RivalStops, type SessionUid, type Span, type StartingPoint, type TyreSet, type WeekendPace } from '@pitwall/domain';
+import { ActualCompound, carId, IMPORTED, known, NOISE_COMPOUNDS, unknown, type CarId, type ForecastSample, type GridRecord, type Known, type LapRecord, type NoiseCompound, type RaceAssumptions, type RivalStop, type RivalStops, type SessionUid, type Span, type StartingPoint, type TyreSet } from '@pitwall/domain';
 import { asOfNow, createRng, runAsOf, type AsOfView, type CalculatorId, type Projection } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { carState, engineView, history, lap } from '../../../../../test-support/builders/index.ts';
@@ -36,11 +34,10 @@ import { RIVAL_STOPS } from '../../../src/rival-stops/index.ts';
 import { buildGridStart, buildStartingPoint, FORECAST_FIELD_CONFIG } from '../../../src/shared/forecast-field/index.ts';
 import { burnPerLapKg } from '../../../src/shared/fuel-burn.ts';
 import { TYRE_MODEL } from '../../../src/tyre-model/index.ts';
-import { WEEKEND_PACE } from '../../../src/weekend-pace/index.ts';
 import { carOf, mcInput, RIVAL_RULES, ZERO_HAZARD } from '../../race-monte-carlo/support.ts';
 import { plainModelCar } from '../../tyre-model/support.ts';
 import { openSpan } from '../../situated.ts';
-import { arraysOf, generated, materialised, PARAMS, plainInteraction, plainNoise, plainWeekendPace, TRACK, upstreamOf, withProfilesOf } from './support.ts';
+import { arraysOf, generated, materialised, PARAMS, plainInteraction, plainNoise, TRACK, upstreamOf, withProfilesOf } from './support.ts';
 
 /** The race's laps as entered in the planning round. */
 const LAPS = 40;
@@ -50,28 +47,7 @@ const PLAYER = 0;
 const TEAMMATE = 1;
 /** The grid as `gridOf` would give it: car 2 on pole. */
 const GRID: CarId[] = [2, 0, 3, 1, 4, 5].map(carId);
-/** The grid leader's race pace (`weekend-pace`): 90 s a lap, 1.5 minutes. */
-const LEADER_PACE_MS = 90_000;
 const DRY: readonly NoiseCompound[] = ['soft', 'medium', 'hard'];
-
-/** Per car `weekend-pace`'s pace: the leader's 90 s, the others slower, each its own sd. */
-const PACE: Record<number, { paceMs: number; sdMs: number }> = {
-  2: { paceMs: LEADER_PACE_MS, sdMs: 310 },
-  0: { paceMs: 90_150, sdMs: 320 },
-  3: { paceMs: 90_420, sdMs: 330 },
-  1: { paceMs: 90_610, sdMs: 340 },
-  4: { paceMs: 90_880, sdMs: 350 },
-  5: { paceMs: 91_070, sdMs: 360 },
-};
-
-/** `weekend-pace`'s output: every car of `PACE` known, except `without`'s (`insufficientData`). */
-function weekendPace(without: readonly number[] = [], at = 0): WeekendPace {
-  const out: WeekendPace = {};
-  for (const [car, p] of Object.entries(PACE)) {
-    out[carId(Number(car))] = without.includes(Number(car)) ? unknown('insufficientData') : known({ ...p, source: 'qualifying', laps: 3 }, at);
-  }
-  return out;
-}
 
 /** Each car's start-compound windows: soft, medium, hard each its own, shifted by the car slot. */
 function byStartCompound(car: number): NonNullable<RivalStop['byStartCompound']> {
@@ -220,10 +196,10 @@ let refinedOnce: ReadonlyMap<CalculatorId, unknown> | undefined;
 const refinedOutputs = (): ReadonlyMap<CalculatorId, unknown> => (refinedOnce ??= runAsOf(REFINED_AS_OF, { ...qualifyingView(), outputs: new Map() }));
 
 /**
- * The units' outputs on the qualifying view: plain values of their declared types; `weekend-pace` as given (absent:
- * none); the refined outputs as of the view (simulator switch Task D: the race model reads them).
+ * The units' outputs on the qualifying view: plain values of their declared types; the refined outputs as of the view
+ * (simulator switch Task D: the race model reads them).
  */
-function qualifyingOutputs(pace: WeekendPace | null = weekendPace()): Map<CalculatorId, unknown> {
+function qualifyingOutputs(): Map<CalculatorId, unknown> {
   const tyreModel = Object.fromEntries(
     Array.from({ length: CARS }, (_, k) => {
       const fresh = FRESH[k]!;
@@ -239,7 +215,6 @@ function qualifyingOutputs(pace: WeekendPace | null = weekendPace()): Map<Calcul
     [RIVAL_STOPS, rivalStops()],
     [DEGRADATION, degradation],
   ]);
-  if (pace !== null) out.set(WEEKEND_PACE, pace);
   return out;
 }
 
@@ -282,8 +257,7 @@ describe('the grid start (SP4.3d2 Task 7)', () => {
     for (let k = 0; k < CARS; k++) {
       const measured = burnPerLapKg(laps.filter((l) => l.carId === k), OPTS);
       expect(measured.known, `car ${k}: a measured burn`).toBe(true);
-      if (measured.known) expect(sp.fuelBurnKgPerLap[k], `car ${k}: burn`).toBeCloseTo(measured.value, 9);
-      expect(sp.fuelKg[k], `car ${k}: fuel`).toBeCloseTo(LAPS * sp.fuelBurnKgPerLap[k]!, 6);
+      if (measured.known) expect(sp.fuelKg[k], `car ${k}: fuel`).toBeCloseTo(LAPS * measured.value, 6);
     }
     // the start: our cars free, the rest not
     expect(sp.start).not.toBeNull();
@@ -324,9 +298,7 @@ describe('the grid start (SP4.3d2 Task 7)', () => {
     const lap1 = g.race.framesOfLap(1);
     for (const frame of [lap1[0]!, lap1[Math.floor(lap1.length / 2)]!]) {
       const view = materialised(asOfNow(g.viewAt(frame)));
-      const pace: WeekendPace = Object.fromEntries(Array.from({ length: params.cars }, (_, k) => [carId(k), known({ paceMs: 90_000 + 100 * k, sdMs: 300, source: 'qualifying' as const, laps: 3 }, 0)]));
-      const outputs = new Map([...upstreamOf(view, plainNoise(params.cars, [6, 7], view.at)), [WEEKEND_PACE, pace]]);
-      const sp = buildStartingPoint(view, outputs);
+      const sp = buildStartingPoint(view, upstreamOf(view, plainNoise(params.cars, [6, 7], view.at)));
       expect(sp.known, `frame ${frame}: ${sp.known ? '' : sp.reason}`).toBe(true);
       if (!sp.known) continue;
       expect(sp.value.lapsTotal, `frame ${frame}`).toBe(params.laps);
@@ -346,7 +318,7 @@ describe('the grid start (SP4.3d2 Task 7)', () => {
     const run = createRun(sp, ZERO_HAZARD(LAPS), RIVAL_RULES, { [TEAMMATE]: { startCompound: 'medium', stops: [] } }, createRng(5));
     const noStop = { startCompound: 'hard' as const, stops: [] };
     // ported in the group {C, D, T} fix round: the race runs on the race model (simulator switch), so the race time is
-    // bounded by the same scenario played on the starting point's point model, not by `weekend-pace`'s pace, which the
+    // bounded by the same scenario played on the starting point's point model, not by a weekend pace, which the
     // simulator no longer reads (the model's lap is its declared default on this track)
     const pointRaces: number[] = [];
     for (let id = 0; id < 5; id++) {
@@ -384,90 +356,24 @@ describe('the grid start (SP4.3d2 Task 7)', () => {
     expect(row.meanMs).toBeLessThan(1.2 * Math.max(...pointRaces));
   });
 
-  it("6b: pace: the grid start's paceMs and paceSdMs per car are weekend-pace's", () => {
-    const sp = gridStart();
-    for (let k = 0; k < CARS; k++) {
-      expect(sp.paceMs[k], `car ${k}: pace`).toBeCloseTo(PACE[k]!.paceMs, 6);
-      expect(sp.paceSdMs[k], `car ${k}: sd`).toBeCloseTo(PACE[k]!.sdMs, 6);
-    }
-  });
-
-  it("6b: pace: weekend-pace's declared stand-in is read like any pace (SP4.3e Task 6); a car without weekend-pace's pace and without degradation's stand-in makes the grid start unknown('insufficientData'), never 0 (C3)", () => {
-    const pace = weekendPace();
-    pace[carId(3)] = known({ paceMs: 91_234, sdMs: 900, source: 'standIn', laps: 0 }, 0);
-    const standIn = gridStart(qualifyingView(), qualifyingOutputs(pace));
-    expect(standIn.paceMs[3], 'car 3: the stand-in pace').toBeCloseTo(91_234, 6);
-    expect(standIn.paceSdMs[3], 'car 3: the stand-in sd').toBeCloseTo(900, 6);
-    // without qualifying evidence in the field weekend-pace has no stand-in (G5): still insufficientData
-    const missing = buildGridStart(qualifyingView(), qualifyingOutputs(weekendPace([3])), { laps: LAPS, grid: GRID, fittedCompound: planningCompound, race: CARRIED });
-    expect(missing).toEqual(unknown('insufficientData'));
-    const none = buildGridStart(qualifyingView(), qualifyingOutputs(null), { laps: LAPS, grid: GRID, fittedCompound: planningCompound, race: CARRIED });
-    expect(none).toEqual(unknown('insufficientData'));
-  });
-
-  describe('6b: pace in the race after the grid (call 9)', () => {
-    const g = generated();
-    /** The car whose race laps are not green: every lap it completed behind the safety car. */
-    const SLOW = 3;
-    /** The leader's lap 4: every other car has completed a lap after lap 1. */
-    const frame = g.race.framesOfLap(4)[0]!;
-    const base = materialised(asOfNow(g.viewAt(frame)));
-    const laps = (base.history.laps as readonly LapRecord[]).map((l): LapRecord => (l.carId === SLOW ? { ...l, scShare: 1 } : l));
-    const view: AsOfView = { ...base, history: { ...base.history, laps } as Projection };
-    const upstream = upstreamOf(view, plainNoise(PARAMS.cars, [6, 7], view.at));
-    const racePace = (without: readonly number[] = []): WeekendPace =>
-      Object.fromEntries(Array.from({ length: PARAMS.cars }, (_, k) => [carId(k), without.includes(k) ? unknown('insufficientData') : known({ paceMs: 93_000 + 37 * k, sdMs: 280 + k, source: 'longRun' as const, laps: 12 }, 0)]));
-    const build = (pace: WeekendPace | undefined): StartingPoint => {
-      const outputs = new Map(upstream);
-      if (pace !== undefined) outputs.set(WEEKEND_PACE, pace);
-      const sp = buildStartingPoint(view, outputs);
-      if (!sp.known) throw new Error(`unknown (${sp.reason})`);
-      return sp.value;
-    };
-
-    it('precondition: the leader is past lap 2, and every car but the slow one has a green race lap', () => {
-      const sp = build(undefined);
-      expect(sp.lap).toBeGreaterThanOrEqual(3);
-      expect(sp.start).toBeNull();
-      for (let k = 0; k < PARAMS.cars; k++) {
-        const own = laps.filter((l) => l.carId === k);
-        if (k === SLOW) expect(own.every((l) => l.scShare > 0), 'the slow car: no green lap').toBe(true);
-        else expect(own.some((l) => l.lapNumber >= 2 && l.scShare === 0 && l.vscShare === 0), `car ${k}: a green lap`).toBe(true);
-      }
-    });
-
-    it("a car whose race laps are not yet green keeps weekend-pace's pace after the leader's lap 2; the others race on their own laps", () => {
-      const without = build(undefined);
-      const withPace = build(racePace());
-      expect(withPace.paceMs[SLOW]).toBeCloseTo(93_000 + 37 * SLOW, 6);
-      expect(withPace.paceSdMs[SLOW]).toBeCloseTo(280 + SLOW, 6);
-      for (let k = 0; k < PARAMS.cars; k++) {
-        if (k === SLOW) continue;
-        expect(withPace.paceMs[k], `car ${k}: its own laps`).toBeCloseTo(without.paceMs[k]!, 6);
-        expect(withPace.paceSdMs[k], `car ${k}`).toBeCloseTo(without.paceSdMs[k]!, 6);
-      }
-    });
-
-    it("without weekend-pace's pace for the car the stand-in rule as today: the build equals one without weekend-pace", () => {
-      const without = build(undefined);
-      const unknownForSlow = build(racePace([SLOW]));
-      expect(Array.from(unknownForSlow.paceMs)).toEqual(Array.from(without.paceMs));
-      expect(Array.from(unknownForSlow.paceSdMs)).toEqual(Array.from(without.paceSdMs));
-    });
-  });
-
-  it('6: weather: the race forecast (nextForecast) with rain at +30 min → the laps after ~30 min carry it, by the grid leader\'s pace', () => {
+  it('6: weather: the race forecast (nextForecast) with rain at +30 min → the laps after ~30 min carry it, by the grid leader\'s base lap', () => {
     const sp = gridStart();
     expect(sp.weather.known).toBe(true);
     if (!sp.weather.known) return;
     const byLap = sp.weather.value.byLap;
     expect(byLap.map((l) => l.lap)).toEqual(Array.from({ length: LAPS }, (_, i) => i + 1));
     expect(sp.weather.value.accuracy).toBe('perfect');
-    // the leader's lap L ends at L × 1.5 minutes: laps 1 … 9 lie before 15 minutes, laps 22 on after 30
+    // the grid leader's base lap T (the race model's): lap L's middle lies at (L − ½) · T; a middle at or before 15
+    // minutes is dry, one at or after 30 minutes carries the rain
+    const leader = sp.model!.cars[GRID[0]!]!;
+    const t = NOISE_COMPOUNDS.map((c) => leader.lap[c]).find((v) => v !== null)!.baseMs;
+    expect(t, 'the leader has a base lap').toBeGreaterThan(0);
     for (const l of byLap) {
-      if (l.lap <= 9) expect(l.rainPct, `lap ${l.lap}`).toBe(0);
-      if (l.lap >= 22) expect(l.rainPct, `lap ${l.lap}`).toBe(80);
+      const middle = (l.lap - 0.5) * t;
+      if (middle <= 15 * 60_000) expect(l.rainPct, `lap ${l.lap}`).toBe(0);
+      if (middle >= 30 * 60_000) expect(l.rainPct, `lap ${l.lap}`).toBe(80);
     }
+    expect(byLap.some((l) => l.rainPct === 0) && byLap.some((l) => l.rainPct === 80), 'both dry and wet laps').toBe(true);
     for (let i = 1; i < byLap.length; i++) expect(byLap[i]!.rainPct, `lap ${byLap[i]!.lap}`).toBeGreaterThanOrEqual(byLap[i - 1]!.rainPct);
     // never this session's own forecast (rain everywhere)
     expect(byLap.some((l) => l.rainPct < 100)).toBe(true);
@@ -500,8 +406,7 @@ describe('the grid start: gap 0 in grid order, slots by gridSlotsOf (R92, B6)', 
     return { ...base, history: change(base.history) };
   };
   const buildOn = (view: AsOfView): StartingPoint => {
-    // before any race lap the grid start's old pace field reads weekend-pace (kept until Task Y)
-    const sp = buildStartingPoint(view, new Map([...upstreamOf(view, plainNoise(PARAMS.cars, [6, 7], view.at)), [WEEKEND_PACE, plainWeekendPace(PARAMS.cars)]]));
+    const sp = buildStartingPoint(view, upstreamOf(view, plainNoise(PARAMS.cars, [6, 7], view.at)));
     if (!sp.known) throw new Error(`the race's grid start is unknown (${sp.reason})`);
     return sp.value;
   };

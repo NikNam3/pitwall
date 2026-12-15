@@ -1,15 +1,15 @@
 // `race-monte-carlo`'s selection and the parts that must earn their place (SP4.3b spec §7.3, §7.4, §12.3; Task 19). The
 // small good-selection check runs in `pnpm check`; the full one against the 50,000-scenario reference is Task 20b's.
 // Rows 10 and 11 print what spec §12.3 records; they assert only what holds whichever way the ranking falls.
-import type { LapModelParams, Policy, StartingPoint } from '@pitwall/domain';
+import type { Policy, StartingPoint } from '@pitwall/domain';
 import { createRng } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { raceMonteCarlo, scoreAll } from '../../src/race-monte-carlo/index.ts';
-import { DOUBLE_STACK_WAIT_MS, LAP_MODEL, NOISY, startingPoint, type CarSpec } from '../race-forecast/start.ts';
+import { DOUBLE_STACK_WAIT_MS, LAP_SPEC, NOISY, startingPoint, type CarSpec, type LapSpec } from '../race-forecast/start.ts';
 import { candidate, carOf, hazard, mcInput, rowOf, stopAt, NO_STOP, type Row } from './support.ts';
 
 /** The compounds a few tenths apart; worn tyres cost 30 ms per % wear. */
-const LAP: LapModelParams = { ...LAP_MODEL, compoundOffsetMs: { soft: 0, medium: 200, hard: 400, inter: 0, wet: 0 } };
+const LAP: LapSpec = { ...LAP_SPEC, compoundOffsetMs: { soft: 0, medium: 200, hard: 400, inter: 0, wet: 0 } };
 
 /** The 5-lap, 6-car test race: our car (slot 2) on worn mediums, a cheap stop, so stopping and staying out are close. */
 function testRace(o: { mistakes?: boolean; ours?: number[] } = {}): StartingPoint {
@@ -17,7 +17,7 @@ function testRace(o: { mistakes?: boolean; ours?: number[] } = {}): StartingPoin
   const quietMistakes: CarSpec = o.mistakes === false ? { imperfection: { scale: 0, shape: 1, meanMs: 0 }, bigEventRate: 0 } : {};
   const cars: CarSpec[] = Array.from({ length: 6 }, (_, i) => ({ ...NOISY, ...quietMistakes, retireRate: 0, gapMs: 1_500 * i, paceMs: 90_000 + 50 * i, degMsPerLap: 30 }));
   cars[2] = { ...cars[2], wearPct: 50, tyreAge: 12 };
-  return startingPoint({ lapsTotal: 5, cars, ours: o.ours ?? [2], lapModel: LAP, pitLossMs: { green: 6_000, vsc: 4_000, sc: 3_000, inLapShare: 0.3 } });
+  return startingPoint({ lapsTotal: 5, cars, ours: o.ours ?? [2], lapSpec: LAP, pitLossMs: { green: 6_000, vsc: 4_000, sc: 3_000, inLapShare: 0.3 } });
 }
 
 const CANDIDATES: Policy[] = [NO_STOP, stopAt(1, 'medium'), stopAt(2, 'medium'), stopAt(3, 'medium'), stopAt(2, 'hard')];

@@ -70,8 +70,7 @@ const value = (v: Value): Known<number> => (typeof v === 'number' ? known(v, at)
 
 /**
  * One condition as `pitLosses.track` gives it: the lane loss, the in-lap share (0..1) and the mean stationary time of the
- * player car's driver role, the lane value's source, the observed stops' count and median stationary time. `lossMs` (the
- * old whole loss, gone in Task Y) is set apart from every other value, so a table still reading it shows other numbers.
+ * player car's driver role, the lane value's source, the observed stops' count and median stationary time.
  */
 export const estimate = (o: {
   laneMs: Value;
@@ -81,7 +80,6 @@ export const estimate = (o: {
   source: EstimateSource;
   stationaryMedianMs?: Value;
 }): PitLossEstimate => ({
-  lossMs: ms(31_000),
   laneMs: value(o.laneMs),
   inLapShare: value(o.share),
   stationaryMeanMs: value(o.stationaryMeanMs),

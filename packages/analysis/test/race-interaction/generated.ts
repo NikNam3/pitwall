@@ -27,6 +27,8 @@ export function withAppendFrames(history: Projection): Projection {
     stints: history.stints.map((s) => s.frame),
     pitStops: history.pitStops.map((p) => p.frame),
     events: history.events.map((e) => e.frame),
+    // the generator records the weather list since simulator switch Task Y
+    weather: history.weather.map((w) => w.frame),
   };
   for (const [machine, spans] of Object.entries(history.spans)) appendedAt[`spans:${machine}`] = spans.map((s) => s.endFrame);
   return { ...history, appendedAt };

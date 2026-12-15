@@ -36,7 +36,7 @@ import { storedBasisFields } from '../../../../test-support/builders/index.ts';
 import { onModel } from './support.ts';
 
 const calc = guardedQuick(trackWetnessCalculator);
-const LAP_MODEL = FORECAST_FIELD_CONFIG.defaults;
+const FIELD_DEFAULTS = FORECAST_FIELD_CONFIG.defaults;
 
 /** An AI car of the probe field: σ 200 ms, ρ 0.3, 2 % mistakes, on mediums, no stop. */
 const aiCar = (paceMs: number, over: Partial<GeneratorCar> = {}): GeneratorCar => ({
@@ -56,7 +56,7 @@ const aiCar = (paceMs: number, over: Partial<GeneratorCar> = {}): GeneratorCar =
 /** The generator's compounds with the inter on the lap model's scale: the medium's offset plus `interOffsetMs`. */
 const COMPOUNDS: GeneratorParams['compounds'] = {
   ...GENERATOR_DEFAULTS.compounds,
-  inter: { ...GENERATOR_DEFAULTS.compounds.inter, offsetMs: GENERATOR_DEFAULTS.compounds.medium.offsetMs + LAP_MODEL.interOffsetMs },
+  inter: { ...GENERATOR_DEFAULTS.compounds.inter, offsetMs: GENERATOR_DEFAULTS.compounds.medium.offsetMs + FIELD_DEFAULTS.interOffsetMs },
 };
 
 /** 8 AI cars 150 ms a lap apart, fastest on pole: the field spreads into free air and nobody is lapped. */
@@ -129,7 +129,7 @@ beforeAll(() => {
 describe('track-wetness measured from a dry reference (Task 19c)', () => {
   it('a race that starts wet with a dry practice in the weekend reads the wetness against the practice\'s dry pace', () => {
     const weekend = weekendOf(wetStart, [storedPractice(dryPractice, wetStart, 'practice')]);
-    const truth = WET_START_RAIN_MS / LAP_MODEL.interMsPerWetnessMs;
+    const truth = WET_START_RAIN_MS / FIELD_DEFAULTS.interMsPerWetnessMs;
     const state = valueOf(calc.compute(viewOf(wetStart, startOf(wetStart, 12), { weekend })).state);
     // stint-relative it read about 0; against the practice it reads the 12 s the inters lose on the slick scale
     expect(Math.abs(state.wetnessMs - truth), `state ${state.wetnessMs} against ${truth}`).toBeLessThanOrEqual(1_500);
@@ -159,11 +159,11 @@ describe('track-wetness measured from a dry reference (Task 19c)', () => {
   it("inter laps are put on the slick scale through the lap model's inter terms", () => {
     const frame = startOf(toInters, 25);
     // the inter stints start wet: stint-relative they read about 0; on the slick scale (5 s − 0) / 0.5 = 10 s
-    const truth = 5_000 / LAP_MODEL.interMsPerWetnessMs;
+    const truth = 5_000 / FIELD_DEFAULTS.interMsPerWetnessMs;
     const state = valueOf(calc.compute(viewOf(toInters, frame)).state);
     expect(Math.abs(state.wetnessMs - truth), `state ${state.wetnessMs} against ${truth}`).toBeLessThanOrEqual(1_500);
     // the scale is the lap model's: a flatter inter slope reads the same laps as a wetter track
-    const slope = LAP_MODEL.interMsPerWetnessMs / 2;
+    const slope = FIELD_DEFAULTS.interMsPerWetnessMs / 2;
     const flatter = valueOf(calc.compute(viewOf(toInters, frame, { config: { [FORECAST_FIELD_CONFIG.key]: { interMsPerWetnessMs: slope } } })).state);
     expect(Math.abs(flatter.wetnessMs - 5_000 / slope), `state ${flatter.wetnessMs} against ${5_000 / slope}`).toBeLessThanOrEqual(2_500);
   });

@@ -11,10 +11,9 @@ import { describe, expect, it } from 'vitest';
 import { RIVAL_STOPS } from '../../../src/rival-stops/index.ts';
 import { buildStartingPoint } from '../../../src/shared/forecast-field/index.ts';
 import { TYRE_MODEL } from '../../../src/tyre-model/id.ts';
-import { WEEKEND_PACE } from '../../../src/weekend-pace/index.ts';
 import { withDeclaredProfiles } from '../../../../../test-support/builders/declared-profiles.ts';
 import { withGameSets } from '../../tyre-model/support.ts';
-import { generated, GENERATED_TRACK_ID, materialised, PARAMS, plainNoise, plainWeekendPace, TRACK, upstreamOf } from './support.ts';
+import { generated, GENERATED_TRACK_ID, materialised, PARAMS, plainNoise, TRACK, upstreamOf } from './support.ts';
 
 const HUMANS = [6, 7];
 const g = generated();
@@ -37,7 +36,7 @@ function viewAt(lap: number, edit: (cars: EngineView['live']['cars']) => EngineV
 
 /** The upstream outputs of a build on as-of view `view`. */
 const outputsOf = (view: AsOfView): ReadonlyMap<CalculatorId, unknown> =>
-  new Map([...upstreamOf(view, plainNoise(PARAMS.cars, HUMANS, view.at)), [WEEKEND_PACE, plainWeekendPace(PARAMS.cars)]]);
+  upstreamOf(view, plainNoise(PARAMS.cars, HUMANS, view.at));
 
 /** The build on as-of view `view` with its upstream outputs. */
 function build(view: AsOfView): StartingPoint {

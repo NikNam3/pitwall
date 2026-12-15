@@ -24,6 +24,7 @@ import { degradationCalculator } from '../../src/degradation/calculator.ts';
 import { DEGRADATION } from '../../src/degradation/index.ts';
 import { lapValuesFrom } from '../../src/lap-model/from-profiles.ts';
 import { FORECAST_FIELD_CONFIG } from '../../src/shared/forecast-field/config.ts';
+import { TRACK_WETNESS_CONFIG } from '../../src/track-wetness/config.ts';
 import { modelValuesOf } from '../../src/shared/model-values/index.ts';
 import { trackWetnessCalculator } from '../../src/track-wetness/calculator.ts';
 import { DRY_REF_KEY, priorOffsets, slickOffsetsFrom } from '../../src/track-wetness/dry-reference.ts';
@@ -148,7 +149,7 @@ describe("the calculator's slick scale reads the race model's offsets (asof's li
     const moved: EngineView = {
       ...base,
       track: known({ ...track, defaults: { ...track.defaults, compoundOffsetsMs: known({ ...offsets, value: { ...offsets.value, soft: offsets.value.soft - 2_000, hard: offsets.value.hard + 2_000 } }, 0) } }, 0),
-      config: { ...base.config, [FORECAST_FIELD_CONFIG.key]: { defaultSoftOffsetMs: -9_999, defaultHardOffsetMs: 9_999 } },
+      config: { ...base.config, [TRACK_WETNESS_CONFIG.key]: { defaultSoftOffsetMs: -9_999, defaultHardOffsetMs: 9_999 } },
     };
     expect(calc.compute(moved).dryRefMs).toEqual(ref);
   });
@@ -165,8 +166,8 @@ describe("the calibration path's own scale (review B12; Plan 3b): priorOffsets, 
     expect(priorOffsets({ track: trackWith({ soft: -400, medium: 300, hard: 750 }), config: {} })).toEqual({ soft: -700, hard: 450 });
   });
 
-  it("priorOffsets without a track file: forecast-field's config defaults (C47)", () => {
-    const config = { [FORECAST_FIELD_CONFIG.key]: { defaultSoftOffsetMs: -654, defaultHardOffsetMs: 321 } };
+  it("priorOffsets without a track file: track-wetness's config defaults (C47)", () => {
+    const config = { [TRACK_WETNESS_CONFIG.key]: { defaultSoftOffsetMs: -654, defaultHardOffsetMs: 321 } };
     expect(priorOffsets({ track: unknown('notApplicable'), config })).toEqual({ soft: -654, hard: 321 });
   });
 

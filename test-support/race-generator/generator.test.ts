@@ -358,7 +358,7 @@ describe('generateRace: the parameters show in the race', () => {
 });
 
 /** The projection's fixed lists (`log/log.ts` `FACT_LISTS`). */
-const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock'] as const;
+const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock', 'weather', 'grid'] as const;
 
 /** Append frames without the lists that have none (the engine keeps no key for an empty list). */
 const nonEmpty = (appendedAt: EngineView['history']['appendedAt']): Record<string, readonly number[]> =>
@@ -388,7 +388,8 @@ describe('generateRace: append frames, so projectionAsOf cuts a generated race (
       penalties: [],
       decisions: [],
       clock: [],
-      weather: [],
+      // the session's weather list (GM Q2 b): a record on the frame it describes
+      weather: history.weather.map((w) => w.frame),
       grid: [],
       ...Object.fromEntries(Object.entries(history.spans).map(([machine, spans]) => [`spans:${machine}`, spans.map((s) => s.endFrame)])),
     };

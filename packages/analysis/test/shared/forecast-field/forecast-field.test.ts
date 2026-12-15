@@ -27,33 +27,22 @@ import {
   type OpenSpan,
   type Percent,
   type StartingPoint,
-  type TrackData,
   type TyreModelOutput,
   type TyreSet,
 } from '@pitwall/domain';
 import { asOfNow, runAsOf, type AsOfView, type Projection } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
-import { DEGRADATION, type DegradationOutput, type StintDegradation } from '../../../src/degradation/index.ts';
+import { DEGRADATION } from '../../../src/degradation/index.ts';
 import { DRIVER_NOISE } from '../../../src/driver-noise/index.ts';
 import { GAPS } from '../../../src/gaps/index.ts';
-import { PIT_LOSS } from '../../../src/pit-loss/index.ts';
 import { RACE_INTERACTION } from '../../../src/race-interaction/index.ts';
 import { RIVAL_STOPS } from '../../../src/rival-stops/index.ts';
 import { TRACK_WETNESS } from '../../../src/track-wetness/index.ts';
 import { TYRE_LIFE } from '../../../src/tyre-life/index.ts';
-import { SLICK_CONFIG, TYRE_MODEL } from '../../../src/tyre-model/index.ts';
-import { WEEKEND_PACE } from '../../../src/weekend-pace/index.ts';
-import {
-  buildStartingPoint,
-  FORECAST_FIELD_CONFIG,
-  FORECAST_UNITS,
-  lapModelParams,
-  startingPointAt,
-} from '../../../src/shared/forecast-field/index.ts';
+import { TYRE_MODEL } from '../../../src/tyre-model/index.ts';
+import { buildStartingPoint, FORECAST_FIELD_CONFIG, FORECAST_UNITS, startingPointAt } from '../../../src/shared/forecast-field/index.ts';
 import { lapsToLimitFrom } from '../../../src/shared/race-model/index.ts';
 import { REFINED_AS_OF } from '../../../src/shared/refine/as-of.ts';
-import { engineView } from '../../../../../test-support/builders/index.ts';
-import { zandvoortTrack } from '../../../../../test-support/track.ts';
 import { gapsOf } from '../../gaps/output.ts';
 import {
   arraysOf,
@@ -98,6 +87,13 @@ const fractionApart = (a: number, b: number): number => {
   return Math.min(d, 1 - d);
 };
 
+/** Car `car`'s base lap T in `sp`'s race model (the same on every compound it holds): the ms scale of a lap fraction. */
+function baseLapMs(sp: StartingPoint, car: number): number {
+  const lap = NOISE_COMPOUNDS.map((c) => sp.model!.cars[car]?.lap[c]).find((l) => l !== null && l !== undefined);
+  if (lap === undefined || lap === null) throw new Error(`car ${car}: no lap values in the model`);
+  return lap.baseMs;
+}
+
 /** Every element of every numeric array of `sp` is finite (C3: never `NaN`). */
 function expectFinite(sp: StartingPoint): void {
   for (const [name, values] of arraysOf(sp)) {
@@ -107,12 +103,12 @@ function expectFinite(sp: StartingPoint): void {
 
 describe('forecast-field (Task 16)', () => {
   it('at every crossing frame the as-of build equals the live build, but lap fraction and gap within placementToleranceMs; the crossing car exactly', () => {
-    // the units, run in their reads' order (SP4.3c Task 12: tyre-model among them; SP4.3d2 Task 7: weekend-pace);
+    // the units, run in their reads' order (SP4.3c Task 12: tyre-model among them; Task Y: weekend-pace gone);
     // ported in the simulator switch (Task D, review B3): the refined and round calculators the race model reads
     // (`REFINED_AS_OF`) among them, each once
     const ids = FORECAST_UNITS.map((u) => u.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const id of [DEGRADATION, PIT_LOSS, TYRE_MODEL, TYRE_LIFE, TRACK_WETNESS, DRIVER_NOISE, RIVAL_STOPS, RACE_INTERACTION, WEEKEND_PACE, ...REFINED_AS_OF.map((u) => u.id)]) {
+    for (const id of [DEGRADATION, TYRE_MODEL, TYRE_LIFE, TRACK_WETNESS, DRIVER_NOISE, RIVAL_STOPS, RACE_INTERACTION, ...REFINED_AS_OF.map((u) => u.id)]) {
       expect(ids, id).toContain(id);
     }
     const cars = PARAMS.cars;
@@ -126,7 +122,7 @@ describe('forecast-field (Task 16)', () => {
       const liveView = liveViewAt(frame, { at });
       const liveBuild = buildStartingPoint(liveView, new Map([...runAsOf(FORECAST_UNITS, liveView), [GAPS, gapsOf(g.viewAt(frame))]]));
       const asOfBuild = startingPointAt(asOfViewAt(g, frame, end), frame, at);
-      // ported in SP4.3c Task 13 (O2): before every car has a paced stint both builds are insufficientData (no raw-lap pace)
+      // a build the race model cannot make yet: both builds agree on it
       if (!liveBuild.known || !asOfBuild.known) {
         expect(asOfBuild, `lap ${n}: both builds agree`).toEqual(liveBuild);
         expect(liveBuild, `lap ${n}`).toEqual(unknown('insufficientData'));
@@ -138,7 +134,7 @@ describe('forecast-field (Task 16)', () => {
       const leaderCrossings = g.crossingsOf(leader);
       for (let car = 0; car < cars; car++) {
         const s = segmentsAt(g.crossingsOf(carId(car)), at);
-        expect(fractionApart(live.lapFraction[car]!, (s % MINI_SECTORS) / MINI_SECTORS) * live.paceMs[car]!, `lap ${n}, car ${car}: live lap fraction`).toBeLessThan(TOLERANCE_MS);
+        expect(fractionApart(live.lapFraction[car]!, (s % MINI_SECTORS) / MINI_SECTORS) * baseLapMs(live, car), `lap ${n}, car ${car}: live lap fraction`).toBeLessThan(TOLERANCE_MS);
         expect(Math.abs(live.gapMs[car]! - (at - timeAtSegments(leaderCrossings, s))), `lap ${n}, car ${car}: live gap`).toBeLessThan(TOLERANCE_MS);
       }
 
@@ -147,8 +143,8 @@ describe('forecast-field (Task 16)', () => {
       const { lapFraction: liveFraction, gapMs: liveGap, ...liveRest } = live;
       expect(asOfRest, `lap ${n}: every entry but lap fraction and gap`).toEqual(liveRest);
       for (let car = 0; car < cars; car++) {
-        // a lap fraction's difference in ms at the car's pace
-        expect(fractionApart(asOfFraction[car]!, liveFraction[car]!) * live.paceMs[car]!, `lap ${n}, car ${car}: lap fraction`).toBeLessThan(TOLERANCE_MS);
+        // a lap fraction's difference in ms at the car's base lap
+        expect(fractionApart(asOfFraction[car]!, liveFraction[car]!) * baseLapMs(live, car), `lap ${n}, car ${car}: lap fraction`).toBeLessThan(TOLERANCE_MS);
         expect(Math.abs(asOfGap[car]! - liveGap[car]!), `lap ${n}, car ${car}: gap`).toBeLessThan(TOLERANCE_MS);
       }
       // the crossing car (the leader, on the line) exactly
@@ -158,24 +154,6 @@ describe('forecast-field (Task 16)', () => {
     }
     // every lap from the first on which every car has a paced stint
     expect(checked).toBeGreaterThan((g.race.laps - 1) / 2);
-  });
-
-  it("pace σ comes from degradation's posterior covariance", () => {
-    // lap 7, before the stops: every car in its first stint
-    const view = liveViewAt(g.race.framesOfLap(7)[0]!);
-    const outputs = upstreamOf(view, plainNoise(PARAMS.cars, HUMANS, view.at));
-    const sp = valueOf(buildStartingPoint(view, outputs), 'lap 7');
-    const degradation = outputs.get(DEGRADATION) as DegradationOutput;
-    let stints = 0;
-    for (let car = 0; car < PARAMS.cars; car++) {
-      const stint = degradation.stints[carId(car)]?.at(-1);
-      if (stint === undefined || !stint.cov.known) continue;
-      const [[aa]] = stint.cov.value;
-      // paceSdMs² = cov[0][0]
-      expect(sp.paceSdMs[car]! ** 2, `car ${car}: pace σ²`).toBeCloseTo(aa, 6);
-      stints++;
-    }
-    expect(stints).toBeGreaterThan(0);
   });
 
   // ported in the simulator switch (Task D; P1, review B8; R90; TF: the per-compound tyre fields are gone, every reader
@@ -323,65 +301,5 @@ describe('forecast-field (Task 16)', () => {
 
   it('the deleted tyre terms are gone from the config: no minWearRatePctPerLap, no convex term (tyre-model`s slick module`s)', () => {
     for (const key of ['minWearRatePctPerLap', 'convexFromPct', 'convexMsPerPct2']) expect(FORECAST_FIELD_CONFIG.defaults, key).not.toHaveProperty(key);
-  });
-
-  describe("lapModelParams: offsets from degradation's α per compound, the track file's offsets when a compound has no stint", () => {
-    /** The track's offsets against medium: soft 700 ms faster, hard 350 ms slower. */
-    const TRACK_OFFSETS = { soft: -700, medium: 0, hard: 350 };
-    const track: TrackData = (() => {
-      const t = zandvoortTrack();
-      return { ...t, defaults: { ...t.defaults, compoundOffsetsMs: known({ value: TRACK_OFFSETS, source: 'test' }, 0) } };
-    })();
-    const view = materialised(asOfNow(engineView({ track: known(track, 0) })));
-    /** One stint of base pace `alpha` on `visual`, well determined (a small covariance). Ported in Task 12: no per-stint wear rate. */
-    const stint = (n: number, visual: 'medium' | 'hard', alpha: number): StintDegradation => ({
-      stint: n,
-      firstLap: n === 1 ? 1 : 15,
-      lastLap: n === 1 ? 14 : 30,
-      actual: visual === 'medium' ? 'C2' : 'C1',
-      visual,
-      basePaceMs: known(alpha, 0),
-      nuMsPerLap: known(40, 0),
-      nuSdMs: known(5, 0),
-      basis: 'wear',
-      fuelCorrected: true,
-      fuelIncluded: false,
-      source: { kind: 'session', sessionShare: 0.9, parts: '12 laps + default' },
-      cov: known(
-        [
-          [400, 0],
-          [0, 25],
-        ],
-        0,
-      ),
-      startPrior: { nuMsPerLap: 40, nuSdMs: 20, alphaOffsetMs: known(0, 0), source: { kind: 'default', note: 'test', sessionShare: 0, parts: 'default' } },
-      laps: [],
-    });
-
-    it('a compound without a stint takes the track file’s offset; fuel 30 ms per kg; the convex term tyre-model`s slick module`s (flagged)', () => {
-      const p = lapModelParams(view, new Map([[DEGRADATION, { stints: {}, standIn: unknown('notApplicable') } satisfies DegradationOutput]]));
-      expect(p.compoundOffsetMs.soft - p.compoundOffsetMs.medium).toBeCloseTo(TRACK_OFFSETS.soft - TRACK_OFFSETS.medium, 9);
-      expect(p.compoundOffsetMs.hard - p.compoundOffsetMs.medium).toBeCloseTo(TRACK_OFFSETS.hard - TRACK_OFFSETS.medium, 9);
-      expect(p.fuelMsPerKg).toBe(30);
-      expect(p.convexFromPct).toBe(SLICK_CONFIG.defaults.convexFromPct);
-      expect(p.convexMsPerPct2).toBe(SLICK_CONFIG.defaults.convexMsPerPct2);
-      expect(p.convexFlagged).toBe(true);
-      // the slick module's config is read through the view (C47)
-      const moved = lapModelParams({ ...view, config: { [SLICK_CONFIG.key]: { convexMsPerPct2: 4 } } }, new Map([[DEGRADATION, { stints: {}, standIn: unknown('notApplicable') } satisfies DegradationOutput]]));
-      expect(moved.convexMsPerPct2).toBe(4);
-    });
-
-    it("the fitted compounds' offsets come from degradation's α, the track file a weak prior", () => {
-      // ten cars, each a medium stint and then a hard stint 900 ms slower (the track file says 350 ms)
-      const degradation: DegradationOutput = { stints: {}, standIn: unknown('notApplicable') };
-      for (let car = 0; car < 10; car++) degradation.stints[carId(car)] = [stint(1, 'medium', 90_000 + 100 * car), stint(2, 'hard', 90_900 + 100 * car)];
-      const p = lapModelParams(view, new Map([[DEGRADATION, degradation]]));
-      const hard = p.compoundOffsetMs.hard - p.compoundOffsetMs.medium;
-      expect(hard).toBeGreaterThanOrEqual(TRACK_OFFSETS.hard);
-      expect(hard).toBeLessThanOrEqual(900);
-      expect(Math.abs(hard - 900)).toBeLessThan(100);
-      // soft has no stint: the track file's offset against medium
-      expect(p.compoundOffsetMs.soft - p.compoundOffsetMs.medium).toBeCloseTo(TRACK_OFFSETS.soft - TRACK_OFFSETS.medium, 9);
-    });
   });
 });

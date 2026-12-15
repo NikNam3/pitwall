@@ -148,6 +148,14 @@ export type ValueSource =
       noData?: true;
     }
   | { kind: 'override'; note: string };
+/**
+ * The number a committed file states in `v` (R85, ruling Q4 a): a declared value whose source names its file; `undefined`
+ * for any other value (an entry's `otherwise`, the track population's mean over the files, a learned or overridden one).
+ * Only such a value takes the file layer: `pit-loss`'s file layer, learning's file parent and the rediscovery check's
+ * file-stated start (C43: one reading of "the file states it").
+ */
+export const fileStatedNumber = (v: { readonly value: Known<number>; readonly source: { readonly kind: string; readonly file?: 'track' | 'ratings' } } | undefined): number | undefined =>
+  v !== undefined && v.source.kind === 'declared' && v.source.file !== undefined && v.value.known ? v.value.value : undefined;
 /** An entry's value in one profile (C62a, math §9.2). Spreads in the entry's unit. */
 export type ProfileValue = {
   /** C3: missing = `unknown(reason)`, never null or 0. `at` is always 0 (profile values are not on the race clock). Reasons: `notApplicable` = no source holds a value (an unrated AI driver's rating, a track without its track file, an entry no research has measured); `insufficientData` = learned from too few sessions, or from an input that never varied (math §9.5). When unknown, the spreads are 0 and nothing reads them. */

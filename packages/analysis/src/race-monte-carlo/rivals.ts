@@ -3,8 +3,7 @@
 // at least `aMin` laps old boxes with chance `q` (one draw per SC, at its first lap it qualifies), never under a VSC.
 // The one source of a rival's next compound and of whether a stop lies ahead (4.3b2 preconditions), and of every
 // compound a rival may fit (`rivalCompounds`).
-import { NOISE_COMPOUNDS, tyreTypeOf, type NoiseCompound, type Policy, type Scenario, type StartingPoint, type TyreType } from '@pitwall/domain';
-import { typeTermMs } from '../lap-model/index.ts';
+import { NOISE_COMPOUNDS, tyreTypeOf, type NoiseCompound, type Policy, type Scenario, type StartingPoint, type TyreType, type WetParams } from '@pitwall/domain';
 import { streamKey, uniform, type Draws } from '../race-forecast/draws.ts';
 import { reachableWetness } from '../weather-paths/index.ts';
 import { MC_PURPOSE } from './constants.ts';
@@ -49,15 +48,45 @@ const typeOf = tyreTypeOf;
 const SWITCH_COMPOUND: Record<TyreType, NoiseCompound> = { slick: 'medium', inter: 'inter', wet: 'wet' };
 const SWITCH_TYPES: readonly TyreType[] = ['slick', 'inter', 'wet'];
 
-/** A compound's lap time at wetness `w` against the others: the lap model's compound and wetness term (O4). */
-const typeMs = typeTermMs;
+/** The race model's wet values (R92, `wetParamsOf`); a starting point without its model is a bug (C3). */
+function wetOf(start: StartingPoint): WetParams {
+  const wet = start.model?.wet;
+  if (wet === undefined) throw new Error('rivals: the starting point holds no race model');
+  return wet;
+}
 
 /**
- * Whether the weather can make type `type`'s switch compound the faster one (`rivalPlan`'s lap-model switch): at some
+ * Car slot `k`'s dry offset of `compound` against the medium (the race model's fresh offsets: `baseMs · freshOffset`
+ * of each, R92); 0 for the medium, an inter or a wet (their offset is the wet term's). A slick the model holds no lap
+ * values of (or no medium) is a bug: `rivalCompounds` names both, and a run lacking them is unknown before (Y Q1 c; C3).
+ */
+function dryOffsetMs(start: StartingPoint, k: number, compound: NoiseCompound): number {
+  if (compound !== 'soft' && compound !== 'hard') return 0;
+  const lap = start.model.cars[k]?.lap;
+  const own = lap?.[compound];
+  const medium = lap?.medium;
+  if (own === null || own === undefined || medium === null || medium === undefined) {
+    throw new Error(`rivalPlan: car ${k} has no race-model lap values of ${own === null || own === undefined ? compound : 'medium'} (rivalCompounds names it)`);
+  }
+  return own.baseMs * own.freshOffset - medium.baseMs * medium.freshOffset;
+}
+
+/**
+ * A compound's lap time at wetness `w` against the medium's dry lap (O4): its dry offset (`dryOffsetMs`) plus the lap
+ * formula's wet term (`wetTermMs`, R92: a slick `1 · w`, an inter or wet its offset plus its slope · w).
+ */
+function typeMs(wet: WetParams, offsetMs: number, compound: NoiseCompound, w: number): number {
+  const type = typeOf(compound);
+  return type === 'slick' ? offsetMs + w : wet.offsetMs[type] + wet.slopePerMs[type] * w;
+}
+
+/**
+ * Whether the weather can make type `type`'s switch compound the faster one (`rivalPlan`'s weather switch): at some
  * wetness in `range` its lap time (`typeMs`, linear in the wetness) is below every other type's switch compound's.
  */
 function canBeFastest(start: StartingPoint, type: TyreType, range: { lo: number; hi: number }): boolean {
-  const p = start.lapModel;
+  const wet = wetOf(start);
+  const p = (c: NoiseCompound, w: number): number => typeMs(wet, 0, c, w);
   const c = SWITCH_COMPOUND[type];
   let lo = range.lo;
   let hi = range.hi;
@@ -66,8 +95,8 @@ function canBeFastest(start: StartingPoint, type: TyreType, range: { lo: number;
     if (other === type) continue;
     const o = SWITCH_COMPOUND[other];
     // typeMs(c, w) − typeMs(o, w) = slope · w + offset < 0
-    const slope = typeMs(p, c, 1) - typeMs(p, c, 0) - (typeMs(p, o, 1) - typeMs(p, o, 0));
-    const offset = typeMs(p, c, 0) - typeMs(p, o, 0);
+    const slope = p(c, 1) - p(c, 0) - (p(o, 1) - p(o, 0));
+    const offset = p(c, 0) - p(o, 0);
     if (slope === 0) {
       if (offset >= 0) return false;
       continue;
@@ -112,7 +141,14 @@ export function rivalCompounds(start: StartingPoint, k: number): NoiseCompound[]
   const delta = start.typeSwitch[k] ?? null;
   if (delta !== null && delta.lap < start.lapsTotal) out.add(SWITCH_COMPOUND[delta.to]);
   const range = reachableWetness(start);
-  if (range !== null) for (const t of SWITCH_TYPES) if (canBeFastest(start, t, range)) out.add(SWITCH_COMPOUND[t]);
+  if (range !== null) {
+    for (const t of SWITCH_TYPES) if (canBeFastest(start, t, range)) out.add(SWITCH_COMPOUND[t]);
+    // the weather switch compares the slick the car runs on against the medium's dry lap (`dryOffsetMs`): it needs both
+    // compounds' values (simulator switch Y, Q1 c; C3: a missing offset is never 0)
+    const own = NOISE_COMPOUNDS[start.compound[k] ?? 1] ?? 'medium';
+    if (typeOf(own) === 'slick') out.add(own);
+    if (out.has('soft') || out.has('hard')) out.add('medium');
+  }
   return [...out];
 }
 
@@ -135,7 +171,8 @@ export function rivalPlan(start: StartingPoint, k: number, dryLap: number, weath
     return { stops: dry !== null && dry.lap < delta.lap ? [dry, to] : [to] };
   }
   if (weather === null || start.retired[k] === 1) return { stops: dry === null ? [] : [dry] };
-  const model = start.lapModel;
+  const wet = wetOf(start);
+  const ms = (c: NoiseCompound, w: number): number => typeMs(wet, dryOffsetMs(start, k, c), c, w);
   const scOut = (lap: number): boolean => neutralisations.some((n) => n.kind === 'sc' && n.fromLap <= lap && lap <= n.toLap);
   const switchTo = SWITCH_TYPES.map((t) => SWITCH_COMPOUND[t]);
   const stops: Policy['stops'] = [];
@@ -149,9 +186,9 @@ export function rivalPlan(start: StartingPoint, k: number, dryLap: number, weath
       let best: NoiseCompound | null = null;
       for (const c of switchTo) {
         if (typeOf(c) === typeOf(current)) continue;
-        if (best === null || typeMs(model, c, w.wetnessMs) < typeMs(model, best, w.wetnessMs)) best = c;
+        if (best === null || ms(c, w.wetnessMs) < ms(best, w.wetnessMs)) best = c;
       }
-      if (best !== null && typeMs(model, best, w.wetnessMs) < typeMs(model, current, w.wetnessMs)) {
+      if (best !== null && ms(best, w.wetnessMs) < ms(current, w.wetnessMs)) {
         let at = lap + reactionLaps;
         for (let l = lap; l <= lap + reactionLaps; l++) {
           if (scOut(l)) {

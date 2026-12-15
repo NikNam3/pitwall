@@ -10,12 +10,12 @@
 //   cap, the run uses it (no evaluation budget of cap / 2 for the whole run).
 // - No candidate is judged (dropped, tied, settled) before it has `n0` scenarios; a first batch under `n0` means the cap
 //   stopped the run (`capHit`).
-import { known, type LapModelParams, type Policy, type StartingPoint } from '@pitwall/domain';
+import { known, type Policy, type StartingPoint } from '@pitwall/domain';
 import { createRng } from '@pitwall/engine/readers';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as forecastModule from '../../src/race-forecast/index.ts';
 import { drawnScenario, raceMonteCarlo } from '../../src/race-monte-carlo/index.ts';
-import { LAP_MODEL, NOISY, startingPoint, type CarSpec } from '../race-forecast/start.ts';
+import { LAP_SPEC, NOISY, startingPoint, type CarSpec, type LapSpec } from '../race-forecast/start.ts';
 import { carOf, CONFIG, hazard, mcInput, NO_STOP, shareSe, stopAt } from './support.ts';
 
 const runs = vi.hoisted(() => ({ n: 0 }));
@@ -42,8 +42,8 @@ function forecast(from: number, to: number, pct: (lap: number) => number, accura
 }
 
 /** Research 19 §4's wet values: offsets against the slick inter 3,500 and wet 8,100 ms; slopes 1, 0.5, 0.25. */
-const WET_MODEL: LapModelParams = {
-  ...LAP_MODEL,
+const WET_MODEL: LapSpec = {
+  ...LAP_SPEC,
   compoundOffsetMs: { soft: 0, medium: 0, hard: 0, inter: 3_500, wet: 8_100 },
   wetnessMsPerMs: { slick: 1, inter: 0.5, wet: 0.25 },
 };
@@ -133,7 +133,7 @@ describe('race-monte-carlo: the cap and the first batch (Task 23b)', () => {
   it('a seeded run stays bit-identical', () => {
     // two cars, an approximate rain forecast, SC and VSC chances
     const cars: CarSpec[] = Array.from({ length: 6 }, (_, i) => ({ ...NOISY, retireRate: 0, gapMs: 1_500 * i, paceMs: 90_000 + 60 * i }));
-    const start = withWeather({ lapsTotal: 10, cars, ours: [2, 3], lapModel: WET_MODEL }, forecast(1, 10, (lap) => (lap >= 4 ? 30 : 5), 'approximate'));
+    const start = withWeather({ lapsTotal: 10, cars, ours: [2, 3], lapSpec: WET_MODEL }, forecast(1, 10, (lap) => (lap >= 4 ? 30 : 5), 'approximate'));
     [start.stopLow[1], start.stopMid[1], start.stopHigh[1]] = [4, 4, 4];
     start.owesStop[1] = 1;
     const hz = hazard(10, { sc: { 2: 0.2 }, vsc: { 3: 0.1 } });

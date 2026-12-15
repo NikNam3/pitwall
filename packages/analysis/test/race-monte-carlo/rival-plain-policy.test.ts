@@ -13,7 +13,7 @@
 //   compound, another dry one; else its own);
 // - forecast-score's `forecastPolicies` takes the starting point it forecasts from (`forecastPolicies(start)`, one policy
 //   per car slot, each `rivalPlainPolicy(start, k, null)`: its scored cases are dry, so no world's wetness).
-import type { LapModelParams, Policy, StartingPoint } from '@pitwall/domain';
+import type { Policy, StartingPoint } from '@pitwall/domain';
 import { known } from '@pitwall/domain';
 import { createRng } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
@@ -22,13 +22,13 @@ import { raceForecast } from '../../src/race-forecast/index.ts';
 import { drawnScenario, rivalNextCompound, type WeatherLap } from '../../src/race-monte-carlo/index.ts';
 import { rivalPlainPolicy } from '../../src/race-monte-carlo/rivals.ts';
 import { plainRoad } from '../../src/shared/strategy-input/dp-input.ts';
-import { LAP_MODEL, PLAIN, startingPoint } from '../race-forecast/start.ts';
+import { LAP_SPEC, PLAIN, startingPoint, type LapSpec } from '../race-forecast/start.ts';
 import { mcInput, NO_STOP } from './support.ts';
 import { withRivalPlans, type PlannedStart } from './rival-plan.ts';
 
 /** Compound offsets that tell the compounds apart (a stop onto another changes the road) and the wetness slopes. */
-const MODEL: LapModelParams = {
-  ...LAP_MODEL,
+const MODEL: LapSpec = {
+  ...LAP_SPEC,
   compoundOffsetMs: { soft: -500, medium: 0, hard: 500, inter: 5_000, wet: 9_000 },
   wetnessMsPerMs: { slick: 1, inter: 0.5, wet: 0.25 },
 };
@@ -48,7 +48,7 @@ function field(): PlannedStart {
     lap: LAP,
     lapsTotal: TOTAL,
     ours: [0],
-    lapModel: MODEL,
+    lapSpec: MODEL,
     cars: [{ gapMs: 0 }, { gapMs: 3_000 }, { gapMs: 6_000, compound: 'soft' }, { gapMs: 9_000 }, { gapMs: 12_000 }],
   });
   return withRivalPlans(start, {

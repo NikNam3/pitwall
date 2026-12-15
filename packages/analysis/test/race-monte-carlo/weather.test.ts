@@ -13,12 +13,12 @@
 // - A rival switches type at the end of lap L + `reactionLaps`, L the first lap whose wetness makes its type slower than
 //   another type's in the lap model (offset + wetness term), to the fastest type at L; at the end of the first lap of
 //   L … L + `reactionLaps` that an SC is out on instead, if there is one (at once under an SC).
-import { known, unknown, type LapModelParams, type NoiseCompound, type Policy, type StartingPoint } from '@pitwall/domain';
+import { known, unknown, type NoiseCompound, type Policy, type StartingPoint } from '@pitwall/domain';
 import { createRng, type Rng } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import * as mc from '../../src/race-monte-carlo/index.ts';
 import { fieldPositions, raceMonteCarlo, scoreAll, type FieldInput, type McInput } from '../../src/race-monte-carlo/index.ts';
-import { LAP_MODEL, NOISY, startingPoint, type CarSpec } from '../race-forecast/start.ts';
+import { LAP_SPEC, NOISY, startingPoint, type CarSpec, type LapSpec } from '../race-forecast/start.ts';
 import { byCar, carOf, hazard, mcInput, NO_STOP, RIVAL_RULES, rowOf, stopAt, type Row } from './support.ts';
 
 type WeatherLap = { lap: number; rain: boolean; wetnessMs: number };
@@ -39,14 +39,14 @@ function forecast(from: number, to: number, pct: (lap: number) => number, accura
 }
 
 /** Research 19 §4's wet values: offsets against the slick inter 3,500 and wet 8,100 ms; slopes 1, 0.5, 0.25. */
-const WET_MODEL: LapModelParams = {
-  ...LAP_MODEL,
+const WET_MODEL: LapSpec = {
+  ...LAP_SPEC,
   compoundOffsetMs: { soft: 0, medium: 0, hard: 0, inter: 3_500, wet: 8_100 },
   wetnessMsPerMs: { slick: 1, inter: 0.5, wet: 0.25 },
 };
 
 /** Only the wetness terms (no offsets), so an inter's loss to rain is half a slick's. */
-const SLOPES_ONLY: LapModelParams = { ...LAP_MODEL, wetnessMsPerMs: { slick: 1, inter: 0.5, wet: 0.25 } };
+const SLOPES_ONLY: LapSpec = { ...LAP_SPEC, wetnessMsPerMs: { slick: 1, inter: 0.5, wet: 0.25 } };
 
 /** A field built by `startingPoint` with forecast `weather`; our cars also get five inters and five wets each. */
 function withWeather(spec: Parameters<typeof startingPoint>[0], weather: StartingPoint['weather']): StartingPoint {
@@ -65,7 +65,7 @@ function sd(xs: readonly number[]): number {
 }
 
 /** A type's lap time at wetness `w` in `model`, from the offset and the wetness term only. */
-function typeMs(model: LapModelParams, compound: NoiseCompound, w: number): number {
+function typeMs(model: LapSpec, compound: NoiseCompound, w: number): number {
   const type = compound === 'inter' ? 'inter' : compound === 'wet' ? 'wet' : 'slick';
   return model.compoundOffsetMs[compound] + model.wetnessMsPerMs[type] * w;
 }
@@ -76,7 +76,7 @@ describe('race-monte-carlo: the rain timeline (spec §7.1, S12)', () => {
   // row 1
   it('a forecast of 0 % rain gives no rain in any scenario and the same result as before', () => {
     const cars: CarSpec[] = Array.from({ length: 5 }, (_, i) => ({ ...NOISY, retireRate: 0, gapMs: 1_500 * i, paceMs: 90_000 + 60 * i }));
-    const spec = { lapsTotal: 8, cars, ours: [2], lapModel: WET_MODEL };
+    const spec = { lapsTotal: 8, cars, ours: [2], lapSpec:WET_MODEL };
     const dry = withWeather(spec, forecast(1, 8, () => 0, 'perfect'));
     const none = withWeather(spec, unknown('notReceived'));
     const hz = hazard(8, { sc: { 3: 0.2 } });
@@ -120,7 +120,7 @@ describe('race-monte-carlo: the rain timeline (spec §7.1, S12)', () => {
   it('wetness rises under rain and falls on dry laps; slicks lose time by the wetness term, inters less', () => {
     // rain on laps 3–6 only, one car alone and quiet, the lap model's wetness terms without offsets
     const weather = forecast(1, 14, (lap) => (lap >= 3 && lap <= 6 ? 100 : 0));
-    const spec = (compound: NoiseCompound) => ({ lapsTotal: 14, cars: [{ compound }], ours: [0], lapModel: SLOPES_ONLY });
+    const spec = (compound: NoiseCompound) => ({ lapsTotal: 14, cars: [{ compound }], ours: [0], lapSpec:SLOPES_ONLY });
     const wet = (compound: NoiseCompound) => mcInput(withWeather(spec(compound), weather), { 0: [NO_STOP] });
     const dry = (compound: NoiseCompound) => mcInput(withWeather(spec(compound), unknown('notReceived')), { 0: [NO_STOP] });
 
@@ -152,7 +152,7 @@ describe('race-monte-carlo: rivals in the wet (spec §7.2, O8)', () => {
   // row 5
   it('a rival switches to inters at the crossover lap (+ reactionLaps), at once under an SC', () => {
     // a rival on mediums with no dry stop ahead, our car a minute behind; rain from lap 3 to the flag
-    const start = withWeather({ lapsTotal: 30, cars: [{ gapMs: 0, compound: 'medium' }, { gapMs: 60_000 }], ours: [1], lapModel: WET_MODEL }, forecast(1, 30, (lap) => (lap >= 3 ? 100 : 0)));
+    const start = withWeather({ lapsTotal: 30, cars: [{ gapMs: 0, compound: 'medium' }, { gapMs: 60_000 }], ours: [1], lapSpec:WET_MODEL }, forecast(1, 30, (lap) => (lap >= 3 ? 100 : 0)));
     const allSc = new Float64Array(30);
     allSc[29] = 1;
     const switchOf = (o: { reactionLaps: number; sc: boolean }, id: number): { expected: { lap: number; compound: NoiseCompound }; got: Policy['stops'][number] | undefined } => {
@@ -180,7 +180,7 @@ describe('race-monte-carlo: rivals in the wet (spec §7.2, O8)', () => {
 describe('race-monte-carlo: weather under common random numbers and seeds (C2, S25)', () => {
   const field = (): StartingPoint => {
     const cars: CarSpec[] = Array.from({ length: 6 }, (_, i) => ({ ...NOISY, retireRate: 0, gapMs: 1_500 * i, paceMs: 90_000 + 60 * i }));
-    return withWeather({ lapsTotal: 10, cars, ours: [2, 3], lapModel: WET_MODEL }, forecast(1, 10, (lap) => (lap >= 4 ? 40 : 10), 'approximate'));
+    return withWeather({ lapsTotal: 10, cars, ours: [2, 3], lapSpec:WET_MODEL }, forecast(1, 10, (lap) => (lap >= 4 ? 40 : 10), 'approximate'));
   };
 
   // row 9

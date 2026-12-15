@@ -45,7 +45,9 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
 // the sidecar of declared defaults is now the one a run without a sidecar builds: its start association, its values.
 // Simulator switch integration (2026-12-15): the race model's readers on the integration branch (GN, IMC/IMO, S2, IMX,
 // TF, LG with R96–R98, IMR) change the stream (before them `5b16aaa6…cc1a`); two runs, with and without the sidecar, agree.
-const REFERENCE = '9460802d6af856e1903056a7bafcb47b66b96d42e7534e02bef24ba81d78d847';
+// Task Y (2026-12-15): the old fields gone, a rival's weather switch names its compounds (Q1 c), the generator's weather
+// list: before `9460802d…d847`; two runs, with and without the sidecar, agree.
+const REFERENCE = '50ba671f170953f38aeefe1541cbe62218db2e3106a3879f49e358748d424833';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */

@@ -8,7 +8,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { raceForecast, SIMULATOR } from '../../src/race-forecast/index.ts';
 import { generateRace, GENERATOR_DEFAULTS, type GeneratorParams } from '../../../../test-support/race-generator/index.ts';
-import { DOUBLE_STACK_WAIT_MS, drawn, interaction, LAP_MODEL, noStops, NOISY, NOISY_IMPERFECTION, PACE_MS, PLAIN, plainWith, startingPoint, traceAt, type CarSpec } from './start.ts';
+import { DOUBLE_STACK_WAIT_MS, drawn, interaction, LAP_SPEC, noStops, NOISY, NOISY_IMPERFECTION, PACE_MS, PLAIN, plainWith, startingPoint, traceAt, type CarSpec } from './start.ts';
 
 const run = (start: StartingPoint, policies: readonly Policy[], scenario = PLAIN, toLap?: number) =>
   raceForecast(start, policies, scenario, createRng(42), { trace: true, ...(toLap !== undefined && { toLap }) });
@@ -206,10 +206,10 @@ describe('race-forecast: the generated race', () => {
         wearRatePct: wear * car.wearFactor,
         fuelKg: truth.fuelStartKg,
       })),
-      lapModel: {
-        ...LAP_MODEL,
+      lapSpec: {
+        ...LAP_SPEC,
         fuelMsPerKg: 30,
-        compoundOffsetMs: Object.fromEntries(NOISE_COMPOUNDS.map((c) => [c, truth.compounds[c].offsetMs])) as typeof LAP_MODEL.compoundOffsetMs,
+        compoundOffsetMs: Object.fromEntries(NOISE_COMPOUNDS.map((c) => [c, truth.compounds[c].offsetMs])) as typeof LAP_SPEC.compoundOffsetMs,
       },
       pitLossMs: { green: truth.pitLossMs, vsc: truth.pitLossMs / 2, sc: truth.pitLossMs / 2, inLapShare: 0 },
       drsZones: truth.drsZones,

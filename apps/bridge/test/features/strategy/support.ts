@@ -73,7 +73,7 @@ export async function preparedOn(feature: Feature, topic: TopicName, view: Engin
     const scheduler = new Scheduler(registry);
     scheduler.setNeeded(demandOf([feature], registry)(new Set([topic])));
     const { outputs: _outputs, priors: _priors, drivers: _drivers, profiles: _profiles, ...rest } = view;
-    const lists = ['laps', 'stints', 'pitStops', 'miniSectors', 'events', 'penalties', 'decisions', 'clock'];
+    const lists = ['laps', 'stints', 'pitStops', 'miniSectors', 'events', 'penalties', 'decisions', 'clock', 'weather'];
     const machines = new Set([...Object.keys(view.history.spans), ...Object.keys(view.situation.byMachine)]);
     const changed = new Set([...lists, ...[...machines].map((m) => `spans:${m}`)]) as unknown as SchedulerInput['changed'];
     const result = scheduler.run({ ...rest, priors: NO_PRIORS, drivers: NO_DRIVERS, profiles: declaredProfilesOf(view), changed });

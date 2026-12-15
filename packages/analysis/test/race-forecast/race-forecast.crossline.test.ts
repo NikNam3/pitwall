@@ -17,7 +17,7 @@ import { raceForecast } from '../../src/race-forecast/index.ts';
 import { withDeclaredProfiles } from '../../../../test-support/builders/declared-profiles.ts';
 import { buildStartingPoint } from '../../src/shared/forecast-field/index.ts';
 import { generated, materialised, PARAMS, plainNoise, upstreamOf } from '../shared/forecast-field/support.ts';
-import { drawn, interaction, LAP_MODEL, noStops, PACE_MS, PLAIN, startingPoint, STATIONARY_MS, traceAt, withLapsLeftBurn, type CarSpec } from './start.ts';
+import { drawn, interaction, LAP_SPEC, noStops, PACE_MS, PLAIN, startingPoint, STATIONARY_MS, traceAt, withLapsLeftBurn, type CarSpec } from './start.ts';
 
 const run = (start: StartingPoint, policies: readonly Policy[], scenario = PLAIN) => raceForecast(start, policies, scenario, createRng(42), { trace: true });
 
@@ -48,10 +48,10 @@ describe('race-forecast: a car just past its line (SP4.3b Task 11a, F8 cause 1)'
   // row 1
   it('a car placed just after its line (lap fraction ≈ 0) is not counted as crossing that line again: no extra lap of wear or fuel, its lap not restarted', () => {
     // the leader just past the line starting lap 10, on a new set; a car 2 s behind it still on lap 9
-    const lapModel = { ...LAP_MODEL, fuelMsPerKg: 30, coldTyreMs: [400, 200] as [number, number] };
+    const lapSpec = { ...LAP_SPEC, fuelMsPerKg: 30, warmupMs: [400, 200] as [number, number] };
     const leader: CarSpec = { gapMs: 0, degMsPerLap: 50, wearRatePct: 2, wearPct: 10, fuelKg: 40, tyreAge: 0 };
-    const withFollower = field([leader, { gapMs: 2_000 }], [JUST_PAST, 1 - 2_000 / PACE_MS], { lapModel });
-    const alone = field([leader], [JUST_PAST], { lapModel });
+    const withFollower = field([leader, { gapMs: 2_000 }], [JUST_PAST, 1 - 2_000 / PACE_MS], { lapSpec });
+    const alone = field([leader], [JUST_PAST], { lapSpec });
     const r = run(withFollower, noStops(2));
 
     // lap 10 from the start's wear (10 %), fuel (40 kg) and first lap on the set: 90,000 + 500 + 1,200 + 400 ms
@@ -67,8 +67,8 @@ describe('race-forecast: a car just past its line (SP4.3b Task 11a, F8 cause 1)'
     // its lap 10 is not restarted: a drawn scenario's first lap keeps its scatter (the run alone's draws; ported in the
     // simulator switch Task C: the scatter is the imperfection's, R91)
     const noisy: CarSpec = { ...leader, imperfection: { scale: 600, shape: 0.75, meanMs: 450 } };
-    const drawnWith = field([noisy, { gapMs: 2_000 }], [JUST_PAST, 1 - 2_000 / PACE_MS], { lapModel });
-    const drawnAlone = field([noisy], [JUST_PAST], { lapModel });
+    const drawnWith = field([noisy, { gapMs: 2_000 }], [JUST_PAST, 1 - 2_000 / PACE_MS], { lapSpec });
+    const drawnAlone = field([noisy], [JUST_PAST], { lapSpec });
     for (const id of [1, 2, 3]) {
       const a = run(drawnWith, noStops(2), drawn(id));
       const b = run(drawnAlone, noStops(1), drawn(id));

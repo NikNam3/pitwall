@@ -3,8 +3,8 @@
 // CHECKSPEED): every registered estimator, its priors every value's declared default (`fromNeutral`: each entry's
 // neutral start, a game-stated one kept), its config and exclusions the data dir's (its `config.json`, its profile
 // files' excluded sessions).
-import { ALL_ENTRIES, entryOf, fileStatedNumber, neutralOf } from '@pitwall/analysis';
-import { LEARN_HYPER_DEFAULTS, type EntryKey, type ProfileId, type ProfileValue, type SessionRef } from '@pitwall/domain';
+import { ALL_ENTRIES, entryOf, neutralOf } from '@pitwall/analysis';
+import { fileStatedNumber, LEARN_HYPER_DEFAULTS, type EntryKey, type ProfileId, type ProfileValue, type SessionRef } from '@pitwall/domain';
 import { loadFeatureConfig, type FeatureConfig } from '../../feature-config.ts';
 import { FEATURES } from '../../features/index.generated.ts';
 import { ratingsFor } from '../../ratings-files/load.ts';

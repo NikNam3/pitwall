@@ -72,8 +72,8 @@ export const generated = (params: GeneratorParams = PARAMS, seed = 1): BuilderRa
 /** The race of `PARAMS`, built once. */
 export const RACE = once(() => generated());
 
-/** The fact lists of the projection (the log's `FACT_LISTS`). */
-const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock'] as const;
+/** The fact lists of the projection the generator records (the log's `FACT_LISTS`; `weather` since Task Y). */
+const FACT_LISTS = ['laps', 'stints', 'pitStops', 'crossings', 'events', 'penalties', 'decisions', 'clock', 'weather'] as const;
 
 /** `race-hazard`'s output on `view` (Task H): its form on the profiles at the current frame, over the refined outputs as of the view. */
 function hazardOn(view: EngineView): RaceHazard {
