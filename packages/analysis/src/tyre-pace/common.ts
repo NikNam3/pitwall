@@ -25,7 +25,7 @@ import {
 import type { DeepReadonly, EstimatorCtx, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { ALL_ENTRIES, entryOf } from '../shared/entries/index.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Keys and ids
@@ -334,9 +334,11 @@ export function kind3Pool(o: {
 /**
  * The sensitivities of a pull `at(value)` of `own` to the read values `own.sensitivities` names, each a §8.1 secant over
  * the read's own spread within its declared range (the own value moved by its sensitivity times the read's shift), with
- * their part of the variance (each × the read's total spread). A read `read` lacks: the secant's limit, the derivative.
+ * their part of the variance (each × the read's total spread), on the result `key`'s scale (R96). A read `read` lacks:
+ * the secant's limit, the derivative.
  */
-const readSecants = (own: Own, at: (value: number) => number, read: ReadValue, f0: number): { sensitivities: Record<ValueRef, number>; readVar: number } => {
+const readSecants = (own: Own, at: (value: number) => number, read: ReadValue, f0: number, key0: EntryKey): { sensitivities: Record<ValueRef, number>; readVar: number } => {
+  const scale = scaleOf(declarationOf(key0), f0);
   const sensitivities: Record<ValueRef, number> = {};
   let readVar = 0;
   for (const [ref, s] of Object.entries(own.sensitivities ?? {}) as [ValueRef, number][]) {
@@ -345,8 +347,8 @@ const readSecants = (own: Own, at: (value: number) => number, read: ReadValue, f
     const x = numberOf(rv);
     const sens =
       rv !== undefined && x !== undefined
-        ? secantOf((by) => at(own.value + s * by), x, rv.own, key, f0)
-        : s * secantOf((by) => at(own.value + by), own.value, 0, undefined, f0);
+        ? secantOf((by) => at(own.value + s * by), x, rv.own, key, f0, scale)
+        : s * secantOf((by) => at(own.value + by), own.value, 0, undefined, f0, scale);
     if (sens === 0 || !Number.isFinite(sens)) continue;
     sensitivities[ref] = sens;
     if (rv !== undefined) readVar += (sens * rv.total) ** 2;
@@ -363,20 +365,21 @@ export const pulledValue = (own: Own, parent: ProfileValue, parentRef: ValueRef,
   const pv = numberOf(parent) as number;
   const at = (mean: number, value = own.value) => tShrink({ value, se: own.se }, { mean, tauBetween: tb }, nu);
   const p = at(pv);
+  // the pulled value is its parent's entry (the population's same key): the result's scale is that entry's (R96)
   const parentKey = parentRef.slice(parentRef.indexOf('|') + 1) as EntryKey;
-  const sensitivities: Record<ValueRef, number> = { [parentRef]: secantOf((by) => at(pv + by).value, pv, parent.own, parentKey, p.value) };
-  const reads = readSecants(own, (value) => at(pv, value).value, read, p.value);
+  const sensitivities: Record<ValueRef, number> = { [parentRef]: secantOf((by) => at(pv + by).value, pv, parent.own, parentKey, p.value, scaleOf(declarationOf(parentKey), p.value)) };
+  const reads = readSecants(own, (value) => at(pv, value).value, read, p.value, parentKey);
   for (const [ref, sens] of Object.entries(reads.sensitivities) as [ValueRef, number][]) sensitivities[ref] = (sensitivities[ref] ?? 0) + sens;
   const total = Math.sqrt(p.sd * p.sd + ((sensitivities[parentRef] as number) * parent.total) ** 2 + reads.readVar);
   return learned(p.value, total, p.sd, { ctx, sessions: own.sessions, sensitivities, ...(df !== undefined && { df }) });
 };
 
 /** `own` pulled toward a zero point `zero` (exact: no spread, no sensitivity of its own), its read values' sensitivities §8.1 secants. */
-export const pulledToZero = (own: Own, zero: number, tb: number, read: ReadValue, ctx: EstimatorCtx, df: number): ProfileValue => {
+export const pulledToZero = (own: Own, zero: number, tb: number, read: ReadValue, ctx: EstimatorCtx, df: number, key: EntryKey): ProfileValue => {
   const nu = ctx.hyper.nu;
   const at = (value: number) => tShrink({ value, se: own.se }, { mean: zero, tauBetween: tb }, nu);
   const p = at(own.value);
-  const { sensitivities, readVar } = readSecants(own, (value) => at(value).value, read, p.value);
+  const { sensitivities, readVar } = readSecants(own, (value) => at(value).value, read, p.value, key);
   return learned(p.value, Math.sqrt(p.sd * p.sd + readVar), p.sd, { ctx, sessions: own.sessions, sensitivities, df });
 };
 
@@ -569,7 +572,7 @@ export function kind1Stage(o: {
     const t = taus.byProfile[id] ?? taus.population;
     out[id] = {
       ...out[id],
-      [key]: o.zero === undefined ? pulledValue(w, popValue, popRef, tb, o.read, ctx, w.df) : pulledToZero(w, o.zero, tb, o.read, ctx, w.df),
+      [key]: o.zero === undefined ? pulledValue(w, popValue, popRef, tb, o.read, ctx, w.df) : pulledToZero(w, o.zero, tb, o.read, ctx, w.df, key),
       [k.tauRound]: tauOf(t.round, ctx, w.sessions),
       [k.tauSession]: tauOf(t.session, ctx, w.sessions),
     };

@@ -26,7 +26,7 @@ import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues,
 import { perSessionPooled } from '../shared/estimation/index.ts';
 import type { LossCurveMs } from '../shared/lap-formula/index.ts';
 import { entryOf } from '../shared/entries/index.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import { isNewSet } from '../shared/tyre-prior.ts';
 import {
   AI_POPULATION,
@@ -643,7 +643,7 @@ const observedSecants = (base: ReadonlyMap<ValueRef, RaceObs>, valuesAt: (read: 
     };
     for (const [obsRef, o] of base) {
       if (!Object.hasOwn(o.sensitivities, ref)) continue;
-      const d = rv === undefined || x === undefined ? (o.sensitivities[ref] as number) : secantOf((by) => fitAt(by).get(obsRef) ?? Number.NaN, x, rv.own, key, o.value);
+      const d = rv === undefined || x === undefined ? (o.sensitivities[ref] as number) : secantOf((by) => fitAt(by).get(obsRef) ?? Number.NaN, x, rv.own, key, o.value, scaleOf(declarationOf(obsRef.slice(obsRef.indexOf('|') + 1) as EntryKey), o.value));
       if (d !== 0 && Number.isFinite(d)) (sens.get(obsRef) as Record<ValueRef, number>)[ref] = d;
     }
   }

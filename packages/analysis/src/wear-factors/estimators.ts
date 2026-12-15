@@ -28,7 +28,7 @@
 import { isDeferred, known, type EntryDeclaration, type EntryKey, type ParentRef, type ProfileId, type ProfileKind, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import {
   compoundObs,
@@ -562,9 +562,10 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
     const p = pulled(o, parent.value);
     const sensitivities: Record<ValueRef, number> = {};
     let variance = p.sd * p.sd;
+    const scale = scaleOf(declarationOf(key), p.value);
     // the sensitivities (math §8.1, R18): the one helper's secants over the read value's own spread within its range
     if (parent.ref !== null) {
-      const sens = secantOf((by) => pulled(o, parent.value + by).value, parent.value, parent.own, splitRef(parent.ref)[1], p.value);
+      const sens = secantOf((by) => pulled(o, parent.value + by).value, parent.value, parent.own, splitRef(parent.ref)[1], p.value, scale);
       sensitivities[parent.ref] = sens;
       variance += (sens * parent.total) ** 2;
     }
@@ -580,7 +581,7 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
       const x = numberOf(rv);
       if (rv === undefined || x === undefined) continue;
       const f = (by: number): number => pulled(glsValue(shifted(d.groups, r, by), at), parent.value).value;
-      const sens = secantOf(f, x, rv.own, rk);
+      const sens = secantOf(f, x, rv.own, rk, undefined, scale);
       if (sens === 0) continue;
       sensitivities[r] = sens;
       variance += (sens * rv.total) ** 2;
@@ -592,7 +593,7 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
       if (rv === undefined || x === undefined) continue;
       const moved = (by: number) => (rk.endsWith('.tauRound') ? { ...at, round: Math.max(0, at.round + by) } : { ...at, session: Math.max(0, at.session + by) });
       const f = (by: number): number => pulled(glsValue(d.groups, moved(by)), parent.value).value;
-      const sens = secantOf(f, x, rv.own, rk);
+      const sens = secantOf(f, x, rv.own, rk, undefined, scale);
       if (sens === 0) continue;
       sensitivities[r] = sens;
       variance += (sens * rv.total) ** 2;
@@ -639,7 +640,7 @@ const movedRead =
  * the cars that read the moved profile read again). A value `read` does not hold: the secant's limit, the derivative. A
  * secant one of whose points gives no observation of the profile is none; a zero one is left out.
  */
-function observedSecants(read: ReadValue, base: readonly SessionObs[], at: ObsPass['at']): Record<ValueRef, number>[] {
+function observedSecants(read: ReadValue, base: readonly SessionObs[], at: ObsPass['at'], key: EntryKey): Record<ValueRef, number>[] {
   const out = base.map((): Record<ValueRef, number> => ({}));
   const refs = new Set<ValueRef>();
   for (const o of base) for (const r of Object.keys(o.dy) as ValueRef[]) refs.add(r);
@@ -664,7 +665,7 @@ function observedSecants(read: ReadValue, base: readonly SessionObs[], at: ObsPa
       const dy = o.dy[r];
       if (dy === undefined) continue;
       const x0 = Math.exp(o.y);
-      const d = rv === undefined || x === undefined ? x0 * dy : secantOf((by) => valueAt(by, o.profile), x, rv.own, rk, x0);
+      const d = rv === undefined || x === undefined ? x0 * dy : secantOf((by) => valueAt(by, o.profile), x, rv.own, rk, x0, scaleOf(declarationOf(key), x0));
       if (d !== 0 && Number.isFinite(d)) (out[i] as Record<ValueRef, number>)[r] = d;
     }
   }
@@ -704,7 +705,7 @@ function wearEstimator(spec: Spec): Estimator<WearStat> {
       for (const session of s) {
         const pass = spec.pass(session, read);
         const base = pass.obs.filter((o) => !isDeferred(entry, o.profile, key));
-        const secants = observedSecants(read, base, pass.at);
+        const secants = observedSecants(read, base, pass.at, key);
         base.forEach((o, i) => {
           // in the entry's unit (review F2): the level-scale variance linearised at the value
           const x = Math.exp(o.y);
