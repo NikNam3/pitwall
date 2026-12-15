@@ -20,7 +20,7 @@ import { tyreModelCalculator } from '../../src/tyre-model/calculator.ts';
 import { lapsToLimitOf } from '../../src/shared/tyre-prior.ts';
 import { carState, realismHidden } from '../../../../test-support/builders/index.ts';
 import { guardedQuick, NONE, PRACTICE, QUALIFYING, situatedView } from '../situated.ts';
-import { carOf as carOfModel, liveSets, modelView, plainModelCar, tyreSet } from '../tyre-model/support.ts';
+import { carOf as carOfModel, liveSets, modelView, plainModelCar, tyreSet, withModelValues } from '../tyre-model/support.ts';
 
 /** The calculator through its guarded view (C41): every case fails on a read it does not declare. */
 const calc = guardedQuick(tyreLifeCalculator);
@@ -228,7 +228,8 @@ describe('fix round 2: the limit and the laps to it are tyre-model`s (C43, C47, 
     ];
     for (const { wear, usableLifeLaps } of cases) {
       const worst = Math.max(wear.fl, wear.fr, wear.rl, wear.rr);
-      const base = modelView([{ id: 0, compound: 'medium', wearPct: wear, sets: liveSets([tyreSet('medium', { fitted: true, wearPct: worst, usableLifeLaps })]) }]);
+      // on the race model's values (simulator switch Task G; R92): the empty run snapshot and its refined outputs
+      const base = withModelValues(modelView([{ id: 0, compound: 'medium', wearPct: wear, sets: liveSets([tyreSet('medium', { fitted: true, wearPct: worst, usableLifeLaps })]) }]));
       const model = carOfModel(modelCalc.compute(base), 0);
       const life = run({ ...base, outputs: upstream({ [carId(0)]: model }) });
       expect(life.limitPct).toBe(model.limitPct);

@@ -14,7 +14,7 @@ import { levelState, nestedLaplace, thetaLogLik, type LevelObs, type LevelRounds
 import { profileTaus } from '../shared/estimation/profile-taus.ts';
 import { logNormal, logStudent } from '../shared/estimation/quadrature.ts';
 import type { RateSession } from '../shared/estimation/rate-level.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import type { Counts, SessionCounts } from './counts.ts';
 import {
   combineSessions,
@@ -168,7 +168,7 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
     if (m.id === population) return;
     const lik = liks[n] as Float64Array;
     const at = memberRate(lik, mu.mean, tb.mean, nu, work);
-    const sensitivity = secantOf((by) => memberRate(lik, mu.mean + by, tb.mean, nu, work).mean, mu.mean, mu.sd, key, at.mean);
+    const sensitivity = secantOf((by) => memberRate(lik, mu.mean + by, tb.mean, nu, work).mean, mu.mean, mu.sd, key, at.mean, scaleOf(declarationOf(key), at.mean));
     fits.set(m.id, {
       value: { value: at.mean, own: at.sd, total: Math.hypot(at.sd, sensitivity * mu.sd), sensitivity },
       tau: taus.byProfile[m.id] as MemberFit['tau'],

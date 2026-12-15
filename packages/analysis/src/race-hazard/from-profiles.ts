@@ -143,17 +143,6 @@ export function hazardTableFrom(m: ModelValues, roles: DeepReadonly<ModelRoles>,
 /** The refined outputs the hazard's values come from: its own estimators' (`refined:<id>`), the only ones it reads (C41). */
 export const HAZARD_REFINED_READS: readonly CalculatorId[] = RACE_HAZARD_ESTIMATORS.map((e) => refinedId(e.id));
 
-/**
- * `view` whose outputs are only the hazard's own refined outputs (`HAZARD_REFINED_READS`): the point values the one source
- * (`pointValuesOf`) takes from them hold every value the hazard reads, and no other unit's output is read (C41).
- */
-function withOwnOutputs(view: AsOfView): AsOfView {
-  const outputs = new Map<CalculatorId, unknown>();
-  for (const id of HAZARD_REFINED_READS) if (view.outputs.has(id)) outputs.set(id, view.outputs.get(id));
-  // the rest of the view read through `view` itself (its getters stay lazy, C41)
-  return Object.create(view, { outputs: { value: outputs, enumerable: true } }) as AsOfView;
-}
-
 const NO_TYRES: ModelRoles['tyres'] = { soft: null, medium: null, hard: null, inter: null, wet: null };
 
 /**
@@ -175,7 +164,8 @@ function trackRolesOf(view: AsOfView): Known<ModelRoles> {
 export function raceHazardFromProfiles(view: AsOfView, target: 'live' | 'next'): RaceHazard {
   const roles = trackRolesOf(view);
   if (!roles.known) return roles;
-  const points = pointValuesOf(withOwnOutputs(view), roles.value, target);
+  // only the hazard's own refined outputs are read (C41): they hold every value it reads
+  const points = pointValuesOf(view, roles.value, target, RACE_HAZARD_ESTIMATORS);
   if (!points.known) return points;
   const refined = refinedFrom(modelValuesOf(points.value), roles.value);
   if (!refined.known) return refined;

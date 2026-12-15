@@ -46,12 +46,25 @@ export type { Snapshotable } from './snapshotable.ts';
 /** Called once for each frame the runner applies, in order, right after that frame's step. */
 export type OnResult = (result: StepResult, frame: Frame) => void;
 
+/**
+ * What a rewound frame changed since the state its rewind restored (C27, C30): the frame's own change tags (none on an
+ * undone tick, which is not stepped) and the projection from its lengths after the replay to those after the frame,
+ * with the void fact's target as `rewound`. The result's `changed` and `delta` stay relative to the last result handed
+ * out (every tag; the lengths before the rewind), which the undone frames moved.
+ */
+type ChangeSinceRestore ={ changed: ReadonlySet<ChangeTag>; delta: HistoryDelta };
+
+/**
+ * The bookkeeping of what reads the results (the scheduler). The runner saves it after each kept frame's result was
+ * handed out and with each snapshot, and restores it with the state on a flashback, as it stood after the target.
+ * `sinceRestore`: told, right before a rewound frame's result is handed out, what that frame changed since then, so a
+ * reader runs there only what a run without the undone frames runs (C33).
+ */
+type Attached = Snapshotable<unknown> & { sinceRestore?(change: ChangeSinceRestore): void };
+
 export type SessionRunnerOptions = {
-  /**
-   * The bookkeeping of what reads the results (the scheduler). The runner saves it after each kept frame's result was
-   * handed out and with each snapshot, and restores it with the state on a flashback, as it stood after the target.
-   */
-  attach?: Snapshotable<unknown>;
+  /** The bookkeeping of what reads the results (`Attached`). */
+  attach?: Attached;
   /**
    * The basis of the session's player (C62; the caller reads storage). `start`: the session-start basis, asked once when
    * the identity wait ends. `registered`: the loaded context of a basis a `basisChosen` decision names, asked once per
@@ -129,7 +142,7 @@ export class SessionRunner {
   #state: EngineState;
   readonly #snapshots: SnapshotStore;
   readonly #snapshotEveryFrames = framesIn(SNAPSHOT_EVERY_MS);
-  readonly #attach: Snapshotable<unknown> | undefined;
+  readonly #attach: Attached | undefined;
   readonly #basisSource: SessionRunnerOptions['basis'];
   /** The session-start basis, once the identity wait ended. */
   #startBasis: BasisContext | undefined;
@@ -272,11 +285,15 @@ export class SessionRunner {
     // A rewind's mark is of the state it leaves, so taken before restoring; an undone tick before it left that tick.
     const left = target && (this.#undoneReport?.rewound ?? rewindMarkOf(this.#state));
     const rewind = target && this.#rewind(target, frame);
+    // The projection's lengths after the rewind's replay: where the restored bookkeeping stands (C27).
+    const restored = this.#state.open.projection.lengths;
     if (left && rewind && frame.flashback && frame.frameId > frame.flashback.targetFrameId) {
       this.#undoneReport = { rewound: { ...left, frameId: frame.frameId, rawMs: frame.sessionTime } };
       this.#lastOverallFrameId = frame.overallFrameId;
       this.#rewoundTo = rewind.flashback.targetFrameId;
       const delta = { before, after: projectionLengths(this.#state.history), rewound: rewind.target };
+      // The undone tick is not stepped: it changed nothing since the restored bookkeeping.
+      this.#attach?.sinceRestore?.({ changed: new Set(), delta: { before: restored, after: delta.after, rewound: rewind.target } });
       onResult?.({ state: this.#state, changed: new Set(ALL_CHANGE_TAGS), corrections: [], delta, flashback: rewind.flashback }, frame);
       return;
     }
@@ -290,6 +307,7 @@ export class SessionRunner {
     if (target) this.#rewoundTo = target.frameId;
     else if (this.#rewoundTo !== undefined && frame.frameId > this.#rewoundTo + 1) this.#rewoundTo = undefined;
     const rewound = rewind?.target;
+    if (rewound) this.#attach?.sinceRestore?.({ changed, delta: { before: restored, after: this.#state.open.projection.lengths, rewound } });
     onResult?.(
       {
         state: this.#state,

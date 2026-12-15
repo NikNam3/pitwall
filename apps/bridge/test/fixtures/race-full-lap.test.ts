@@ -28,7 +28,7 @@ import { currentLaps, type BandReading, type CarBands, type CarState, type Chann
 import type { DeepReadonly, EngineState, SchedulerResult, StepResult } from '@pitwall/engine';
 import { InvariantChecker } from '../../../../packages/engine/test/support/invariants.ts';
 import { bandsAgainstPackets, type BandsAgainstPackets } from './car-bands-packets.ts';
-import { carsInSession, replayScheduled } from './engine-replay.ts';
+import { carsInSession, replayScheduled, withTheirReads } from './engine-replay.ts';
 import { segmentPath } from './replay.ts';
 
 type Car = DeepReadonly<CarState>;
@@ -152,8 +152,10 @@ beforeAll(async () => {
     }
   };
 
-  // tyre-wear publishes from tyre-life, which reads tyre-model (on degradation and track-wetness; SP4.3c Task 12)
-  const calculators = [
+  // tyre-wear publishes from tyre-life, which reads tyre-model (on degradation and track-wetness; SP4.3c Task 12); since
+  // the simulator switch's Task G tyre-model and degradation read the race model's refined values: the shipped features'
+  // calculators they read come with them (`withTheirReads`)
+  const calculators = withTheirReads([
     gapsCalculator,
     carBandsCalculator,
     alarmsCalculator,
@@ -167,7 +169,7 @@ beforeAll(async () => {
     fuelCalculator,
     damageCalculator,
     sessionRemainingCalculator,
-  ];
+  ]);
   const runner = await replayScheduled(segmentPath('race-zandvoort-full-lap.pwrec.gz'), calculators, (r, scheduled, frame) => {
     try {
       checker.check(r);

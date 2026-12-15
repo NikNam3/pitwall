@@ -10,7 +10,6 @@ import {
   type Association,
   type ChainedValue,
   type DrawScale,
-  type EntryDeclaration,
   type EntryKey,
   type Known,
   type LevelDraw,
@@ -24,6 +23,7 @@ import { entryOf } from '../entries/index.ts';
 import { levelPosterior, termMembersOf } from '../estimation/chain.ts';
 import { rateLevel } from '../estimation/index.ts';
 import { refinedId, type LiveOutput } from '../refine/index.ts';
+import { scaleOf } from '../refine/secant.ts';
 
 /**
  * The scale a value and its levels are drawn on (R93, math §12): `log` a positive quantity (range from 0, learned value
@@ -89,16 +89,6 @@ const isDeferredRef = (ref: ValueRef): boolean => {
   const [profile, key] = splitRef(ref);
   const e = entryOf(rootOf(key));
   return e !== undefined && isDeferred(e, profile, key);
-};
-
-/**
- * The scale a value is drawn on (R93, math §12): a share (unit `share`) with v̂ in (0, 1) on the logit, a positive
- * quantity (its range from 0 or above) with v̂ > 0 on the log, every other linear.
- */
-const scaleOf = (e: EntryDeclaration | undefined, v: number): DrawScale => {
-  if (e === undefined) return 'linear';
-  if (e.unit === 'share') return v > 0 && v < 1 ? 'logit' : 'linear';
-  return e.range[0] >= 0 && v > 0 ? 'log' : 'linear';
 };
 
 /** A held known value as the draw reads it, with its scale and linear total spread (R93); undefined where the snapshot holds none. */
@@ -257,8 +247,15 @@ type Plan = {
   k: Float64Array;
   half: Float64Array;
   centre: Float64Array;
-  /** Per level the scale of the value it moves (its own `scale`, else its value's). */
+  /** Per level the scale of the value it moves (its own `scale`, else its value's), and that value's index (−1: none). */
   levelScale: Int8Array;
+  levelValue: Int32Array;
+  levelRefs: ValueRef[];
+  /**
+   * Per level 1 where its term is its value alone (R97), 2 where a log-scale term has other members (R98: layer 1's log
+   * deviation its members' own, weighted), else 0 (a share's term with other members: R95's combination of the linear level).
+   */
+  levelOwn: Uint8Array;
   /** Per log-scale level (R95) `k = σ_w / σ_lin` and ½ σ_w², `σ_lin` the level's linear spread (its posterior sd). */
   levelK: Float64Array;
   levelHalf: Float64Array;
@@ -496,6 +493,16 @@ const compile = (input: ChainedInput): Plan => {
       return vi === undefined ? LINEAR : l.scale === undefined ? (scale[vi] as number) : scaleCode(l.scale) === scale[vi] ? (scale[vi] as number) : LINEAR;
     }),
   );
+  // R97 (math §12) for a log or logit term that is its value alone; R98 for a log-scale term with other members (its
+  // layer-1 log deviation from its members' own logs, weighted); a share's term with other members keeps R95's combination
+  // of the linear `D − Σ c δ_m`
+  const levelOwn = Uint8Array.from(
+    input.levels.map((l, li) => {
+      const members = termMembersOf(l, (ref) => valueIndex.has(ref));
+      if (members.length === 1 && (members[0] as { ref: ValueRef }).ref === l.ref) return 1;
+      return levelScale[li] === LOG ? 2 : 0;
+    }),
+  );
   // a log-scale level's constants (R95): its value's layer-1 rule with the level's own linear spread
   const levelK = new Float64Array(levels.length);
   const levelHalf = new Float64Array(levels.length);
@@ -522,6 +529,9 @@ const compile = (input: ChainedInput): Plan => {
     half,
     centre,
     levelScale,
+    levelValue: Int32Array.from(input.levels.map((l) => valueIndex.get(l.ref) ?? -1)),
+    levelRefs: input.levels.map((l) => l.ref),
+    levelOwn,
     levelK,
     levelHalf,
     outValue: Int32Array.from(refs.map((r) => valueIndex.get(r) ?? -1)),
@@ -575,7 +585,10 @@ const sampler = (rng: Rng) => {
  * (`levelPosterior`: prior its members' layer-1 variance widened by its round and session τ, its observations shifted
  * only by earlier levels' draws, ruling Q1), drawn as the posterior mean plus its posterior sd times a Student-t (its
  * ν) of unit variance for an additive value, a normal for a log or logit value (R95); the level `D − Σ c δ_m`, so the term's value is R35's draw whatever layer 1 drew and the moments
- * are `chainCovariance`'s. A count level on the log-rate through `rateLevel`, given the drawn reads.
+ * are `chainCovariance`'s; a log or logit term that is its value alone has its level as that deviation on its own scale
+ * (R97, `levelOnScale`), so the term is R35's draw on that scale too (later levels' observations shift by the linear
+ * `D − Σ c δ_m`); one with other members combines the linear level by R95 (`withLevel`). A count level on
+ * the log-rate through `rateLevel`, given the drawn reads.
  *
  * Scales (R93, math §12): a log-scale value is drawn `v̂ · exp(w − ½ σ_w²)`, `w = (σ_w / σ_lin) · (Σ s·δ + σ_own · z)`,
  * `z` normal (log-normal, moment-matched, mean v̂); a share by the same rule on the logit; the deviation `δ` handed on to
@@ -624,21 +637,26 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
   // layer 2
   const nl = p.levels.length;
   const level = new Float64Array(nl);
+  const onScale = new Float64Array(nl);
   for (let k = 0; k < nl; k++) {
     const l = p.levels[k] as NormalLevel | RateLevel;
     if (!l.rate) {
-      let x = l.c;
-      for (let j = 0; j < l.vIdx.length; j++) x += (l.vA[j] as number) * (delta[l.vIdx[j] as number] as number);
-      for (let j = 0; j < l.lIdx.length; j++) x += (l.lA[j] as number) * (level[l.lIdx[j] as number] as number);
+      // the term's deviation D from R35's posterior, then the members' layer-1 deviations −Σ c δ_m
+      let d = l.c;
+      for (let j = 0; j < l.lIdx.length; j++) d += (l.lA[j] as number) * (level[l.lIdx[j] as number] as number);
       if (l.sd > 0) {
-        if (p.levelScale[k] !== LINEAR) x += l.sd * normal();
+        if (p.levelScale[k] !== LINEAR) d += l.sd * normal();
         else {
           // an additive value's level: a Student-t of unit variance (ν > 2), its posterior variance stays chainCovariance's
           const unit = l.nu > 2 && l.nu < NORMAL_NU ? Math.sqrt((l.nu - 2) / l.nu) : 1;
-          x += l.sd * normal() * tScale(l.nu) * unit;
+          d += l.sd * normal() * tScale(l.nu) * unit;
         }
       }
-      level[k] = x;
+      let members = 0;
+      for (let j = 0; j < l.vIdx.length; j++) members += (l.vA[j] as number) * (delta[l.vIdx[j] as number] as number);
+      level[k] = d + members;
+      if (p.levelScale[k] !== LINEAR && p.levelOwn[k] === 1) onScale[k] = levelOnScale(p, k, d, members);
+      else if (p.levelScale[k] === LOG && p.levelOwn[k] === 2) onScale[k] = (p.levelK[k] as number) * d - (p.levelHalf[k] as number) - layerOneLog(p, k, l, delta);
       continue;
     }
     level[k] = rateDraw(l, delta, level, normal);
@@ -650,20 +668,58 @@ export function drawRace(input: ChainedInput, rng: Rng): Float64Array {
     const v = vi === -1 ? 0 : (p.mean[vi] as number) + (delta[vi] as number);
     if (li === -1) out[r] = v;
     else if (vi === -1) out[r] = level[li] as number;
-    else out[r] = withLevel(p, vi, li, v, level[li] as number);
+    else out[r] = withLevel(p, vi, li, v, level[li] as number, onScale[li] as number);
   }
   return out;
 }
 
 /**
- * A drawn value `v` with its level `x` (R43, R95: a level follows its value's layer-1 rule): a count level multiplies,
- * `v · exp(x)`; a log-scale value's level `v · exp(w − ½ σ_w²)`, `w = (σ_w / σ_lin) · x` (mean factor 1, never ≤ 0); a
- * share's on the logit by the delta-method slope, `logistic(logit v + x / (v̂ (1 − v̂)))`; every other adds.
+ * A log or logit term's kind-1 level on its own scale (R97, math §12): R35's draw of the term by its value's layer-1
+ * rule (R95: `v̂ · exp(w − ½ σ_w²)`, `w = (σ_w / σ_lin) · D`; a share's `logistic(logit v̂ + D / (v̂ (1 − v̂)))`) against
+ * layer 1's draw of the term `v̂ + δ` (`members` = −δ: the term is its value alone, `levelOwn`), as the deviation on the
+ * log, `ln(R35 / v̂) − ln(layer 1 / v̂)` (a share's on the logit). A layer-1 draw outside its scale's domain is a bug (C3).
  */
-const withLevel = (p: Plan, vi: number, li: number, v: number, x: number): number => {
+const levelOnScale = (p: Plan, k: number, d: number, members: number): number => {
+  const vHat = p.mean[p.levelValue[k] as number] as number;
+  const layer1 = vHat - members;
+  if (p.levelScale[k] === LOG) {
+    if (!(layer1 > 0)) throw new Error(`drawRace: the term of ${p.levelRefs[k]} drew ${layer1} on layer 1 (v̂ ${vHat}), outside its log scale (R97)`);
+    return (p.levelK[k] as number) * d - (p.levelHalf[k] as number) - Math.log(layer1 / vHat);
+  }
+  if (!(layer1 > 0 && layer1 < 1)) throw new Error(`drawRace: the term of ${p.levelRefs[k]} drew ${layer1} on layer 1 (v̂ ${vHat}), outside its logit scale (R97)`);
+  return logit(vHat) + d / (vHat * (1 - vHat)) - logit(layer1);
+};
+
+/**
+ * A log-scale term's layer-1 log deviation from its members (R98, math §12): `ln(layer 1 / v̂) = Σ_m c_m · v̂_m ·
+ * ln(draw_m / v̂_m) / v̂`, a member not drawn on the log contributing `c_m · δ_m / v̂` (`l.vA` = −c, as `members`). Finite
+ * always, exact for a product of factors, R97's for one member.
+ */
+const layerOneLog = (p: Plan, k: number, l: NormalLevel, delta: Float64Array): number => {
+  const vHat = p.mean[p.levelValue[k] as number] as number;
+  let sum = 0;
+  for (let j = 0; j < l.vIdx.length; j++) {
+    const m = l.vIdx[j] as number;
+    const c = -(l.vA[j] as number);
+    const dm = delta[m] as number;
+    const vm = p.mean[m] as number;
+    sum += c * (p.scale[m] === LOG ? vm * Math.log((vm + dm) / vm) : dm);
+  }
+  return sum / vHat;
+};
+
+/**
+ * A drawn value `v` with its level (R43, R95, R97: a level follows its value's layer-1 rule): a count level `x`
+ * multiplies, `v · exp(x)`; a log-scale value's level on the log `y` (`levelOnScale`) multiplies, `v · exp(y)`; a
+ * share's adds on the logit, `logistic(logit v + y)`; every other's `x` adds. A log or logit term with other members
+ * (`levelOwn` 0) combines its linear level `x` by R95: `v · exp(w − ½ σ_w²)`, `w = (σ_w / σ_lin) · x`; a share's
+ * `logistic(logit v + x / (v̂ (1 − v̂)))`.
+ */
+const withLevel = (p: Plan, vi: number, li: number, v: number, x: number, y: number): number => {
   if ((p.levels[li] as NormalLevel | RateLevel).rate) return v * Math.exp(x);
   const sc = p.levelScale[li] as number;
   if (sc === LINEAR) return v + x;
+  if (p.levelOwn[li] === 1 || (sc === LOG && p.levelOwn[li] === 2)) return sc === LOG ? v * Math.exp(y) : logistic(logit(v) + y);
   const vHat = p.mean[vi] as number;
   if (sc === LOG) return v * Math.exp((p.levelK[li] as number) * x - (p.levelHalf[li] as number));
   return logistic(logit(v) + x / (vHat * (1 - vHat)));

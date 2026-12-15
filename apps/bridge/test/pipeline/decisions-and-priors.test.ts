@@ -25,6 +25,7 @@ import { openDatabase } from '../../src/storage/db.ts';
 import { trackSidecarPath } from '../../src/track-files/load.ts';
 import { fakeCalibration, type FakeSet, type PipelineCalibration } from '../helpers/fake-calibration.ts';
 import { HookedSource } from '../helpers/hooked-source.ts';
+import { withTheirReadsFeatures } from '../helpers/their-reads.ts';
 import { segmentPath } from '../fixtures/replay.ts';
 
 /** `topicStreamHash`'s feed: `feed.status` names the feed, so a live run hashed against a replay runs on it too. */
@@ -145,7 +146,7 @@ async function run(path: string, o: RunOptions = {}): Promise<Run> {
     feedId: F,
     source,
     hub,
-    features: [degradation, probe.feature],
+    features: withTheirReadsFeatures([degradation, probe.feature]),
     log,
     ...(o.calibration && ({ calibration: o.calibration } satisfies Partial<FeedPipelineOptions>)),
     ...(o.recorded && ({ recorded: o.recorded } satisfies Partial<FeedPipelineOptions>)),
@@ -186,7 +187,7 @@ describe('a live run and the priors sidecar (C59, C62a)', () => {
 
 describe('a pick in a live run', () => {
   const cal = fakeCalibration(setsOn(ZANDVOORT));
-  const features = [degradation];
+  const features = withTheirReadsFeatures([degradation]);
   let dry: PriorsSnapshot;
   let wet: PriorsSnapshot;
   let live: Run;

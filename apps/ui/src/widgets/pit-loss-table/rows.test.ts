@@ -1,18 +1,21 @@
 // The pit-loss table's rows (spec 6; C65: the display formats and maps, it computes nothing). Contract assumed of `rows.ts`:
 //  - `buildConditionRows(losses: PitLosses): ConditionRow[]`, one row per condition in the order green, VSC, SC, with
-//    `{ condition, loss: CellPart, stat: CellPart, n: string, source: EstimateSource }`: the loss and the stationary
-//    median as seconds to one decimal (kit `formatSeconds(ms, 1)`), or empty with the unknown's reason; N the session's
-//    stops (kit `formatCount`); the source as the topic gives it (the calculator decided its kind, C43);
+//    (simulator switch Task U, B17) `{ condition, lane: CellPart, share: CellPart, stat: CellPart, source: EstimateSource }`:
+//    the stop cost's lane loss (`laneMs`, never the old whole `lossMs`) and mean stationary time (`stationaryMeanMs`) as
+//    seconds to one decimal (kit `formatSeconds(ms, 1)`), the in-lap share as a whole percent (kit `formatShare`), each an
+//    unknown value as the kit's unknown part with its reason (C3); the source as the topic gives it (the calculator
+//    decided it, C43);
 //  - `buildStopRows(input: { losses: PitLosses; cars: CarOverview[]; session: SessionInfo }): StopRow[]`, the session's
 //    stops newest first (the topic gives them in lap order), with `{ carId, lap: string, code: CellPart, ours: boolean,
 //    condition, loss: CellPart, stat: string, use }`: the lap as `L05` (kit `formatLapNumber(n, 2)`), the code from
 //    cars.overview (kit `carCodeById`), ours from session.info (kit `ourCars`), loss and stationary time as seconds to one
 //    decimal, `use` as the topic gives it.
 import { describe, expect, it } from 'vitest';
-import { carId, unknown } from '@pitwall/domain';
+import { carId } from '@pitwall/domain';
+import { unknownPart } from '../../kit/grid/grid.ts';
 import {
-  ANT, BEA, BOR, DOO, HAD, KUH, LAW, LIN, calibrationSource, cars, defaultSource, estimate, losses, mockupConditions, mockupStops,
-  ms, sessionInfo, sessionSource, stop,
+  ANT, BEA, BOR, DOO, HAD, KUH, LAW, LIN, cars, declared, estimate, learned, losses, mockupConditions, mockupStops, ms,
+  overridden, sessionInfo, stop,
 } from './fixtures.ts';
 import { buildConditionRows, buildStopRows } from './rows.ts';
 
@@ -23,33 +26,36 @@ describe('buildConditionRows', () => {
     expect(buildConditionRows(losses({ sc, green, vsc })).map((r) => r.condition)).toEqual(['green', 'vsc', 'sc']);
   });
 
-  it('formats the loss and the stationary median as seconds to one decimal, and N as the session stops', () => {
-    expect(buildConditionRows(losses()).map((r) => [r.loss, r.stat, r.n])).toEqual([
-      [{ text: '20.3' }, { text: '2.4' }, '6'],
-      [{ text: '13.4' }, { text: '2.5' }, '0'],
-      [{ text: '9.8' }, { text: '', reason: 'insufficientData' }, '0'],
-    ]);
-  });
-
-  it('carries each source as the topic gives it: the calculator decided the kind, the table only shows it (C43)', () => {
+  it('formats the lane loss and the mean stationary time as seconds to one decimal, the in-lap share as a whole percent', () => {
     const rows = buildConditionRows(losses());
-    expect(rows.map((r) => r.source)).toEqual([sessionSource(6), calibrationSource(), defaultSource]);
-    expect(rows.map((r) => r.source.kind)).toEqual(['session', 'calibration', 'default']);
+    expect(rows[0]).toMatchObject({ lane: { text: '17.9' }, share: { text: '30%' }, stat: { text: '2.7' } });
+    expect(rows[1]).toMatchObject({ lane: { text: '10.8' }, share: { text: '45%' }, stat: { text: '2.7' } });
+    expect(rows[2]).toMatchObject({ lane: { text: '7.4' }, share: { text: '55%' }, stat: { text: '2.7' } });
   });
 
-  it('keeps a calibration source on a condition with session stops: it never decides the kind from N', () => {
-    const conditions = { ...mockupConditions, green: estimate(20_300, 2_400, 6, calibrationSource('6 stops + league')) };
-    expect(buildConditionRows(losses(conditions))[0]?.source.kind).toBe('calibration');
+  it("shows the stop cost's mean stationary time, not the observed stops' median", () => {
+    // green's observed median is 2.4 s, the player car's role's mean 2.7 s
+    expect(buildConditionRows(losses())[0]).toMatchObject({ stat: { text: '2.7' } });
   });
 
-  it('shows an unknown loss empty with its reason', () => {
-    const conditions = { ...mockupConditions, vsc: { ...mockupConditions.vsc, lossMs: unknown('notApplicable') } };
-    expect(buildConditionRows(losses(conditions))[1]?.loss).toEqual({ text: '', reason: 'notApplicable' });
+  it('carries each source as the topic gives it: the calculator decided it, the table only words it (C43)', () => {
+    expect(buildConditionRows(losses()).map((r) => r.source)).toEqual([learned, declared, declared]);
+    const conditions = { ...mockupConditions, green: estimate({ laneMs: 18_000, share: 0.3, stationaryMeanMs: 2_700, sessionStops: 6, source: overridden }) };
+    expect(buildConditionRows(losses(conditions))[0]?.source).toEqual(overridden);
   });
 
-  it('does no arithmetic of its own: the values are the topic values, only rounded to the tenth', () => {
-    const conditions = { ...mockupConditions, green: estimate(20_349, 2_351, 3, sessionSource(3)) };
-    expect(buildConditionRows(losses(conditions))[0]).toMatchObject({ loss: { text: '20.3' }, stat: { text: '2.4' }, n: '3' });
+  it("shows an unknown lane loss, share and mean stationary time as the kit's unknown part with the reason (C3)", () => {
+    const none = estimate({ laneMs: 'notApplicable', share: 'notApplicable', stationaryMeanMs: 'insufficientData', sessionStops: 0, source: declared });
+    expect(buildConditionRows(losses({ ...mockupConditions, vsc: none }))[1]).toMatchObject({
+      lane: unknownPart('notApplicable'),
+      share: unknownPart('notApplicable'),
+      stat: unknownPart('insufficientData'),
+    });
+  });
+
+  it('does no arithmetic of its own: the values are the topic values, only rounded', () => {
+    const conditions = { ...mockupConditions, green: estimate({ laneMs: 17_949, share: 0.304, stationaryMeanMs: 2_651, sessionStops: 3, source: learned }) };
+    expect(buildConditionRows(losses(conditions))[0]).toMatchObject({ lane: { text: '17.9' }, share: { text: '30%' }, stat: { text: '2.7' } });
   });
 });
 

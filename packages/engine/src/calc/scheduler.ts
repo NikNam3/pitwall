@@ -9,7 +9,7 @@ import { priorsOf } from './priors.ts';
 import { profilesOf } from './run-snapshot.ts';
 import { driversOf } from './profiles.ts';
 import { RegistryError, type CalculatorRegistry } from './registry.ts';
-import type { Cadence, Calculator, CalculatorId, ChangeTrigger, EngineView, InsightChange } from './types.ts';
+import { isJobTrigger, type Cadence, type Calculator, type CalculatorId, type ChangeTrigger, type EngineView, type InsightChange } from './types.ts';
 
 /**
  * What the scheduler is given per frame: an `EngineView` without the calculator outputs, which it keeps itself, with
@@ -74,12 +74,15 @@ const earlier = (a: Rewound | undefined, b: Rewound | undefined): Rewound | unde
   return b.at < a.at || (b.at === a.at && b.frameId < a.frameId) ? b : a;
 };
 
+/** What one frame changed: its change tags and the projection's delta. */
+type Change = { changed: ReadonlySet<ChangeTag>; delta: HistoryDelta };
+
 /** Adds a frame to what is pending: the oldest `before`, the newest `after`, rewound if any frame was (to the earliest target). */
-const absorb = (pending: Pending | undefined, input: SchedulerInput): Pending => {
-  if (pending === undefined) return { changed: new Set(input.changed), delta: input.delta };
-  for (const tag of input.changed) pending.changed.add(tag);
-  const rewound = earlier(pending.delta.rewound, input.delta.rewound);
-  pending.delta = { before: pending.delta.before, after: input.delta.after, ...(rewound && { rewound }) };
+const absorb = (pending: Pending | undefined, change: Change): Pending => {
+  if (pending === undefined) return { changed: new Set(change.changed), delta: change.delta };
+  for (const tag of change.changed) pending.changed.add(tag);
+  const rewound = earlier(pending.delta.rewound, change.delta.rewound);
+  pending.delta = { before: pending.delta.before, after: change.delta.after, ...(rewound && { rewound }) };
   return pending;
 };
 
@@ -179,28 +182,31 @@ const hasChange = (trigger: ChangeTrigger, slot: Slot, pending: Pending, input: 
   return pending.changed.has(trigger);
 };
 
-/** Whether a calculator's cadence asks for a run, given its slot and when it last ran. */
+/**
+ * Whether a calculator's cadence asks for a run, given its slot and when it last ran. A rewind alone asks for none (C30:
+ * a stateless reader does nothing on it): what is pending is what the frames since the last run on the current
+ * timeline changed (`Scheduler.sinceRestore`), so a unit runs where a run without the undone frames runs it (C33).
+ */
 const isDue = (cadence: Cadence, lastRunAt: SessionTime, slot: Slot, pending: Pending, input: SchedulerInput, keys: PassKeys): boolean => {
   const now = input.live.sessionTime;
   if (cadence === 'frame') return true;
-  const { before, after, rewound } = pending.delta;
+  const { before, after } = pending.delta;
   if (typeof cadence === 'object') {
     const rateDue = (hz: number | undefined): boolean => hz !== undefined && (now < lastRunAt || now - lastRunAt >= 1000 / hz);
     if (!('onChange' in cadence)) return rateDue(cadence.hz);
-    return rewound !== undefined || cadence.onChange.some((trigger) => hasChange(trigger, slot, pending, input, keys)) || rateDue(cadence.hz);
+    return cadence.onChange.some((trigger) => hasChange(trigger, slot, pending, input, keys)) || rateDue(cadence.hz);
   }
-  // A rewind discards history, so event calculators run again to catch up with it.
   switch (cadence) {
     case 'lapCompleted':
-      return rewound !== undefined || (after.laps ?? 0) > (before.laps ?? 0);
+      return (after.laps ?? 0) > (before.laps ?? 0);
     case 'pitStop':
-      return rewound !== undefined || (after.pitStops ?? 0) > (before.pitStops ?? 0);
+      return (after.pitStops ?? 0) > (before.pitStops ?? 0);
     case 'sessionChange':
       return pending.changed.has('session');
     case 'ourCrossing':
-      return rewound !== undefined || hasOurCrossing(input, pending);
+      return hasOurCrossing(input, pending);
     case 'leaderLap':
-      return rewound !== undefined || hasLeaderLap(input, pending);
+      return hasLeaderLap(input, pending);
   }
 };
 
@@ -272,6 +278,8 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
   readonly #hook: OnCalculatorRun;
   readonly #freezeOutputs: boolean;
   #needed: ReadonlySet<CalculatorId> = new Set();
+  /** The runner's word on the rewound frame it hands out next (`sinceRestore`), until that frame's pass takes it. */
+  #sinceRestore: Change | undefined;
 
   constructor(registry: CalculatorRegistry, opts: SchedulerOptions = {}) {
     this.#registry = registry;
@@ -325,6 +333,7 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
    * every calculator as `delta.rewound`, and `init` rebuilds them (C30).
    */
   restore(s: SchedulerBookkeeping): void {
+    this.#sinceRestore = undefined;
     for (const { calc, slot } of this.#entries) {
       const saved = s.slots.get(calc.id);
       if (saved === undefined) continue;
@@ -343,10 +352,23 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
     for (const id of s.failed) this.#failed.add(id);
   }
 
+  /**
+   * The runner's word on a rewound frame (C27, C30, C33), right before it hands out its result: what that frame changed
+   * since the bookkeeping `restore` put back (its own change tags; the projection from its lengths after the replay, with
+   * the void fact's target as `rewound`). The pass whose `delta.rewound` is that target takes it in place of the input's
+   * `changed` and `delta`, which are relative to the last result handed out (every tag; the lengths the undone frames
+   * moved): so a unit runs there only where a run without the undone frames runs it, and an accumulator is rebuilt by
+   * `init` when its unit next runs (the pending delta stays `rewound`, C31.5).
+   */
+  sinceRestore(change: Change): void {
+    this.#sinceRestore = change;
+  }
+
   /** Forgets accumulators, previous outputs and run times, so every needed calculator starts over. Outputs stay. */
   reset(): void {
     for (const { slot } of this.#entries) Object.assign(slot, freshSlot());
     this.#failed.clear();
+    this.#sinceRestore = undefined;
   }
 
   /**
@@ -368,11 +390,16 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
     const profiles = input.profiles === null ? unknown('notApplicable') : profilesOf(input.history.decisions, input.profiles);
     const keys: PassKeys = { basis: basisKey(input.basis), profiles: profilesKey(profiles) };
     const force = opts.force === undefined ? undefined : new Set(opts.force);
+    // A rewound frame's pass: what the frame changed since the restored bookkeeping, as the runner told (`sinceRestore`).
+    const since = this.#sinceRestore;
+    const rewoundFrame = since !== undefined && input.delta.rewound !== undefined && input.delta.rewound === since.delta.rewound;
+    if (rewoundFrame) this.#sinceRestore = undefined;
+    const change: Change = rewoundFrame ? since : input;
 
     for (const { calc, slot } of this.#entries) {
       if (opts.only !== undefined && !opts.only.has(calc.id)) continue;
       // Every calculator keeps track of what it missed, needed or not, so an accumulator never skips history.
-      const pending = absorb(slot.pending, input);
+      const pending = absorb(slot.pending, change);
       slot.pending = pending;
       if (force !== undefined ? !force.has(calc.id) : !this.#needed.has(calc.id)) continue;
       if (calc.reads.some((read) => typeof read === 'object' && this.#failed.has(read.calculator))) {
@@ -380,7 +407,8 @@ export class Scheduler implements Snapshotable<SchedulerBookkeeping> {
         continue;
       }
       if (force === undefined) {
-        const due = slot.lastRunAt === undefined || isDue(calc.cadence, slot.lastRunAt, slot, pending, input, keys);
+        // a job's trigger is due on a rewind (C30: every running job cancelled and re-triggered); a calculator is not
+        const due = slot.lastRunAt === undefined || (isJobTrigger(calc.id) && pending.delta.rewound !== undefined) || isDue(calc.cadence, slot.lastRunAt, slot, pending, input, keys);
         if (!due || (slot.lastRunAt !== undefined && !isAffected(calc, slot, pending, keys))) continue;
       }
 

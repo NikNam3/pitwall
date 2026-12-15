@@ -13,7 +13,7 @@ import { createRng, type DeepReadonly, type Estimator, type Observation, type Pr
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { WEAR_TERMS_ESTIMATORS } from '../../src/wear-terms/estimators.ts';
 import { edgeReadOf, expectEdgeSecant, expectSecants, movedPastEdge, oneSided, pastEdge, readOf, resetSecants, secantAt, type Read } from '../shared/refine/secant-spy.ts';
-import { secantPoints } from '../shared/refine/secant.ts';
+import { onResult, secantPoints } from '../shared/refine/secant.ts';
 import { CTX, declaredValues, FIELD, IDS, lookup, observed, pick, raceSlice, ref, SC, SIM_TYRES, simulateNeutralised, VSC, withFactors, type Factors, type Period } from './support.ts';
 
 vi.mock('../../src/shared/refine/secant.ts', async (original) => (await import('../shared/refine/secant-spy.ts')).spiedSecant(await original()));
@@ -103,7 +103,7 @@ describe('wear-terms: a session’s observation of a factor to a read value is a
         const r = c.read as Read;
         if (c.name.includes('one-sided')) expect(secantPoints(r.x, r.own, r.key)).toContain(0);
         const got = valueAt(r.x, r.own).sensitivities[TYRE_REF];
-        const want = secantAt((by) => valueAt(r.x + by, r.own).value, r);
+        const want = secantAt((by) => valueAt(r.x + by, r.own).value, r, onResult(row.key, valueAt(r.x, r.own).value));
         expect(got, 'a sensitivity to the tyre factor').toBeDefined();
         expect(Math.abs((got as number) * (want.points[1] - want.points[0]) - want.rise), `${got} against the secant ${want.secant}`).toBeLessThanOrEqual(1e-9 * want.scale);
       });

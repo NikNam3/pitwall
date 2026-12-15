@@ -1,6 +1,7 @@
 // The run5 retirement's one-time migration (run5 revision §2.5; C62a): the profile validator rejects an undeclared key
 // and marks the whole file broken (`validate.ts`), so before the store loads, every profile file drops the retired keys
-// (`tyre-pace.lapNoiseMs`, `wear-factors.lapNoise`, `fuel.burnFactor.noise`, `pit-stop.stopMs`, `pit-stop.noiseMs`) and
+// (`tyre-pace.lapNoiseMs`, `wear-factors.lapNoise`, `fuel.burnFactor.noise`, `pit-stop.stopMs`, `pit-stop.noiseMs`;
+// the simulator switch's `tyre-pace.lossPerPct`) and
 // every key generated from them (their τs, between spreads, per-setting copies), from its learned values and its
 // overrides, keeping the file as it was beside it (`<file>.bak-<date>`, the default-workbooks pattern). Called once at
 // bridge start, before `ProfileStore.open` (serve, drivers); a file holding no retired key is never touched, so a second
@@ -12,8 +13,8 @@ import { findProfileFiles } from '../files.ts';
 /** One file the migration rewrote: its path, its backup's path and the keys it dropped. */
 export type RetiredKeysMigrated = { path: string; backup: string; dropped: EntryKey[] };
 
-/** The retired keys (run5 revision §2.5). */
-const RETIRED: readonly EntryKey[] = ['tyre-pace.lapNoiseMs', 'wear-factors.lapNoise', 'fuel.burnFactor.noise', 'pit-stop.stopMs', 'pit-stop.noiseMs'];
+/** The retired keys (run5 revision §2.5; `tyre-pace.lossPerPct`: simulator switch Task G, the loss per % is the loss curve's slope, R80). */
+const RETIRED: readonly EntryKey[] = ['tyre-pace.lapNoiseMs', 'wear-factors.lapNoise', 'fuel.burnFactor.noise', 'pit-stop.stopMs', 'pit-stop.noiseMs', 'tyre-pace.lossPerPct'];
 
 /** Whether `key` is a retired key or a key generated from one (`<key>.…`, `<key>#…`). */
 export const isRetiredKey = (key: EntryKey): boolean => RETIRED.some((r) => key === r || key.startsWith(`${r}.`) || key.startsWith(`${r}#`));

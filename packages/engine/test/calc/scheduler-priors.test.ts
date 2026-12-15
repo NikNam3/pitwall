@@ -29,12 +29,13 @@ describe('the scheduler\'s view.priors (C62a)', () => {
     expect(seen[PICK_AT]).toMatchObject({ frameId: PICK_AT, ran: true, priors: SNAP_B });
     expect(seen.at(-1)).toMatchObject({ priors: SNAP_B });
 
-    // the flashback to frame 100 voids the pick (C27a): the reader runs on it with the start snapshot again (C33)
+    // the flashback to frame 100 voids the pick (C27a): the reader's output is the start snapshot's again, as at frame
+    // 100 (C33); it runs only where a run without the undone frames runs it
     const fork = after(timeline(400, [100, 330]), 101, 300);
     const before = seen.length;
     for (const f of fork) applyWith(runner, f, undefined, onResult);
     const rewinding = seen[before]!;
-    expect(rewinding).toMatchObject({ rewound: true, ran: true, priors: SNAP_A });
+    expect(rewinding).toMatchObject({ rewound: true, priors: SNAP_A });
     expect(seen.slice(before).map((s) => s.priors)).toEqual(fork.map(() => SNAP_A));
     expect(runner.state.history.decisions).toEqual([]);
   });

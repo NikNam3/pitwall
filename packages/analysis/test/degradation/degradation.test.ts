@@ -1,7 +1,7 @@
 // `degradation` (spec 4.1, 4.4): a Kalman filter per car and stint over the fuel-corrected `forPace` laps, starting from
 // the calibration's prior for the stint's compound or the config default. Builder data; priors passed explicitly (C84);
 // every case runs through the guarded view (C41).
-import { carId, carStatusSpans, known, unknown, weekendPhaseSpans, type Known, type LapRecord } from '@pitwall/domain';
+import { carDriverSpans, carId, carStatusSpans, known, unknown, weekendPhaseSpans, type Known, type LapRecord } from '@pitwall/domain';
 import type { EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { DEGRADATION, DEGRADATION_BEHAVIOUR, DEGRADATION_CONFIG, fitStint, type FilterLap, type FilterPrior, type StintDegradation } from '../../src/degradation/index.ts';
@@ -201,10 +201,12 @@ describe('degradation calculator', () => {
     expect(r.laps.find((l) => l.lapNumber === 6)!.correctedMs).toMatchObject({ known: true, value: rival[5]!.lapTimeMs - GAMMA * 92.5 });
   });
 
-  it('the behaviour table covers every kind of the weekend phase and of car-status (C44)', () => {
-    expect(Object.keys(DEGRADATION_BEHAVIOUR).sort()).toEqual(['car-status', 'weekend-phase']);
+  it('the behaviour table covers every kind of the weekend phase, of car-status and of car-driver (C44)', () => {
+    // car-driver: the game prior's mean wear rate reads the car's driver role (simulator switch Task G)
+    expect(Object.keys(DEGRADATION_BEHAVIOUR).sort()).toEqual(['car-driver', 'car-status', 'weekend-phase']);
     expect(Object.keys(DEGRADATION_BEHAVIOUR['weekend-phase']!).sort()).toEqual([...weekendPhaseSpans.kinds].sort());
     expect(Object.keys(DEGRADATION_BEHAVIOUR['car-status']!).sort()).toEqual([...carStatusSpans.kinds].sort());
+    expect(Object.keys(DEGRADATION_BEHAVIOUR['car-driver']!).sort()).toEqual([...carDriverSpans.kinds].sort());
     // the generic completeness tests (behaviour-completeness, guarded-view-completeness) see the calculator
     expect(CALCULATORS.map((c) => c.id)).toContain(DEGRADATION);
   });

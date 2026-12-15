@@ -1,9 +1,11 @@
 // Builders and cases shared by the pit-loss-table gallery and its tests (test-phase file: the implementer does not edit it).
-// The sample is the mockup's (docs/design/2026-11-06-sp4.1a/source-badge.html): Silverstone L23/52 on the set `league`,
-// our cars KUH (player) and LIN (teammate).
+// The sample is the mockup's (docs/design/2026-11-06-sp4.1a/source-badge.html), Silverstone L23/52, our cars KUH (player)
+// and LIN (teammate), with the conditions as `pitLosses.track` gives them after the simulator switch (Task F, B17): per
+// condition the lane loss, the in-lap share and the mean stationary time of the player car's driver role, and the lane
+// value's source (the `profile` variant, review A15).
 import type { CarOverview, SessionInfo } from '@pitwall/contracts';
 import { carId, feedId, known, toSessionTime, unknown } from '@pitwall/domain';
-import type { EstimateSource, Known, Ms, PitCondition, PitLossEstimate, PitLossStop, PitLosses } from '@pitwall/domain';
+import type { EstimateSource, Known, Ms, PitCondition, PitLossEstimate, PitLossStop, PitLosses, UnknownReason } from '@pitwall/domain';
 import type { GalleryEntry } from '../../kit/gallery-types.ts';
 import type { widget } from './widget.ts';
 
@@ -48,24 +50,44 @@ export const sessionInfo = (playerCar = KUH, teammateCar: number | null = LIN): 
     realism: false,
   }) as SessionInfo;
 
-/** Sources as the `pit-loss` calculator decides them (C43): the display only maps the kind. */
-export const sessionSource = (stops: number): EstimateSource => ({
-  kind: 'session', sessionShare: stops / (stops + 2), parts: `${stops} stops + league 20.4 (75 % session)`,
+/**
+ * A lane value's source as `pit-losses` gives it (C43; review A15): the `profile` variant with the value's resolution
+ * (declared, learned or overridden) and how much this race's stops moved it; the display only words it (C65).
+ */
+export const profileSource = (value: 'declared' | 'learned' | 'override'): EstimateSource => ({
+  kind: 'profile',
+  value,
+  sessionShare: value === 'declared' ? 0 : 0.2,
+  parts: { declared: 'track file', learned: '9 races · 6 stops this race', override: 'set by hand' }[value],
 });
-export const calibrationSource = (parts = '1 stop (race 15 Oct) · 0 stops this session'): EstimateSource => ({
-  kind: 'calibration', setName: 'league', sources: 4, sessionShare: 0, parts,
-});
-export const defaultSource: EstimateSource = {
-  kind: 'default', note: 'Silverstone track file: community value (R3)', sessionShare: 0, parts: 'track file',
-};
+export const learned = profileSource('learned');
+export const declared = profileSource('declared');
+export const overridden = profileSource('override');
 
-/** One condition's estimate; `stationaryMs` undefined = not enough stops to know it. */
-export const estimate = (lossMs: number, stationaryMs: number | undefined, sessionStops: number, source: EstimateSource): PitLossEstimate => ({
-  lossMs: ms(lossMs),
-  inLapShare: unknown('notReceived'),
-  stationaryMedianMs: stationaryMs === undefined ? unknown('insufficientData') : ms(stationaryMs),
-  sessionStops,
-  source,
+/** A value of the topic: known, or unknown for the reason. */
+type Value = number | UnknownReason;
+const value = (v: Value): Known<number> => (typeof v === 'number' ? known(v, at) : unknown(v));
+
+/**
+ * One condition as `pitLosses.track` gives it: the lane loss, the in-lap share (0..1) and the mean stationary time of the
+ * player car's driver role, the lane value's source, the observed stops' count and median stationary time. `lossMs` (the
+ * old whole loss, gone in Task Y) is set apart from every other value, so a table still reading it shows other numbers.
+ */
+export const estimate = (o: {
+  laneMs: Value;
+  share: Value;
+  stationaryMeanMs: Value;
+  sessionStops: number;
+  source: EstimateSource;
+  stationaryMedianMs?: Value;
+}): PitLossEstimate => ({
+  lossMs: ms(31_000),
+  laneMs: value(o.laneMs),
+  inLapShare: value(o.share),
+  stationaryMeanMs: value(o.stationaryMeanMs),
+  stationaryMedianMs: value(o.stationaryMedianMs ?? 'insufficientData'),
+  sessionStops: o.sessionStops,
+  source: o.source,
 });
 
 /** One stop of the session; a `noReference` stop has no loss. */
@@ -73,11 +95,14 @@ export const stop = (car: number, lap: number, lossMs: number | undefined, stati
   carId: carId(car), lap, condition, lossMs: lossMs === undefined ? unknown('insufficientData') : ms(lossMs), stationaryMs, use,
 });
 
-/** The mockup's conditions: green from 6 stops this session, VSC from the set `league`, SC the track file's default. */
+/**
+ * The first case's conditions: green's lane loss learned from earlier races, VSC's and SC's still declared (the track
+ * file's); the mean stationary time the same in every condition (the player car's role's stop mixture).
+ */
 export const mockupConditions: PitLosses['conditions'] = {
-  green: estimate(20_300, 2_400, 6, sessionSource(6)),
-  vsc: estimate(13_400, 2_500, 0, calibrationSource()),
-  sc: estimate(9_800, undefined, 0, defaultSource),
+  green: estimate({ laneMs: 17_900, share: 0.3, stationaryMeanMs: 2_700, sessionStops: 6, source: learned, stationaryMedianMs: 2_400 }),
+  vsc: estimate({ laneMs: 10_800, share: 0.45, stationaryMeanMs: 2_700, sessionStops: 0, source: declared }),
+  sc: estimate({ laneMs: 7_400, share: 0.55, stationaryMeanMs: 2_700, sessionStops: 0, source: declared }),
 };
 
 /** The mockup's six green stops, in lap order as the topic gives them. */
@@ -88,32 +113,36 @@ export const mockupStops: PitLossStop[] = [
 
 export const losses = (conditions: PitLosses['conditions'] = mockupConditions, stops: PitLossStop[] = mockupStops): PitLosses => ({ conditions, stops });
 
+/** Every condition with its lane loss, share and mean stationary time unknown for `reason`. */
+const unknownConditions = (reason: UnknownReason): PitLosses['conditions'] => {
+  const none = (sessionStops: number) => estimate({ laneMs: reason, share: reason, stationaryMeanMs: reason, sessionStops, source: declared });
+  return { green: none(6), vsc: none(0), sc: none(0) };
+};
+
 const base = { cars, session: sessionInfo() };
 
 /** The gallery's synthetic cases; the tests take them from here, since only the gallery imports gallery.ts (C69). */
 export const cases = {
-  // The mockup (first case: the screenshot baseline, Task 18): green measured this session from 6 stops (no mark,
-  // SOURCE "session"), VSC from the set `league` (ᶜ, "calibration"), SC the track file's default (ᵈ, "default",
-  // muted, stationary unknown); the six stops newest first, LIN ours.
+  // First case (the screenshot baseline; its name kept, so is the baseline file's): green's lane loss learned (no mark;
+  // SOURCE in words), VSC's and SC's declared (their mark, muted); the six stops newest first, LIN ours.
   measured: { ...base, losses: losses() },
-  // Lights out on the set `league`: every condition from the calibration, no stop yet.
-  calibration: {
+  // Before any learning run: every lane loss declared, every row muted, no stop yet.
+  declaredOnly: {
     ...base,
     losses: losses({
-      green: estimate(20_400, 2_400, 0, calibrationSource('3 stops (race 15 Oct, FP2 14 Oct) · 0 stops this session')),
-      vsc: estimate(13_400, 2_500, 0, calibrationSource()),
-      sc: estimate(9_800, undefined, 0, defaultSource),
+      green: estimate({ laneMs: 18_400, share: 0.3, stationaryMeanMs: 2_700, sessionStops: 0, source: declared }),
+      vsc: estimate({ laneMs: 10_800, share: 0.45, stationaryMeanMs: 2_700, sessionStops: 0, source: declared }),
+      sc: estimate({ laneMs: 7_400, share: 0.55, stationaryMeanMs: 2_700, sessionStops: 0, source: declared }),
     }, []),
   },
-  // A track without a calibration set: every condition is the track file's default, every row muted, no stop yet.
-  defaultsOnly: {
+  // The user overrode the green lane loss: its own mark and word.
+  overridden: {
     ...base,
-    losses: losses({
-      green: estimate(21_000, undefined, 0, defaultSource),
-      vsc: estimate(13_000, undefined, 0, defaultSource),
-      sc: estimate(9_800, undefined, 0, defaultSource),
-    }, []),
+    losses: losses({ ...mockupConditions, green: estimate({ laneMs: 18_000, share: 0.3, stationaryMeanMs: 2_700, sessionStops: 6, source: overridden }) }),
   },
+  // No profiles yet (the stop cost unknown, C3): every lane loss, share and mean stationary time the unknown mark; the
+  // observed stops stay.
+  noProfiles: { ...base, losses: losses(unknownConditions('notApplicable')) },
   // A stop without clean reference laps (HAD, lap 21): no loss (the unknown mark), the row faint with why on hover.
   noReferenceStop: { ...base, losses: losses(mockupConditions, [...mockupStops, stop(HAD, 21, undefined, 2_400, 'noReference')]) },
   // A stop that served a penalty (KUH, lap 22): its loss shown but faint, not counted, why on hover (R12).

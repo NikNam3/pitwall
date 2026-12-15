@@ -20,7 +20,7 @@
 // owner, C43): before lights out its place in the grid order the builder is given, after it the `grid` facts (a pit-lane
 // starter `null`). The qualifying view carries the empty run snapshot of its field (`withDeclaredProfiles`, R92), every
 // car's sets (the game's usable lives) and the refined outputs as of it (`REFINED_AS_OF`).
-import { carId, IMPORTED, known, NOISE_COMPOUNDS, unknown, type CarId, type ForecastSample, type GridRecord, type Known, type LapRecord, type NoiseCompound, type RaceAssumptions, type RivalStop, type RivalStops, type SessionUid, type Span, type StartingPoint, type TyreSet, type WeekendPace } from '@pitwall/domain';
+import { ActualCompound, carId, IMPORTED, known, NOISE_COMPOUNDS, unknown, type CarId, type ForecastSample, type GridRecord, type Known, type LapRecord, type NoiseCompound, type RaceAssumptions, type RivalStop, type RivalStops, type SessionUid, type Span, type StartingPoint, type TyreSet, type WeekendPace } from '@pitwall/domain';
 import { asOfNow, createRng, runAsOf, type AsOfView, type CalculatorId, type Projection } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { carState, engineView, history, lap } from '../../../../../test-support/builders/index.ts';
@@ -147,8 +147,18 @@ const drySet = (visualCompound: 'soft' | 'medium' | 'hard', fitted = false): Tyr
   usableLifeLaps: { soft: 14, medium: 22, hard: 32 }[visualCompound],
   lapDeltaMs: 0,
 });
-/** Every car's sets at the qualifying's end: a soft fitted, a medium and a hard left. */
-const DRY_SETS: TyreSet[] = [drySet('soft', true), drySet('medium'), drySet('hard')];
+/**
+ * Every car's sets at the qualifying's end: a soft fitted, a medium and a hard left, and the allocation's new inter and
+ * wet sets, as the game's TyreSets packet lists them in every session (simulator switch TU3; ported in Task GN: the
+ * race's forecast reaches a wet track, so the start association names the wet types and a rival may fit them, C62c).
+ */
+const DRY_SETS: TyreSet[] = [
+  drySet('soft', true),
+  drySet('medium'),
+  drySet('hard'),
+  { ...drySet('medium'), actualCompound: ActualCompound.inter, visualCompound: 'inter' },
+  { ...drySet('medium'), actualCompound: ActualCompound.wet, visualCompound: 'wet' },
+];
 
 /** Every car's open car-driver span: our cars human, the rest AI (the role a car's frame belongs to, C39). */
 const driverSpans = () => Array.from({ length: CARS }, (_, k) => openSpan('car-driver', k === PLAYER || k === TEAMMATE ? 'human' : 'ai', { car: k }));

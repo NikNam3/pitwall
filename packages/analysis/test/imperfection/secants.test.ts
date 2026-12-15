@@ -10,6 +10,7 @@ import type { EntryKey, ProfileValue, ValueRef } from '@pitwall/domain';
 import { createRng, type BlockObservation, type DeepReadonly, type ProfileValues, type SessionSlice } from '@pitwall/engine/readers';
 import { IMPERFECTION_ESTIMATORS } from '../../src/imperfection/estimators.ts';
 import { expectSecants, resetSecants, secantAt, withOwn, type Read } from '../shared/refine/secant-spy.ts';
+import { onResult } from '../shared/refine/secant.ts';
 import { secantPoints } from '../shared/refine/secant.ts';
 import { CTX, DISTRIBUTION, DISTRIBUTION_VALUES, estimatorOf, mergeValues, readOf, ref, SCALE_KEY, SHAPE_KEY, SIM_AI, SIM_DRIVERS, simulateDistribution, TRACK, TYRE } from './support.ts';
 
@@ -60,7 +61,7 @@ function expectObservedSecants(stat: unknown, values: ProfileValues): number {
   for (const [r, read] of stateReads(values)) {
     const at = (i: 0 | 1) => (by: number) => blockOf(stat, mergeValues(values, { [read.profile]: { [read.key]: { ...(values[read.profile]?.[read.key] as ProfileValue), value: { known: true, value: read.x + by, at: 0 } } } })).values[i] as number;
     for (const [i, own] of [[0, SCALE_REF], [1, SHAPE_REF]] as const) {
-      const want = secantAt(at(i), read);
+      const want = secantAt(at(i), read, onResult(own, block.values[i] as number));
       const got = block.sensitivities[own]?.[r] ?? 0;
       expect(Number.isFinite(got), `${own} ← ${r}: finite`).toBe(true);
       expect(Math.abs(got * (want.points[1] - want.points[0]) - want.rise), `${own} ← ${r}: ${got} against the secant ${want.secant}`).toBeLessThanOrEqual(1e-8 * want.scale);

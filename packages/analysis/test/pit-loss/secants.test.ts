@@ -11,7 +11,7 @@ import { LEARN_HYPER_DEFAULTS, type EntryKey, type ProfileId, type ProfileValue,
 import { createRng, type DeepReadonly, type Estimator, type EstimatorCtx, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
 import { pv } from '../../../engine/test/support/profile-values.ts';
 import { edgeReadOf, expectEdgeSecant, expectSecants, movedPastEdge, pastEdge, resetSecants, secantAt, type Read } from '../shared/refine/secant-spy.ts';
-import { secantPoints } from '../shared/refine/secant.ts';
+import { onResult, secantPoints } from '../shared/refine/secant.ts';
 import {
   estimatorOf,
   gauss,
@@ -141,7 +141,7 @@ describe('pit-loss: the share noise’s observation to the lane loss is a §8.1 
       expect(c.read, 'the lane loss’s range has a finite edge').toBeDefined();
       if (c.name.includes('one-sided')) expect(secantPoints(c.read.x, c.read.own, c.read.key)).toContain(0);
       const got = valueAt(c.read.x, c.read.own).sensitivities[LANE_REF];
-      const want = secantAt((by) => valueAt(c.read.x + by, c.read.own).value, c.read);
+      const want = secantAt((by) => valueAt(c.read.x + by, c.read.own).value, c.read, onResult(NOISE_REF, valueAt(c.read.x, c.read.own).value));
       expect(got, 'a sensitivity to the lane loss').toBeDefined();
       expect(Math.abs((got as number) * (want.points[1] - want.points[0]) - want.rise), `${got} against the secant ${want.secant}`).toBeLessThanOrEqual(1e-9 * want.scale);
     });

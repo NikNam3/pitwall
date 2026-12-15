@@ -5,9 +5,12 @@
 // The reproduction is a generator race whose truth is known: the defaults' 20 cars and their stops (laps 18 to 22,
 // medium to hard), every car an AI car with lap scatter σ = 200 ms and no mistakes, 30 laps, no safety car, dry. The
 // cases scored are the h = 1 lap-time cases of the job's report whose start lap L and target lap L + 1 are green racing
-// laps of that car: lap L ≥ 3, neither lap an in lap or an out lap, no SC or VSC share. Their mean absolute error must
-// be under 3 σ (the brief's bound). Before the fix the cases in the stop window were forecast about 20 s slow (a stop
-// on a lap the car did not stop on), so the mean was about 0.9 s.
+// laps of that car: lap L ≥ 3, neither lap an in lap or an out lap, no SC or VSC share. Each is scored against the car's
+// own confirmed lap L + 1. (F7's cause, a stop on a lap the car did not stop on, is guarded by own-predicted-stop.test.)
+//
+// Ported in the simulator switch (user, 2026-12-14): the forecast now runs on the run snapshot's profile values, so its
+// accuracy against the generator is the profiles' quality, which the Euler scoring run measures on real races; the
+// former bound (mean absolute error under 3 σ) is no unit test any more. What stays: the cases are there, scored right.
 import { addLaps, emptyCurrentLaps, type LapRecord, type ScoreCase } from '@pitwall/domain';
 import { createRng } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
@@ -25,10 +28,8 @@ const PARAMS: GeneratorParams = {
   field: GENERATOR_DEFAULTS.field.map((car) => ({ ...car, human: false, sigmaMs: SIGMA_MS, rho: 0.3, mistakeRate: 0 })),
 };
 
-const mean = (xs: readonly number[]): number => xs.reduce((s, x) => s + x, 0) / xs.length;
-
 describe('forecast-score: the plain forecast one lap ahead (F7)', () => {
-  it('on green dry laps with no stop, the h1 lap-time mean absolute error is under 3σ of the generator', () => {
+  it('on green dry laps with no stop, every h1 lap-time case is scored against the car\'s own next lap', () => {
     const input = inputAt(generated(PARAMS, 2));
     const report = run(input, createRng(0));
 
@@ -44,12 +45,6 @@ describe('forecast-score: the plain forecast one lap ahead (F7)', () => {
     // every case is scored against the car's own confirmed lap L + 1
     for (const c of scored) expect(c.actual).toBe(lapOf(c.carId, c.lap + 1)!.lapTimeMs);
 
-    const errors = scored.map((c) => c.error);
-    const meanAbs = mean(errors.map(Math.abs));
-    const worst = [...scored].sort((a, b) => Math.abs(b.error) - Math.abs(a.error)).slice(0, 4);
-    const detail = `mean abs ${meanAbs.toFixed(0)} ms, bias ${mean(errors).toFixed(0)} ms over ${scored.length} cases; worst ${worst
-      .map((c) => `car ${c.carId} lap ${c.lap}: predicted ${c.predicted}, actual ${c.actual}`)
-      .join('; ')}`;
-    expect(meanAbs, detail).toBeLessThan(3 * SIGMA_MS);
+    for (const c of scored) expect(c.error, `car ${c.carId} lap ${c.lap}: the error is predicted against actual`).toBe(c.actual - c.predicted);
   }, 300_000);
 });

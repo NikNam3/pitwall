@@ -7,14 +7,15 @@
 //   spread (½ log of a χ²_k / k), its levels on the log (`levelScale`'s dimensionless scale).
 // Then for each the sessions pooled with their round and session level (`perSessionPooled`; review B3), each profile's
 // τs through `profileTaus` toward its population's (R61), its value pulled toward its population's by `tShrink`
-// (Student-t, R65). The population (a root on its declared default) learns from every profile below it.
+// (Student-t, R65). The population (a root on its declared default) learns from every profile below it. A profile's
+// pooled size stores its sensitivity to its read log spread (C62a, math §8.1; simulator switch IM3).
 import type { EntryKey, ParentRef, ProfileId, ProfileKind, SessionRef, ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, EstimatorId, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { perSessionPooled } from '../shared/estimation/per-session.ts';
 import { profileTaus } from '../shared/estimation/profile-taus.ts';
 import { logNormal } from '../shared/estimation/quadrature.ts';
 import { robust } from '../shared/estimation/robust.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import { tMarginal, tShrink } from '../shared/estimation/student.ts';
 import { tauLogLik } from '../shared/estimation/tau.ts';
 import type { SessionSizes } from './counts.ts';
@@ -58,7 +59,13 @@ const sizesOf = (s: SizeStat, profile: ProfileId): { xs: readonly number[]; e: S
     return xs === undefined || xs.length === 0 ? [] : [{ xs, e }];
   });
 
-type Member = { id: ProfileId; sessions: Session[] };
+/**
+ * A value a member's session centres rest on (the size's learned log spread): its ref and key, its number, own and total
+ * spread, and the member's sessions with it shifted by `by` (every session of the member alike).
+ */
+type MemberRead = { ref: ValueRef; key: EntryKey; x: number; own: number; total: number; sessionsAt: (by: number) => Session[] };
+
+type Member = { id: ProfileId; sessions: Session[]; reads: readonly MemberRead[] };
 
 function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member[], prior: ReadValue, nu: number, scale: LevelScale): GroupFit {
   const k = keysOf(key);
@@ -75,12 +82,13 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
     tauPriorOf(resolvedOf(prior, population, k.tauRoundBetween)),
   );
   // 2. each profile's own value ± se from its sessions pooled at its τs (no parent yet), back in the entry's unit
-  const owns = members.map((m) => {
-    const t = taus.byProfile[m.id] as { round: { median: number }; session: { median: number } };
-    const held = (tau: number) => ({ logMean: Math.log(tau), logSd: HELD_LOG_SD });
-    const r = perSessionPooled({ estimate: (c: Centre) => c }, m.sessions.map((x) => ({ s: x.centre, weight: x.weight, round: x.round })), { mean: scale.toLevel(root.value), sd: Number.MAX_VALUE }, { session: held(t.session.median), round: held(t.round.median) }, nu);
+  const held = (tau: number) => ({ logMean: Math.log(tau), logSd: HELD_LOG_SD });
+  const ownOf = (id: ProfileId, sessions: readonly Session[]): Centre => {
+    const t = taus.byProfile[id] as { round: { median: number }; session: { median: number } };
+    const r = perSessionPooled({ estimate: (c: Centre) => c }, sessions.map((x) => ({ s: x.centre, weight: x.weight, round: x.round })), { mean: scale.toLevel(root.value), sd: Number.MAX_VALUE }, { session: held(t.session.median), round: held(t.round.median) }, nu);
     return scale.fromLevel({ value: r.value, se: r.spread });
-  });
+  };
+  const owns = members.map((m) => ownOf(m.id, m.sessions));
   // 3. the population's value μ and between spread τ_b on a grid (its root prior on μ, τ_b's on its log)
   const ms = gridOf(root.value - PRIOR_SDS * root.total, root.value + PRIOR_SDS * root.total, MU_POINTS);
   const tbPrior = tauPriorOf(tb0);
@@ -107,15 +115,26 @@ function fitGroup(key: EntryKey, population: ProfileId, members: readonly Member
   const mu = momentsOf(ms, muMarg);
   const tb = tbFixed ? { mean: tb0.value, sd: tb0.total } : momentsOf(bs, tbMarg, Math.exp);
   // 4. each profile's value pulled toward the population's (R65); own with it fixed, its sensitivity the §8.1 secant
-  //    over μ's own spread within the entry's range
+  //    over μ's own spread within the entry's range; its sensitivity to each value its sessions read (C62a), the §8.1
+  //    secant of the whole pooled value over that read's own spread within its range, the read moved in every session
+  //    of the profile, the population and the profile's τs held at their fit (as pit-loss' pooled tracks)
   const fits = new Map<ProfileId, MemberFit>();
   members.forEach((m, n) => {
     if (m.id === population) return;
     const o = owns[n] as Centre;
-    const at = tShrink(o, { mean: mu.mean, tauBetween: tb.mean }, nu);
-    const sensitivity = secantOf((by) => tShrink(o, { mean: mu.mean + by, tauBetween: tb.mean }, nu).value, mu.mean, mu.sd, key, at.value);
+    const pulled = (c: Centre) => tShrink(c, { mean: mu.mean, tauBetween: tb.mean }, nu);
+    const at = pulled(o);
+    const resultScale = scaleOf(declarationOf(key), at.value);
+    const sensitivity = secantOf((by) => tShrink(o, { mean: mu.mean + by, tauBetween: tb.mean }, nu).value, mu.mean, mu.sd, key, at.value, resultScale);
+    const reads: Record<ValueRef, number> = {};
+    let readVar = 0;
+    for (const r of m.reads) {
+      const s = secantOf((by) => pulled(ownOf(m.id, r.sessionsAt(by))).value, r.x, r.own, r.key, at.value, resultScale);
+      reads[r.ref] = s;
+      readVar += (s * r.total) ** 2;
+    }
     fits.set(m.id, {
-      value: { value: at.value, own: at.sd, total: Math.hypot(at.sd, sensitivity * mu.sd), sensitivity },
+      value: { value: at.value, own: at.sd, total: Math.sqrt(at.sd * at.sd + (sensitivity * mu.sd) ** 2 + readVar), sensitivity, reads },
       tau: taus.byProfile[m.id] as MemberFit['tau'],
       sessions: m.sessions.map((x) => x.ref),
     });
@@ -139,8 +158,21 @@ export type SizeSpec = { id: string; key: EntryKey; isolatedBy: string; parents:
 /** One session's own value of one profile, on the entry's level scale; undefined where the session tells nothing of it. */
 type SessionCentre = (xs: readonly number[], profile: ProfileId, read: ReadValue) => Centre | undefined;
 
+/** A value a profile's session centres read: its holder and key, and one session's centre with it shifted by `by`. */
+type CentreRead = { profile: ProfileId; key: EntryKey; centreAt: (xs: readonly number[], by: number) => Centre | undefined };
+
+/** The values a profile's session centres read (none: the centres read nothing). */
+type CentreReads = (profile: ProfileId, read: ReadValue) => readonly CentreRead[];
+
 /** The family both estimators share: raw sizes per session, pooled per profile (see the file header). */
-function sizeFamily(spec: SizeSpec, reads: readonly EstimatorId[], scale: LevelScale, centreOf: SessionCentre, observeOf: (xs: readonly number[], profile: ProfileId, read: ReadValue) => Observation | undefined): Estimator<SizeStat> {
+function sizeFamily(
+  spec: SizeSpec,
+  reads: readonly EstimatorId[],
+  scale: LevelScale,
+  centreOf: SessionCentre,
+  observeOf: (xs: readonly number[], profile: ProfileId, read: ReadValue) => Observation | undefined,
+  centreReads: CentreReads = () => [],
+): Estimator<SizeStat> {
   const k = keysOf(spec.key);
   return {
     id: spec.id,
@@ -159,15 +191,26 @@ function sizeFamily(spec: SizeSpec, reads: readonly EstimatorId[], scale: LevelS
     estimate: (s, prior, read, ctx) => {
       const out: ProfileValues = {};
       for (const [population, named] of groupsOf(namedOf(s))) {
+        const sessionsOf = (id: ProfileId, centre: (xs: readonly number[]) => Centre | undefined): Session[] =>
+          sizesOf(s, id).flatMap(({ xs, e }): Session[] => {
+            const c = centre(xs);
+            return c === undefined ? [] : [{ centre: c, weight: e.weight, round: e.round, ref: e.ref }];
+          });
+        // a profile without data rests on no read (C86: its value is its parent's): only members with sessions read theirs
         const members = named
-          .map((id) => ({
-            id,
-            sessions: sizesOf(s, id).flatMap(({ xs, e }): Session[] => {
-              const centre = centreOf(xs, id, read);
-              return centre === undefined ? [] : [{ centre, weight: e.weight, round: e.round, ref: e.ref }];
+          .map((id) => ({ id, sessions: sessionsOf(id, (xs) => centreOf(xs, id, read)) }))
+          .filter((m) => m.sessions.length > 0)
+          .map(
+            ({ id, sessions }): Member => ({
+              id,
+              sessions,
+              reads: centreReads(id, read).map((r): MemberRead => {
+                const v = read(r.profile, r.key);
+                if (v === undefined || !v.value.known) throw new Error(`incident-rates: no learned ${r.key} for ${r.profile}`);
+                return { ref: refOf(r.profile, r.key), key: r.key, x: v.value.value, own: v.own, total: v.total, sessionsAt: (by) => sessionsOf(id, (xs) => r.centreAt(xs, by)) };
+              }),
             }),
-          }))
-          .filter((m) => m.sessions.length > 0);
+          );
         writeGroup(out, spec.key, population, named, fitGroup(spec.key, population, members, prior, ctx.hyper.nu, scale), prior, ctx.hyper, false);
       }
       return out;
@@ -232,9 +275,11 @@ export function sizeEstimator(spec: SizeSpec, sigma: { id: EstimatorId; key: Ent
       const c = sizeCentre(xs, s);
       // its sensitivity to the read log spread: the §8.1 secant of the size over that value's own spread, within its range
       const own = (read(p, sigma.key) as NonNullable<ReturnType<ReadValue>>).own;
-      const dSigma = secantOf((by) => sizeCentre(xs, s + by).value, s, own, sigma.key, c.value);
+      const dSigma = secantOf((by) => sizeCentre(xs, s + by).value, s, own, sigma.key, c.value, scaleOf(declarationOf(spec.key), c.value));
       return { kind: 'normal', value: c.value, variance: c.se * c.se, df: Math.max(0, xs.length - 1), sensitivities: { [refOf(p, sigma.key)]: dSigma } };
     },
+    // the pooled size rests on the profile's read log spread (C62a): its sessions' centres at it shifted
+    (p, read) => [{ profile: p, key: sigma.key, centreAt: (xs, by) => sizeCentre(xs, sigmaOf(read, p, sigma.key) + by) }],
   );
 }
 

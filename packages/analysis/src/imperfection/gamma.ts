@@ -41,7 +41,8 @@ const TOL = 1e-15;
 /**
  * The fit of `xs` (every one > 0): k solves log k − ψ(k) = log x̄ − mean log x (Newton from Minka's start), θ = x̄ / k;
  * with d = n (k ψ′(k) − 1): var θ = ψ′(k) θ² / d, var k = k / d, cov(θ, k) = −θ / d. Undefined where no fit exists: fewer
- * than two values, or all equal (the likelihood grows without bound in k).
+ * than two values, or all equal (the likelihood grows without bound in k), also all equal up to floating-point rounding
+ * (`equalUpToRounding`).
  */
 export function gammaFit(xs: readonly number[]): GammaFit | undefined {
   let sum = 0;
@@ -53,12 +54,24 @@ export function gammaFit(xs: readonly number[]): GammaFit | undefined {
   return gammaFitOf(xs.length, sum, sumLog);
 }
 
+/**
+ * Whether s = log x̄ − mean log x (≥ 0, 0 exactly when every value is equal) is 0 up to the rounding of its own
+ * computation: not above the forward error bound of the two n-term sums it rests on and of its logs and division
+ * (recursive summation errs by at most (n − 1) u Σ|terms|, u = ε / 2, Higham §4.2; each log and the division by one
+ * rounding more), bounded by n ε (1 + |log x̄| + |mean log x|). A statement about the arithmetic, not the data: values
+ * that differ by more than about 1e-7 relative are resolved and fit; values equal but for rounding (7 × 0.7 gave
+ * s ≈ 1.7e-16 and a shape of 1.5e14) have no fit, as values exactly equal have none.
+ */
+const equalUpToRounding = (n: number, mean: number, meanLog: number, s: number): boolean =>
+  s <= n * Number.EPSILON * (1 + Math.abs(Math.log(mean)) + Math.abs(meanLog));
+
 /** `gammaFit` from the values' sufficient statistics: their number, sum and sum of logs. */
 export function gammaFitOf(n: number, sum: number, sumLog: number): GammaFit | undefined {
   if (n < 2) return undefined;
   const mean = sum / n;
-  const s = Math.log(mean) - sumLog / n;
-  if (!(s > 0) || !Number.isFinite(s)) return undefined;
+  const meanLog = sumLog / n;
+  const s = Math.log(mean) - meanLog;
+  if (!Number.isFinite(s) || equalUpToRounding(n, mean, meanLog, s)) return undefined;
   let k = (3 - s + Math.sqrt((s - 3) ** 2 + 24 * s)) / (12 * s);
   for (let i = 0; i < MAX_STEPS; i++) {
     const step = (Math.log(k) - digamma(k) - s) / (1 / k - trigamma(k));

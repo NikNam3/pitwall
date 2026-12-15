@@ -133,6 +133,12 @@ export type Calculator = QuickCalculator<unknown> | IncrementalCalculator<unknow
  * demand whether it is needed. `prepare` extracts a structured-cloneable input from the view; the module at `module`
  * exports `run(input, rng)` and runs in a worker thread. `Out` is what `run` resolves to.
  */
+/** A job's trigger calculator id: `job:<id>` (C51); the one place it is spelled. */
+export const jobCalculatorId = (jobId: string): CalculatorId => `job:${jobId}`;
+
+/** Whether `id` is a job's trigger calculator (C30: every job is re-triggered on a rewind). */
+export const isJobTrigger = (id: CalculatorId): boolean => id.startsWith('job:');
+
 export type Job<In, Out> = {
   kind: 'job';
   id: CalculatorId;

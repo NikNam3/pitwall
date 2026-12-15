@@ -261,7 +261,7 @@ describe('the catalogue as generated (R61, R68, R74; review K1, K9, N2, N3)', ()
 
   it('every per-setting entry has its six settings and its raceLengthBetween on its population(s); kind 1 only, each setting its own τs', () => {
     const perSetting = DECLARED.filter((e) => isPerRaceLength(e));
-    expect(perSetting.map((e) => e.key)).toEqual(expect.arrayContaining(['tyre-pace.lossPerPct', 'fuel.base', 'fuel.sc', 'track-evolution.evolution', 'race-hazard.sc', 'incident-rates.retirement', 'driver-pace.raceMode']));
+    expect(perSetting.map((e) => e.key)).toEqual(expect.arrayContaining(['tyre-pace.lossScale', 'fuel.base', 'fuel.sc', 'track-evolution.evolution', 'race-hazard.sc', 'incident-rates.retirement', 'driver-pace.raceMode']));
     for (const e of perSetting) {
       expect([...holdersOf(ALL.get(`${e.key}.raceLengthBetween`))].sort(), `${e.key}.raceLengthBetween`).toEqual([...populationsOf(e)].sort());
       for (const rl of RACE_LENGTHS) {

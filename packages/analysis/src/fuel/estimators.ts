@@ -52,7 +52,7 @@ import { isNeutralisedLap, LAP_CLASSES_CONFIG, neutralisedMsByKind, type LapClas
 import { entryOf } from '../shared/entries/index.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { fieldReferences, type LapResidual } from '../shared/field-reference/index.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 // the batch form (one pass per session); `dryLap` is one lap of it
 import { dryLaps } from '../shared/slices/dry.ts';
 import { membershipSourceOf } from '../shared/slices/membership.ts';
@@ -276,8 +276,11 @@ const positive = (read: ReadValue, profile: ProfileId, key: EntryKey): number | 
 // ---------------------------------------------------------------------------------------------------------------------
 // The estimators' own observations of one session
 
-/** A session's own value of one entry for one profile (in the entry's unit, review F2), its spread, the refs it moves with. */
-type Own = { value: number; variance: number; df: number; sensitivities: Record<ValueRef, number>; reads: readonly ValueRef[] };
+/**
+ * A session's own value of one entry for one profile (in the entry's unit, review F2), its spread, the refs it moves
+ * with (`moves`: `observe` takes its sensitivity to each, a §8.1 secant) and every ref it read.
+ */
+type Own = { value: number; variance: number; df: number; moves: readonly ValueRef[]; reads: readonly ValueRef[] };
 
 /** Which roles a session's observation concerns: a learning stage (the cut) or a run (`all`: every car's laps, the track values' included, E14 round 1 Q2 b; the reference every car's, R46). */
 type Mode = { stage: Role | 'all' };
@@ -289,9 +292,12 @@ const inStage = (role: Role, mode: Mode): boolean => mode.stage === 'all' || mod
 
 /**
  * One driver role's laps netted on the log scale, `y = x − g` with `g` the logs of the learned values the laps are net
- * of; `dg` its derivative in each of them (the refs it moves with).
+ * of; `moves` the refs of those values.
  */
-type Netted = { sums: DriverSums; g: number; dg: Readonly<Record<ValueRef, number>> };
+type Netted = { sums: DriverSums; g: number; moves: readonly ValueRef[] };
+
+/** The refs netted laps move with, each once. */
+const movesOf = (xs: readonly Netted[]): ValueRef[] => [...new Set(xs.flatMap((x) => x.moves))];
 
 /**
  * A track's green laps of the mode's roles (in learning AI-driven laps only: the cut, R44, R60; in a run every car's,
@@ -303,7 +309,7 @@ const trackLaps = (s: SessionFuel, mode: Mode, read: ReadValue): Netted[] => {
     if (!inStage(sums.role, mode)) continue;
     const f = positive(read, sums.driver, BURN_FACTOR);
     if (f === undefined) continue;
-    out.push({ sums, g: Math.log(f), dg: { [refOf(sums.driver, BURN_FACTOR)]: 1 / f } });
+    out.push({ sums, g: Math.log(f), moves: [refOf(sums.driver, BURN_FACTOR)] });
   }
   return out;
 };
@@ -319,41 +325,35 @@ const meanOf = (xs: readonly Netted[]): { n: number; mean: number } => {
   return { n, mean: n === 0 ? 0 : sum / n };
 };
 
-/** A burn's observation from netted laps (logs): exp of their mean ± its learned scatter σ / √n (Q1 A), none without that scatter; its sensitivities (math §8.1): d ȳ = −Σ n_d dg_d / n. */
+/** A burn's observation from netted laps (logs): exp of their mean ± its learned scatter σ / √n (Q1 A), none without that scatter. */
 const burnOwn = (xs: readonly Netted[], noiseOf: () => { x: number; df: number } | null, noiseRef: ValueRef): Own | null => {
   const { n, mean } = meanOf(xs);
   if (n === 0) return null;
   const noise = noiseOf();
   if (noise === null) return null;
   const value = Math.exp(mean);
-  const sensitivities: Record<ValueRef, number> = {};
-  for (const { sums, dg } of xs) for (const [r, d] of Object.entries(dg) as [ValueRef, number][]) sensitivities[r] = (sensitivities[r] ?? 0) - (value * sums.n * d) / n;
-  return { value, variance: (value * value * noise.x * noise.x) / n, df: noise.df, sensitivities, reads: [noiseRef, ...(Object.keys(sensitivities) as ValueRef[])] };
+  const moves = movesOf(xs);
+  return { value, variance: (value * value * noise.x * noise.x) / n, df: noise.df, moves, reads: [noiseRef, ...moves] };
 };
 
 /**
  * A scatter's observation from netted laps (logs): the sample sd around their own mean (n − 1 degrees of freedom) ± its
  * sampling spread sd / √(2 df); none with fewer than two laps or no spread. Per driver role, `k = c − g − ȳ` and
- * `SS_d = s2 + 2 k s1 + n k²`; the sensitivities to the refs that net the laps: d sd = d SS / (2 df sd),
- * d SS = −2 Σ_d (s1 + n k) dg_d (ȳ's own derivative drops out: Σ (y − ȳ) = 0).
+ * `SS_d = s2 + 2 k s1 + n k²`.
  */
 const scatterOwn = (xs: readonly Netted[]): Own | null => {
   const { n, mean } = meanOf(xs);
   if (n < 2) return null;
   let ss = 0;
-  const dss: Record<ValueRef, number> = {};
-  for (const { sums, g, dg } of xs) {
+  for (const { sums, g } of xs) {
     const k = sums.c - g - mean;
     ss += sums.s2 + 2 * k * sums.s1 + sums.n * k * k;
-    const around = sums.s1 + sums.n * k;
-    for (const [ref, d] of Object.entries(dg) as [ValueRef, number][]) dss[ref] = (dss[ref] ?? 0) - 2 * around * d;
   }
   const df = n - 1;
   const sd = Math.sqrt(Math.max(0, ss) / df);
   if (!(sd > 0)) return null;
-  const sensitivities: Record<ValueRef, number> = {};
-  for (const [ref, d] of Object.entries(dss) as [ValueRef, number][]) sensitivities[ref] = d / (2 * df * sd);
-  return { value: sd, variance: (sd * sd) / (2 * df), df, sensitivities, reads: Object.keys(sensitivities) as ValueRef[] };
+  const moves = movesOf(xs);
+  return { value: sd, variance: (sd * sd) / (2 * df), df, moves, reads: moves };
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -443,67 +443,43 @@ const fitMix = (d: MixData): { k: number; at: AtFit[] } | null => {
   return at.every((x) => x.r > 0 && Number.isFinite(x.e)) ? { k: Math.exp(u), at } : null;
 };
 
+/** The refs a mixture's observation moves with: the track's base, each driver's factor, the other factor where read. */
+const mixMoves = (d: MixData): ValueRef[] => [
+  refOf(d.track, BASE),
+  ...new Set(d.laps.map((l) => refOf(l.driver, BURN_FACTOR))),
+  ...(d.kOther === null ? [] : [refOf(d.track, d.otherKey)]),
+];
+
 /**
  * `fuel.sc-burn`, `fuel.vsc-burn`: the session's fitted factor `k` ± its learned scatter σ through the mixture's
  * derivative, Var(log k) = σ² / Σ J_i² (J_i = s_i k / r_i; σ² / n when every lap is wholly under it; E14 round 2 Q3 a).
- * Its sensitivities (math §8.1), exact by the implicit function of the fit's normal equation F(u) = Σ J_i e_i = 0:
- * dF/du = Σ (J_i (1 − J_i) e_i − J_i²); dF/d b = −Σ J_i / b; dF/d f_d = −Σ_{i of d} J_i / f_d;
- * dF/d k_other = −Σ J_i t_i (1 + e_i) / r_i; dk/dθ = −k (dF/dθ) / (dF/du).
  */
 const mixBurnOwn = (d: MixData, noise: { x: number; df: number }, noiseRef: ValueRef): Own | null => {
   const fit = fitMix(d);
   if (fit === null) return null;
   const { k, at } = fit;
-  let dFdu = 0;
   let jj = 0;
-  let dFdb = 0;
-  let dFdko = 0;
-  const dFdf = new Map<ProfileId, number>();
-  d.laps.forEach((l, i) => {
-    const { r, J, e } = at[i] as AtFit;
-    dFdu += J * (1 - J) * e - J * J;
-    jj += J * J;
-    dFdb -= J / d.b;
-    dFdf.set(l.driver, (dFdf.get(l.driver) ?? 0) - J / l.f);
-    dFdko -= (J * l.t * (1 + e)) / r;
-  });
-  if (!(jj > 0) || dFdu === 0) return null;
-  const dk = (dF: number): number => (-k * dF) / dFdu;
-  const sensitivities: Record<ValueRef, number> = { [refOf(d.track, BASE)]: dk(dFdb) };
-  for (const [driver, v] of dFdf) sensitivities[refOf(driver, BURN_FACTOR)] = dk(v);
-  if (d.kOther !== null) sensitivities[refOf(d.track, d.otherKey)] = dk(dFdko);
-  return { value: k, variance: (k * k * noise.x * noise.x) / jj, df: noise.df, sensitivities, reads: [noiseRef, ...(Object.keys(sensitivities) as ValueRef[])] };
+  for (const { J } of at) jj += J * J;
+  if (!(jj > 0)) return null;
+  const moves = mixMoves(d);
+  return { value: k, variance: (k * k * noise.x * noise.x) / jj, df: noise.df, moves, reads: [noiseRef, ...moves] };
 };
 
 /**
  * `fuel.sc-noise`, `fuel.vsc-noise`: the laps' scatter around the mixture at the session's own fitted k (E14 round 2
- * Q1 a), sd = √(Σ e_i² / (n − 1)) ± sd / √(2 (n − 1)); none with fewer than two laps or no spread. Its sensitivities by
- * the envelope of the fit (∂SS/∂u = 0): dSS/d b = −2 Σ e_i / b; dSS/d f_d = −2 Σ_{i of d} e_i / f_d;
- * dSS/d k_other = −2 Σ e_i t_i / r_i; d sd = dSS / (2 (n − 1) sd).
+ * Q1 a), sd = √(Σ e_i² / (n − 1)) ± sd / √(2 (n − 1)); none with fewer than two laps or no spread.
  */
 const mixScatterOwn = (d: MixData): Own | null => {
   if (d.laps.length < 2) return null;
   const fit = fitMix(d);
   if (fit === null) return null;
   let ss = 0;
-  let dSSdb = 0;
-  let dSSdko = 0;
-  const dSSdf = new Map<ProfileId, number>();
-  d.laps.forEach((l, i) => {
-    const { r, e } = fit.at[i] as AtFit;
-    ss += e * e;
-    dSSdb -= (2 * e) / d.b;
-    dSSdf.set(l.driver, (dSSdf.get(l.driver) ?? 0) - (2 * e) / l.f);
-    dSSdko -= (2 * e * l.t) / r;
-  });
+  for (const { e } of fit.at) ss += e * e;
   const df = d.laps.length - 1;
   const sd = Math.sqrt(ss / df);
   if (!(sd > 0)) return null;
-  const dsd = (dSS: number): number => dSS / (2 * df * sd);
-  const sensitivities: Record<ValueRef, number> = { [refOf(d.track, BASE)]: dsd(dSSdb) };
-  for (const [driver, v] of dSSdf) sensitivities[refOf(driver, BURN_FACTOR)] = dsd(v);
-  if (d.kOther !== null) sensitivities[refOf(d.track, d.otherKey)] = dsd(dSSdko);
-  return { value: sd, variance: (sd * sd) / (2 * df), df, sensitivities, reads: Object.keys(sensitivities) as ValueRef[] };
+  const moves = mixMoves(d);
+  return { value: sd, variance: (sd * sd) / (2 * df), df, moves, reads: moves };
 };
 
 /** A track estimator's observation (one profile: the session's track). */
@@ -545,7 +521,7 @@ const digamma = (x: number): number => {
  * (ψ(df/2) − log(df/2)) / 2), `v` ≈ 1 / (2 df), `n` its laps; none with fewer than two laps or no spread.
  */
 const roleLogScatter = (sums: DriverSums): { y: number; v: number; df: number; n: number } | null => {
-  const o = scatterOwn([{ sums, g: 0, dg: {} }]);
+  const o = scatterOwn([{ sums, g: 0, moves: [] }]);
   if (o === null) return null;
   const half = o.df / 2;
   return { y: Math.log(o.value) + 0.5 * (Math.log(half) - digamma(half)), v: 1 / (2 * o.df), df: o.df, n: sums.n };
@@ -573,7 +549,7 @@ const fieldScatter: OwnOf = (s) => {
   }
   if (n === 0) return out;
   const value = Math.exp(sy / n);
-  out.set(s.track, { value, variance: (value * value * sv) / (n * n), df, sensitivities: {}, reads: [] });
+  out.set(s.track, { value, variance: (value * value * sv) / (n * n), df, moves: [], reads: [] });
   return out;
 };
 
@@ -592,7 +568,7 @@ const driverNoiseOwn: OwnOf = (s, mode, read) => {
     const r = roleLogScatter(sums);
     if (r === null) continue;
     const value = Math.exp(r.y) / field;
-    out.set(sums.driver, { value, variance: value * value * r.v, df: r.df, sensitivities: { [fieldRef]: -value / field }, reads: [fieldRef] });
+    out.set(sums.driver, { value, variance: value * value * r.v, df: r.df, moves: [fieldRef], reads: [fieldRef] });
   }
   return out;
 };
@@ -664,7 +640,7 @@ const burnFactorOwn: OwnOf = (s, mode, read, field, ctx) => {
     const dfs = [read(s.track, FIELD_BURN_NOISE)?.df ?? 0, read(driver, DRIVER_BURN_NOISE)?.df ?? 0];
     const value = Math.exp(sum / n);
     const logVar = (noise.value * noise.value) / n + fieldVar / n;
-    out.set(driver, { value, variance: value * value * logVar, df: Math.min(...dfs), sensitivities: {}, reads: Object.keys(noise.sensitivities) as ValueRef[] });
+    out.set(driver, { value, variance: value * value * logVar, df: Math.min(...dfs), moves: [], reads: Object.keys(noise.sensitivities) as ValueRef[] });
   }
   return out;
 };
@@ -1037,7 +1013,8 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
     // the sensitivities (math §8.1, R18): the one helper's secants over the read's own spread within its range; a zero
     // point (exact) has none
     const sensitivities: Record<ValueRef, number> = {};
-    if (zero === undefined) sensitivities[popRef] = secantOf((by) => pulled(o, population.value + by).value, population.value, population.sd, key, p.value);
+    const scale = scaleOf(declarationOf(key), p.value);
+    if (zero === undefined) sensitivities[popRef] = secantOf((by) => pulled(o, population.value + by).value, population.value, population.sd, key, p.value, scale);
     let readVar = 0;
     for (const ref of [...d.reads].sort()) {
       const [profile, rk] = [ref.slice(0, ref.indexOf('|')), ref.slice(ref.indexOf('|') + 1)];
@@ -1050,7 +1027,7 @@ function estimateStage(spec: Spec, s: FuelStat, stage: Stage, prior: ReadValue, 
         if (again === undefined) return p.value;
         return pulled(ownValue(again.groups, tauPriors(tausOf(id)), nu), population.value).value;
       };
-      const sens = secantOf(at, x, rv.own, rk);
+      const sens = secantOf(at, x, rv.own, rk, p.value, scale);
       if (sens === 0) continue;
       sensitivities[ref] = sens;
       readVar += (sens * rv.total) ** 2;
@@ -1073,6 +1050,53 @@ const fieldFor = (stage: Stage, prior: ReadValue, out: ProfileValues): ReadValue
   const fixed: ProfileValues = { ...out };
   return (p, k) => fixed[p]?.[k] ?? prior(p, k);
 };
+
+/** `read` with `profile`'s value of `key` moved by `by` (a read value's secant point). */
+const movedRead =
+  (read: ReadValue, profile: ProfileId, key: EntryKey, by: number): ReadValue =>
+  (p, k, session) => {
+    const v = read(p, k, session);
+    if (p !== profile || k !== key || v === undefined || !v.value.known) return v;
+    return { ...v, value: known(v.value.value + by, v.value.at) };
+  };
+
+/**
+ * A run's observations of one session (`base`, `spec.own` in a run) with their sensitivities (math §8.1, R18): to each
+ * value an observation moves with (`moves`) the one helper's secant over that value's own spread within its range (C43),
+ * the session's observations again at the read's two points (one pass per point, shared by every observation moving
+ * with it). A secant one of whose points gives no observation of the profile is none; a zero one is left out.
+ */
+function observedSecants(spec: Spec, session: SessionFuel, read: ReadValue, ctx: EstimatorCtx, base: ReadonlyMap<ProfileId, Own>): Map<ProfileId, Record<ValueRef, number>> {
+  const out = new Map<ProfileId, Record<ValueRef, number>>();
+  const refs = new Set<ValueRef>();
+  for (const own of base.values()) for (const r of own.moves) refs.add(r);
+  for (const r of [...refs].sort()) {
+    const at = r.indexOf('|');
+    const [rp, rk] = [r.slice(0, at), r.slice(at + 1)];
+    const rv = read(rp, rk);
+    const x = numberOf(rv);
+    if (rv === undefined || x === undefined) continue;
+    const passes = new Map<number, ReadonlyMap<ProfileId, Own>>();
+    const valueAt = (by: number, profile: ProfileId): number => {
+      let pass = passes.get(by);
+      if (pass === undefined) {
+        const moved = movedRead(read, rp, rk, by);
+        pass = spec.own(session, { stage: 'all' }, moved, moved, ctx);
+        passes.set(by, pass);
+      }
+      return pass.get(profile)?.value ?? Number.NaN;
+    };
+    for (const [profile, own] of base) {
+      if (!own.moves.includes(r)) continue;
+      const d = secantOf((by) => valueAt(by, profile), x, rv.own, rk, own.value, scaleOf(declarationOf(spec.key), own.value));
+      if (d === 0 || !Number.isFinite(d)) continue;
+      const sens = out.get(profile) ?? {};
+      sens[r] = d;
+      out.set(profile, sens);
+    }
+  }
+  return out;
+}
 
 /** The estimator of `spec` (C62a): parents per entry-keys §3; every population a root on its declared default. */
 function fuelEstimator(spec: Spec): Estimator<FuelStat> {
@@ -1115,8 +1139,10 @@ function fuelEstimator(spec: Spec): Estimator<FuelStat> {
     observe: (s, read, ctx) => {
       const values: Record<ValueRef, Observation> = {};
       for (const session of s) {
-        for (const [profile, own] of spec.own(session, { stage: 'all' }, read, read, ctx)) {
-          values[refOf(profile, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: own.sensitivities };
+        const base = spec.own(session, { stage: 'all' }, read, read, ctx);
+        const secants = observedSecants(spec, session, read, ctx, base);
+        for (const [profile, own] of base) {
+          values[refOf(profile, key)] = { kind: 'normal', value: own.value, variance: own.variance, df: own.df, sensitivities: secants.get(profile) ?? {} };
         }
       }
       return { values, blocks: [] };

@@ -2,18 +2,22 @@
 // every term that does not depend on the current wear (per car the compound terms, the fresh sets, the type deltas,
 // the fitted set's life span, our cars' used sets), on `onChange: ['laps']` plus 1 Hz; `tyre-model` keeps its per-frame
 // cadence and its output type, reads the fit, and builds each car's output by structural sharing: the fit's objects as
-// they are, new objects only for what depends on the wear and the carcass now (the fitted compound's heat-dependent
-// rates and what follows from them, `fittedLapsToLimit`).
+// they are, new objects only for what depends on the wear now (the fitted compound's loss per % at the wear now and
+// what follows from it, `fittedLapsToLimit`; simulator switch Task G: the rates and the fresh offset are the race
+// model's, the shares come from the laps, so neither depends on the wear now).
 //
 // "Today's output" is `tyre-model` on a view without the fit's output (its own computation, as the as-of form runs it).
-import { carId, NOISE_COMPOUNDS, unknown, type CarId, type TyreModelOutput } from '@pitwall/domain';
+// Every frame runs on the empty run snapshot (R92) with a curved loss curve planted on the medium, so the loss per % at
+// the wear now moves between the two frames.
+import { carId, NOISE_COMPOUNDS, unknown, type CarId, type ProfileId, type TyreModelOutput } from '@pitwall/domain';
 import type { EngineView } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { carState, realismHidden } from '../../../../test-support/builders/index.ts';
 import { input, quick, sched } from '../../../engine/test/support/scheduler.ts';
+import { modelReads } from '../../src/shared/model-values/index.ts';
 import { TYRE_MODEL, TYRE_MODEL_FIT, tyreModelCalculator, tyreModelFitCalculator } from '../../src/tyre-model/index.ts';
 import { guardedQuick } from '../situated.ts';
-import { ACTUAL, carOf, gainLaps, liveSets, modelView, tyreSet, type ModelCar } from './support.ts';
+import { ACTUAL, carOf, gainLaps, liveSets, modelView, rolesOfModel, tyreSet, withModelValues, type ModelCar, type Planted } from './support.ts';
 
 const model = guardedQuick(tyreModelCalculator);
 const fit = guardedQuick(tyreModelFitCalculator);
@@ -41,8 +45,8 @@ const SETS = {
 const LAPS = [...gainLaps([2, 2, 2, 2, 2], { compound: 'inter', carcassMeanC: 70 }), ...gainLaps([2, 2, 2, 2, 2], { car: 1, carcassMeanC: 70 })];
 
 /**
- * One frame of the scenario: car 0 (the player, a human) on inters whose carcass is `carcassC` now (the heat term), car 1
- * an AI on mediums with a measured rate, car 2 an AI on a fresh hard, car 3 a rival under realism, car 4 without sets
+ * One frame of the scenario: car 0 (the player, a human) on inters whose carcass is `carcassC` now, car 1 an AI on
+ * mediums with five worn laps, car 2 an AI on a fresh hard, car 3 a rival under realism, car 4 without sets
  * received; every car's live wear `wearPct`. Two frames differ only in the wear and the carcass now: no lap, no set change.
  */
 function frame(wearPct: number, carcassC: number): EngineView {
@@ -53,11 +57,18 @@ function frame(wearPct: number, carcassC: number): EngineView {
     realismHidden(carState({ id: carId(3), tyres: { actualCompound: ACTUAL.medium, visualCompound: 'medium', age: 4 } })),
     { id: 4, compound: 'medium', wearPct, sets: unknown('notReceived') },
   ];
-  return modelView(cars, { laps: LAPS, sessionTime: 5 * 90_000 + 30_000 });
+  const view = modelView(cars, { laps: LAPS, sessionTime: 5 * 90_000 + 30_000 });
+  return withModelValues(view, curvedMedium(view));
 }
 
+/** The medium's loss curve (ms at 3, 6, 9, 12, 15, 20, 30 %), planted: its slope changes at 12 %, between the two frames' wear. */
+const curvedMedium = (view: EngineView): Planted[] => {
+  const medium = rolesOfModel(view).tyres.medium as ProfileId;
+  return ([[3, 90], [6, 200], [9, 350], [12, 560], [15, 800], [20, 1_250], [30, 2_400]] as const).map(([k, ms]): Planted => [medium, `tyre-pace.lossCurve.${k}`, ms]);
+};
+
 const A = (): EngineView => frame(10, 90);
-const B = (): EngineView => frame(10.4, 95);
+const B = (): EngineView => frame(13, 95);
 
 describe('tyre-model-fit: the unit (ruling R53)', () => {
   it('is the quick calculator `tyre-model-fit`, apart from tyre-model, on a laps change and at 1 Hz', () => {
@@ -65,10 +76,9 @@ describe('tyre-model-fit: the unit (ruling R53)', () => {
     expect(tyreModelFitCalculator.id).toBe(TYRE_MODEL_FIT);
     expect(tyreModelFitCalculator.kind).toBe('quick');
     expect(tyreModelFitCalculator.cadence).toEqual({ onChange: ['laps'], hz: 1 });
-    // what the terms are computed from: the sets (live state), the laps, the two upstream calculators
-    expect(tyreModelFitCalculator.reads).toEqual(expect.arrayContaining(['tyres', 'laps', 'stints', 'drivers']));
-    expect(tyreModelFitCalculator.reads).toContainEqual({ calculator: 'degradation' });
-    expect(tyreModelFitCalculator.reads).toContainEqual({ calculator: 'track-wetness' });
+    // what the terms are computed from: the sets (live state), the laps, the race model's values (review B3)
+    expect(tyreModelFitCalculator.reads).toEqual(expect.arrayContaining(['tyres', 'laps']));
+    expect(tyreModelFitCalculator.reads).toEqual(expect.arrayContaining(modelReads));
   });
 
   it('tyre-model keeps its per-frame cadence and reads the fit', () => {
@@ -127,9 +137,9 @@ describe('tyre-model on the fit`s output', () => {
     const later = B();
     const out = model.compute(withFit(later, f));
     expect(out).toEqual(model.compute(later));
-    // the wear and the carcass now moved what depends on them: the human's inter rates (heat), the fitted set's laps
+    // the wear now moved what depends on it: the fitted medium's loss per % (the curve's slope past 12 %), the fitted set's laps
     const earlier = model.compute(withFit(A(), f));
-    expect(carOf(out, 0).compounds.inter.wearRatePct.fl).not.toEqual(carOf(earlier, 0).compounds.inter.wearRatePct.fl);
+    expect(carOf(out, 1).compounds.medium.lossMsPerPct).not.toEqual(carOf(earlier, 1).compounds.medium.lossMsPerPct);
     expect(carOf(out, 1).fittedLapsToLimit).not.toEqual(carOf(earlier, 1).fittedLapsToLimit);
   });
 
@@ -149,10 +159,9 @@ describe('tyre-model on the fit`s output', () => {
       // a compound the car is not on depends on no wear or carcass now: the fit's object as it is
       for (const c of NOISE_COMPOUNDS.filter((c) => c !== 'inter')) expect(carOf(out, 0).compounds[c], `car 0 ${c}`).toBe(f[carId(0)]!.compounds[c]);
       for (const c of NOISE_COMPOUNDS.filter((c) => c !== 'hard')) expect(carOf(out, 2).compounds[c], `car 2 ${c}`).toBe(f[carId(2)]!.compounds[c]);
-      // an AI car's fitted compound has no heat term (research 20 §1): shared whole
-      expect(carOf(out, 1).compounds.medium, 'car 1 medium').toBe(f[carId(1)]!.compounds.medium);
-      // the human's fitted compound: a new object, but its fresh offset (no wear in it) is the fit's
-      expect(carOf(out, 0).compounds.inter.freshOffsetMs).toBe(f[carId(0)]!.compounds.inter.freshOffsetMs);
+      // the fitted compound's rates and fresh offset hold no wear now: the fit's, as they are
+      expect(carOf(out, 1).compounds.medium.wearRatePct, 'car 1 medium rates').toBe(f[carId(1)]!.compounds.medium.wearRatePct);
+      expect(carOf(out, 1).compounds.medium.freshOffsetMs, 'car 1 medium fresh offset').toBe(f[carId(1)]!.compounds.medium.freshOffsetMs);
     }
     // and so across the two frames
     expect(carOf(second, 2).compounds.medium).toBe(carOf(first, 2).compounds.medium);

@@ -3,10 +3,14 @@
 // a race, `next` in planning), at the race's setting; `modelValuesOf` reads them back over plain data; `drawnModelValues`
 // lays one race's draw over them; `rolesOf` names the profile of every role. Hand-built refined outputs (planted values).
 import { known, unknown, type EntryKey, type Known, type ModelRoles, type PointValues, type ProfileId, type ProfileValue, type RaceLength, type ValueRef } from '@pitwall/domain';
-import { asOfNow, type EngineView, type ProfileValues } from '@pitwall/engine/readers';
+import { asOfNow, type Dependency, type EngineView, type ProfileValues } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
+import { UndeclaredReadError } from '../../../../engine/test/support/guarded-input.ts';
+import { guardedView } from '../../../../engine/test/support/scheduler.ts';
+import { DRIVER_PACE_ESTIMATORS } from '../../../src/driver-pace/estimators.ts';
 import { drawnModelValues, MODEL_ESTIMATORS, modelReads, modelValuesOf, pointValuesOf, rolesOf, type ModelValues } from '../../../src/shared/model-values/index.ts';
 import { refinedId, type LiveOutput } from '../../../src/shared/refine/index.ts';
+import { TYRE_PACE_ESTIMATORS } from '../../../src/tyre-pace/estimators.ts';
 import { association, learned, openDriverSpan, refineView } from '../refine/support.ts';
 
 /** A planted value of `live` and its `next` (the next session's). */
@@ -30,6 +34,9 @@ const PLANTED: Planted = {
 };
 
 const rootOf = (key: EntryKey): EntryKey => key.split('#')[0] as EntryKey;
+
+/** Some of the model's estimators (two units'), whose refined outputs a caller of `pointValuesOf` may name alone (C41). */
+const SOME = [...DRIVER_PACE_ESTIMATORS, ...TYRE_PACE_ESTIMATORS];
 
 /** The planted values of `which` as profile values, keeping only the keys `keep` accepts. */
 const valuesOf = (which: 'live' | 'next', keep: (key: EntryKey) => boolean): ProfileValues => {
@@ -135,6 +142,29 @@ describe('pointValuesOf: the refined values the builder reads (simulator switch 
     const copy = structuredClone(points);
     expect(copy).toEqual(points);
     expect(read(modelValuesOf(copy), 'driver:ai:5', 'driver-pace.raceMode', 'short')).toBe(0.004);
+  });
+
+  it("with estimators: only their refined outputs are read (C41), through a guarded view declaring them and the decisions", () => {
+    const reads: Dependency[] = [...SOME.map((e) => ({ calculator: refinedId(e.id) })), 'decisions'];
+    const guarded = asOfNow(guardedView(viewOf('short'), reads, { unit: 'model-values' }));
+    for (const target of ['live', 'next'] as const) {
+      const p = pointValuesOf(guarded, ROLES('short'), target, SOME);
+      expect(p.known, target).toBe(true);
+    }
+    // without them every model estimator's refined output is read: the guard refuses the undeclared ones
+    expect(() => pointValuesOf(guarded, ROLES('short'), 'live')).toThrow(UndeclaredReadError);
+  });
+
+  it('with estimators: their keys hold the values they hold without, and no other estimator\'s key is read', () => {
+    const own = new Set(SOME.flatMap((e) => e.entries));
+    for (const target of ['live', 'next'] as const) {
+      const all = pointsOf('short', target);
+      const theirs = Object.fromEntries(Object.entries(all).filter(([ref]) => own.has(rootOf(ref.slice(ref.indexOf('|') + 1)))));
+      expect(Object.keys(theirs).length, target).toBeGreaterThan(0);
+      const p = pointValuesOf(asOfNow(viewOf('short')), ROLES('short'), target, SOME);
+      if (!p.known) throw new Error(`pointValuesOf unknown: ${p.reason}`);
+      expect(p.value, target).toEqual(theirs);
+    }
   });
 
   it('modelReads declares every model estimator\'s refined output, the decisions, the session and the car-driver spans (C41)', () => {

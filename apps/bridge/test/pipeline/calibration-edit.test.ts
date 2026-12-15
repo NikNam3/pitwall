@@ -28,6 +28,7 @@ import { openDatabase } from '../../src/storage/db.ts';
 import { fakeCalibration, type FakeSet, type PipelineCalibration } from '../helpers/fake-calibration.ts';
 import { HookedSource } from '../helpers/hooked-source.ts';
 import { ManualSource } from '../helpers/manual-source.ts';
+import { withTheirReadsFeatures } from '../helpers/their-reads.ts';
 import { segmentPath } from '../fixtures/replay.ts';
 
 /** `topicStreamHash`'s feed: `feed.status` names the feed, so a live run hashed against a replay runs on it too. */
@@ -141,7 +142,7 @@ async function run(path: string, o: RunOptions = {}): Promise<Run> {
     feedId: F,
     source,
     hub,
-    features: [degradation, probe.feature],
+    features: withTheirReadsFeatures([degradation, probe.feature]),
     log,
     ...(o.calibration && ({ calibration: o.calibration } satisfies Partial<FeedPipelineOptions>)),
     ...(o.recorded && ({ recorded: o.recorded } satisfies Partial<FeedPipelineOptions>)),
@@ -221,7 +222,7 @@ describe('an edit of the set in use commits a decision (C62a, C76)', () => {
     expect(replay.seen[switchOf(replay.seen)]?.at).toBe(live.seen[switchOf(live.seen)]?.at);
     expect(replay.seen).toEqual(live.seen);
     // and the whole topic stream equals the live one
-    expect(await topicStreamHash(live.file!, { features: [degradation] })).toBe(live.hash);
+    expect(await topicStreamHash(live.file!, { features: withTheirReadsFeatures([degradation]) })).toBe(live.hash);
   }, 60_000);
 });
 

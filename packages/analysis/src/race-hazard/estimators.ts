@@ -16,7 +16,7 @@ import { ALL_ENTRIES, entryOf } from '../shared/entries/index.ts';
 import { noDataTauValue, profileTaus, robust, storedTau, tauPosterior, tauValue, tShrink, tUpdate, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
 import { dropTail } from '../shared/estimation/matrix.ts';
 import { logStudent } from '../shared/estimation/quadrature.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import { levelState, moments, nestedLaplace, thetaLogLik, type LevelObs, type LevelRounds, type LevelState } from './levels.ts';
 import { RACE_HAZARD_PACE_ESTIMATORS } from './pace.ts';
 import { racePeriods } from './periods.ts';
@@ -122,7 +122,7 @@ const noDataValue = (parent: ProfileValue, between: number, key: EntryKey, ctx: 
 export const pulled = (pull: (parent: number) => { value: number; sd: number }, parent: ProfileValue, key: EntryKey, ctx: EstimatorCtx, sessions: readonly SessionRef[]): ProfileValue => {
   const p = numberOf(parent) as number;
   const at = pull(p);
-  const sens = secantOf((by) => pull(p + by).value, p, parent.own, key, at.value);
+  const sens = secantOf((by) => pull(p + by).value, p, parent.own, key, at.value, scaleOf(declarationOf(key), at.value));
   return learned(at.value, Math.hypot(at.sd, sens * parent.total), at.sd, { ctx, sessions, sensitivities: { [refOf(POPULATION, key)]: sens } });
 };
 
@@ -355,19 +355,11 @@ const HUBER_K = 1.345;
 
 /**
  * A session's durations' robust centre (Huber at the read scatter's scale, Q4 A; R62) and its variance (one period's
- * scatter over n_eff), in laps, with the centre's derivative in the scale: at the centre the clipped periods each pull
- * by ± k · scale, so ∂centre / ∂scale = k (n_above − n_below) / n_inside.
+ * scatter over n_eff), in laps.
  */
-const centreOf = (durations: readonly number[], scale: number): { value: number; variance: number; n: number; dScale: number } => {
+const centreOf = (durations: readonly number[], scale: number): { value: number; variance: number; n: number } => {
   const r = robust.estimate(robust.of(durations), { mean: 0, sd: Number.POSITIVE_INFINITY }, scale, HUBER_K);
-  const c = HUBER_K * scale;
-  let inside = 0;
-  let sign = 0;
-  for (const x of durations) {
-    if (Math.abs(x - r.centre) <= c) inside++;
-    else sign += x > r.centre ? 1 : -1;
-  }
-  return { value: r.centre, variance: (scale * scale) / r.nEff, n: durations.length, dScale: inside === 0 ? 0 : (HUBER_K * sign) / inside };
+  return { value: r.centre, variance: (scale * scale) / r.nEff, n: durations.length };
 };
 
 /** A duration estimator of `key` from the periods of `kind`, its noise scale the scatter `noise` that estimator `noiseId` learns (Q4 A). */
@@ -376,7 +368,7 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC', noise:
   const k = keysOf(key, entries);
   const family = listFamily<DurationRecord>();
   const dataOf = (s: readonly DurationRecord[], profile: ProfileId): DurationRecord[] => s.filter((r) => r.profile === profile && r.durations.length > 0);
-  const scaleOf = (read: ReadValue, profile: ProfileId): number => readOr(read, profile, noise.key).value;
+  const scatterScaleOf = (read: ReadValue, profile: ProfileId): number => readOr(read, profile, noise.key).value;
 
   const estimate = (s: readonly DurationRecord[], prior: ReadValue, read: ReadValue, ctx: EstimatorCtx): ProfileValues => {
     const nu = ctx.hyper.nu;
@@ -390,7 +382,7 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC', noise:
     const tracks: (TrackData<null> & { recs: DurationRecord[]; scale: number })[] = profiles.flatMap((profile) => {
       const recs = dataOf(s, profile);
       if (recs.length === 0) return [];
-      const scale = scaleOf(read, profile);
+      const scale = scatterScaleOf(read, profile);
       return [{ profile, rounds: roundsAt(recs, scale), sessions: recs.map((r) => r.ref), data: null, recs, scale }];
     });
     const fit =
@@ -428,7 +420,8 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC', noise:
               const scatter = readOr(read, t.profile, noise.key);
               const scatterOwn = read(t.profile, noise.key)?.own ?? declaredOf(noise.key).spread;
               const at = (scale: number): number => tShrink(ownAt(t, scale), { mean: parent, tauBetween: tb }, nu).value;
-              const sens = secantOf((by) => at(t.scale + by), t.scale, scatterOwn, noise.key, numberOf(v));
+              const vHat = numberOf(v) as number;
+              const sens = secantOf((by) => at(t.scale + by), t.scale, scatterOwn, noise.key, vHat, scaleOf(declarationOf(key), vHat));
               values[t.profile] = { ...v, total: Math.hypot(v.total, sens * scatter.total), sensitivities: { ...v.sensitivities, [refOf(t.profile, noise.key)]: sens } };
             });
             return { population, between: tauOf(between, ctx, all), taus, values };
@@ -459,9 +452,13 @@ function durationEstimator(id: string, key: EntryKey, kind: 'SC' | 'VSC', noise:
       for (const profile of profilesIn(s)) {
         const durations = dataOf(s, profile).flatMap((r) => r.durations);
         if (durations.length === 0) continue;
-        const c = centreOf(durations, scaleOf(read, profile));
-        // in the entry's unit (review F2); the centre's sensitivity to the read scatter (math §8.1)
-        values[refOf(profile, key)] = { kind: 'normal', value: c.value, variance: c.variance, df: c.n, sensitivities: { [refOf(profile, noise.key)]: c.dScale } };
+        const scale = scatterScaleOf(read, profile);
+        const c = centreOf(durations, scale);
+        // in the entry's unit (review F2); the centre's sensitivity to the read scatter: the one helper's secant over the
+        // scatter's own spread within its range (math §8.1, R18; C43)
+        const scatterOwn = read(profile, noise.key)?.own ?? declaredOf(noise.key).spread;
+        const sens = secantOf((by) => centreOf(durations, scale + by).value, scale, scatterOwn, noise.key, c.value, scaleOf(declarationOf(key), c.value));
+        values[refOf(profile, key)] = { kind: 'normal', value: c.value, variance: c.variance, df: c.n, sensitivities: { [refOf(profile, noise.key)]: sens } };
       }
       return { values, blocks: [] };
     },

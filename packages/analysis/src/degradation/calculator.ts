@@ -12,16 +12,19 @@ import {
   type Ms,
   type PriorsSnapshot,
   type StintRecord,
+  type TyreSet,
   type VisualCompound,
 } from '@pitwall/domain';
-import { asOfNow, type AsOfView, type DeepReadonly, type EngineView, type QuickCalculator } from '@pitwall/engine/readers';
+import { asOfNow, type AsOfView, type DeepReadonly, type Dependency, type EngineView, type QuickCalculator } from '@pitwall/engine/readers';
 import { LAP_CLASSES_CONFIG } from '../lap-classes/index.ts';
 import { PER_LAP_RATE_CONFIG } from '../per-lap-rate/index.ts';
 import { CAR_STATUS_READS } from '../shared/car-status.ts';
 import { configOf } from '../shared/config-of.ts';
 import { lapsByCar } from '../shared/stint-laps.ts';
-import { bestFreshSet, gameSetNuMsPerLap } from '../shared/tyre-prior.ts';
+import { modelReads } from '../shared/model-values/index.ts';
+import { bestFreshSet, gameSetLossMsPerPct } from '../shared/tyre-prior.ts';
 import { TYRE_MODEL_CONFIG } from '../tyre-model/config.ts';
+import { setRateOf } from '../tyre-model/set-rate.ts';
 import { DEGRADATION_BEHAVIOUR, phaseRow, type DegradationEffect } from './behaviour.ts';
 import { DEGRADATION, DEGRADATION_CONFIG, type DegradationOutput, type LeaderStandIn, type StartPrior, type StintDegradation } from './index.ts';
 import type { FilterPrior } from './kalman.ts';
@@ -43,15 +46,16 @@ const NEWEST_LAP = 'newest lap';
 const lapsWord = (n: number | typeof NEWEST_LAP): string => (n === NEWEST_LAP ? n : `${n} ${n === 1 ? 'lap' : 'laps'}`);
 
 /** The source of a start from the game's tyre prior. */
-const GAME_PRIOR_SOURCE: EstimateSource = { kind: 'default', note: "the game's tyre sets: loss per % × k · 70 / usableLife (research 22)", sessionShare: 0, parts: 'game prior' };
+const GAME_PRIOR_SOURCE: EstimateSource = { kind: 'default', note: "the game's tyre sets: loss per % × the race model's mean wear rate (research 22, math §2.2)", sessionShare: 0, parts: 'game prior' };
 
 /**
- * `ν` of a stint from the game's tyre prior (SP4.3c Task 12, research 22 §1.6, §2): on the stint's newest lap whose
- * recorded sets give it, the game's ν of the fitted set against the fresh one of its compound the shared pick gives
- * (`bestFreshSet`, `gameSetNuMsPerLap`: the loss per % times the game's rate, with the AI's k, the limit and the loss
- * threshold of `tyre-model`'s config); none without such a lap (the config default then).
+ * `ν` of car `car`'s stint from the game's tyre prior (SP4.3c Task 12, research 22 §1.6, §2; simulator switch Task G
+ * ruling Q1 a): on the stint's newest lap whose recorded sets give it, the game's loss per % of the fitted set against
+ * the fresh one of its compound the shared pick gives (`bestFreshSet`, `gameSetLossMsPerPct`, the loss threshold of
+ * `tyre-model`'s config) times the race model's mean wear rate on that set (`rateOf`, `tyre-model`'s `setRateOf`: one
+ * owner, C43); none without such a lap or rate (the config default then).
  */
-function gameNuOf(view: Pick<AsOfView, 'config'>, laps: readonly Lap[]): number | undefined {
+function gameNuOf(view: Pick<AsOfView, 'config'>, laps: readonly Lap[], car: CarId, rateOf: (car: CarId, set: DeepReadonly<TyreSet>) => Known<number>): number | undefined {
   const c = configOf(TYRE_MODEL_CONFIG, view);
   for (let i = laps.length - 1; i >= 0; i--) {
     const sets = (laps[i] as Lap).tyreSets;
@@ -59,8 +63,10 @@ function gameNuOf(view: Pick<AsOfView, 'config'>, laps: readonly Lap[]): number 
     const fitted = sets.value.find((s) => s.fitted);
     if (fitted === undefined) continue;
     const fresh = bestFreshSet(sets.value, fitted.visualCompound);
-    const nu = fresh === undefined ? undefined : gameSetNuMsPerLap(fitted, fresh, c.aiWearFactor, c.limitPct, c.minWearForLossPct);
-    if (nu !== undefined) return nu;
+    const loss = fresh === undefined ? undefined : gameSetLossMsPerPct(fitted, fresh, c.minWearForLossPct);
+    if (loss === undefined) continue;
+    const rate = rateOf(car, fitted);
+    if (rate.known) return loss * rate.value;
   }
   return undefined;
 }
@@ -227,11 +233,13 @@ export function degradationAsOf(view: AsOfView): DegradationOutput {
         { isRace: false, ourCar: -1 as CarId, ourLaps: () => [], classes, rate, fallbackBurnKgPerLap: config.fallbackBurnKgPerLap },
   );
   const out: DegradationOutput['stints'] = {};
+  // the race model's mean rate on a set, its roles and values read once, at the first stint that needs them
+  const rateOf = setRateOf(view);
   for (const carId of rows.cars) {
     const effect: DegradationEffect = Object.assign({}, session, ...rows.car(carId));
     if (effect.inSession !== true) continue;
     const stints = stintsOf(lapsBy.get(carId) ?? [], recordsBy.get(carId) ?? []).map((s, i): StintDegradation & { start: Start } => {
-      const start = startOf(view, s.visual, gameNuOf(view, s.laps));
+      const start = startOf(view, s.visual, gameNuOf(view, s.laps, carId, rateOf));
       const fit = fitLaps(s.laps, fuelOf, start.prior, config, classes, rate);
       const pnn = fit.state.cov[1][1];
       const priorVar = start.prior.nuSdMs * start.prior.nuSdMs;
@@ -334,7 +342,8 @@ function withNewestLapPrior<S extends StintDegradation & { start: Start }>(stint
 export const degradationCalculator: QuickCalculator<DegradationOutput> = {
   id: DEGRADATION,
   kind: 'quick',
-  reads: ['laps', 'stints', 'pitStops', 'tyres', 'identity', 'decisions', CAR_STATUS_READS, 'spans:weekend-phase'],
+  // the race model's values (`modelReads`) for the game prior's mean wear rate (simulator switch Task G ruling Q1 a, C41)
+  reads: [...new Set<Dependency>(['laps', 'stints', 'pitStops', 'tyres', 'identity', 'decisions', CAR_STATUS_READS, 'spans:weekend-phase', ...modelReads])],
   cadence: 'frame',
   compute: (view: EngineView): DegradationOutput => degradationAsOf(asOfNow(view)),
 };

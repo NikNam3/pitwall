@@ -6,8 +6,9 @@
 //    `data.phase`, by the presentation table), else green;
 //  - every text line of a block is an element with class `line`, at most 15 cells wide (P 2 right, DRV 4 left, INT 7
 //    right, one cell gap, kit `fitCell`): the title `<condition> <loss><badge>` (wording `text.conditions`, the loss as
-//    seconds to one decimal, kit `formatSeconds(ms, 1)`, followed by the kit `SourceBadge`, which carries the source's
-//    hover), the header (`text.headers`: P DRV INT), then the order's rows: P the row's `position`, DRV the car code
+//    seconds to one decimal, kit `formatSeconds(ms, 1)`, followed by the source's mark `text.sourceMarkOf(source)`
+//    (simulator switch Task U: per lane-value resolution its own mark, a declared one marked; any other source the kit's
+//    mark), which carries the kit's source hover `sourceTitle(source)`), the header (`text.headers`: P DRV INT), then the order's rows: P the row's `position`, DRV the car code
 //    from cars.overview (kit `carCodeById`), INT the row's `intervalMs` (kit `formatGap`);
 //  - full shows every row of the order (three either side of the ghost), compact the two rows either side of it;
 //  - the ghost row is rendered through the kit `GhostRow` (faint, between two hairlines): our car's code, plain;
@@ -24,7 +25,8 @@ import type { Component } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import InPanel from '../../../test/kit/InPanel.svelte';
 import { fitCell } from '../../kit/grid/grid.ts';
-import { unknownMark, unknownReason } from '../../kit/text.ts';
+import type { EstimateSource } from '@pitwall/domain';
+import { sourceMark, unknownMark, unknownReason } from '../../kit/text.ts';
 import { sourceTitle } from '../../kit/values/source-badge.ts';
 import { role } from '../../theme/index.ts';
 // The gallery's cases and fit sizes come from fixtures.ts: only the gallery imports gallery.ts (C69).
@@ -88,6 +90,13 @@ const bold = (line: HTMLElement): boolean =>
 const row = (p: string, code: string, int: string): string =>
   [fitCell(p, 2, 'right'), fitCell(code, 4, 'left'), fitCell(int, 7, 'right')].join(' ').trim();
 const header = [fitCell(text.headers.p, 2, 'right'), fitCell(text.headers.drv, 4, 'left'), fitCell(text.headers.int, 7, 'right')].join(' ').trim();
+/** Each condition's loss mark (`text.sourceMarkOf` of its source): green learned, VSC declared, SC overridden. */
+const M = {
+  get green() { return text.sourceMarkOf(LOSSES.green.source); },
+  get vsc() { return text.sourceMarkOf(LOSSES.vsc.source); },
+  get sc() { return text.sourceMarkOf(LOSSES.sc.source); },
+};
+const calibration: EstimateSource = { kind: 'calibration', setName: 'league', sources: 3, sessionShare: 0, parts: 'calibration' };
 
 describe('the crossing order at its gallery cases', () => {
   it('the gallery has the cases the task names: green (first), a VSC and an SC out, unknown', () => {
@@ -126,7 +135,16 @@ describe('full (54×9): green running, the mockup', () => {
 
   it('titles each block with its condition, its loss and the loss\'s badge', () => {
     const c = show('green', 'full');
-    expect(['green', 'vsc', 'sc'].map((k) => lines(block(c, k))[0])).toEqual(['green 20.3', 'VSC 13.1ᶜ', 'SC 9.8ᵈ']);
+    expect(['green', 'vsc', 'sc'].map((k) => lines(block(c, k))[0])).toEqual([`green 20.3${M.green}`, `VSC 13.1${M.vsc}`, `SC 9.8${M.sc}`]);
+  });
+
+  it('marks a learned, a declared and an overridden loss apart; a declared one marked', () => {
+    expect(new Set([M.green, M.vsc, M.sc]).size).toBe(3);
+    expect(M.vsc).not.toBe('');
+  });
+
+  it("keeps the kit's mark for any other source", () => {
+    expect(text.sourceMarkOf(calibration)).toBe(sourceMark.calibration);
   });
 
   it('gives each title the badge\'s hover: the loss\'s source', () => {
@@ -138,7 +156,7 @@ describe('full (54×9): green running, the mockup', () => {
 
   it('shows the green order: the header, then three cars either side of the ghost', () => {
     expect(lines(block(show('green', 'full'), 'green'))).toEqual([
-      'green 20.3',
+      `green 20.3${M.green}`,
       header,
       row('9', 'GAS', '+3.684'),
       row('10', 'HAD', '+4.593'),
@@ -227,7 +245,7 @@ describe('compact (20×7)', () => {
     const c = show('green', 'compact');
     expect(blocks(c).map((b) => b.dataset['condition'])).toEqual(['green']);
     expect(lines(block(c, 'green'))).toEqual([
-      'green 20.3',
+      `green 20.3${M.green}`,
       header,
       row('10', 'HAD', '+4.593'),
       row('11', 'HUL', '+2.779'),
@@ -241,7 +259,7 @@ describe('compact (20×7)', () => {
     const c = show('vscOut', 'compact');
     expect(blocks(c).map((b) => b.dataset['condition'])).toEqual(['vsc']);
     expect(lines(block(c, 'vsc'))).toEqual([
-      'VSC 13.1ᶜ',
+      `VSC 13.1${M.vsc}`,
       header,
       row('8', 'LIN', '+4.079'),
       row('9', 'GAS', '+3.684'),

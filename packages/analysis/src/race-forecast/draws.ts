@@ -66,9 +66,11 @@ export const normal = (key: number, purpose: number, k: number): number => norma
 /**
  * A standard gamma draw (scale 1) of shape `shape` from the stream heads `normals` and `uniforms` (Marsaglia and
  * Tsang's method; a shape below 1 boosted by a uniform's power): the imperfection's ε at scale 1 (R91; math §2.7, the
- * gamma family). 0 for a shape that is not positive. Deterministic: the k-th try reads the k-th values of both streams.
+ * gamma family). 0 for a shape that is not positive; throws on a shape that is not finite (a bug upstream, C3: no try
+ * would ever be accepted). Deterministic: the k-th try reads the k-th values of both streams.
  */
 export function gammaOf(normals: number, uniforms: number, shape: number): number {
+  if (!Number.isFinite(shape)) throw new Error(`gammaOf: shape ${shape} is not finite`);
   if (!(shape > 0)) return 0;
   const boosted = shape < 1;
   const a = boosted ? shape + 1 : shape;

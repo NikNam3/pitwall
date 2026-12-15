@@ -16,6 +16,7 @@ import { MISTAKES } from '../mistakes/index.ts';
 import { IMPERFECTION_BLOCKS } from './entries.ts';
 import { epsilonsOf, type SessionEpsilons } from './epsilon.ts';
 import { biasCorrected, gammaFit, type GammaFit } from './gamma.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import { fitGroup, type PooledMember } from './pooling.ts';
 import { epsilonsAt, fitsOf, prepare, STATE_SUBTRACTS, type Prepared, type ReadCache } from './state.ts';
 
@@ -95,12 +96,19 @@ function blockOf(sessions: readonly SessionEpsilons[], profile: ProfileId, read:
   const shapeRef = refOf(profile, SHAPE);
   const dScale: Record<ValueRef, number> = {};
   const dShape: Record<ValueRef, number> = {};
+  const scaleScale = scaleOf(declarationOf(SCALE), fit.scale);
+  const shapeScale = scaleOf(declarationOf(SHAPE), fit.shape);
   for (const m of moved) {
     const { atFrom, atTo } = m;
     if (atFrom === undefined || atTo === undefined) continue;
     const ref = p.refs[m.index] as ValueRef;
-    const scale = (atTo.scale - atFrom.scale) / (m.to - m.from);
-    const shape = (atTo.shape - atFrom.shape) / (m.to - m.from);
+    // the one helper's secant over the moved fits (its points are `fitsOf`'s), on each value's scale (R96)
+    const of = (pick: (g: GammaFit) => number) => (by: number): number => pick(by === m.from ? atFrom : by === m.to ? atTo : fit);
+    const x = p.values[m.index] as number;
+    const own = p.owns[m.index] as number;
+    const key = p.keys[m.index] as EntryKey;
+    const scale = secantOf(of((g) => g.scale), x, own, key, fit.scale, scaleScale);
+    const shape = secantOf(of((g) => g.shape), x, own, key, fit.shape, shapeScale);
     if (scale !== 0) dScale[ref] = scale;
     if (shape !== 0) dShape[ref] = shape;
   }

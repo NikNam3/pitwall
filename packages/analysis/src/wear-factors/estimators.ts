@@ -23,13 +23,31 @@
 //    profiles' data-only values (a root: its current value, else its declared default);
 // 3. each profile pulled toward its parent through `tShrink` (Student-t, R65); a profile the session names without data
 //    of its own is exactly its parent ± its between spread (C86, R63); a deferred one keeps its declared default (R57).
-// Each learned value's `df` counts the sessions it rests on (D9).
+// Each learned value's `df` counts the sessions it rests on (D9). `observe`'s sensitivities are secants over each read's
+// own spread (math §8.1, R18), the session's observations again at each point (`ObsPass`).
 import { isDeferred, known, type EntryDeclaration, type EntryKey, type ParentRef, type ProfileId, type ProfileKind, type ProfileValue, type SessionRef, type ValueRef } from '@pitwall/domain';
 import type { DeepReadonly, Estimator, EstimatorCtx, Observation, ProfileValues, ReadValue, SessionSlice } from '@pitwall/engine/readers';
 import { entryOf } from '../shared/entries/index.ts';
-import { secantOf } from '../shared/refine/secant.ts';
+import { declarationOf, scaleOf, secantOf } from '../shared/refine/secant.ts';
 import { noDataTauValue, perSessionPooled, profileTaus, shrink, storedTau, tauPosterior, tauValue, tShrink, type TauPosterior, type TauPrior } from '../shared/estimation/index.ts';
-import { compoundObs, driverNoiseObs, driverObs, fieldNoiseObs, overallObs, refOf, swingObs, tyreObs, type SessionObs, type Stage } from './observations.ts';
+import {
+  compoundObs,
+  compoundPass,
+  driverNoiseObs,
+  driverNoisePass,
+  driverObs,
+  driverPass,
+  fieldNoiseObs,
+  overallObs,
+  overallPass,
+  refOf,
+  swingObs,
+  tyreObs,
+  tyrePass,
+  type ObsPass,
+  type SessionObs,
+  type Stage,
+} from './observations.ts';
 import {
   combineWear,
   compoundKey,
@@ -96,7 +114,12 @@ type Spec = {
   /** Every profile of `stage` the session names (data or none). */
   named(s: SessionWear, stage: Stage): readonly ProfileId[];
   observations(s: SessionWear, read: ReadValue): readonly SessionObs[];
+  /** `observations` with their values at a secant's point (`observe`'s). */
+  pass(s: SessionWear, read: ReadValue): ObsPass;
 };
+
+/** The pass of observations that read nothing: no secant's point. */
+const readsNothing = (obs: readonly SessionObs[]): ObsPass => ({ obs: [...obs], at: () => new Map() });
 
 const driverNamed = (s: SessionWear, stage: Stage): ProfileId[] => s.drivers.filter((d) => d.role === stage).map((d) => d.profile);
 const trackNamed = (s: SessionWear): ProfileId[] => (s.track === null ? [] : [s.track]);
@@ -122,6 +145,7 @@ const SPECS: readonly Spec[] = [
     stages: [{ stage: 'field', population: TRACK_POPULATION, parent: { kind: 'population' } }],
     named: trackNamed,
     observations: (s) => fieldNoiseObs(s),
+    pass: (s) => readsNothing(fieldNoiseObs(s)),
   },
   {
     id: ID.driverLapNoise,
@@ -138,6 +162,7 @@ const SPECS: readonly Spec[] = [
     ],
     named: driverNamed,
     observations: driverNoiseObs,
+    pass: driverNoisePass,
   },
   {
     id: ID.tyre,
@@ -152,6 +177,7 @@ const SPECS: readonly Spec[] = [
     stages: [{ stage: 'field', population: TYRE_POPULATION, parent: { kind: 'population' } }],
     named: (s) => s.tyres.map(([, p]) => p),
     observations: tyreObs,
+    pass: tyrePass,
   },
   {
     id: ID.overall,
@@ -166,6 +192,7 @@ const SPECS: readonly Spec[] = [
     stages: [{ stage: 'field', population: TRACK_POPULATION, parent: { kind: 'zero', value: 1 } }],
     named: trackNamed,
     observations: overallObs,
+    pass: overallPass,
   },
   ...SLICK_CODES.map(
     (c): Spec => ({
@@ -180,6 +207,7 @@ const SPECS: readonly Spec[] = [
       stages: [{ stage: 'field', population: TRACK_POPULATION, parent: { kind: 'own', key: OVERALL_KEY } }],
       named: trackNamed,
       observations: compoundObs(c),
+      pass: compoundPass(c),
     }),
   ),
   {
@@ -197,6 +225,7 @@ const SPECS: readonly Spec[] = [
     ],
     named: driverNamed,
     observations: driverObs,
+    pass: driverPass,
   },
 ];
 
@@ -533,9 +562,10 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
     const p = pulled(o, parent.value);
     const sensitivities: Record<ValueRef, number> = {};
     let variance = p.sd * p.sd;
+    const scale = scaleOf(declarationOf(key), p.value);
     // the sensitivities (math §8.1, R18): the one helper's secants over the read value's own spread within its range
     if (parent.ref !== null) {
-      const sens = secantOf((by) => pulled(o, parent.value + by).value, parent.value, parent.own, splitRef(parent.ref)[1], p.value);
+      const sens = secantOf((by) => pulled(o, parent.value + by).value, parent.value, parent.own, splitRef(parent.ref)[1], p.value, scale);
       sensitivities[parent.ref] = sens;
       variance += (sens * parent.total) ** 2;
     }
@@ -551,7 +581,7 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
       const x = numberOf(rv);
       if (rv === undefined || x === undefined) continue;
       const f = (by: number): number => pulled(glsValue(shifted(d.groups, r, by), at), parent.value).value;
-      const sens = secantOf(f, x, rv.own, rk);
+      const sens = secantOf(f, x, rv.own, rk, undefined, scale);
       if (sens === 0) continue;
       sensitivities[r] = sens;
       variance += (sens * rv.total) ** 2;
@@ -563,7 +593,7 @@ function estimateStage(spec: Spec, st: StageSpec, s: WearStat, prior: ReadValue,
       if (rv === undefined || x === undefined) continue;
       const moved = (by: number) => (rk.endsWith('.tauRound') ? { ...at, round: Math.max(0, at.round + by) } : { ...at, session: Math.max(0, at.session + by) });
       const f = (by: number): number => pulled(glsValue(d.groups, moved(by)), parent.value).value;
-      const sens = secantOf(f, x, rv.own, rk);
+      const sens = secantOf(f, x, rv.own, rk, undefined, scale);
       if (sens === 0) continue;
       sensitivities[r] = sens;
       variance += (sens * rv.total) ** 2;
@@ -592,6 +622,54 @@ function estimateGroup(spec: Spec, s: WearStat, read: ReadValue, taus: Record<Va
     }
   }
   return { values, blocks: [], rates: {} };
+}
+
+/** `read` with `profile`'s value of `key` moved by `by` (a read value's secant point). */
+const movedRead =
+  (read: ReadValue, profile: ProfileId, key: EntryKey, by: number): ReadValue =>
+  (p, k, session) => {
+    const v = read(p, k, session);
+    if (p !== profile || k !== key || v === undefined || !v.value.known) return v;
+    return { ...v, value: known(v.value.value + by, v.value.at) };
+  };
+
+/**
+ * The sensitivities of a session's observations `base` (`observe`, in the entry's unit) to the values each moves with
+ * (its `dy`), each the one helper's secant over that value's own spread within its range (math §8.1, R18; C43): the
+ * observations' values again at the read's two points (`at`: one per point, shared by every observation reading it; only
+ * the cars that read the moved profile read again). A value `read` does not hold: the secant's limit, the derivative. A
+ * secant one of whose points gives no observation of the profile is none; a zero one is left out.
+ */
+function observedSecants(read: ReadValue, base: readonly SessionObs[], at: ObsPass['at'], key: EntryKey): Record<ValueRef, number>[] {
+  const out = base.map((): Record<ValueRef, number> => ({}));
+  const refs = new Set<ValueRef>();
+  for (const o of base) for (const r of Object.keys(o.dy) as ValueRef[]) refs.add(r);
+  for (const r of refs) {
+    const [rp, rk] = splitRef(r);
+    const rv = read(rp, rk);
+    const x = numberOf(rv);
+    // the read's points, by shift (two at most): each one's values
+    const shifts: number[] = [];
+    const points: ReadonlyMap<ProfileId, number>[] = [];
+    const valueAt = (by: number, profile: ProfileId): number => {
+      let k = shifts.indexOf(by);
+      if (k < 0) {
+        k = shifts.push(by) - 1;
+        points.push(at(movedRead(read, rp, rk, by), rp));
+      }
+      const y = (points[k] as ReadonlyMap<ProfileId, number>).get(profile);
+      return y === undefined ? Number.NaN : Math.exp(y);
+    };
+    for (let i = 0; i < base.length; i++) {
+      const o = base[i] as SessionObs;
+      const dy = o.dy[r];
+      if (dy === undefined) continue;
+      const x0 = Math.exp(o.y);
+      const d = rv === undefined || x === undefined ? x0 * dy : secantOf((by) => valueAt(by, o.profile), x, rv.own, rk, x0, scaleOf(declarationOf(key), x0));
+      if (d !== 0 && Number.isFinite(d)) (out[i] as Record<ValueRef, number>)[r] = d;
+    }
+  }
+  return out;
 }
 
 /** The estimator of `spec` (C62a): parents per entry keys §3. */
@@ -625,14 +703,14 @@ function wearEstimator(spec: Spec): Estimator<WearStat> {
       const values: Record<ValueRef, Observation> = {};
       const entry = entryOf(key) as EntryDeclaration;
       for (const session of s) {
-        for (const o of spec.observations(session, read)) {
-          if (isDeferred(entry, o.profile, key)) continue;
-          // in the entry's unit (review F2): the level-scale mean linearised at the value
+        const pass = spec.pass(session, read);
+        const base = pass.obs.filter((o) => !isDeferred(entry, o.profile, key));
+        const secants = observedSecants(read, base, pass.at, key);
+        base.forEach((o, i) => {
+          // in the entry's unit (review F2): the level-scale variance linearised at the value
           const x = Math.exp(o.y);
-          const sensitivities: Record<ValueRef, number> = {};
-          for (const [r, d] of Object.entries(o.dy) as [ValueRef, number][]) sensitivities[r] = x * d;
-          values[refOf(o.profile, key)] = { kind: 'normal', value: x, variance: x * x * o.v, df: o.df, sensitivities };
-        }
+          values[refOf(o.profile, key)] = { kind: 'normal', value: x, variance: x * x * o.v, df: o.df, sensitivities: secants[i] as Record<ValueRef, number> };
+        });
       }
       return { values, blocks: [] };
     },

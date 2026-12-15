@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { tShrink } from '../../src/shared/estimation/student.ts';
 import { pulled } from '../../src/race-hazard/estimators.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
-import { rangeOf, secantOf, secantPoints } from '../shared/refine/secant.ts';
+import { onResult, rangeOf, secantOf, secantPoints } from '../shared/refine/secant.ts';
 import { CTX, ref, SC_LAPS } from './estimator-support.ts';
 
 const POP_REF = ref('track:population', SC_LAPS);
@@ -26,7 +26,7 @@ describe('race-hazard: a pulled value’s sensitivity to the population is a §8
       expect(c.name.includes('central') ? from < 0 && to > 0 : from === 0).toBe(true);
       const pull = (parent: number) => tShrink({ value: c.p + 3 * TB, se: TB / 2 }, { mean: parent, tauBetween: TB }, NU);
       const got = pulled(pull, pv(c.p, 2 * c.own, c.own), SC_LAPS, CTX, []).sensitivities[POP_REF] as number;
-      const want = secantOf((by) => pull(c.p + by).value, c.p, c.own, SC_LAPS);
+      const want = secantOf((by) => pull(c.p + by).value, c.p, c.own, SC_LAPS, onResult(SC_LAPS, pull(c.p).value));
       expect(Math.abs(got - want), `${got} against ${want}`).toBeLessThanOrEqual(1e-9 * Math.abs(want) + 1e-15);
     });
   }

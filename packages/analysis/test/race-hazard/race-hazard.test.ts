@@ -8,11 +8,12 @@
 // frame 100 i + 10, so a span opened or closed on frame 100 i + 50 lies inside the leader's lap i + 1. A neutralisation
 // has run k laps when the leader crossed the line k times since the frame it opened on.
 import { carId, known, unknown, type LapRecord, type OpenSpan, type Span, type WeekendPhase } from '@pitwall/domain';
-import { asOfNow, CalculatorRegistry, type ChangeTag, type EngineView, type HistoryDelta } from '@pitwall/engine/readers';
+import { ALL_CHANGE_TAGS, asOfNow, CalculatorRegistry, type ChangeTag, type EngineView, type HistoryDelta } from '@pitwall/engine/readers';
 import { Scheduler } from '@pitwall/engine';
 import { describe, expect, it } from 'vitest';
 import { engineView, lap, neutralisation, openNeutralisation, phaseSpans, RACE_PHASES, RACING } from '../../../../test-support/builders/index.ts';
 import { generateRace, GENERATOR_DEFAULTS, type GeneratorCar } from '../../../../test-support/race-generator/index.ts';
+import { LIVE_AREA_FIELDS } from '../../../engine/test/support/guarded-input.ts';
 import { guarded } from '../../../engine/test/support/scheduler.ts';
 import { RACE_HAZARD, RACE_HAZARD_CONFIG, type RaceHazardOutput } from '../../src/race-hazard/index.ts';
 import {
@@ -40,6 +41,27 @@ import { gapsCalculator } from '../../src/gaps/calculator.ts';
 import { gapsOutput, orderOf } from '../gaps/output.ts';
 
 type Level = 'off' | 'reduced' | 'standard' | 'increased';
+
+/**
+ * The change tags the runner hands with `view` (C40; `SessionRunner`): every tag on the first frame (no `before`) and on
+ * a rewind; else every live area (the cars move on every frame), the tag of each list that grew (`crossings`:
+ * `miniSectors`; a span list `spans:<id>` itself) and `spans:<id>` of each sub-machine whose open spans changed since
+ * `before`, the frame before's view.
+ */
+function changeTagsOf(view: EngineView, before: EngineView | undefined): Set<ChangeTag> {
+  if (before === undefined || view.delta.rewound !== undefined) return new Set(ALL_CHANGE_TAGS);
+  const tags = new Set<ChangeTag>(Object.keys(LIVE_AREA_FIELDS) as ChangeTag[]);
+  const { before: was, after: now } = view.delta;
+  for (const [list, length] of Object.entries(now) as [keyof typeof now, number | undefined][]) {
+    if ((length ?? 0) > (was[list] ?? 0)) tags.add((list === 'crossings' ? 'miniSectors' : list) as ChangeTag);
+  }
+  const machines = new Set([...Object.keys(view.situation.byMachine), ...Object.keys(before.situation.byMachine)]);
+  for (const machine of machines) {
+    const open = (v: EngineView): string => JSON.stringify((v.situation.byMachine as Record<string, unknown>)[machine] ?? []);
+    if (open(view) !== open(before)) tags.add(`spans:${machine}` as ChangeTag);
+  }
+  return tags;
+}
 
 /** The leader's (car 0) laps 1..n, each on frame 100 i, and a second car's (position 2) on frame 100 i + 10, in frame order. */
 const leaderLaps = (n: number): LapRecord[] =>
@@ -434,13 +456,19 @@ describe('race-hazard', () => {
   });
 
   it('R1: rewind: output equals a run without the undone frames (C33)', () => {
-    // a lone car under a hazard high enough that the undone frames hold neutralisations; back from lap 9 to lap 6
-    const car: GeneratorCar = { paceMs: 90_000, human: false, sigmaMs: 0, rho: 0, mistakeRate: 0, mistakeMedianMs: 1_000, mistakeSigmaLog: 0.5, wearFactor: 1, stops: [] };
+    // a lone car under a hazard high enough that the undone frames hold neutralisations; back from lap 9 to lap 6. Short
+    // laps (30 s, 60 frames): `gaps` runs on every frame (the cars move), the hazard only on the frames that change what it reads
+    const car: GeneratorCar = { paceMs: 30_000, human: false, sigmaMs: 0, rho: 0, mistakeRate: 0, mistakeMedianMs: 1_000, mistakeSigmaLog: 0.5, wearFactor: 1, stops: [] };
     const hazard = { ...HAZARD, lapOne: { sc: 0.5, vsc: 0 }, byFraction: [{ upTo: 1, sc: 0.3, vsc: 0.3 }] };
     const track = trackWith(known({ value: hazard, source: 'test' }, 0));
     const { race } = generateRace({ ...GENERATOR_DEFAULTS, cars: 1, field: [car], laps: 12, hazard }, 7);
-    const viewAt = (frame: number, from?: number) => withLobby(race.viewAt(frame, from === undefined ? {} : { from }), 'standard', track);
-    const target = race.framesOfLap(6)[2]!;
+    /** Frame `frame`'s view after frame `from` (default the frame before), with the change tags the runner hands with it (`changeTagsOf`), so the scheduler runs each unit only on the frames that change what it reads. */
+    const viewAt = (frame: number, from?: number): EngineView => {
+      const view = withLobby(race.viewAt(frame, from === undefined ? {} : { from }), 'standard', track);
+      return { ...view, changed: changeTagsOf(view, frame > 1 ? race.viewAt(frame - 1) : undefined) };
+    };
+    // the leader's lap-6 crossing: the hazard runs on it in both runs (its leader lap; the rewind), so both outputs are of that frame
+    const target = race.framesOfLap(6)[0]!;
     const undone = race.framesOfLap(9)[1]!;
     const refined = fileRefined(hazard, 12);
     const make = () => {
@@ -458,6 +486,7 @@ describe('race-hazard', () => {
     const straight = make();
     let last;
     for (let f = 1; f <= target; f++) last = straight.run(inputOfView(viewAt(f)));
+    expect(last!.ran).toContain(RACE_HAZARD);
     expect(back.outputs.get(RACE_HAZARD)).toEqual(last!.outputs.get(RACE_HAZARD));
     expect((back.outputs.get(RACE_HAZARD) as RaceHazardOutput).known).toBe(true);
   });

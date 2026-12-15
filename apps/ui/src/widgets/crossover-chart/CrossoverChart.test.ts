@@ -6,8 +6,9 @@
 //    <lap>`, then the kit chart of `chartSeries` (x axis `lap`, y the median lap time); no chart while there is no series;
 //  - compact: the three numbers alone, one per line: `US <us> of dry ref <dryRef>`, `FIRST FASTER <code> <type> <sector>
 //    <lap>`, `PAYBACK <payback>`; no chart;
-//  - the first faster's type word in its type's role (`typeRole`); the payback followed by the kit `SourceBadge` of its
-//    loss source (no mark for a session value, `ᶜ`, `ᵈ`), which carries the badge's hover;
+//  - the first faster's type word in its type's role (`typeRole`); the payback followed by its loss source's mark
+//    (`text.sourceMarkOf`, simulator switch Task U: per lane-value resolution its own mark, a declared one marked; any
+//    other source the kit's mark), which carries the kit's source hover (`sourceTitle`); none while the payback is unknown;
 //  - an unknown number shows as the kit shows it: its reason's mark (`unknownMark`) with the reason on hover;
 //  - fit (jsdom): no line wider than the panel's columns; the lines and the chart's canvas together no taller than the panel.
 import { cleanup, render } from '@testing-library/svelte';
@@ -15,11 +16,14 @@ import type { Component } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import InPanel from '../../../test/kit/InPanel.svelte';
 import { cellBox } from '../../kit/size/size.ts';
-import { sourceHover, unknownMark, unknownReason } from '../../kit/text.ts';
+import type { EstimateSource } from '@pitwall/domain';
+import { sourceMark, unknownMark, unknownReason } from '../../kit/text.ts';
+import { sourceTitle } from '../../kit/values/source-badge.ts';
 import { DEFAULT_THEME, role } from '../../theme/index.ts';
 import CrossoverChart from './CrossoverChart.svelte';
 // The gallery's cases and fit sizes come from fixtures.ts: only the gallery imports gallery.ts (C69).
-import { calibrationSource, cases, fit, sessionSource } from './fixtures.ts';
+import { cases, declared, fit, learned, overridden } from './fixtures.ts';
+import * as text from './text.ts';
 import { widget } from './widget.ts';
 
 const box = cellBox(DEFAULT_THEME.fontPx, DEFAULT_THEME.density.lineHeight);
@@ -82,6 +86,10 @@ function colourOf(el: HTMLElement | undefined, stop: HTMLElement): string {
   return '';
 }
 const hover = (e: Element | undefined): string | null => e?.closest('[title]')?.getAttribute('title') ?? null;
+/** The hover texts on `line` and inside it. */
+const titlesIn = (line: HTMLElement): string[] => [line, ...line.querySelectorAll<HTMLElement>('[title]')].map((e) => e.getAttribute('title') ?? '').filter((t) => t !== '');
+/** The payback's loss mark (`text.sourceMarkOf`). */
+const mark = (s: EstimateSource): string => text.sourceMarkOf(s);
 const NA = unknownMark.notApplicable;
 
 describe('the crossover chart at its gallery cases', () => {
@@ -112,7 +120,7 @@ describe('the crossover chart at its gallery cases', () => {
 describe('full (72×16): the mockup at L34', () => {
   it('shows US with the dry reference and the payback, then the first faster car', async () => {
     expect(lines(await show('wet'))).toEqual([
-      'US 109.3% of dry ref 1:29.412 PAYBACK 12.3 laps',
+      `US 109.3% of dry ref 1:29.412 PAYBACK 12.3 laps${mark(learned)}`,
       'FIRST FASTER GAS on inter in S2 on L33',
     ]);
   });
@@ -126,19 +134,26 @@ describe('full (72×16): the mockup at L34', () => {
     expect(colourOf(cellWithText(lineStarting(c, 'FIRST FASTER')!, 'inter'), c)).toBe(role('series3'));
   });
 
-  it('puts no badge mark on a payback whose pit loss was measured this session, and hovers it with the source', async () => {
+  it("follows a payback on a learned lane loss with its mark, hovered with the kit's source hover", async () => {
     const c = await show('wet');
-    const badge = lineStarting(c, 'US')!.querySelector('.source-badge');
-    expect(badge?.textContent).toBe('');
-    expect(badge?.getAttribute('title')).toBe(sourceHover.session(sessionSource.parts));
+    expect(lines(c)[0]).toBe(`US 109.3% of dry ref 1:29.412 PAYBACK 12.3 laps${mark(learned)}`);
+    expect(titlesIn(lineStarting(c, 'US')!)).toContain(sourceTitle(learned));
   });
 
-  it('puts the ᶜ badge on a payback whose pit loss is the calibration\'s, hovered with the set', async () => {
-    const c = await show('wetOnCalibration');
-    expect(lines(c)[0]).toBe('US 109.3% of dry ref 1:29.412 PAYBACK 12.3 lapsᶜ');
-    const badge = lineStarting(c, 'US')!.querySelector('.source-badge');
-    const cal = calibrationSource as Extract<typeof calibrationSource, { kind: 'calibration' }>;
-    expect(badge?.getAttribute('title')).toBe(sourceHover.calibration(cal.setName, cal.sources, cal.parts));
+  it('marks a payback on a declared lane loss apart from a learned one, hovered with its source', async () => {
+    const c = await show('wetOnDeclared');
+    expect(lines(c)[0]).toBe(`US 109.3% of dry ref 1:29.412 PAYBACK 12.3 laps${mark(declared)}`);
+    expect(titlesIn(lineStarting(c, 'US')!)).toContain(sourceTitle(declared));
+  });
+
+  it('marks a learned, a declared and an overridden lane loss apart; a declared one marked', () => {
+    expect(new Set([learned, declared, overridden].map(mark)).size).toBe(3);
+    expect(mark(declared)).not.toBe('');
+  });
+
+  it("keeps the kit's mark for any other source", () => {
+    const calibration: EstimateSource = { kind: 'calibration', setName: 'league', sources: 3, sessionShare: 0, parts: 'calibration' };
+    expect(mark(calibration)).toBe(sourceMark.calibration);
   });
 });
 
@@ -151,7 +166,8 @@ describe('full: L23 dry', () => {
   });
 
   it('shows no badge on a payback that does not apply', async () => {
-    expect((await show('dry')).querySelector('.source-badge')).toBeNull();
+    const titles = titlesIn(lineStarting(await show('dry'), 'US')!);
+    for (const s of [learned, declared, overridden]) expect(titles).not.toContain(sourceTitle(s));
   });
 
   it('still draws the slick median on the chart', async () => {
@@ -177,7 +193,7 @@ describe('compact (40×3): the three numbers', () => {
     expect(lines(await show('wet', COMPACT))).toEqual([
       'US 109.3% of dry ref 1:29.412',
       'FIRST FASTER GAS inter S2 L33',
-      'PAYBACK 12.3 laps',
+      `PAYBACK 12.3 laps${mark(learned)}`,
     ]);
   });
 
@@ -186,9 +202,9 @@ describe('compact (40×3): the three numbers', () => {
   });
 
   it('keeps the badge on the payback', async () => {
-    const c = await show('wetOnCalibration', COMPACT);
-    expect(textOf(lineStarting(c, 'PAYBACK')!)).toBe('PAYBACK 12.3 lapsᶜ');
-    expect(lineStarting(c, 'PAYBACK')!.querySelector('.source-badge')).not.toBeNull();
+    const c = await show('wetOnDeclared', COMPACT);
+    expect(textOf(lineStarting(c, 'PAYBACK')!)).toBe(`PAYBACK 12.3 laps${mark(declared)}`);
+    expect(titlesIn(lineStarting(c, 'PAYBACK')!)).toContain(sourceTitle(declared));
   });
 
   it('shows the dry case\'s first faster and payback not applicable', async () => {

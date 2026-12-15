@@ -22,6 +22,7 @@ import type { BuilderRace } from '../../../../test-support/builders/long-race.ts
 import { GENERATOR_DEFAULTS, generateRace, type GeneratorParams } from '../../../../test-support/race-generator/index.ts';
 import { engineShaped } from '../engine-shaped.ts';
 import { situatedView } from '../situated.ts';
+import { declaredModelOf, generatorWear, onModel, withGameSets, type DeclaredModel } from '../tyre-model/support.ts';
 
 /** A short race (P8): six cars of the default field (four AI, the two humans) over 12 laps, one stop each on laps 5 to 7, medium to hard. */
 const PARAMS: GeneratorParams = {
@@ -67,14 +68,28 @@ const projectionDerived = (out: TyreLifeOutput) =>
   );
 
 /**
- * `tyre-model`'s output from the scheduled run on `view` (on `degradation`'s and `track-wetness`'s): the upstream output
- * `tyre-life` reads (R2; SP4.3c Task 12).
+ * The race model's values `tyre-model` reads (simulator switch Task G; R92): the race's empty run snapshot with the
+ * generator's wear rates planted (`generatorWear`) on the game's sets (`withGameSets`), built once for the race.
+ */
+let model: DeclaredModel | undefined;
+const modelOf = (): DeclaredModel => {
+  if (model === undefined) {
+    const last = withGameSets(race.viewAt(race.lastFrame));
+    model = declaredModelOf(last, generatorWear(last, PARAMS));
+  }
+  return model;
+};
+
+/**
+ * `tyre-model`'s output from the scheduled run on `view` (on `degradation`'s and `track-wetness`'s, on the race model's
+ * values and the game's sets): the upstream output `tyre-life` reads (R2; SP4.3c Task 12).
  */
 const upstreamOn = (view: EngineView): EngineView['outputs'] => {
-  const outputs = new Map<string, unknown>();
-  outputs.set(DEGRADATION, degradationCalculator.compute({ ...view, outputs }));
-  outputs.set(TRACK_WETNESS, trackWetnessCalculator.compute({ ...view, outputs }));
-  return new Map([[TYRE_MODEL, tyreModelCalculator.compute({ ...view, outputs })]]);
+  const on = onModel(withGameSets(view), modelOf());
+  const outputs = new Map<string, unknown>(on.outputs);
+  outputs.set(DEGRADATION, degradationCalculator.compute({ ...on, outputs }));
+  outputs.set(TRACK_WETNESS, trackWetnessCalculator.compute({ ...on, outputs }));
+  return new Map([[TYRE_MODEL, tyreModelCalculator.compute({ ...on, outputs })]]);
 };
 
 /** The scheduled run's view at `frame` (its delta from `from`), with `degradation`'s output on it. */

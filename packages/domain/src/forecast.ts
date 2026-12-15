@@ -48,12 +48,6 @@ export type StartingPoint = {
   mistakeSigmaLog: Float64Array;
   bigEventRate: Float64Array;
   retireRate: Float64Array;
-  /**
-   * The tyre terms per car and compound, each array indexed `tyreIndex(car, compound)` (`car * NOISE_COMPOUNDS.length +
-   * compound`): the wear rate (% per lap), the degradation (ms per % wear) and its σ, and the laps a fresh set lasts to
-   * its wear limit (-1: no limit known).
-   */
-  tyre: { wearRatePct: Float64Array; degMsPerLap: Float64Array; degSdMs: Float64Array; lapsToLimit: Int16Array };
   stopLow: Int16Array;
   stopMid: Int16Array;
   stopHigh: Int16Array;

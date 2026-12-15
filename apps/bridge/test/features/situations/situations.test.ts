@@ -68,13 +68,18 @@ const situationsFeature = (): Feature => {
   return feature;
 };
 
-/** Each machine's open spans whenever any machine's spans changed: what the engine's view holds then, copied. */
+/**
+ * Each machine's open spans on every frame the probe runs (every frame's timing changes, so every frame): what the engine's
+ * view holds then, copied. It reads `timing` as well as the spans: after a rewind the restored bookkeeping already holds
+ * its output as of the target and a stateless reader does nothing on the rewind itself (C30, simulator switch RW), so with
+ * the spans alone its last entry would be one an undone frame pushed (this array is the test's, no rewind takes it back).
+ */
 function spansProbe() {
   const seen: Array<Record<MachineId, MachineSpans>> = [];
   const probe: QuickCalculator<number> = {
     kind: 'quick',
     id: 'probe.spans',
-    reads: MACHINES.map((machine) => `spans:${machine}`) as never,
+    reads: ['timing', ...MACHINES.map((machine) => `spans:${machine}`)] as never,
     cadence: 'frame',
     compute: ({ situation }) => {
       seen.push(Object.fromEntries(MACHINES.map((machine) => [machine, structuredClone({

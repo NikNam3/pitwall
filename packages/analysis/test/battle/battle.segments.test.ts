@@ -37,11 +37,12 @@ async function lastRun(file: string): Promise<LastRun> {
   for (const f of frames.slice(frames.indexOf(first))) runner.apply(f, onResult);
   runner.end(onResult);
   if (last === undefined) throw new Error(`${file}: no frame applied`);
-  // battle reads track-wetness's wet rule (SP4.3c Task 15, O13); track-wetness reads degradation. The pass curve's
-  // refined outputs (Task H) stand in unknown: the segment has no run snapshot, and this test checks PACE Δ only.
+  // battle reads track-wetness's wet rule (SP4.3c Task 15, O13); track-wetness reads degradation. The refined outputs any
+  // of them reads (the pass curve's, Task H; the race model's values degradation reads since Task G) stand in unknown:
+  // the segment has no run snapshot, and this test checks PACE Δ only.
   const units: Calculator[] = [gapsCalculator, raceInteractionCalculator, degradationCalculator, trackWetnessCalculator, battleCalculator];
   const ids = new Set(units.map((u) => u.id));
-  const missing = battleCalculator.reads.flatMap((r) => (typeof r === 'object' && !ids.has(r.calculator) ? [r.calculator] : []));
+  const missing = [...new Set(units.flatMap((u) => u.reads.flatMap((r) => (typeof r === 'object' && !ids.has(r.calculator) ? [r.calculator] : []))))];
   const stand: Calculator[] = missing.map((id) => ({ id, kind: 'quick', reads: [], cadence: 'frame', compute: () => unknown('notApplicable') }));
   const scheduler = new Scheduler(CalculatorRegistry.build([...stand, ...units].map((u) => guarded(u))), { freezeOutputs: true });
   scheduler.setNeeded([BATTLE]);

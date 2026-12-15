@@ -43,7 +43,9 @@ const LAP10 = segmentPath('race-zandvoort-lap10.pwrec.gz');
 // track's lane value (its `parts`: a declared value a snapshot lacks reads "not in this recording", C62a). A sidecar
 // naming the track alone (no car, tyre or driver role) with the values as resolved therefore gave `c806f645…c8f5ac`;
 // the sidecar of declared defaults is now the one a run without a sidecar builds: its start association, its values.
-const REFERENCE = '5b16aaa6972bca5664dce21b0c70ad9eee94b18e0768f9cdbb6fbd1719b8cc1a';
+// Simulator switch integration (2026-12-15): the race model's readers on the integration branch (GN, IMC/IMO, S2, IMX,
+// TF, LG with R96–R98, IMR) change the stream (before them `5b16aaa6…cc1a`); two runs, with and without the sidecar, agree.
+const REFERENCE = '9460802d6af856e1903056a7bafcb47b66b96d42e7534e02bef24ba81d78d847';
 const RUN_INPUTS: readonly TopicName[] = ['profiles.active', 'profiles.association'];
 
 /** A copy of LAP10 alone in a fresh dir. */

@@ -29,6 +29,7 @@ export type {
   Job,
   QuickCalculator,
 } from './calc/types.ts';
+export { isJobTrigger, jobCalculatorId } from './calc/types.ts';
 export { createRng, type Rng } from './util/rng.ts';
 export { copyPlain } from './util/copy-plain.ts';
 export { ALL_CHANGE_TAGS, CHANGE_TAGS, type ChangeTag, type ClockFall, type ClockJump, type LapCorrection, type StepOutput } from './step/types.ts';

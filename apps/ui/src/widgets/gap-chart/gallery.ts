@@ -168,7 +168,8 @@ const gallery: GalleryEntry<typeof widget> = {
     referenceUnknown: { ...base, gapper: lines({ referenceLapMs: unknown('insufficientData'), cars: [] }) },
     // the rejoin ghost (1-ghost-views.html): KUH's line plus each condition's loss over the last 6 laps (7 to 12), faint
     // 1 px lines G dotted, VSC dashed, SC dash-dot, lettered at their ends; ZHO's ghost lines are in the topic but not
-    // drawn (the panel's car is KUH); the header names the losses `pit G 20.3 VSC 13.1ᶜ SC 9.8ᵈ`
+    // drawn (the panel's car is KUH); the header names the losses `pit G 20.3 VSC 13.1 SC 9.8`, each followed by its
+    // lane value's mark (green learned, VSC declared, SC overridden; simulator switch Task U)
     ghostLines: { ...base, ghosts: ghostLinesOf([KUH, ZHO], [900, 1500], 7, 12), rejoin: rejoinOf(KUH) },
     noSession: { ...base, session: undefined },
     empty: { ...base, gapper: lines({ referenceLapMs: unknown('insufficientData'), cars: [] }), cars: [] },

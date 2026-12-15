@@ -90,12 +90,16 @@ describe('D11: racecraft reads the race’s own pass difficulty (estimate)', () 
     return k !== undefined && k in SHIFTS ? TRACK_DIFFICULTY + SHIFTS[k] : TRACK_DIFFICULTY;
   };
 
-  it('every read of the pass difficulty in estimate names the session its zones belong to', () => {
+  // IM3 ruling Q2 a: the stored value also reads the track's learned value without a session, as its §8.1 secant's point
+  // (its own spread the step); the fits read each race's own value, so the learned one never moves the racecraft
+  it("every race's fit reads the pass difficulty at that race; the read without a session (the secant's point) never moves the value", () => {
     const seen: (DeepReadonly<SessionRef> | undefined)[] = [];
-    estimateOver(shifted, readWith(sessionDifficulty, seen));
-    expect(seen.length).toBeGreaterThan(0);
-    expect(seen.every((s) => s !== undefined)).toBe(true);
-    expect([...new Set(seen.map(uidOf))].sort()).toEqual(['shift-a', 'shift-b', 'shift-c']);
+    const atLearned = (learned: number) => (s: DeepReadonly<SessionRef> | undefined): number => (s === undefined ? learned : sessionDifficulty(s));
+    const out = estimateOver(shifted, readWith(atLearned(TRACK_DIFFICULTY), seen));
+    expect([...new Set(seen.flatMap((s) => (s === undefined ? [] : [uidOf(s)])))].sort()).toEqual(['shift-a', 'shift-b', 'shift-c']);
+    const moved = estimateOver(shifted, readWith(atLearned(TRACK_DIFFICULTY + 0.3)));
+    expect(meanRacecraft(out)).toBeGreaterThan(0);
+    for (const d of FOLLOWERS) expect(moved[d]?.[RACECRAFT_KEY]?.value).toEqual(out[d]?.[RACECRAFT_KEY]?.value);
   });
 
   it('planted per-race difficulty shifts: racecraft comes back as from races without them; read at the track value it would drop by about the shift', () => {

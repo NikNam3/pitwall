@@ -18,6 +18,10 @@
 // against medium on a dry track): an inter lap's excess over the car's dry medium pace is then `interOffsetMs` + the
 // rain's `wetnessMs`, i.e. a slick-scale wetness of `wetnessMs / interMsPerWetnessMs`. No car runs slicks in the rain
 // of rows 1, 2 and 4, so the truth is one wetness on one scale.
+//
+// Simulator switch Task W (R92): the inter's and wet's terms are `wetParamsOf`'s (the same config keys), the slick
+// compounds' offsets the race model's; every view here is on the race model (`onModel`: the empty run snapshot, the
+// refined outputs over it).
 import { carId, unknown, type Known, type OpenSpan, type Span } from '@pitwall/domain';
 import type { EngineView, Projection, StoredSession, BasisContext } from '@pitwall/engine/readers';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -29,6 +33,7 @@ import { FORECAST_FIELD_CONFIG } from '../../src/shared/forecast-field/config.ts
 import { trackWetnessCalculator } from '../../src/track-wetness/calculator.ts';
 import { guardedQuick, PRACTICE } from '../situated.ts';
 import { storedBasisFields } from '../../../../test-support/builders/index.ts';
+import { onModel } from './support.ts';
 
 const calc = guardedQuick(trackWetnessCalculator);
 const LAP_MODEL = FORECAST_FIELD_CONFIG.defaults;
@@ -62,11 +67,14 @@ const params = (cars: GeneratorCar[], over: Partial<GeneratorParams>): Generator
 /** The generator's rain on every lap of the wet starts (ms on every compound alike): a slick-scale wetness of 12 s. */
 const WET_START_RAIN_MS = 6_000;
 
-/** The view after `frame`, with `degradation`'s output of the scheduled run on it, and the weekend context `weekend`. */
+/**
+ * The view after `frame`, with `degradation`'s output of the scheduled run on it, and the weekend context `weekend`, on
+ * the race model (`onModel`, simulator switch Task W: the slick scale's offsets are the refined outputs' point values).
+ */
 const viewOf = (race: BuilderRace, frame: number, o: { weekend?: BasisContext; from?: number; config?: EngineView['config'] } = {}): EngineView => {
   const outputs = new Map([[DEGRADATION, degradationCalculator.compute(race.viewAt(frame))]]);
   const view = race.viewAt(frame, { outputs, ...(o.from !== undefined && { from: o.from }) });
-  return { ...view, basis: o.weekend, ...(o.config !== undefined && { config: { ...view.config, ...o.config } }) };
+  return onModel({ ...view, basis: o.weekend, ...(o.config !== undefined && { config: { ...view.config, ...o.config } }) });
 };
 
 /** The frame the leader starts lap `n` on. */

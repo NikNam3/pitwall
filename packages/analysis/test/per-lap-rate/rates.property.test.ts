@@ -1,7 +1,7 @@
 // Properties of the three per-lap-gain rates (tyre wear, fuel burn, ERS store trend) on generated stints. The wear rate
 // is `tyre-model`'s (SP4.3c Task 12, spec §5.2: the judgement moved there from `tyre-life`, and wear left `per-lap-rate`;
-// its measured rate is the cumulative gain over the newest ≤ 5 green laps, from 3 gain laps and 5 % accrued, research
-// 21 §2; before that the game's prior). No `degradation` or `track-wetness` output here (tyre-model reads them absent).
+// since the simulator switch, Task G, the race model's mean rate × the corner's observed share, R90: its measured-rate
+// property went with the measured rate, C82). No `degradation` or `track-wetness` output here.
 // The three calculators are stateless quick calculators (one compute over the view), so incremental = from scratch and
 // flashback hold by construction and have no property here (docs/testing.md section 5: incremental calculators only).
 import { carId, known, unknown, type Corners, type LapRecord, type Percent } from '@pitwall/domain';
@@ -14,7 +14,7 @@ import { SESSION_REMAINING, type SessionRemaining } from '../../src/session-rema
 import { tyreModelCalculator } from '../../src/tyre-model/index.ts';
 import { carState, lap } from '../../../../test-support/builders/index.ts';
 import { guardedQuick, situatedView } from '../situated.ts';
-import { liveSets, tyreSet } from '../tyre-model/support.ts';
+import { declaredModelOf, liveSets, onModel, tyreSet, type DeclaredModel } from '../tyre-model/support.ts';
 
 /** The three calculators through their guarded views (C41), on views with car 0 in the session (its car-status span). */
 const tyreModelCalc = guardedQuick(tyreModelCalculator);
@@ -97,8 +97,14 @@ function viewOf(laps: LapRecord[]): EngineView {
       ers: known({ storeJ: ers, mode: 'medium' as const, harvestedMgukJ: 0, harvestedMguhJ: 0, deployedJ: 0 }, 0),
     },
   });
-  return situatedView({ cars: [car], history: { laps }, outputs: new Map([[SESSION_REMAINING, remaining]]), sessionTime: laps.length * 90_000 + 30_000 });
+  const view = situatedView({ cars: [car], history: { laps }, outputs: new Map([[SESSION_REMAINING, remaining]]), sessionTime: laps.length * 90_000 + 30_000 });
+  // tyre-model reads the race model's values (simulator switch Task G; R92): the empty run snapshot, built once
+  model ??= declaredModelOf(view);
+  return onModel(view, model);
 }
+
+/** The race model's values of these views (one car, one association): built on the first view. */
+let model: DeclaredModel | undefined;
 
 /** The three rates of car 0: the wear rate is tyre-model's medium rate at fl, with its source. */
 const rates = (view: EngineView) => ({
@@ -133,21 +139,6 @@ describe('per-lap-gain rates: properties', () => {
           expect(b.ers).toEqual(a.ers);
         },
       ),
-    );
-  });
-
-  it('property: a measured wear rate lies between the smallest and the largest gain of the counted laps; fewer than 3 counted laps give the prior', () => {
-    fc.assert(
-      fc.property(stintArb, (gen) => {
-        const counted = gen.filter((g) => !g.inLap && !g.outLap && !g.joined && g.neutralised !== 0.5).map((g) => g.wearGain);
-        const rate = rates(viewOf(lapsOf(gen))).wear;
-        if (counted.length < 3) expect(rate.source).not.toBe('measured');
-        if (rate.source !== 'measured') return;
-        expect(rate.value.known).toBe(true);
-        if (!rate.value.known) return;
-        expect(rate.value.value).toBeGreaterThanOrEqual(Math.min(...counted));
-        expect(rate.value.value).toBeLessThanOrEqual(Math.max(...counted));
-      }),
     );
   });
 });

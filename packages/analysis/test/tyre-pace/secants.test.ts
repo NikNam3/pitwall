@@ -8,7 +8,7 @@ import { type EntryKey, type ProfileId, type ProfileValue, type ValueRef } from 
 import type { ReadValue } from '@pitwall/engine/readers';
 import { pulledToZero, pulledValue, type Own } from '../../src/tyre-pace/common.ts';
 import { pv } from '../../../engine/test/support/profile-values.ts';
-import { rangeOf, secantOf, secantPoints } from '../shared/refine/secant.ts';
+import { onResult, rangeOf, secantOf, secantPoints } from '../shared/refine/secant.ts';
 import { CTX, ref } from './support.ts';
 
 const KEY: EntryKey = 'tyre-pace.freshOffset';
@@ -52,7 +52,7 @@ describe('pulledValue: sensitivities are §8.1 secants', () => {
       const x = c.p + 3 * TB;
       const parent = (by: number): ProfileValue => pv(c.p + by, 2 * c.o, c.o);
       const got = pulledValue(own(x), parent(0), PARENT_REF, TB, read, CTX).sensitivities[PARENT_REF] as number;
-      const want = secantOf((by) => valueOf(pulledValue(own(x), parent(by), PARENT_REF, TB, read, CTX)), c.p, c.o, KEY);
+      const want = secantOf((by) => valueOf(pulledValue(own(x), parent(by), PARENT_REF, TB, read, CTX)), c.p, c.o, KEY, onResult(KEY, valueOf(pulledValue(own(x), parent(0), PARENT_REF, TB, read, CTX))));
       expect(Math.abs(got - want), `${got} against ${want}`).toBeLessThanOrEqual(TOL(want));
     });
   }
@@ -62,7 +62,7 @@ describe('pulledValue: sensitivities are §8.1 secants', () => {
     const parent = pv(p, width / 8, width / 8);
     const x = p + 2 * TB;
     const got = pulledValue(own(x, { [READ_REF]: S }), parent, PARENT_REF, TB, read, CTX).sensitivities[READ_REF] as number;
-    const want = secantOf((by) => valueOf(pulledValue(own(x + S * by), parent, PARENT_REF, TB, read, CTX)), T, T_OWN, READ_KEY);
+    const want = secantOf((by) => valueOf(pulledValue(own(x + S * by), parent, PARENT_REF, TB, read, CTX)), T, T_OWN, READ_KEY, onResult(KEY, valueOf(pulledValue(own(x), parent, PARENT_REF, TB, read, CTX))));
     expect(Math.abs(got - want), `${got} against ${want}`).toBeLessThanOrEqual(TOL(want));
   });
 });
@@ -71,8 +71,8 @@ describe('pulledToZero: a read value’s sensitivity is a §8.1 secant', () => {
   it("the secant of two pulls toward the zero point at the read's ± own spread (the own value moved by its sensitivity)", () => {
     const zero = lo + width / 2;
     const x = zero + 2 * TB;
-    const got = pulledToZero(own(x, { [READ_REF]: S }), zero, TB, read, CTX, 3).sensitivities[READ_REF] as number;
-    const want = secantOf((by) => valueOf(pulledToZero(own(x + S * by), zero, TB, read, CTX, 3)), T, T_OWN, READ_KEY);
+    const got = pulledToZero(own(x, { [READ_REF]: S }), zero, TB, read, CTX, 3, KEY).sensitivities[READ_REF] as number;
+    const want = secantOf((by) => valueOf(pulledToZero(own(x + S * by), zero, TB, read, CTX, 3, KEY)), T, T_OWN, READ_KEY, onResult(KEY, valueOf(pulledToZero(own(x), zero, TB, read, CTX, 3, KEY))));
     expect(Math.abs(got - want), `${got} against ${want}`).toBeLessThanOrEqual(TOL(want));
   });
 });

@@ -2,7 +2,9 @@
 // two-layer draw of the learned values (`drawRace` over `start.profileDraws`, from the `PURPOSE.profiles` sub-stream of
 // race index `scenario` under base seed `base`), built into a `RaceModel` by the one builder (`raceModelOf` over
 // `drawnModelValues(start.points, …)`, `start.roles`, `start.context`), common to every candidate policy of the
-// scenario; `start.model` with `drawn: false` when `start.profileDraws` is absent or the drawn model is unknown.
+// scenario; `start.model` with `drawn: false` when `start.profileDraws` is absent, the drawn model is unknown, or it lacks
+// a car the point model holds (a drawn value unknown, C3; simulator switch IMX Q-A a: as the point path, where a running
+// car without a model leaves the starting point unknown).
 import type { RaceModel, StartingPoint } from '@pitwall/domain';
 import { profileRng } from '../race-forecast/draws.ts';
 import { drawnRefs, drawRace } from '../shared/chained-draw/index.ts';
@@ -17,5 +19,7 @@ export function scenarioModel(start: StartingPoint, base: number, scenario: numb
   if (profileDraws === undefined || points === undefined || roles === undefined || context === undefined) return { model: point, drawn: false };
   const draw = drawRace(profileDraws, profileRng(base, scenario));
   const model = raceModelOf(drawnModelValues(points, drawnRefs(profileDraws), draw), roles, context);
-  return model.known ? { model: model.value, drawn: true } : { model: point, drawn: false };
+  if (!model.known) return { model: point, drawn: false };
+  const complete = point.cars.every((car, k) => car === null || model.value.cars[k] !== null);
+  return complete ? { model: model.value, drawn: true } : { model: point, drawn: false };
 }
