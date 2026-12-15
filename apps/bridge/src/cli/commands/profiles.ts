@@ -292,7 +292,7 @@ async function excluding(repo: CheckRepository, exclude: ExcludeList | undefined
 }
 
 /** The stored slices' options with `exclude`'s sessions left out of their repository (`excluding`), a missing one reported on their `err`. */
-async function excludingSlices<S extends { repo: CheckRepository; err: (line: string) => void }>(slices: S, exclude: ExcludeList | undefined): Promise<{ slices: S; excluded: number }> {
+export async function excludingSlices<S extends { repo: CheckRepository; err: (line: string) => void }>(slices: S, exclude: ExcludeList | undefined): Promise<{ slices: S; excluded: number }> {
   const { repo, excluded } = await excluding(slices.repo, exclude, slices.err);
   return { slices: { ...slices, repo }, excluded };
 }
@@ -482,7 +482,7 @@ export function parseCheckArgs(positionals: readonly string[], values: ProfilesV
 }
 
 /** A flag's whole number ≥ 1; a usage error otherwise (C3: reported as a value by `main`). */
-function wholeNumber(flag: string, text: string): number {
+export function wholeNumber(flag: string, text: string): number {
   if (!/^[1-9]\d*$/.test(text)) throw new UsageError(`${flag} is a whole number ≥ 1, got "${text}"`);
   return Number(text);
 }
@@ -519,7 +519,7 @@ export function readExcludeFile(path: string): SessionRef[] {
 }
 
 /** `--exclude <file>` read (a usage error when malformed), or none without it. */
-const excludeListOf = (path: string | undefined): ExcludeList | undefined => (path === undefined ? undefined : { file: path, sessions: readExcludeFile(path) });
+export const excludeListOf = (path: string | undefined): ExcludeList | undefined => (path === undefined ? undefined : { file: path, sessions: readExcludeFile(path) });
 
 /** Today's numbers of `--against <file>`: `{ meanAbs?, coverage80? }`. */
 function readAgainst(path: string): TodaysNumbers {

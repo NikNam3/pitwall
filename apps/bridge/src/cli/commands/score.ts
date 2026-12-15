@@ -28,14 +28,15 @@ import type { StoredSlice } from '../../profiles/slices.ts';
 import { buildSnapshot, decodedSnapshots, readRunSnapshotsFile, type RecordedSnapshot } from '../../profiles/snapshot/index.ts';
 import { recordedSnapshotOf } from '../../profiles/snapshot/recorded.ts';
 import { PwrecParser } from '../../pwrec/parser.ts';
-import { loadFeatureConfig, recordingConfig } from '../../feature-config.ts';
+import { loadFeatureConfig, recordingConfig, type FeatureConfig } from '../../feature-config.ts';
 import { FEATURES } from '../../features/index.generated.ts';
+import type { Logger } from '../../log.ts';
 import { StartupError } from '../../startup-error.ts';
 import { cliLogger, dataRoot, EXIT_INTERRUPTED, type CliIo } from '../io.ts';
 import { GatedSource, gatedFeatures, JobGate } from '../job-gate.ts';
 import { RECORDING_FEED, recordingHub, recordingPipeline, runToEnd } from '../process-recording.ts';
 import { UsageError } from '../usage.ts';
-import { cliStoredSlices, findEstimator, overStored } from './profiles.ts';
+import { cliStoredSlices, excludeListOf, excludingSlices, findEstimator, overStored, wholeNumber } from './profiles.ts';
 
 const TOPIC: TopicName = 'forecastScore.report';
 const CLIENT = 'pitwall-score';
@@ -234,6 +235,8 @@ export type ScoreProfiles = {
   defaults?: readonly EstimatorId[];
   /** `--leave-out-learn`: M7a's chain over every session of every other complete round, then scored with that snapshot. */
   leaveOutLearn?: boolean;
+  /** `--exclude <file>` (with `--leave-out-learn`): the listed sessions left out of the learning, as if not stored. */
+  exclude?: string;
 };
 
 /**
@@ -337,7 +340,7 @@ async function leftOutSnapshots(i: ScoreSnapshotInput, ref: SessionRef | null, o
   const sessions = await i.learn.sessions();
   const mine = sessions.find((s) => sameRef(s.ref, ref));
   if (mine === undefined) {
-    throw new StartupError(`the session of ${i.path} (${ref.sessionUid}/${ref.weekendId}) is not stored complete and current: its round, which --leave-out-learn leaves out, is unknown`);
+    throw new StartupError(`the session of ${i.path} (${ref.sessionUid}/${ref.weekendId}) is not stored complete and current: its round, which --leave-out-learn leaves out, is unknown${i.flags.exclude === undefined ? '' : ` (--exclude ${i.flags.exclude} may list it)`}`);
   }
   const others = sessions.filter((s) => s.round !== mine.round);
   const values = others.length === 0 ? {} : runChain({ ...i.learn.chain, estimators: i.estimators, sessions: others, stats: memoryStatsCache() }).values;
@@ -384,7 +387,9 @@ function inForceToTheEnd(sidecar: RunSnapshots, path: string): RunSnapshots {
  */
 async function leaveOutLearnSnapshot(io: CliIo, input: ScoreSnapshotInput): Promise<RecordedSnapshot | number> {
   const out: { snapshot?: RecordedSnapshot } = {};
-  const code = await overStored({ fromNeutral: false }, io, async ({ slices, chain: { estimators, ...chain } }) => {
+  const exclude = excludeListOf(input.flags.exclude);
+  const code = await overStored({ fromNeutral: false }, io, async ({ slices: stored, chain: { estimators, ...chain } }) => {
+    const { slices } = await excludingSlices(stored, exclude);
     out.snapshot = await scoreSnapshot({ ...input, estimators, learn: { sessions: async () => (await cliStoredSlices(slices)).sessions, chain } });
     return 0;
   });
@@ -392,14 +397,25 @@ async function leaveOutLearnSnapshot(io: CliIo, input: ScoreSnapshotInput): Prom
 }
 
 /** `pitwall score`'s profile flags as parsed: `--defaults` a comma-separated list of estimator ids. */
-export function scoreFlags(values: { profiles?: string | undefined; defaults?: string | undefined; 'leave-out-learn'?: boolean | undefined }): ScoreProfiles {
+export function scoreFlags(values: { profiles?: string | undefined; defaults?: string | undefined; 'leave-out-learn'?: boolean | undefined; exclude?: string | undefined }): ScoreProfiles {
+  if (values.exclude !== undefined && values['leave-out-learn'] !== true) throw new UsageError('score takes --exclude only with --leave-out-learn');
   const defaults = values.defaults?.split(',').map((id) => id.trim());
   if (defaults !== undefined && defaults.some((id) => id === '')) throw new UsageError(`--defaults is a comma-separated list of estimator ids, got "${values.defaults}"`);
   return {
     ...(values.profiles !== undefined && { profiles: values.profiles }),
     ...(defaults !== undefined && { defaults }),
     ...(values['leave-out-learn'] === true && { leaveOutLearn: true }),
+    ...(values.exclude !== undefined && { exclude: values.exclude }),
   };
+}
+
+/**
+ * The config score runs `path` with: the recording's own (`recordingConfig`), with `--predictive-races`'
+ * `predictiveRaces` in its place for this call only (C47). A new object: the sidecar and `config.json` stay as they are.
+ */
+export function scoreConfig(path: string, dataDir: string, predictiveRaces: number | undefined, log: Logger): FeatureConfig {
+  const recorded = recordingConfig(path, FEATURES, loadFeatureConfig(dataDir, FEATURES), log);
+  return predictiveRaces === undefined ? recorded : { ...recorded, [FORECAST_SCORE]: { ...recorded[FORECAST_SCORE], predictiveRaces } };
 }
 
 /**
@@ -412,22 +428,24 @@ export function scoreFlags(values: { profiles?: string | undefined; defaults?: s
  * S2). `--json` writes the whole report (breakdown, coverage, PIT and the counts of cases left out included), every
  * table without its cases;
  * `--compare` prints each number beside the old one with its change. `--profiles`, `--defaults` and `--leave-out-learn`
- * choose the profiles it runs on (`scoreSnapshot`, M10); the session's final association applies. Stores nothing (C32,
+ * choose the profiles it runs on (`scoreSnapshot`, M10), `--exclude` leaves sessions out of that learning and
+ * `--predictive-races` sets the drawn races per forecast case (`scoreConfig`); the session's final association applies. Stores nothing (C32,
  * C47): no session files, nothing beside the recording or under the data dir (only `--leave-out-learn`'s read of the
  * stored sessions makes a stale one current, never beside a bridge, C61).
  */
 export async function run(
   positionals: string[],
-  values: { json?: string | undefined; compare?: string | undefined; profiles?: string | undefined; defaults?: string | undefined; 'leave-out-learn'?: boolean | undefined },
+  values: { json?: string | undefined; compare?: string | undefined; profiles?: string | undefined; defaults?: string | undefined; 'leave-out-learn'?: boolean | undefined; exclude?: string | undefined; 'predictive-races'?: string | undefined },
   io: CliIo,
 ): Promise<number> {
   const path = positionals[0];
   if (path === undefined) throw new UsageError('score needs a recording file');
   const flags = scoreFlags(values);
+  const predictiveRaces = values['predictive-races'] === undefined ? undefined : wholeNumber('--predictive-races', values['predictive-races']);
   const old = values.compare === undefined ? undefined : readOld(values.compare);
   const log = cliLogger(io, 'warn');
   const root = dataRoot(io.env);
-  const config = recordingConfig(path, FEATURES, loadFeatureConfig(root, FEATURES), log);
+  const config = scoreConfig(path, root, predictiveRaces, log);
   const estimators = FEATURES.flatMap((f) => f.estimators ?? []);
   const input: ScoreSnapshotInput = { path, flags, recorded: recordedSnapshotOf(path, log), dataDir: root, estimators };
   const recordedSnapshot = flags.leaveOutLearn === true ? await leaveOutLearnSnapshot(io, input) : await scoreSnapshot(input);

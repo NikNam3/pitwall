@@ -38,6 +38,7 @@ const OPTIONS = {
   profiles: { type: 'string' },
   defaults: { type: 'string' },
   'leave-out-learn': { type: 'boolean' },
+  'predictive-races': { type: 'string' },
   runs: { type: 'string' },
   practice: { type: 'string', multiple: true },
   qualifying: { type: 'string' },
