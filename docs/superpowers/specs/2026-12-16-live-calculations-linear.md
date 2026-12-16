@@ -14,7 +14,7 @@ A live race keeps up with the game from the first lap to the last, with learned 
 | Minute 50 against minute 5 | about 3 times | at most 1.5 times |
 | Longest single stall | 2.9 s seen | at most 250 ms |
 
-The estimate after the fixes is 16 to 32 s, so minute 15 is the tight one. The stall limit is a proposal: no estimate exists for it yet.
+The estimate after the fixes is 16 to 32 s, so minute 15 is the tight one. The stall limit is a proposal: no estimate exists for it yet. A flashback rebuilds every accumulator and may solve everything again at once; the speed test measures that stall separately, and its limit is set from the first measurement.
 
 ## 2. Words
 
@@ -39,9 +39,9 @@ A calculation is O(n) over a race only if none of the three gets more expensive 
 
 **Change 1, new clause C31a: kept solves.** Proposed text:
 
-> **C31a. A solve may be kept.** Unit may keep result of a pure function together with function's complete input, and reuse it while input is equal. Kept result never stored, never published as such, never read by another unit. Dropping it at any time changes no output. `[test: outputs with and without kept solves identical, across flashbacks, profile and association changes]`
+> **C31a. A solve may be kept.** Unit may keep result of a pure function together with function's complete input, and reuse it while input is equal. Equal = same content or same fact objects; never judged by a fact's id, a count, a frame number or a time (a flashback hands them out again). Function never starts from an earlier result. Kept result never stored, never published as such, never read by another unit. Dropping it at any time changes no output. `[test: outputs with and without kept solves identical, across flashbacks, profile and association changes]`
 
-Why it is needed: C31 allows state derived from the race only as an accumulator, and an accumulator may hold no other unit's output. The degradation fit needs the tyre wear rate, the lap-noise fit needs the loss curve. Both come from other units, so today they must be solved again every time. A kept solve cannot go stale, because it is compared with its input.
+Why it is needed: C31 allows state derived from the race only as an accumulator, and an accumulator may hold no other unit's output. The degradation fit needs the tyre wear rate, the lap-noise fit needs the loss curve. Both come from other units, so today they must be solved again every time. A kept solve cannot go stale, because it is compared with its input. After a flashback the accumulators are rebuilt (C30) and give the input of the new timeline: equal input has the same result, any other input is solved again.
 
 This replaces the earlier idea of letting accumulators rest on profiles, which is no longer needed.
 
