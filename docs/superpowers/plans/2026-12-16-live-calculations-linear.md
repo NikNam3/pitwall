@@ -38,7 +38,9 @@
 | `packages/analysis/src/lap-index/` | incremental unit: current laps per car, newest lap, laps per lap number, stints |
 | `packages/analysis/src/<unit>/live.ts` | a unit's incremental rows (model: `wear-factors/live.ts`) |
 | `packages/analysis/src/shared/refine/index.ts` | `refinedCalculator` keeps its result |
-| `packages/analysis/test/growth.ts`, `growth.test.ts` | the read count of C31.1 over every unit |
+| `packages/analysis/test/work.ts`, `growth.test.ts` | the read count of C31.1 over every unit |
+| `packages/analysis/src/shared/lap-rows/index.ts` | one fold for every unit that stores a row per current lap |
+| `packages/analysis/src/shared/slices/roles.ts` | one `covers`, `roleAt`, `meanCorner`, `namedDrivers` |
 | `scripts/live-cost/outputs.ts`, `compare.ts`, `measure.ts` | dump outputs of a race, compare two dumps, time per race minute |
 | `apps/bridge/test/live-cost.budget.test.ts` | the limits on a whole race |
 
@@ -49,7 +51,7 @@
 **Files:** Create `packages/analysis/src/shared/kept/index.ts`; Test `packages/analysis/test/shared/kept/kept.test.ts`
 
 **Interfaces, produces:**
-- `sameContent(a: unknown, b: unknown): boolean`: `Object.is` first, then plain objects, arrays, typed arrays, `Map`, `Set`; anything else differs unless identical.
+- The comparison is the existing `sameValue` (`shared/estimation/matrix.ts`), moved to `shared/kept/same-value.ts` with its readers and extended by typed arrays, `Map`, `Set` and NaN; no second one is written. The engine's `samePlain` stays: the engine cannot import from analysis.
 - `kept<I extends readonly unknown[], O>(solve: (...input: I) => O, size = 8): (...input: I) => O`: newest `size` results; a hit returns the same output object.
 - `withoutKept<T>(run: () => T): T`: every `kept` function solves while `run` runs (for the C31a test).
 
@@ -83,7 +85,7 @@ it('keeps nothing when the solve throws, and solves every time inside withoutKep
   expect(solve).toHaveBeenCalledTimes(3);
 });
 ```
-Plus a property: for random JSON values `sameContent(a, structuredClone(a))` is true, and false after one leaf changed.
+Plus a property: for random JSON values `sameValue(a, structuredClone(a))` is true, and false after one leaf changed.
 
 - [ ] **Step 2:** `pnpm vitest run packages/analysis/test/shared/kept/kept.test.ts`, expected FAIL: module not found.
 - [ ] **Step 3:** Implement; comparison stops at the first identical object, so unchanged lists cost nothing.
@@ -96,7 +98,7 @@ Plus a property: for random JSON values `sameContent(a, structuredClone(a))` is 
 **Interfaces, produces:**
 - `outputs.ts <recording> <out> [--profiles <file>] [--every <leader laps, default 5>]`: a probe calculator (cadence `leaderLap`) runs every registered calculator from scratch on its view (`compute`, or `output(init(view), view)`), in registry order, and writes `{ lap, outputs: [id, value][] }` with `node:v8`.
 - `compare.ts <old> <new> [--tolerance 1e-9]`: exit 0 when every calculator in the old dump has equal outputs in the new one; else the first 20 differences as `lap id path old new`. A calculator only in the new dump is no difference; one only in the old dump is. The same holds for a field of an output.
-- `measureWindows(path, { minutes, profiles? }): Promise<{ minute: number; mainMs: number; longestMs: number; byUnit: [string, number][] }[]>` in `test-support/live-cost.ts`: replays as fast as possible, quick units held between windows, every unit running in each 60 s window. `measure.ts` prints it.
+- `measureWindows(path, { minutes, profiles? }): Promise<{ minute: number; mainMs: number; longestMs: number; byUnit: [string, number][] }[]>` in `test-support/live-cost.ts`: replays as fast as possible, quick units held between windows, every unit running in each 60 s window. `measure.ts` prints it. The times come from the existing `createCalcStats` (`apps/bridge/src/dev/calc-stats.ts`), which gets `totals(): { id, totalMs, longestMs, runs }[]` and `reset()`; the published `dev.calcStats` value does not change.
 
 - [ ] **Step 1: Failing test of `compare`:** equal dumps → no difference; a leaf off by 1e-12 relative → none; off by 1e-6 → one line with lap, id and path; an id missing from the new dump → one line.
 - [ ] **Step 2:** `pnpm vitest run scripts/live-cost/compare.test.ts`, expected FAIL. **Step 3:** Implement the three scripts. **Step 4:** expected PASS.
@@ -120,10 +122,10 @@ expect(w.longestMs).toBeLessThanOrEqual(250); // not for the flashback window: p
 
 ### Task 3: The growth count over every unit (C31.1)
 
-**Files:** Create `packages/analysis/test/growth.ts`, `growth.test.ts`; Modify `packages/engine/test/support/scheduler.ts` (**S**), `packages/analysis/test/work.ts` and its users (the old "at least five times" case goes)
+**Files:** Create `packages/analysis/test/growth.test.ts`; Modify `packages/engine/test/support/scheduler.ts` (**S**), `packages/analysis/test/work.ts`; Delete the eight `*.work.test.ts`, replaced by one test over every unit: the old "at least five times" case goes with its rule, the C31.2 cases move into `growth.test.ts` for every incremental unit, a unit's own extra cases move to its folder's test
 
 **Interfaces, produces:**
-- `countWork(calc: Calculator, lap: number): number`: entries read per frame, averaged over the lap's frames on the long race: projection entries, entries of its accumulator, entries of lists in outputs it reads. Proxies are made once per list, so identity still compares.
+- `countWork(calc: Calculator, lap: number): number` in `work.ts`, replacing `fromScratchReads` and `incrementalReads`: entries read per frame, averaged over the lap's frames on the long race: projection entries, entries of its accumulator, entries of lists in outputs it reads. Proxies are made once per list, so identity still compares.
 - `SOLVES: Readonly<Record<CalculatorId, string>>` in `packages/analysis/src/shared/kept/solves.ts`: units whose solve needs all rows, with the reason. Their rows count only on frames where the input changed.
 - `NOT_YET: ReadonlySet<CalculatorId>` in `growth.test.ts`: today's failures. Each later task removes its units; Task 14 removes the set.
 
@@ -158,22 +160,25 @@ export type StintLaps = { record: StintRecord | null; laps: readonly LapRecord[]
 ```
 
 - [ ] **Step 1: Failing tests:** (a) `cars[i].laps` equals `lapsByCar(history)` at every lap of the long race; (b) stints equal today's `stintsOf`; (c) a confirmed record replaces the provisional one: same length, new record; (d) after another car's lap, `cars[i].laps` is the same object (`toBe`); (e) `progressLaps` equals `progressLapsAt`. The C31.3 property test covers it by registration.
+  From scratch it is built on `lapsByCar` (`shared/stint-laps.ts`), so there is one rule for a car's laps. `damage`, `incidents`, `lap-times`, `mistakes` and the held zones keep their own laps: an accumulator may not read another unit's output (C31.2).
 - [ ] **Step 2:** expected FAIL. **Step 3:** Implement. **Step 4:** PASS, also `growth.test.ts` for `lap-index`.
 - [ ] **Step 5:** Read it instead of `currentLaps`/`lapsByCar` in: `alarms`, `car-bands`, `ers`, `fuel`, `tyre-life`, `tyre-model`, `raising-average`, `rival-stops`, `pit-loss/as-of.ts`. Their own tests stay unchanged except for the added upstream output. Remove them from `NOT_YET`.
 - [ ] **Step 6:** Comparison step. Commit `feat(analysis): one shared index of the current laps`.
 
 ### Task 5: Refined values keep their result
 
-**Files:** Modify `packages/analysis/src/shared/refine/index.ts`, `as-of.ts`; Test `packages/analysis/test/shared/refine/kept-refined.test.ts`
+**Files:** Create `packages/analysis/src/shared/lap-rows/index.ts`, `shared/slices/roles.ts`; Modify `packages/analysis/src/shared/refine/index.ts`, `as-of.ts`, `wear-factors/live.ts`; Test `packages/analysis/test/shared/refine/kept-refined.test.ts`, `test/shared/lap-rows/lap-rows.test.ts`
 
 **Interfaces, produces:**
+- `lapRowsCalculator<Row>(o: { id: CalculatorId; reads?: ChangeTag[]; rowOf: (lap: LapRecord, history: Projection) => Row | undefined }): IncrementalCalculator<unknown, { rows: readonly Row[] }>`: the fold of `wear-factors/live.ts` made general (one row per current lap, replaced by its confirmed record, in `currentLaps` order). `wear-factors/live.ts` becomes its first user; Tasks 7, 10 and 13 use it instead of their own folds.
+- `shared/slices/roles.ts`: one `covers`, `roleAt`, `meanCorner`, `namedDrivers`. Today there are 11 copies of `covers` and 7 of `meanCorner`; each task removes the copies in the units it changes.
 - `LiveSlice = Omit<DeepReadonly<SessionSlice>, 'projection'>`.
 - `liveFrom: { unit: CalculatorId; asOf: (view: AsOfView) => unknown; statistic: (rows: unknown, slice: LiveSlice) => unknown }`. `statistic` no longer sees the projection: what it needs (weather, spans) is in the rows.
 - `as-of.ts` collects the live units from the refined calculators' `liveFrom` instead of the fixed list `LIVE_FROM`, and adds `lap-index`.
 - `refinedCalculator.compute` = two kept solves: the statistic, over `[rows, slice]`; the result, over `[statistic, round output, upstream outputs, upstream round outputs, snapshot values, association, race-length setting, kind, difficulty, total laps, progress laps, session name]`. Progress laps come from `lap-index`.
 - An estimator that moves no value in a session (`isRefined` false for every entry) measures nothing live (spec group J).
 
-- [ ] **Step 1: Failing tests** with a small estimator whose `observe` is a spy:
+- [ ] **Step 1: Failing tests** of `lapRowsCalculator` (a confirmed record replaces its row; the same rows as from scratch; an unchanged frame gives the same list object), and with a small estimator whose `observe` is a spy:
 
 ```ts
 expect(compute(view1)).toBe(compute(view1Again)); // same rows object, nothing else changed
@@ -205,7 +210,7 @@ export type CleanLapRow = { carId: CarId; lapNumber: number; shareBefore: Float6
 
 **Files:** Create `packages/analysis/src/tyre-warmup/live.ts`; Modify `tyre-warmup/{estimators,refined}.ts`, `register.ts`; Test `packages/analysis/test/tyre-warmup/live.test.ts`
 
-**Interfaces:** Consumes `boundaryShareOf` and `PitRows.cleanLaps` (Task 6), `LapIndex`. Produces calculator `tyre-warmup-live`, output `{ laps: readonly WarmRow[] }`; a row stores raw times and its exit segment, never the share; lap 1 and lap 2 rows are separate lists, so lap 2 reads no crossings.
+**Interfaces:** Consumes `boundaryShareOf` and `PitRows.cleanLaps` (Task 6), `LapIndex`. Produces calculator `tyre-warmup-live`, output `{ laps: readonly WarmRow[] }`; built with `lapRowsCalculator`; a row stores raw times and its exit segment, never the share; lap 1 and lap 2 rows are separate lists, so lap 2 reads no crossings.
 
 - [ ] **Step 1: Failing tests:** the statistic from the rows equals `measureWarm(slice)` on the long race and on the existing warm-up fixtures; a new clean lap that moves the share moves an old out-lap's value without a new row; a lap that turns wet later leaves the rows.
 - [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS, with `packages/analysis/test/tyre-warmup/`. **Step 5:** `NOT_YET`, comparison step (10.7 s). Commit `perf(analysis): tyre warm-up from stored rows`.
@@ -232,7 +237,7 @@ export type CleanLapRow = { carId: CarId; lapNumber: number; shareBefore: Float6
 
 **Files:** Create `packages/analysis/src/tyre-pace/live.ts`; Modify `tyre-pace/{estimators,race-fit,noise-fit,refined}.ts`, `register.ts`; Test `packages/analysis/test/tyre-pace/{live,shared-noise}.test.ts`
 
-**Interfaces:** calculator `tyre-pace-live`, output `{ laps: readonly PaceRow[] }` (a clean lap's car, number, time, fuel, compound, mid-lap wear, AI or human). `aiNoiseFit = kept((laps: readonly FitLap[], curves: readonly [ProfileId, LossCurveMs][]) => …)` in `noise-fit.ts`: the AI part both lap-noise values use; the persons' part stays per value.
+**Interfaces:** calculator `tyre-pace-live` (`lapRowsCalculator`), output `{ laps: readonly PaceRow[] }` (a clean lap's car, number, time, fuel, compound, mid-lap wear, AI or human). `aiNoiseFit = kept((laps: readonly FitLap[], curves: readonly [ProfileId, LossCurveMs][]) => …)` in `noise-fit.ts`: the AI part both lap-noise values use; the persons' part stays per value.
 
 - [ ] **Step 1: Failing tests:** rows equal `measureRace(slice)`'s laps on the long race; the confirmed record of a lap with the same values gives the same row objects and no fit; field and driver lap noise together run `aiNoiseFit` once; both values equal today's `noiseFit` exactly.
 - [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS, with `packages/analysis/test/tyre-pace/`. **Step 5:** `NOT_YET`, `SOLVES` (one unknown per lap; outliers depend on the answer), comparison step (9.8 s at minute 50, most at minute 15). Commit `perf(analysis): one lap-noise fit per new clean lap`.
@@ -259,7 +264,7 @@ export type CleanLapRow = { carId: CarId; lapNumber: number; shareBefore: Float6
 
 **Files:** Create `live.ts` in `packages/analysis/src/{fuel,session-levels,track-evolution,race-hazard,race-start,pit-stop,driver-pace,car-pace}/`; extend `wear-factors/live.ts` and `incident-rates`; Test `packages/analysis/test/<unit>/live.test.ts` each
 
-**Interfaces:** each `live.ts` exports `<unit>LiveCalculator`, `<unit>LiveAsOf(view)` and its `statistic`, as `wear-factors/live.ts` does. Rows or sums per car slot, compound and role; `race-start` closes its rows after lap 2; the track base lap and the fuel and evolution fits keep sums.
+**Interfaces:** each `live.ts` exports `<unit>LiveCalculator`, `<unit>LiveAsOf(view)` and its `statistic`, as `wear-factors/live.ts` does, built with `lapRowsCalculator` wherever it stores a row per lap. Rows or sums per car slot, compound and role; `race-start` closes its rows after lap 2; the track base lap and the fuel and evolution fits keep sums.
 
 - [ ] **Step 1: Failing test per unit:** the statistic from the fold equals `measure(slice)` on the long race, within 1e-9 for sums; a confirmed record replaces its provisional one in the sums.
 - [ ] **Step 2:** FAIL. **Step 3:** Implement one unit per commit (`perf(analysis): <unit> from stored sums`). **Step 4:** PASS, with the unit's folder. **Step 5:** `NOT_YET`; comparison step once, after the last unit.
@@ -278,9 +283,20 @@ export type CleanLapRow = { carId: CarId; lapNumber: number; shareBefore: Float6
 - [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS, with `packages/analysis/test/{strategy,pit-sweep,undercut,sc-call}/` (the supervisor runs these). **Step 5:** Comparison step; commit `perf: one strategy starting point, scoring once and only offline`.
 - [ ] **Step 6: The limits.** `NOT_YET` is empty and removed; `it.fails` goes from the speed test. `pnpm vitest run -c vitest.budget.config.ts apps/bridge/test/live-cost.budget.test.ts`, expected PASS with default and with learned profiles.
 - [ ] **Step 7: Only if learned profiles miss a limit:** the per-unit table of `measure.ts` names the units. Matrix inversions whose input is the snapshot alone move into the per-snapshot memo of `shared/refine` (`Memo`), the others into `kept`. Test: one inversion per snapshot for a value without observations. Then Step 6 again. Still missed: stop and report to the user with the table.
-- [ ] **Step 8:** Supervisor: `pnpm check`, then `pnpm test:acceptance`. Update the inventory with the new times.
+- [ ] **Step 8:** Supervisor: `pnpm check`, then `pnpm test:acceptance`. Update the inventory with the new times. Delete `scripts/live-cost/{outputs,compare,restarts}.ts` with their test: they serve this comparison only; `measure.ts` stays.
 
 ## Order
 
 1, 2, 3 in turn. Then 4, 5. Then 6 → 7; 8, 9 and 10 → 11 do not depend on each other. Then 12, 13, 14.
 Two parts come later than in the spec's §8: the strategy starting point (14), because it reads the live outputs of units that Tasks 9 and 12 change, and the outputs (12), because they cost only 3 s and `imperfection` needs the new `mistakes` output in the same task.
+
+## Existing systems this builds on
+
+| Existing | In this plan |
+|---|---|
+| `liveFrom` and the live units `wear-factors-live`, `mistakes`, `race-interaction-zones` | the pattern for every unit, not a new one |
+| `Memo` in `shared/refine` (results per run snapshot) | stays: it holds what depends on the snapshot alone; `kept` holds what also depends on the race |
+| `runAsOf`, `runAsOfSeries` | stay for scoring and past frames; the live strategy start no longer uses them |
+| The determinism hash | stays: it says only whether two runs are identical, not where they differ or by how much |
+| `feed-pipeline.budget.test.ts` (5 s of a race) and the budgets per unit | stay: they find a slow frame; the new test finds growth over a whole race |
+| Two hand-made caches in `race-forecast` (`lapPointsOf`, `curvesOf`) | stay: they hang on the track or the model, not on the race so far |
