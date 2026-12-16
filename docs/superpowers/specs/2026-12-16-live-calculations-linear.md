@@ -1,6 +1,6 @@
 # Live calculations that do not go over the race again
 
-Status: DRAFT 2026-12-16, not approved. Replaces the earlier draft of the same name.
+Status: DRAFT 2026-12-16. The two contract changes (§4) are approved; the design itself is not yet. Replaces the earlier draft of the same name.
 Based on: `docs/superpowers/plans/2026-12-16-algorithm-runtimes.md` (the inventory; its tables are not repeated here).
 Branch: `race-model/switch`, before any new Euler run.
 
@@ -35,7 +35,7 @@ A calculation is O(n) over a race only if none of the three gets more expensive 
 
 **Keys instead of profiles.** An accumulator stores its rows and sums per car slot, compound, and AI or human driving, all of which are in the log. Which profile that is gets applied afterwards, from the association. So accumulators need neither profiles nor the association, and an assignment changed in the race needs no rebuild.
 
-## 4. Contract changes (C0: your approval first)
+## 4. Contract changes (approved by the user 2026-12-16, in the contract and ADR 0015)
 
 **Change 1, new clause C31a: kept solves.** Proposed text:
 
@@ -97,7 +97,7 @@ The first task here is to find out whether the repeats can go **with identical r
 
 ## 8. Order
 
-1. The two contract changes with their ADR lines. Then the read-count test and the speed test, which list today's failures.
+1. The two contract changes with their ADR lines (done). Then the read-count test and the speed test, which list today's failures.
 2. A, G and the strategy starting point.
 3. B, C, E: the largest part.
 4. D with §6.
