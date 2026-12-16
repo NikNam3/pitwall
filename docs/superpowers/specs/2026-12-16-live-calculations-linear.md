@@ -1,7 +1,7 @@
 # Live calculations in O(n)
 
-Status: DRAFT 2026-12-16, for the user's approval. No code changes before it. Needs two contract changes (§3).
-Measurements: `docs/superpowers/plans/2026-12-16-recalculation-inventory.md`.
+Status: DRAFT 2026-12-16, ON HOLD: to be rewritten from the inventory below. The user (2026-12-16): growing accumulators are fine, and an algorithm that needs O(n²) may keep it. Where this draft is stricter or differs, the inventory holds.
+Inventory: `docs/superpowers/plans/2026-12-16-algorithm-runtimes.md`.
 
 ## 1. The rule
 
