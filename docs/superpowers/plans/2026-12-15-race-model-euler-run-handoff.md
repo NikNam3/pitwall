@@ -35,7 +35,9 @@ The simulator switch is done on **`race-model/switch`** (head: see "Branch head"
 - Smoke 25029772: **the switch failed on its first race**, after about 24 min on one CPU before the first forecast: the chained draw threw at learned values that read each other (`T` and the offsets that are fractions of it). Fixed by R99 (math §12) in switch **d790ab47**. The job goes on only for main's long-race baseline (kept in `~/pitwall-out/score-main-pitwall-882e09f2/`) and is cancelled once that is saved.
 - Smoke **25037808** (switch d790ab47, same limits: 2 CPUs, 8 GB, 8 h) starts when 25029772 ends.
 - The user chose to score without the practice and qualifying basis (A).
-- Next: read `~/pitwall-score-25037808.out` and `~/pitwall-out/score-25037808/`, set `PAR`, memory and time from its `*.err`, ask the user, then submit the full run.
+- Smoke 25037808: **hit its 8 h limit.** R99 holds (the draw no longer throws). Most of the time went into the live calculations on the main thread, which go over the race again for every new lap or crossing.
+- 2026-12-16: the user stopped Euler; nothing is running or queued. The full run was never approved.
+- Next: build `2026-12-16-live-calculations-linear.md` first (handoff: `2026-12-16-live-calculations-handoff.md`), then the smoke again, then ask the user for the full run.
 
 ## What the run scores
 
