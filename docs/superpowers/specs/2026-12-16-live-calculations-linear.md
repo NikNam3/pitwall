@@ -1,6 +1,6 @@
 # Live calculations that do not go over the race again
 
-Status: DRAFT 2026-12-16. The two contract changes (§4) are approved; the design itself is not yet. Replaces the earlier draft of the same name.
+Status: approved by the user 2026-12-16, with the two contract changes of §4. Replaces the earlier draft of the same name.
 Based on: `docs/superpowers/plans/2026-12-16-algorithm-runtimes.md` (the inventory; its tables are not repeated here).
 Branch: `race-model/switch`, before any new Euler run.
 
