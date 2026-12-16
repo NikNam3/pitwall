@@ -1,79 +1,119 @@
-# Live calculations in O(n)
+# Live calculations that do not go over the race again
 
-Status: DRAFT 2026-12-16, ON HOLD: to be rewritten from the inventory below. The user (2026-12-16): growing accumulators are fine, and an algorithm that needs O(n²) may keep it. Where this draft is stricter or differs, the inventory holds.
-Inventory: `docs/superpowers/plans/2026-12-16-algorithm-runtimes.md`.
+Status: DRAFT 2026-12-16, not approved. Replaces the earlier draft of the same name.
+Based on: `docs/superpowers/plans/2026-12-16-algorithm-runtimes.md` (the inventory; its tables are not repeated here).
+Branch: `race-model/switch`, before any new Euler run.
 
-## 1. The rule
+## 1. Goal
 
-Each new lap, stop, crossing or fight is processed once and added to stored state. The cost of one update does not grow with the race, so a whole race costs O(n). Test of the rule: the cost per call at minute 50 against minute 5 (Singapore, 60 laps, default profiles).
+A live race keeps up with the game from the first lap to the last, with learned profiles, and shows **the same numbers as today**.
 
-| | Units | s per race minute at minute 50 | |
-|---|---|---|---|
-| Flat (below 1.6×) | 63 | 6 | stay as they are, e.g. `tyre-model-fit` 2.0 → 2.1 ms, `stop-cost` 0.3 → 0.3 ms |
-| Some growth (1.6 to 3×) | 15 | 10 | `degradation` and `lap-times` are 8.7 s of it: in scope; the rest are checked by the new test (§5) |
-| Grows (3× and more) | 51 | 61 | in scope, e.g. `lap-overview` 1.9 → 20.8 ms |
+| | Today, default profiles | Limit in this design |
+|---|---|---|
+| Main-thread time per 60 s of racing | 28 s (minute 5), 95 s (15), 55 s (30), about 84 s (50) | at most 30 s in every minute |
+| Minute 50 against minute 5 | about 3 times | at most 1.5 times |
+| Longest single stall | 2.9 s seen | at most 250 ms |
 
-Units with under 0.02 s or a first call after minute 5 are sorted less reliably; the test decides, not this table.
+The estimate after the fixes is 16 to 32 s, so minute 15 is the tight one. The stall limit is a proposal: no estimate exists for it yet.
 
-## 2. Why they grow: three causes
+## 2. Words
 
-1. **Quick units reread the projection.** Most of the 51: every call goes over all laps or crossings.
-2. **Incremental units rebuild their output.** `mistakes` (6.0×), `incidents` (3.2×), `lap-times` (2.4×), `race-interaction-zones` (2.2×) fold new facts correctly, but `output` then walks, filters and sorts everything stored, up to four times a second. C31.1's test counts projection reads only, so it passes.
-3. **Fits solve over all rows.** A robust fit (Huber) or a fit with an unknown per lap needs every row at each solve, however the rows are stored.
+- **Update:** taking one new fact (lap, stop, crossing) into an accumulator.
+- **Output:** what a unit hands to its readers.
+- **Solve:** computing a value from the stored rows or sums (a fit, a median, a matrix inversion).
 
-## 3. Contract changes needed (C0: the user's approval first)
+A calculation is O(n) over a race only if none of the three gets more expensive as the race goes on.
 
-- **C31.2 and C31.5: what a running result may rest on.** Today: projection, config, track file. New: also the run snapshot and association in force; rebuilt by `init` on `rewound` **and when either of them changes**. Without it a running result cannot hold a driver's profile, a learned value or the degradation filter's state; that blocked the conversion in December. Both change rarely (a profile save, an assignment), and the result still equals `init` at every frame (C31.3).
-- **C31.1: count the stored state too.** Today the test counts projection entries read. New: projection entries plus accumulator entries read by `update` and `output` together, at lap 70 at most 2 × lap 7. This catches cause 2.
+## 3. The four rules
 
-## 4. The design
+1. **A fact is read once.** A unit whose result rests on the race so far is incremental: it stores rows or sums and adds each new fact. Growing lists of rows are fine.
+2. **An output hands on what is stored.** It does not walk, sort or copy the whole list. A new lap replaces only its own car's list; everything else in the output stays the same object. (Outputs are shared with the flashback snapshots, so a list already handed out is never changed.)
+3. **A solve runs only when its input changed.** Its result is kept together with that input and reused while the input is equal.
+4. **Solves that need all rows may keep them** (inventory §2). They follow rule 3 and are listed by name with the reason.
 
-**One running statistic per unit folder,** the pattern `wear-factors-live`, `mistakes` and `race-interaction-zones` already use (`liveFrom`): an incremental calculator holds the statistic, the folder's refined values read its output and stay quick. No new estimator hook. `measure` (learning, basis) becomes the same fold run over a whole session, so there is one way to measure, not two.
+`wear-factors-live` already follows rule 1 and is the model for the rest.
 
-**One shared lap index:** a new incremental calculator holding what nearly every unit rebuilds for itself today: current laps per car, the newest lap, the current stint's laps. Readers take it from its output (C31.4, C43).
+**Keys instead of profiles.** An accumulator stores its rows and sums per car slot, compound, and AI or human driving, all of which are in the log. Which profile that is gets applied afterwards, from the association. So accumulators need neither profiles nor the association, and an assignment changed in the race needs no rebuild.
 
-**An output hands on what is stored;** it never copies or sorts it again. New rows are put in order when added.
+## 4. Contract changes (C0: your approval first)
 
-| Unit | Stored | Per new fact | Solve |
-|---|---|---|---|
-| pit loss (7 values) | a row per finished stop and per pit exit | add the row | robust, over the rows; only when a row was added (about 40 stops a race) |
-| tyre warm-up | a row per out-lap and second lap; lap shares per track section as running figures | add the row | from the rows, only when one was added |
-| passing difficulty, racecraft | a row per finished fight (exists) | add the row | over all rows, only when one was added (§6) |
-| tyre pace (5 values) | a row per clean lap, sums where the fit is linear | add the lap | lap noise and loss scale over all rows, the noise fit once for both values (§6) |
-| degradation | per car and stint the filter's state | one filter step | none |
-| driver mistakes | per car and lap the summed loss | add the section | from the sums |
-| fuel, track evolution, race mode, neutralised wear | the fit's sums | add the lap | a small fixed-size system |
-| safety car, incidents, pit-stop times and odds | counts, and a row per event | add the event | only when one was added |
-| crossover, lap overview, driver noise, race interaction, track wetness | per lap number or car what was decided | add the lap | none; wetness goes back only to laps the new lap can change |
-| alarms, car bands, fuel, ERS, tyre life, raising average, pit loss | nothing of their own | read the shared lap index | none |
-| `lap-times`, `incidents`, `mistakes`, `race-interaction-zones` | as today, kept in order | as today | `output` no longer rebuilds |
+**Change 1, new clause C31a: kept solves.** Proposed text:
 
-What each unit stores is confirmed in its own task. Known trap: some older rows depend on later laps (the share of a lap before the pit exit is measured from all clean laps). Those keep the raw figure in the row and apply the shared running figure when read.
+> **C31a. A solve may be kept.** Unit may keep result of a pure function together with function's complete input, and reuse it while input is equal. Kept result never stored, never published as such, never read by another unit. Dropping it at any time changes no output. `[test: outputs with and without kept solves identical, across flashbacks, profile and association changes]`
 
-**A late or corrected fact** (a lap confirmed after the line) replaces its row. **A flashback** rebuilds from the start, as today (C30).
+Why it is needed: C31 allows state derived from the race only as an accumulator, and an accumulator may hold no other unit's output. The degradation fit needs the tyre wear rate, the lap-noise fit needs the loss curve. Both come from other units, so today they must be solved again every time. A kept solve cannot go stale, because it is compared with its input.
 
-## 5. Proof
+This replaces the earlier idea of letting accumulators rest on profiles, which is no longer needed.
 
-- Running result equals from scratch at every sampled frame, after flashbacks, and after a profile or assignment change (C31.3, existing property test, extended).
-- The extended C31.1 count for **every** unit, quick ones included: a unit that reads more than 2 × as much at lap 70 as at lap 7 fails, unless it is listed with its reason (§6).
-- Same numbers as today: every converted unit's output against the old one on a full race, bit for bit, or to rounding where sums are added in another order.
-- Speed, on a long race: no race minute above 15 s of main-thread time, and minute 50 at most 1.5 × minute 5. Run with default and with learned profiles.
+**Change 2, C31.1: the test sees everything that grows.** Today it counts only log entries read, and only for incremental units. That is why outputs that rebuild a growing list pass. Proposed text:
 
-## 6. What is not O(n) with the current formulas
+> 1. per frame, averaged over lap's frames, on long-race builder (`test-support/builders`, 70 laps, 20 cars), every unit, quick or incremental, reads at lap 70 ≤ 2 × the entries it reads at lap 7; entries = projection entries + entries of its accumulator + entries of lists in outputs it reads. Quick unit above that becomes incremental. Solve needing all its rows is declared by unit with its reason; its rows count only on frames where its input changed `[test: entries counted, no timer]`;
 
-- **Tyre lap noise and loss scale:** one unknown per lap, and a robust fit. About 1,000 rows late in a race.
-- **Passing difficulty:** the fit goes over all fights again.
-- **Pit loss, incidents, safety car:** robust over their rows, but the rows are few.
+Each change gets its line in ADR 0015.
 
-These stop rereading the race, but each solve still grows with its rows. First find out why one lap-noise solve takes about 1 s at minute 15 and 0.1 s at minute 50: that is not growth with the race, so something else is wrong there. Then measure, and only if the limit of §5 is missed decide between a method that updates step by step (slightly different numbers) and solving off the live thread.
+## 5. What changes, by group
 
-## 7. Order
+Seconds are main-thread seconds per 60 s of racing at minute 50, default profiles.
 
-1. The two contract changes, then the extended count test and the long-race speed test, listing today's failures.
-2. The shared lap index, and the outputs of the four incremental units.
-3. Pit loss, tyre warm-up, passing, mistakes, degradation (about 52 s of the 77 s at minute 50).
-4. Tyre pace, with the lap-noise finding.
-5. The remaining growing units.
-6. Measure with learned profiles; keep uncertainty results whose inputs did not change, if they still cost.
+| Group | s today | Change |
+|---|---|---|
+| **A. Shared lap index** (new calculator) | | Current laps per car, newest lap, laps of the current stint, newest record per lap. Most units in the groups below rebuild one of these for themselves today. |
+| **B. Pit and warm-up:** pit loss, pit exit, tyre warm-up | 31 | One row per stop, per pit exit and per out-lap, final once the laps it needs are in. Solves only when a row was added or became final. |
+| **C. Passing difficulty, racecraft, held fights** | 12 | One row per finished fight. Equal fights are counted together. Solves only when a fight was added or judged differently. |
+| **D. Tyre pace:** lap noise, loss scale | 10 | One shared lap-noise fit for both values that use it. Solves only when a clean lap was added, so the second record of a lap costs nothing. Restarts: §6. |
+| **E. Degradation, crossover** | 9 | Per stint a kept solve: the stint's laps, its start value, the fuel used. Finished stints are solved again only if one of these changed. |
+| **F. Driver mistakes, race interaction, driver noise, track wetness** | 4 | Sums or rows per driver and lap. Wetness goes back only to laps the new lap can change. |
+| **G. Outputs that rebuild:** `lap-times`, `mistakes`, `incidents`, `lap-overview` | 3 | Rule 2. |
+| **H. Small ones:** fuel, wear, track evolution, safety car, retirements, start pace, battery, car bands, alarms, tyre life | 3 | Sums, counters, or the lap index. |
+| **I. Uncertainty of values** | not measured alone | Rule 3 for matrix inversions: many depend only on the loaded profiles. |
+| **J. Work without a result** (inventory §4) | small | Not run in a live race: the values that cannot change within a session. |
+| Unchanged: `battle`, `tyre-model`, `stop-cost` and others | 5 | Already flat. |
 
-On `race-model/switch`, before any new Euler run. Each step is measured with the same replay.
+Each unit's stored rows are fixed in its own task, against its current code. Known trap: the share of a lap before the pit exit comes from all clean laps, so it moves with each new lap. Such rows store the raw times, and the share is applied at the solve.
+
+### Strategy jobs
+
+Strategy, pit sweep, undercut and safety-car call each build the same starting point on the main thread, and that rebuilds degradation, wetness, driver noise and others from lap 1. New: one shared builder that reads the live outputs of those units, built once per frame for all four. This is what C50 describes already.
+
+To check: these units run live on their own triggers, while the rebuild computes them for the current moment. Where the two differ, the unit's trigger is corrected, not the number.
+
+### Forecast scoring
+
+- **Live:** the job runs after every leader lap (C49), costs O(n³) in its worker, and no display shows the result. New: the feature is loaded only by `pitwall score`.
+- **`pitwall score`:** loads only the scoring feature, and scores once, at the end, with one pass over the race (`runAsOfSeries` exists). A scored case never changes later, so the result is the same.
+
+## 6. Open: the lap-noise restarts
+
+At minute 15 one solve makes up to 139 full fits, about 100 of them restarts because a driver with few laps cannot be told apart and is left out. Every shifted version of the fit repeats those steps to make sure it would leave out the same drivers.
+
+The first task here is to find out whether the repeats can go **with identical results on real races**. If yes, minute 15 falls to about 20 s, otherwise it stays near 32 s and misses the 30 s limit. In that case the options come back to you: solve in a worker and show the value a little later, or accept a slightly different number. Neither is decided here.
+
+## 7. Proof
+
+- **Same numbers.** Every topic of the new code against the old code on full races, at every leader lap: identical, or within rounding where sums are added in another order. At least one race with a flashback and one with a safety car.
+- **Equal to from scratch** at sampled frames, across flashbacks, profile and association changes (C31.3, C31a).
+- **Read count** of change 2, over every unit.
+- **Speed test on a whole race,** with default and with learned profiles, against the limits of §1. It joins `pnpm test:budget`.
+
+## 8. Order
+
+1. The two contract changes with their ADR lines. Then the read-count test and the speed test, which list today's failures.
+2. A, G and the strategy starting point.
+3. B, C, E: the largest part.
+4. D with §6.
+5. F, H, J and scoring.
+6. I, by what the measurement with learned profiles shows.
+
+After each step the same race is measured again. If a step brings much less than its row in §5 says, the reason is found before the next one starts.
+
+## 9. Not in this design
+
+- Any change to a formula or a result.
+- The possible mistake in pit loss (inventory §7): cars in for a penalty or repair can count as "not pitting". It changes numbers, so it is its own fix, after this one.
+- The cost of learning itself.
+
+## 10. Risks
+
+- **Learned profiles are not measured yet.** Matrix inversions were 45 % of the time in the Euler profile. The measurement is under way and its numbers go into §1 and group I.
+- **Size of the change:** it touches most calculators. Each group is merged into the branch on its own and leaves the numbers unchanged, so it can stop after any step.
+- **Other main-thread work** (reading packets, publishing), 5 to 8 s per 60 s, is not touched.

@@ -95,9 +95,9 @@ Counted in one solve (the timings include other load; the counts do not):
 
 A driver with few laps cannot be told from the lap effects. The fit drops him and starts again, and repeats that for each of up to 42 shifted versions. So this cost is restarts, not race length. Loss scale has the same pattern on a smaller scale: its quick refit fails for 16 to 31 of its shifted versions up to minute 30, 4 at minute 50, and falls back to a full one.
 
-## 6. Scoring (offline)
+## 6. Scoring (a worker job)
 
-`forecast-score` rebuilds every past moment of the race after every leader lap, each from lap 1: about N · (N + S) rebuilds, each over the whole race so far, so **O(n³)**. A scored case does not change later, so one new moment per lap is enough; `pitwall score` needs only the last result.
+`forecast-score` rebuilds every past moment of the race after every leader lap, each from lap 1: about N · (N + S) rebuilds, each over the whole race so far, so **O(n³)**. A scored case does not change later, so one new moment per lap is enough; `pitwall score` needs only the last result. It also runs in every live race (C49: jobs always), although no display shows its result.
 
 ## 7. Found on the way, not about speed
 
