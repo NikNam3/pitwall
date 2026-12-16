@@ -102,7 +102,7 @@ The first task here is to find out whether the repeats can go **with identical r
 3. B, C, E: the largest part.
 4. D with §6.
 5. F, H, J and scoring.
-6. I, by what the measurement with learned profiles shows.
+6. I, by what the speed test with learned profiles shows.
 
 After each step the same race is measured again. If a step brings much less than its row in §5 says, the reason is found before the next one starts.
 
@@ -114,6 +114,6 @@ After each step the same race is measured again. If a step brings much less than
 
 ## 10. Risks
 
-- **Learned profiles are not measured yet.** Matrix inversions were 45 % of the time in the Euler profile. The measurement is under way and its numbers go into §1 and group I.
+- **Learned profiles are not measured yet.** Matrix inversions were 45 % of the time in the Euler profile. A first try on the laptop (2026-12-16) ended without a result: learning the profiles on one thread did not finish within 25 minutes. So the limits of §1 are not shown to hold with learned profiles. The learned profiles are made once, before step 1 of §8, and kept as a file for the speed test; where that runs is open.
 - **Size of the change:** it touches most calculators. Each group is merged into the branch on its own and leaves the numbers unchanged, so it can stop after any step.
 - **Other main-thread work** (reading packets, publishing), 5 to 8 s per 60 s, is not touched.
