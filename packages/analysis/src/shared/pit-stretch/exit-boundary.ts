@@ -19,30 +19,37 @@ type Lap = DeepReadonly<LapRecord>;
 export type PitExit = { carId: CarId; lap: number };
 
 /**
- * The segment of an out-lap's first crossing after the car leaves the pit lane (R94: any out-lap, a race stop's or a
- * garage out-lap's): of the out-lap's current crossings in time order, the first after one the car's pit-lane or garage
- * span covers; undefined when none lies in the lane, or none after it.
+ * Per exit, the segment of its out-lap's first crossing after the car leaves the pit lane (R94: any out-lap, a race
+ * stop's or a garage out-lap's): of the out-lap's current crossings in time order, the first after one the car's pit-lane
+ * or garage span covers; undefined when none lies in the lane, or none after it. One pass over the crossings for all of
+ * them: its callers ask for every exit of the session so far at each update.
  */
-export function exitSegmentOf(source: MembershipSource, exit: DeepReadonly<PitExit>): number | undefined {
+export function exitSegmentsOf(source: MembershipSource, exits: readonly DeepReadonly<PitExit>[]): (number | undefined)[] {
+  if (exits.length === 0) return [];
+  // the crossings of the out-laps asked for, by car and lap
+  const ownOf = new Map<CarId, Map<number, Crossing[]>>();
+  for (const e of exits) {
+    let byLap = ownOf.get(e.carId);
+    if (byLap === undefined) ownOf.set(e.carId, (byLap = new Map()));
+    if (!byLap.has(e.lap)) byLap.set(e.lap, []);
+  }
   const crossings = source.history.crossings as readonly MiniSectorCrossing[];
-  const lane = pitAwayCoverage(source, exit.carId);
-  const own: Crossing[] = [];
   for (const p of currentCrossingPositions(crossings, 0, crossings.length)) {
     const c = crossings[p] as Crossing;
-    if (c.carId === exit.carId && c.lap === exit.lap) own.push(c);
+    ownOf.get(c.carId)?.get(c.lap)?.push(c);
   }
-  own.sort((a, b) => a.at - b.at || a.frame - b.frame);
-  let inLane = false;
-  for (const c of own) {
-    if (lane(c.frame, c.frame + 1)) inLane = true;
-    else if (inLane) return c.segment;
-  }
-  return undefined;
-}
-
-/** The segment of the stop's out-lap's (`stop.lap + 1`) first crossing after pit exit (`exitSegmentOf`). */
-export function pitExitSegmentOf(source: MembershipSource, stop: DeepReadonly<Pick<PitStopRecord, 'carId' | 'lap'>>): number | undefined {
-  return exitSegmentOf(source, { carId: stop.carId, lap: stop.lap + 1 });
+  const lanes = new Map<CarId, ReturnType<typeof pitAwayCoverage>>();
+  return exits.map((e) => {
+    let lane = lanes.get(e.carId);
+    if (lane === undefined) lanes.set(e.carId, (lane = pitAwayCoverage(source, e.carId)));
+    const own = [...(ownOf.get(e.carId)?.get(e.lap) ?? [])].sort((a, b) => a.at - b.at || a.frame - b.frame);
+    let inLane = false;
+    for (const c of own) {
+      if (lane(c.frame, c.frame + 1)) inLane = true;
+      else if (inLane) return c.segment;
+    }
+    return undefined;
+  });
 }
 
 /**
@@ -166,7 +173,7 @@ export type ExitBoundary = { segment: number; share: number; ratios: readonly nu
  * locates it, `insufficientData` when no clean lap measures its share (C3).
  */
 export function exitBoundariesOf(source: MembershipSource, exits: readonly DeepReadonly<PitExit>[]): Known<ExitBoundary>[] {
-  const segments = exits.map((e) => exitSegmentOf(source, e));
+  const segments = exitSegmentsOf(source, exits);
   const ratios = lapRatiosBefore(source.history.crossings, source.history.laps, new Set(segments.filter((s): s is number => s !== undefined)));
   return segments.map((segment): Known<ExitBoundary> => {
     if (segment === undefined) return unknown('notApplicable');

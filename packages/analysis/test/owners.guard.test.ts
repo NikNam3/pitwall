@@ -357,7 +357,7 @@ const OWNERS: OwnerRow[] = [
   // (`shared/neutralised.ts`' re-export "only for the tests" is deleted; the tests import it from `gaps`).
   { judgement: "the leader's lap at a frame (re-export)", owner: 'gaps', source: (u) => codeMatches(u, LEADER_LAP_REEXPORT), allowed: [] },
   // Race model B15FIX (C43; X1 round 2 ruling Q1 b; design §8): the out-lap's pit-exit boundary and its lap share are
-  // `shared/pit-stretch`'s (`pitExitSegmentOf`, `lapSharesBefore`); no unit searches crossings for the first boundary
+  // `shared/pit-stretch`'s (`exitSegmentsOf`, `lapSharesBefore`); no unit searches crossings for the first boundary
   // after pit exit itself (the lane coverage read for it) or takes a crossing's share of its lap itself. tyre-warmup
   // calls the helper (taking `1 − share`); its `exitBoundaries` and `sharesOf` are deleted. `shared/neutralised.ts`
   // defines `pitAwayCoverage`.
@@ -647,7 +647,7 @@ describe('owners guard (spec §5.8)', () => {
       const owner = unit('shared/pit-stretch');
       expect(owner !== undefined && codeNames(owner, PIT_EXIT_SEARCH) && codeMatches(owner, CROSSING_LAP_SHARE), 'shared/pit-stretch holds the search and the share').toBe(true);
       const warmup = unit('tyre-warmup');
-      for (const name of ['pitExitSegmentOf', 'lapSharesBefore']) expect(warmup !== undefined && codeNames(warmup, [name]), `tyre-warmup calls ${name}`).toBe(true);
+      for (const name of ['exitSegmentsOf', 'lapSharesBefore']) expect(warmup !== undefined && codeNames(warmup, [name]), `tyre-warmup calls ${name}`).toBe(true);
       expect(warmup !== undefined && codeNames(warmup, ['exitBoundaries', 'sharesOf']), 'tyre-warmup keeps no copy').toBe(false);
     });
 

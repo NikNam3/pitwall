@@ -1,6 +1,6 @@
 // `tyre-warmup`'s out-lap boundary is `shared/pit-stretch`'s (race model B15FIX; C43; X1 round 2 ruling Q1 b; design
-// §8): the counted part of an out-lap starts at the crossing of the segment `pitExitSegmentOf` gives for its stop
-// (`{ carId, lap: out-lap − 1 }`, a garage out-lap's lap 0 included), and its share of the lap is `1 − share` of
+// §8): the counted part of an out-lap starts at the crossing of the segment `exitSegmentsOf` gives for it
+// (`{ carId, lap }`, a garage out-lap's lap 1 included), and its share of the lap is `1 − share` of
 // `lapSharesBefore` for that segment. The helper is wrapped (its real result, shifted by `SHIFT.by` segments when set),
 // so the test sees that tyre-warmup follows the helper rather than a search of its own.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,10 +17,7 @@ vi.mock('../../src/shared/pit-stretch/exit-boundary.ts', async (importOriginal) 
   const actual = await importOriginal<typeof boundary>();
   return {
     ...actual,
-    pitExitSegmentOf: (...args: Parameters<typeof actual.pitExitSegmentOf>) => {
-      const s = actual.pitExitSegmentOf(...args);
-      return s === undefined ? undefined : s + SHIFT.by;
-    },
+    exitSegmentsOf: (...args: Parameters<typeof actual.exitSegmentsOf>) => actual.exitSegmentsOf(...args).map((s) => (s === undefined ? undefined : s + SHIFT.by)),
   };
 });
 
@@ -42,7 +39,7 @@ function helperParts(slice: DeepReadonly<SessionSlice>): Part[] {
   const out: Part[] = [];
   for (const l of current) {
     if (!l.outLap) continue;
-    const segment = boundary.pitExitSegmentOf(source, { carId: l.carId, lap: l.lapNumber - 1 });
+    const segment = boundary.exitSegmentsOf(source, [{ carId: l.carId, lap: l.lapNumber }])[0];
     if (segment === undefined) continue;
     const at = positions.map((p) => crossings[p] as MiniSectorCrossing).find((c) => c.carId === l.carId && c.lap === l.lapNumber && c.segment === segment)?.at;
     const share = boundary.lapSharesBefore(slice.projection.crossings, slice.projection.laps, new Set([segment])).get(segment);
@@ -81,7 +78,7 @@ describe("tyre-warmup's out-lap boundary is shared/pit-stretch's (B15FIX; C43; r
     SHIFT.by = 0;
   });
 
-  it('each out-lap part counts from the crossing of pitExitSegmentOf’s segment, its share 1 − lapSharesBefore’s', () => {
+  it('each out-lap part counts from the crossing of exitSegmentsOf’s segment, its share 1 − lapSharesBefore’s', () => {
     for (const slice of SLICES) expectFromHelper(slice);
   });
 

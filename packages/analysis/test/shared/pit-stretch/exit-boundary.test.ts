@@ -8,7 +8,7 @@ import { carId, carLocationSpans, MINI_SECTORS, type CarId, type LapRecord, type
 import type { MembershipSource } from '@pitwall/engine/readers';
 import { describe, expect, it } from 'vitest';
 import { crossings, history, lap } from '../../../../../test-support/builders/index.ts';
-import { exitBoundaryOf, pitExitBoundaryOf, pitExitsOf } from '../../../src/shared/pit-stretch/exit-boundary.ts';
+import { exitBoundariesOf, exitBoundaryOf, pitExitBoundaryOf, pitExitsOf } from '../../../src/shared/pit-stretch/exit-boundary.ts';
 
 const LAP_MS = 100_000;
 const SEG_MS = LAP_MS / MINI_SECTORS;
@@ -164,5 +164,37 @@ describe('exitBoundaryOf: any out-lap that leaves the pit lane (R94)', () => {
 
   it('no car-location span leaves the pit lane: no exit', () => {
     expect(pitExitsOf(sourceOf(outLapCrossings(STOPPER), []))).toEqual([]);
+  });
+});
+
+// The refined calculators find every exit of the race so far at each update, so the crossings are read in one pass for
+// all exits, never once per exit (a cost growing with laps × stops; 60-lap Singapore replay, 2026-12-16).
+describe('exitBoundariesOf: many exits', () => {
+  const EXIT = OUT_START + 7.5 * SEG_MS;
+  const cars = Array.from({ length: 12 }, (_, i) => carId(i));
+  const spans = cars.map((c) => location(c, 'pitLane', ENTRY, EXIT + c * SEG_MS));
+  const source = sourceOf(cars.flatMap(outLapCrossings), spans);
+  const exits = cars.map((c) => ({ carId: c, lap: OUT_LAP }));
+
+  it('each exit has the boundary it has alone', () => {
+    const together = exitBoundariesOf(source, exits);
+    expect(together.map((b) => b.known && b.value.segment)).toEqual(cars.map((c) => 8 + c));
+    exits.forEach((e, i) => expect(together[i]).toEqual(exitBoundariesOf(source, [e])[0]));
+  });
+
+  it('twelve exits read as many crossings as one', () => {
+    const readsFor = (n: number): number => {
+      let reads = 0;
+      const list = new Proxy(source.history.crossings as MiniSectorCrossing[], {
+        get: (target, key, receiver) => {
+          if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+      exitBoundariesOf({ ...source, history: { ...source.history, crossings: list } } as MembershipSource, exits.slice(0, n));
+      return reads;
+    };
+    // the out-laps' own crossings are read once more each; the whole list never again
+    expect(readsFor(12) - readsFor(1)).toBeLessThan(source.history.crossings.length);
   });
 });

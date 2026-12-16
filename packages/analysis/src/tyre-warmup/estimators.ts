@@ -8,7 +8,7 @@
 // window (`warmupWindow`): a set's first lap (an out-lap, or the session's or a stint's first lap) teaches `lap1`, its
 // second `lap2`. A race's laps 1 and 2 teach nothing (the standing start's term acts there, Q3 b, R82). On an out-lap, after a stop or from the garage
 // (Q5 a), only its part from the first mini-sector boundary after pit exit counts (design §8). The boundary and its
-// share are `shared/pit-stretch`'s, their one owner (C43): the segment `pitExitSegmentOf` locates for its stop, and
+// share are `shared/pit-stretch`'s, their one owner (C43): the segment `exitSegmentsOf` locates for its out-lap, and
 // that part's share of the lap (Q4 b) is `1 −` `lapSharesBefore`'s share before the boundary; an out-lap whose pit
 // exit no crossing locates, or whose boundary no clean lap measures, teaches nothing.
 //
@@ -36,7 +36,7 @@ import {
   type ValueRef,
 } from '@pitwall/domain';
 import { type DeepReadonly, type Estimator, type MembershipSource, type Observation, type ProfileValues, type ReadValue, type SessionSlice } from '@pitwall/engine/readers';
-import { lapSharesBefore, pitExitSegmentOf } from '../shared/pit-stretch/exit-boundary.ts';
+import { exitSegmentsOf, lapSharesBefore } from '../shared/pit-stretch/exit-boundary.ts';
 import { entryOf } from '../shared/entries/index.ts';
 import { lapFormulaMs, LOSS_CURVE_KNOTS_PCT, lossCurveAtMs, progressLapsIndexOfCurrent, warmupWindow, type LossCurveMs } from '../shared/lap-formula/index.ts';
 import { cleanLap } from '../shared/slices/conditions.ts';
@@ -147,7 +147,7 @@ type OutLapPart = { ms: number; share: number };
 
 /**
  * Each out-lap's counted part (design §8; Q4 b, Q5 a), from `shared/pit-stretch`, the rule's one owner (C43): the
- * boundary is the segment `pitExitSegmentOf` locates for its stop (the lap before it; a garage out-lap's lap 0), the
+ * boundary is the segment `exitSegmentsOf` locates for it (all of them in one pass over the crossings), the
  * part runs from that segment's current crossing (C25) to the line, and its share is `1 −` `lapSharesBefore`'s share
  * before that boundary. None for an out-lap whose boundary no crossing locates or no clean lap measures.
  */
@@ -160,8 +160,9 @@ function outLapParts(
   const segmentOf = new Map<DeepReadonly<LapRecord>, number>();
   let cars = 0;
   let laps = 0;
-  for (const l of outLaps) {
-    const segment = pitExitSegmentOf(source, { carId: l.carId, lap: l.lapNumber - 1 });
+  const exits = exitSegmentsOf(source, outLaps.map((l) => ({ carId: l.carId, lap: l.lapNumber })));
+  for (const [i, l] of outLaps.entries()) {
+    const segment = exits[i];
     if (segment === undefined) continue;
     segmentOf.set(l, segment);
     cars = Math.max(cars, l.carId + 1);
