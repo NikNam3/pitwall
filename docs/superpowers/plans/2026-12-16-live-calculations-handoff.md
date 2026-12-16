@@ -4,7 +4,7 @@ For the session that builds the plan. State: 2026-12-16, evening.
 
 ## Read
 
-1. Plan: `docs/superpowers/plans/2026-12-16-live-calculations-linear.md` (14 tasks).
+1. Plan: `docs/superpowers/plans/2026-12-16-live-calculations-linear.md` (15 tasks, 3a included).
 2. Design, approved by the user: `docs/superpowers/specs/2026-12-16-live-calculations-linear.md`.
 3. Inventory: `docs/superpowers/plans/2026-12-16-algorithm-runtimes.md`.
 4. Scripts and measurements: `.superpowers/sdd/2026-12-16-live-calculations/README.md` (not in git).
@@ -23,7 +23,7 @@ For the session that builds the plan. State: 2026-12-16, evening.
 
 ## Open points
 
-- **Learned profiles:** no measurement with them yet. If `learned.bin` is in the run folder, plan Task 2 uses it. If not, the learning has to run again: one thread, about 1 GB, more than 35 minutes.
+- **Learned profiles:** made (43 minutes, one thread) and saved as `learned.bin` in the run folder; plan Task 2 turns them into the fixture. Measured: 96 s per 60 s of race at minute 5 (default profiles 28 s); minute 15 roughly 11 minutes, extrapolated from about a fifth of it. Main cause: `(I − S)⁻¹` inverted again for every value on every pass, so **Task 3a** is the most important single fix. Its effect is expected, not measured. Numbers: `measurements/units-learned.json` and `learned-to-minute-12.cpuprofile`, read with `scripts/learned-vs-default.mjs` (from the run folder) and `scripts/prof-tree.mjs <folder with the profile>`.
 - **Lap-noise restarts** (Task 11) and **learned profiles over the limit** (Task 14): both go back to the user.
 - **Not part of this:** pit loss may count cars in for a penalty or a repair as "not pitting" (inventory §7).
 

@@ -14,7 +14,9 @@ A live race keeps up with the game from the first lap to the last, with learned 
 | Minute 50 against minute 5 | about 3 times | at most 1.5 times |
 | Longest single stall | 2.9 s seen | at most 250 ms |
 
-The estimate after the fixes is 16 to 32 s, so minute 15 is the tight one. The stall limit is a proposal: no estimate exists for it yet. A flashback rebuilds every accumulator and may solve everything again at once; the speed test measures that stall separately, and its limit is set from the first measurement.
+With learned profiles today (measured 2026-12-16): 96 s at minute 5. Minute 15 was cut off by the time limit after about a fifth of its crossings, with 176 s used; extrapolated it takes roughly 11 minutes. Most of the difference is one kind of matrix inverted again and again (§5, group I).
+
+The estimate after the fixes, made with default profiles, is 16 to 32 s, so minute 15 is the tight one. The stall limit is a proposal: no estimate exists for it yet. A flashback rebuilds every accumulator and may solve everything again at once; the speed test measures that stall separately, and its limit is set from the first measurement.
 
 ## 2. Words
 
@@ -65,7 +67,7 @@ Seconds are main-thread seconds per 60 s of racing at minute 50, default profile
 | **F. Driver mistakes, race interaction, driver noise, track wetness** | 4 | Sums or rows per driver and lap. Wetness goes back only to laps the new lap can change. |
 | **G. Outputs that rebuild:** `lap-times`, `mistakes`, `incidents`, `lap-overview` | 3 | Rule 2. |
 | **H. Small ones:** fuel, wear, track evolution, safety car, retirements, start pace, battery, car bands, alarms, tyre life | 3 | Sums, counters, or the lap index. |
-| **I. Uncertainty of values** | not measured alone | Rule 3 for matrix inversions: many depend only on the loaded profiles. |
+| **I. Uncertainty of values** | with learned profiles 216 of the refined values' 229 s, start to minute 12 | Rule 3: the matrix depends only on the loaded profiles, so it is inverted once per snapshot and set of linked values. Built before group A. |
 | **J. Work without a result** (inventory §4) | small | Not run in a live race: the values that cannot change within a session. |
 | Unchanged: `battle`, `tyre-model`, `stop-cost` and others | 5 | Already flat. |
 
@@ -102,7 +104,7 @@ The first task here is to find out whether the repeats can go **with identical r
 3. B, C, E: the largest part.
 4. D with §6.
 5. F, H, J and scoring.
-6. I, by what the speed test with learned profiles shows.
+6. I is built right after step 1: it is the largest cost with learned profiles.
 
 After each step the same race is measured again. If a step brings much less than its row in §5 says, the reason is found before the next one starts.
 
@@ -114,6 +116,6 @@ After each step the same race is measured again. If a step brings much less than
 
 ## 10. Risks
 
-- **Learned profiles are not measured yet.** Matrix inversions were 45 % of the time in the Euler profile. A first try on the laptop (2026-12-16) ended without a result: learning the profiles on one thread did not finish within 25 minutes. So the limits of §1 are not shown to hold with learned profiles. The learned profiles are made once, before step 1 of §8, and kept as a file for the speed test; where that runs is open.
+- **The time after the fixes is not known with learned profiles.** Today they cost far more than default ones (§1). One cause explains most of it and can go with identical results; what is left is measured after that step. The learned profiles are made (43 minutes on the laptop) and kept for the speed test.
 - **Size of the change:** it touches most calculators. Each group is merged into the branch on its own and leaves the numbers unchanged, so it can stop after any step.
 - **Other main-thread work** (reading packets, publishing), 5 to 8 s per 60 s, is not touched.

@@ -142,6 +142,18 @@ for (const calc of CALCULATORS) {
 ```
 - [ ] **Step 4:** Fill `NOT_YET` from the run; compare it with the inventory's list and note every difference in the report. **Step 5:** PASS, commit `test(analysis): the growth count covers every unit and its stored state (C31.1)`.
 
+### Task 3a: One matrix inversion per set of linked values
+
+The largest cost with learned profiles (profiled 2026-12-16, start to race minute 12): `chainSpreads` took 216 of the refined values' 229 s, `invert` alone 186 s. `(I − S)⁻¹` depends only on the loaded profiles, but the per-value path builds it up to twice for each value on every pass. `refined:imperfection.distribution` takes about 1 s per pass that way.
+
+**Files:** Modify `packages/analysis/src/shared/estimation/chain.ts`; Test `packages/analysis/test/shared/estimation/chain-kept.test.ts`
+
+**Interfaces:** `ChainIndex`, which the refine `Memo` already keeps per run snapshot with its `joints`, gets `inverses: Map<string, number[][]>` for the per-value path, keyed by the closure's refs **in the order that path reads them**, so every number stays exactly the same. `chainCovariance` takes the inverse as an optional last argument and never changes it. `perValueSpread` uses one inverse for both variances: they differ in noise and levels, not in `S`.
+
+- [ ] **Step 1: Failing tests:** `chainSpreads` twice over one `chainIndex` inverts once per closure, the first call included (spy on `invert`); two values with different closures invert twice; another index (another snapshot) inverts again; with linked values and upstream levels, each `total` and `own` is `toBe`-equal to the path without a kept inverse.
+- [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS, with `packages/analysis/test/shared/estimation/` and `test/shared/refine/`.
+- [ ] **Step 5:** Comparison step with learned profiles, for this task with `--tolerance 0`, expected exit 0. Measure minutes 5 and 15 with learned profiles and the memory the kept inverses take (one per value with its own closure). A refined value still above 100 ms per pass: profile it and report before Task 4. Commit `perf(analysis): the linked values' matrix is inverted once per snapshot`.
+
 ### Task 4: The shared lap index
 
 **Files:** Create `packages/analysis/src/lap-index/{index,calculator}.ts`, `apps/bridge/src/features/lap-index/register.ts`; Test `packages/analysis/test/lap-index/lap-index.test.ts`
@@ -282,12 +294,12 @@ export type CleanLapRow = { carId: CarId; lapNumber: number; shareBefore: Float6
 - [ ] **Step 1: Failing tests:** the starting point from live outputs equals today's `runAsOf` one at every leader lap of the long race; where a unit's live output is older than the frame, its trigger is corrected (spec §5), not the expectation; four prepares on one view build the start once; `servedFeatures` has no `forecast-score` job but its config entries; the report of `score` on a race segment equals today's, with one job run; the job's moments from `runAsOfSeries` equal those from `runAsOf`.
 - [ ] **Step 2:** FAIL. **Step 3:** Implement. **Step 4:** PASS, with `packages/analysis/test/{strategy,pit-sweep,undercut,sc-call}/` (the supervisor runs these). **Step 5:** Comparison step; commit `perf: one strategy starting point, scoring once and only offline`.
 - [ ] **Step 6: The limits.** `NOT_YET` is empty and removed; `it.fails` goes from the speed test. `pnpm vitest run -c vitest.budget.config.ts apps/bridge/test/live-cost.budget.test.ts`, expected PASS with default and with learned profiles.
-- [ ] **Step 7: Only if learned profiles miss a limit:** the per-unit table of `measure.ts` names the units. Matrix inversions whose input is the snapshot alone move into the per-snapshot memo of `shared/refine` (`Memo`), the others into `kept`. Test: one inversion per snapshot for a value without observations. Then Step 6 again. Still missed: stop and report to the user with the table.
+- [ ] **Step 7: Only if learned profiles miss a limit:** stop and report to the user with the per-unit table of `measure.ts`. Task 3a has already taken out the repeated inversions.
 - [ ] **Step 8:** Supervisor: `pnpm check`, then `pnpm test:acceptance`. Update the inventory with the new times. Delete `scripts/live-cost/{outputs,compare,restarts}.ts` with their test: they serve this comparison only; `measure.ts` stays.
 
 ## Order
 
-1, 2, 3 in turn. Then 4, 5. Then 6 → 7; 8, 9 and 10 → 11 do not depend on each other. Then 12, 13, 14.
+1, 2, 3, 3a in turn. Then 4, 5. Then 6 → 7; 8, 9 and 10 → 11 do not depend on each other. Then 12, 13, 14.
 Two parts come later than in the spec's §8: the strategy starting point (14), because it reads the live outputs of units that Tasks 9 and 12 change, and the outputs (12), because they cost only 3 s and `imperfection` needs the new `mistakes` output in the same task.
 
 ## Existing systems this builds on
@@ -295,6 +307,7 @@ Two parts come later than in the spec's §8: the strategy starting point (14), b
 | Existing | In this plan |
 |---|---|
 | `liveFrom` and the live units `wear-factors-live`, `mistakes`, `race-interaction-zones` | the pattern for every unit, not a new one |
+| `ChainIndex.joints` (inverses kept per snapshot for values that share a closure) | Task 3a extends the same index to the single values |
 | `Memo` in `shared/refine` (results per run snapshot) | stays: it holds what depends on the snapshot alone; `kept` holds what also depends on the race |
 | `runAsOf`, `runAsOfSeries` | stay for scoring and past frames; the live strategy start no longer uses them |
 | The determinism hash | stays: it says only whether two runs are identical, not where they differ or by how much |
