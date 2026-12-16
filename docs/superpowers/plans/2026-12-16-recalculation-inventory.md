@@ -66,8 +66,11 @@ Already step by step (8): `battle`, `damage`, `gaps`, `incidents`, `lap-times`, 
 
 ## Order of repair
 
-1. **Run only when something new arrived.** The 12 refined values that run at every crossing are 45 s of the 77 s at minute 50, and tyre degradation another 7 s. No model change; the results should stay identical, to be proven by a test.
-2. **Solve the tyre lap-noise fit once, not twice,** and find out why it took about 1 s per solve around minute 15 and 0.1 s at minute 50.
-3. **Keep the uncertainty results** whose inputs did not change; measure with learned profiles first.
-4. **Running totals** for what still grows after that. This is the large part: about 16 units' statistics, with open questions on those that compare several cars (`.superpowers/sdd/2026-11-22-race-model/reports/SW-I-implement.md`).
-5. **A speed test late in a long race,** so a growing cost is seen before a run on Euler.
+User, 2026-12-16: the problem is the rereading itself. Going over everything from the start to now on each update is O(n²) over a race; most calculations should be O(n): each lap, stop, crossing or fight is processed once. Running them less often only makes the O(n²) smaller, so it is not the repair.
+
+1. **Each unit's statistic becomes a running one:** new facts are added to what is stored, nothing is reread (C31, incremental). Most expensive first: pit loss, passing difficulty, tyre warm-up, tyre pace, degradation. A unit with nothing new then has nothing to do, so the needless runs go too.
+2. **Joint fits solve from the stored statistic.** To settle per fit in the design: which can work from fixed-size sums, and which have an unknown per lap or need every fight again (tyre lap noise, passing difficulty) and so still grow a little per solve.
+3. **Uncertainty results** are kept while their inputs did not change; measure with learned profiles first.
+4. **A test that fails on rereading:** what a unit reads per update at lap 70 against lap 7 (C31 already counts it for incremental units), and a speed test late in a long race.
+
+Open design points from December (`.superpowers/sdd/2026-11-22-race-model/reports/SW-I-implement.md`): the statistics are per whole session and keyed by profile, while a running one must be kept per car (a driver assignment can change), and some compare several cars. The 2026-12-11 reason for leaving them quick (no cost that grows with the race) no longer holds.
